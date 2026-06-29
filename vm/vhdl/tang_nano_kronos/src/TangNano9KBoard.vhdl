@@ -82,6 +82,9 @@ architecture Behaviour of TangNano9KBoard is
     signal boot_writing : std_logic := '0';
     signal boot_wr_addr : std_logic_vector(10 downto 0) := (others => '0');
     signal boot_rom_data : std_logic_vector(31 downto 0);
+    signal boot_data_hold : std_logic_vector(31 downto 0) := (others => '0');
+    signal boot_settle    : integer range 0 to 7 := 0;
+    constant SETTLE_CYCLES : integer := 3;  -- >= Gowin pROM read latency (2); copy waits this many cycles per word
     signal cpu_reset : std_logic;
 
     -- Unified RAM write port (muxed between boot copy and CPU write)
@@ -1200,12 +1203,16 @@ begin
     ram_wr_addr <= boot_wr_addr when boot_done = '0'
                    else wb_adr(10 downto 0);
 
-    ram_wr_data <= boot_rom_data when boot_done = '0'
+    ram_wr_data <= boot_data_hold when boot_done = '0'
                    else wb_dat_o;
 
     -- Boot state machine: manages boot_count, boot_done, boot_wr_addr, boot_writing, ack_mem
-    -- Phase 1 (boot_done='0'): Counts 0..512, BootROM has 1-cycle latency so
-    --   boot_wr_addr tracks the address whose data is NOW available in boot_rom_data.
+    -- Phase 1 (boot_done='0'): copy 512 words from BootROM pROM to BRAM.
+    --   Latency-robust: hold each ROM address for SETTLE_CYCLES cycles so the
+    --   data is valid regardless of pROM read latency (1 cycle in behavioral
+    --   sim, 2 cycles in the real Gowin pROM), then latch and write it. A fixed
+    --   1-cycle assumption here previously caused an off-by-one copy on hardware
+    --   (ram[k]=rom[k-1]), corrupting the boot descriptor chain.
     -- Phase 2 (boot_done='1'): Normal CPU operation
     process (clk_cpu)
     begin
@@ -1213,19 +1220,28 @@ begin
             if sys_reset = '1' then
                 boot_done <= '0';
                 boot_count <= (others => '0');
+                boot_settle <= 0;
                 boot_writing <= '0';
                 boot_wr_addr <= (others => '0');
+                boot_data_hold <= (others => '0');
                 ack_mem <= '0';
             elsif boot_done = '0' then
-                -- Pipeline: boot_rom_data arrives 1 cycle after address presented
-                -- So capture the address we presented LAST cycle as the write address
-                boot_wr_addr <= "00" & boot_count(8 downto 0);
-                boot_writing <= '1';  -- initial signal value '0' prevents spurious write on cycle 0
-                if boot_count = "1000000000" then  -- 512: all data written
-                    boot_done <= '1';
+                if boot_settle < SETTLE_CYCLES then
+                    -- wait for ROM data at the current address to settle
+                    boot_settle <= boot_settle + 1;
                     boot_writing <= '0';
                 else
-                    boot_count <= boot_count + 1;
+                    -- data valid: capture it and issue a one-cycle write to RAM
+                    boot_data_hold <= boot_rom_data;
+                    boot_wr_addr <= "00" & boot_count(8 downto 0);
+                    boot_writing <= '1';
+                    boot_settle <= 0;
+                    if boot_count = "1000000000" then  -- 512: all words written
+                        boot_done <= '1';
+                        boot_writing <= '0';
+                    else
+                        boot_count <= boot_count + 1;
+                    end if;
                 end if;
                 ack_mem <= '0';
             else

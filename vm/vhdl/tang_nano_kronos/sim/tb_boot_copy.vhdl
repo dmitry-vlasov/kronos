@@ -60,6 +60,9 @@ architecture behavior of tb_boot_copy is
     signal boot_writing : std_logic := '0';
     signal boot_wr_addr : std_logic_vector(10 downto 0) := (others => '0');
     signal boot_rom_data : std_logic_vector(31 downto 0);
+    signal boot_data_hold : std_logic_vector(31 downto 0) := (others => '0');
+    signal boot_settle    : integer range 0 to 7 := 0;
+    constant SETTLE_CYCLES : integer := 3;  -- >= max ROM read latency (Gowin pROM = 2)
 
     signal ram_wr_en   : std_logic;
     signal ram_wr_addr : std_logic_vector(10 downto 0);
@@ -131,27 +134,41 @@ begin
     ram_wr_addr <= boot_wr_addr when boot_done = '0'
                    else wb_adr(10 downto 0);
 
-    ram_wr_data <= boot_rom_data when boot_done = '0'
+    ram_wr_data <= boot_data_hold when boot_done = '0'
                    else wb_dat_o;
 
     -- Boot state machine (exact copy from TangNano9KBoard.vhdl)
+    -- Latency-robust: hold each ROM address for BOOT_SETTLE cycles so the value
+    -- is valid regardless of the pROM read latency (1 cycle in behavioral sim,
+    -- 2 cycles in real Gowin pROM), then latch and write it.
     process (clk)
     begin
         if rising_edge(clk) then
             if sys_reset = '1' then
                 boot_done <= '0';
                 boot_count <= (others => '0');
+                boot_settle <= 0;
                 boot_writing <= '0';
                 boot_wr_addr <= (others => '0');
+                boot_data_hold <= (others => '0');
                 ack_mem <= '0';
             elsif boot_done = '0' then
-                boot_wr_addr <= "00" & boot_count(8 downto 0);
-                boot_writing <= '1';  -- initial signal value '0' prevents spurious write on cycle 0
-                if boot_count = "1000000000" then  -- 512: all data written
-                    boot_done <= '1';
+                if boot_settle < SETTLE_CYCLES then
+                    -- wait for ROM data at the current address to settle
+                    boot_settle <= boot_settle + 1;
                     boot_writing <= '0';
                 else
-                    boot_count <= boot_count + 1;
+                    -- data valid: capture it and issue a one-cycle write to RAM
+                    boot_data_hold <= boot_rom_data;
+                    boot_wr_addr <= "00" & boot_count(8 downto 0);
+                    boot_writing <= '1';
+                    boot_settle <= 0;
+                    if boot_count = "1000000000" then  -- 512: all words written
+                        boot_done <= '1';
+                        boot_writing <= '0';
+                    else
+                        boot_count <= boot_count + 1;
+                    end if;
                 end if;
                 ack_mem <= '0';
             else

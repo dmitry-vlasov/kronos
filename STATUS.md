@@ -1,11 +1,15 @@
 # Kronos on Tang Nano 9K — Status
 
 **Last updated:** 2026-06-29
-**Bottom line:** The minimal bootloader is **verified correct in simulation** (it
-prints the intended message and halts). The hardware failure is a **build bug,
-not a logic bug**: the flashed bitstream was synthesized without `BootROM.vhdl`
-in the compile list (see "Root cause" below). Fix = re-synthesize with BootROM
-included, then reflash.
+**Bottom line:** The bootloader logic is correct (verified in simulation). Two
+*hardware-only* bugs blocked it, both now understood:
+1. **BootROM.vhdl was missing from the synthesized build** → RAM came up all
+   zero (clean-zero register screen). **Fixed** by adding it to the Gowin
+   project and re-synthesizing (done 2026-06-29).
+2. **The boot copy assumed a 1-cycle ROM read latency, but the real Gowin pROM
+   is 2 cycles** → every RAM word landed one address off (`ram[k]=rom[k-1]`),
+   corrupting the boot descriptor chain (non-zero garbage screen). **Fixed in
+   RTL** with a latency-robust copy; needs re-synthesize + reflash to take effect.
 
 > This file supersedes the earlier `CURRENT_STATUS.md`, `FINDINGS.md`,
 > `SOLUTION.md`, `BOOTLOADER_ANALYSIS.md`, and `BOOTLOADER_FIX_SUMMARY.md`
@@ -77,7 +81,7 @@ building; set it back to `true` to see the full PC/register trace.
 
 ---
 
-## Root cause (CONFIRMED): BootROM.vhdl was missing from the synthesized build
+## Root cause #1 (FIXED): BootROM.vhdl was missing from the synthesized build
 
 On the physical board the LCD shows a register/diagnostic dump with **all-zero**
 `G`/`F`/`PC` and a repeating column flood — **not** the `failed to mount XD0`
@@ -119,7 +123,38 @@ earlier and used a stale in-memory filelist, regenerating a `.prj` without it.
    openFPGALoader -b tangnano9k vm/vhdl/tang_nano_kronos/impl/pnr/tang_nano_kronos.fs
    ```
    Expected on the LCD: `#booter: too small memory` / `failed to mount XD0`,
-   then a clean halt (no flood).
+   then a clean halt (no flood). (After fixing #1 alone, the screen instead
+   showed **non-zero garbage** — that is root cause #2 below.)
+
+---
+
+## Root cause #2 (fix in RTL, needs re-synth): boot copy assumed 1-cycle pROM latency
+
+After fixing #1, the board no longer showed clean zeros but a **non-zero
+register/garbage flood** — the CPU was reading real-but-misaligned data. Cause:
+
+The boot copy (BootROM pROM → BRAM) was written assuming the ROM returns data
+**1 cycle** after the address is presented (true for the GHDL behavioral model).
+The **real Gowin pROM has 2-cycle read latency**, so the streaming copy wrote
+each ROM word to the wrong RAM address: `ram[k] = rom[k-1]`. That shifts the
+process-descriptor chain (`P→G→F`), so warm restart loads garbage registers and
+the CPU faults into the microcode dump.
+
+Proven in simulation by wrapping the real ROM in a 2-cycle-latency model
+([sim/BootROM2cyc.vhdl](vm/vhdl/tang_nano_kronos/sim/BootROM2cyc.vhdl),
+[sim/tb_boot_copy_2cyc.vhdl](vm/vhdl/tang_nano_kronos/sim/tb_boot_copy_2cyc.vhdl)):
+
+| ROM read latency | boot copy result | console |
+|---|---|---|
+| 1 cycle (behavioral) | correct | message + clean halt |
+| 2 cycle (Gowin-like), OLD copy | `ram[k]=rom[k-1]`, G=0 | nothing, CPU faults |
+| 2 cycle, NEW latency-robust copy | correct (`mem[6]=0x07F00012`, G=433, F=6) | message + clean halt |
+
+### Fix (in RTL — [TangNano9KBoard.vhdl](vm/vhdl/tang_nano_kronos/src/TangNano9KBoard.vhdl) boot FSM)
+The copy no longer assumes a fixed latency: it holds each ROM address for
+`SETTLE_CYCLES` (=3, ≥ any BSRAM latency), then latches `boot_rom_data` into
+`boot_data_hold` and writes that. Verified correct in sim at **both** 1- and
+2-cycle latency. **Re-synthesize and reflash** to apply.
 
 ### Secondary cleanups (after the fix works)
 - Add an SDC timing constraint for the 27 MHz clock (P&R report currently shows

@@ -10,7 +10,7 @@ package Kronos_Types is
     function conv_std_logic_vector_fix(arg: integer; size: integer) return std_logic_vector;
 
     -- synthesis translate_off
-    constant trace : boolean := true;
+    constant trace : boolean := false;
     -- synthesis translate_on
 
 end Kronos_Types;
