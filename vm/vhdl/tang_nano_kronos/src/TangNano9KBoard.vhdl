@@ -142,6 +142,14 @@ architecture Behaviour of TangNano9KBoard is
     signal lcd_accessed     : std_logic := '0';  -- LCD writes detected
     signal uart_wr_counter  : std_logic_vector(19 downto 0) := (others => '0');  -- Counter for UART activity
 
+    -- Diagnostic latches (sticky high) to localise the hardware bring-up failure.
+    -- Surfaced on the LEDs in place of the old activity indicators.
+    signal diag_copy_ok    : std_logic := '0';  -- boot copy wrote mem[6] = 0x07F00012 (WRITE path)
+    signal diag_read_ok    : std_logic := '0';  -- CPU read back mem[6] = 0x07F00012 (READ path)
+    signal diag_wrote_hash : std_logic := '0';  -- CPU wrote '#' to console (reached OUR boot code)
+    signal diag_wrote_tee  : std_logic := '0';  -- CPU wrote 'T' to console (running Excelsior diagnostic)
+    signal diag_cpu_idle   : std_logic := '0';  -- CPU reached IDLE (boot completed/halted)
+
     -- UART test pattern generator signals
     signal test_uart_dat : std_logic_vector(7 downto 0);
     signal test_uart_stb : std_logic;
@@ -1277,19 +1285,59 @@ begin
         end if;
     end process;
 
-    -- LEDs (active-low):
-    -- LED[0] = heartbeat (blinks to show FPGA is alive) - should blink rapidly (~26 Hz)
-    -- LED[1] = debug_reset_count bit 18 (shows reset counting during startup)
-    -- LED[2] = LCD text buffer writes detected - goes dark when CPU writes to LCD
-    -- LED[3] = sys_reset signal (DARK when reset active, BRIGHT when CPU running)
-    -- LED[4] = ANY bus activity (wb_stb asserted) - goes dark if CPU does ANY bus transaction
-    -- LED[5] = memory accessed - goes dark if CPU accesses RAM
-    led(0) <= not led_prescaler(19);       -- Blink LED0 as heartbeat (~26 Hz)
-    led(1) <= not debug_reset_count(18);   -- Debug: shows reset counter bit
-    led(2) <= not lcd_accessed;            -- LED2 goes dark if LCD write detected
-    led(3) <= not sys_reset;               -- LED3 DARK when reset active, BRIGHT when CPU running
-    led(4) <= not bus_activity;            -- LED4 goes dark if ANY wishbone transaction happens
-    led(5) <= not memory_accessed;         -- LED5 goes dark if any memory access happens
+    -- Diagnostic latches: localise where the hardware boot diverges. Each is
+    -- sticky (set once, stays set) and surfaced on an LED below.
+    process (clk_cpu)
+    begin
+        if rising_edge(clk_cpu) then
+            if sys_reset = '1' then
+                diag_copy_ok    <= '0';
+                diag_read_ok    <= '0';
+                diag_wrote_hash <= '0';
+                diag_wrote_tee  <= '0';
+                diag_cpu_idle   <= '0';
+            else
+                -- WRITE path: boot copy wrote mem[6] = 0x07F00012
+                if boot_done = '0' and boot_writing = '1'
+                   and boot_wr_addr = "00000000110"
+                   and boot_data_hold = X"07F00012" then
+                    diag_copy_ok <= '1';
+                end if;
+                -- READ path: RAM read port ever produced mem[6]'s distinctive value
+                if boot_done = '1' and ram_dat_o = X"07F00012" then
+                    diag_read_ok <= '1';
+                end if;
+                -- Console (0x7F000) bytes: '#' = our boot code; 'T' = Excelsior diag
+                if stb_lcd_text = '1' and wb_we = '1'
+                   and wb_adr(18 downto 0) = "1111111000000000000" then
+                    if wb_dat_o(7 downto 0) = X"23" then  -- '#'
+                        diag_wrote_hash <= '1';
+                    end if;
+                    if wb_dat_o(7 downto 0) = X"54" then  -- 'T'
+                        diag_wrote_tee <= '1';
+                    end if;
+                end if;
+                -- CPU reached IDLE (boot completed / halted cleanly)
+                if cpu_idle = '1' then
+                    diag_cpu_idle <= '1';
+                end if;
+            end if;
+        end if;
+    end process;
+
+    -- LEDs repurposed as DIAGNOSTIC latches (active-low -> LIT means TRUE):
+    -- LED0 = heartbeat (FPGA/clock alive)
+    -- LED1 = boot copy WROTE mem[6]=0x07F00012 correctly        (write path OK)
+    -- LED2 = CPU READ mem[6]=0x07F00012 correctly               (read path OK)
+    -- LED3 = CPU wrote '#' to console                           (reached OUR boot code)
+    -- LED4 = CPU wrote 'T' to console                           (running Excelsior diagnostic)
+    -- LED5 = CPU reached IDLE                                   (boot completed/halted)
+    led(0) <= not led_prescaler(19);
+    led(1) <= not diag_copy_ok;
+    led(2) <= not diag_read_ok;
+    led(3) <= not diag_wrote_hash;
+    led(4) <= not diag_wrote_tee;
+    led(5) <= not diag_cpu_idle;
     -- Debug output - removed to avoid Bank 2 voltage conflict
     -- debug_out <= wb_adr(7 downto 0);
 
