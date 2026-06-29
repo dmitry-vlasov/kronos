@@ -1,196 +1,121 @@
-# Kronos Tang Nano 9K - Current Status
+# Kronos on Tang Nano 9K — Status
 
-**Last Updated:** 2026-02-08
+**Last updated:** 2026-06-29
+**Bottom line:** The minimal bootloader is **verified correct in simulation** (it
+prints the intended message and halts). The remaining problem is **hardware
+bring-up**, not CPU/bootloader logic.
 
-## Current Issue: Black LCD Screen
+> This file supersedes the earlier `CURRENT_STATUS.md`, `FINDINGS.md`,
+> `SOLUTION.md`, `BOOTLOADER_ANALYSIS.md`, and `BOOTLOADER_FIX_SUMMARY.md`
+> (all from 2026-02-08/09). Those described an *earlier* design that monitored
+> UART writes via `DirectUARTtoLCD` and an Excelsior boot sector that looped on a
+> memory test. **That is no longer how the design works** — see "History" below.
+> They are removed here; git history retains them.
 
-### Symptom
-- FPGA synthesizes and programs successfully
-- Heartbeat LED blinking (system clock works)
-- LCD screen remains black (no bootloader output visible)
+---
 
-### What Should Appear
+## Current design (as of the 2026-02-28 build)
+
+- **Boot image:** a hand-written minimal bootloader in
+  [BootROM.vhdl](vm/vhdl/tang_nano_kronos/src/BootROM.vhdl) (512 words, inferred
+  by Gowin as a pROM). It is copied into BRAM at startup, then the CPU runs it.
+- **Console:** the CPU writes characters to word address **`0x7F000`**, which the
+  top level maps **directly into the LCD text buffer** (no UART serial decoding).
+  `0x7F000` is also wired to the `SerialPort` UART for an external TX copy.
+- **Boot sequence the bootloader performs:** warm restart (`rs_mode="01"`) reads
+  `P=mem[0]=144`, then `G=mem[144]=433`, `F=mem[433]=6`, and begins executing at
+  word 6, which is `PUSH32 0x7F000 / PUSH8 char / STW` for each character of:
+  `#booter: too small memory\r\nfailed to mount XD0\r\n`, then `PUSH 0; SETM; IDLE`
+  (clean halt).
+
+### Memory map (19-bit word address space)
+
+| Range | Peripheral | Decode |
+|---|---|---|
+| `0x00000`–`0x7DFFF` | Internal RAM (only 8 KB / 2048 words implemented) | `wb_adr(18:11)="00000000"` |
+| `0x7EE00` | LED output register (low 6 bits) | `wb_adr(18:8)="11111101110"` |
+| `0x7F000` | Console → LCD text buffer **and** UART TX | `wb_adr(18:0)="1111111000000000000"` |
+| `0x7F010`–`0x7F01F` | RAM disk controller (16 sectors) | `wb_adr(18:4)="111111100000001"` |
+| `0x7F800`–`0x7FBFF` | LCD text buffer (30×16 chars) | `wb_adr(18:10)="111111110"` |
+
+> Note: older docs claim the UART/console is at `0x7E000`. In the current top
+> level it is **`0x7F000`** ([TangNano9KBoard.vhdl:1012-1013](vm/vhdl/tang_nano_kronos/src/TangNano9KBoard.vhdl#L1012)).
+
+---
+
+## Verified working (simulation)
+
+Run [sim/tb_boot_copy.vhdl](vm/vhdl/tang_nano_kronos/sim/tb_boot_copy.vhdl) — it
+reproduces the exact top-level boot-copy + RAM + CPU path. With the 2026-02-28
+sources it produces a **fully correct** run:
+
 ```
-G00000050 F 000000C0 PC
-00000000 -> 00000000
-00000000=00000090
-```
-
-### Root Cause Investigation
-The DirectUARTtoLCD module is supposed to capture CPU writes to UART address (0x7E000) and display them on LCD. Current status after multiple address fixes:
-
-1. ✅ **Verified in simulation:** CPU writes to UART correctly
-2. ✅ **LCD hardware works:** Direct writes to LCD buffer (0x7F800) display correctly
-3. ❌ **DirectUARTtoLCD not capturing:** Screen black despite correct address checks
-
-**Latest attempt:** Changed DirectUARTtoLCD to match exact UART address `"0111111000000000000"` used by SerialPort peripheral (TangNano9KBoard.vhdl line 1014), but screen still black.
-
-## Working Features
-
-### ✅ Confirmed Working
-- FPGA synthesis and programming
-- 27 MHz system clock (heartbeat LED proves this)
-- LCD hardware (manual buffer writes display correctly)
-- Kronos CPU execution (simulation shows boot sequence)
-- UART writes from CPU (visible in simulation at 0x7E000)
-- Wishbone bus infrastructure
-- Memory (8KB BRAM with boot sector)
-
-### ✅ Successfully Ported
-- Xilinx primitives → Gowin equivalents
-  - SRL16E → shift register logic
-  - RAMB16 → DPB (Dual Port Block RAM)
-- Fixed `halted` signal initialization bug (Decode.vhdl)
-- Fixed Wishbone RAM timing (proper ACK delays)
-- Address decoding to prevent bus hangs
-
-## Not Working
-
-### ❌ DirectUARTtoLCD Capture
-**Problem:** UART writes from CPU not being captured and displayed on LCD
-
-**Symptoms:**
-- Screen remains black
-- No characters appear despite bootloader running
-- Multiple address configurations tried (range match, exact match) - all result in black screen
-
-**Theories:**
-1. Address value in TangNano9KBoard.vhdl comment may be wrong (says 0x7E000 but binary is different)
-2. Wishbone bus timing issue - write happening but not latched
-3. CPU might not be executing far enough to output UART text
-4. DirectUARTtoLCD state machine issue
-
-### ❌ Serial Output to PC
-**Status:** Not implemented
-
-**Reason:** Focus on LCD display first. Physical SerialPort exists but TX line not connected to external world in current design.
-
-## Resource Usage
-
-### FPGA Utilization (Estimated)
-- LUTs: ~3500 / 8640 (40%)
-- Flip-Flops: ~2000 / 6480 (30%)
-- Block RAM: ~12 / 26 blocks (46%)
-- Plenty of resources available
-
-### Build Time
-- Synthesis: ~20 seconds
-- Place & Route: ~30 seconds
-- Bitstream: ~5 seconds
-
-## Hardware Configuration
-
-### Tang Nano 9K Connections
-```
-Pin Assignments (tangnano9k.cst):
-  27 MHz Clock: 52
-  LED0-5: 10, 11, 13, 14, 15, 16
-  UART: 17 (TX), 18 (RX)
-  LCD SPI: 76 (CS), 49 (CLK), 48 (MOSI), 47 (DC), 77 (RESET)
-  Button S1: 3 (system reset)
+BOOT: mem[0]=0x90  mem[6]=0x07F00012  mem[144]=433 (G)  mem[433]=6 (F)
+CPU released from reset at boot_cycle 513
+CPU READ addr=0→144(P)  addr=144→433(G)  addr=433→6(F)  addr=6→0x07F00012
+CONSOLE: # b o o t e r :   t o o   s m a l l   m e m o r y CR LF
+         f a i l e d   t o   m o u n t   X D 0 CR LF
+CPU IDLE at cycle 2629 — bootloader completed!
 ```
 
-### Memory Configuration
-- **Boot ROM:** 8KB at 0x00000, initialized with first 2048 bytes of xd0.dsk
-- **Disk:** 16 sectors (8KB) in RAMDiskController, initialized with xd0.dsk sectors 0-15
-- **LCD Buffer:** 480 bytes at 0x7F800
+So the BootROM contents, the ROM→BRAM copy state machine, the warm-restart
+register restore, the CPU core, and the console path are all **correct**.
 
-### Clock Configuration
-- System clock: 27 MHz (direct from crystal, no PLL)
-- CPU clock: 27 MHz (same as system)
-- UART: 57600 baud (465 clocks per bit at 27 MHz)
-
-## Test Results
-
-### Simulation Results ✅
+### Reproduce
+```bash
+cd vm/vhdl/tang_nano_kronos/sim
+./compile_boot_copy.sh        # builds tb_boot_copy with GHDL
+ghdl -r --std=93 -fsynopsys -fexplicit -frelaxed --workdir=work_bc \
+     tb_boot_copy --stop-time=8ms --ieee-asserts=disable
 ```
-UART writes detected at 0x7E000:
-  0x0D (CR)
-  0x0A (LF)
-  'G', '0', '0', '0', '5', '0', ' ', 'F'
-  ...
-```
+For a clean report (no per-cycle instruction trace) set
+`constant trace : boolean := false;` in
+[src/KronosTypes.vhdl](vm/vhdl/tang_nano_kronos/src/KronosTypes.vhdl) before
+building; set it back to `true` to see the full PC/register trace.
 
-Simulation confirms bootloader executes and writes to UART correctly.
+---
 
-### Hardware Results ❌
-- LED0: Blinking (heartbeat OK)
-- LED1-5: Various states (CPU running)
-- LCD: Black screen (DirectUARTtoLCD not working)
+## Open issue: hardware shows zeros, not the message
 
-## Next Steps
+On the physical board the LCD shows a register/diagnostic dump with **all-zero**
+`G`/`F`/`PC` and a repeating column flood — **not** the `failed to mount XD0`
+message and clean halt that simulation produces. Because the logic is
+sim-verified, the cause is at the hardware/bring-up layer. Ranked suspects:
 
-### Immediate Debug Tasks
-1. **Verify CPU is actually reaching UART writes in hardware**
-   - Add LED indicator when DirectUARTtoLCD detects write
-   - Verify wb_cyc, wb_stb, wb_we, wb_adr signals in hardware
+1. **Stale bitstream on the board.** There is exactly one bitstream,
+   `impl/pnr/tang_nano_kronos.fs` (2026-02-28), and the screenshot may predate a
+   flash with it. **First step: re-flash with the current `.fs` and re-observe.**
+   ```bash
+   openFPGALoader -b tangnano9k vm/vhdl/tang_nano_kronos/impl/pnr/tang_nano_kronos.fs
+   ```
+2. **pROM/BSRAM fidelity.** If Gowin infers the BootROM pROM or the single-port
+   BRAM with a different read latency than the GHDL behavioral model, the
+   boot-copy can land data off-by-one and corrupt the `P→G→F` descriptor chain,
+   so the CPU executes garbage and traps into the microcode register dump
+   (matching the zeros on screen). Verify by reading back BRAM init / checking
+   the synthesis log for how `BootROM` and `internal_ram` were inferred.
+3. **No timing constraints.** The P&R report shows `Timing Constraints File: ---`.
+   The microcode pROM is large (117 KB source); add an SDC for the 27 MHz clock
+   and check for setup violations on the ROM read path.
 
-2. **Check if address binary value is actually 0x7E000**
-   - Convert "0111111000000000000" to hex properly
-   - May be 0x3E000 instead of 0x7E000
+---
 
-3. **Try capturing ANY Wishbone write**
-   - Temporarily modify DirectUARTtoLCD to capture all writes
-   - See if any bus activity is happening at all
+## History (for context, not current)
 
-4. **Check UARTDiagnostic approach**
-   - Previous hex dump display worked (showed "00000000=00000090")
-   - Compare UARTDiagnostic address check with DirectUARTtoLCD
+- **Pre-2026-02:** ran the real Excelsior `xd0.dsk` boot sector. It looped on a
+  memory test probing `0x01000000` (16 MB) that doesn't exist on 8 KB of BRAM —
+  hence the earlier "infinite loop" analysis docs.
+- **Early 2026-02:** console was captured by monitoring UART bus writes
+  (`DirectUARTtoLCD`) and by serial decoding (`UARTtoLCD`). Both were abandoned —
+  console is now mapped straight to the LCD buffer.
+- **2026-02-28:** replaced the Excelsior boot sector with the minimal `BootROM`
+  bootloader above and added `tb_boot_copy` to verify the copy pipeline.
 
-### Alternative Approaches
-1. **Use UARTDiagnostic instead of DirectUARTtoLCD**
-   - UARTDiagnostic successfully captured writes before
-   - Displays as hex dump instead of ASCII text
-   - At least proves capture mechanism works
+Legacy/unused modules still in `src/` (kept for reference): `DirectUARTtoLCD`,
+`UARTtoLCD`, `UARTDiagnostic`, `TextScroller`, `UARTTestPattern`, `SimpleLEDTest`.
 
-2. **Add hardware debugging signals**
-   - Export DirectUARTtoLCD internal signals to LEDs
-   - Monitor write_detected, state machine, cursor position
+## Git
 
-3. **Simplify DirectUARTtoLCD further**
-   - Remove state machine
-   - Directly write captured byte to LCD position 0
-   - Increment position on each write
-
-## File Status
-
-### Modified Files (Latest Session)
-- `vm/vhdl/tang_nano_kronos/src/DirectUARTtoLCD.vhdl` - Multiple address check variations
-- `vm/vhdl/tang_nano_kronos/src/TangNano9KBoard.vhdl` - UART routing and muxing
-
-### Backup Files
-- Multiple .backup and "copy" files exist in src/ directory
-- Should be cleaned up after working solution found
-
-### Documentation
-- Too many .md files created during debugging
-- Being consolidated into: README.md, STATUS.md (this file), FINDINGS.md
-
-## Known Good States
-
-### Last Working Configuration
-**UARTDiagnostic hex dump display** (before DirectUARTtoLCD):
-- Successfully showed "00000000=00000090 ?20" on LCD
-- Proved CPU writes to bus are happening
-- Used address range check: `wb_adr(18 downto 12) = "1111111"`
-
-This proves the hardware chain works:
-- CPU → Wishbone bus → Capture module → LCD buffer → LCD display
-
-The issue is specifically with DirectUARTtoLCD's address matching logic.
-
-## Contact / Support
-
-**Hardware:**
-- Board: Tang Nano 9K (Sipeed)
-- FPGA: Gowin GW1NR-9C
-- LCD: ST7789 240x135
-
-**Software:**
-- Gowin EDA: Latest version
-- openFPGALoader: Latest from GitHub
-- Simulation: GHDL 2.0+
-
-**Disk Images:**
-- xd0.dsk: 790KB Excelsior! OS disk (located in project root)
-- xd1.dsk: 21MB extended disk (not used yet)
+All Tang Nano work was previously untracked; it is now committed on branch
+`tang-nano-9k-port`. Gowin `impl/` build output, GHDL `work/`, large `sim_*.txt`
+logs, and `flash_complete.bin` are git-ignored (regenerable).

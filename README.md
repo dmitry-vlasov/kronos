@@ -2,6 +2,11 @@
 
 Kronos is a 32-bit RISC CPU originally designed for Excelsior! OS. This port runs Kronos on the Tang Nano 9K development board (Gowin GW1NR-9C FPGA) with LCD display.
 
+> **For current status, see [STATUS.md](STATUS.md).** Some details below describe
+> earlier iterations (e.g. the `DirectUARTtoLCD` UART-monitor approach and a
+> `0x7E000` UART address) that have been superseded: the console is now mapped
+> directly to the LCD text buffer at `0x7F000`.
+
 ## Hardware
 
 **Tang Nano 9K Board:**
@@ -49,8 +54,8 @@ Kronos is a 32-bit RISC CPU originally designed for Excelsior! OS. This port run
 
 ```
 19-Bit Address Space (0x00000 - 0x7FFFF):
-  0x00000 - 0x01FFF : Boot RAM (8KB BRAM, initialized with xd0.dsk boot sector)
-  0x7E000           : UART data register (SerialPort)
+  0x00000 - 0x01FFF : Boot RAM (8KB BRAM, loaded from BootROM.vhdl at startup)
+  0x7F000           : Console -> LCD text buffer (also copied to UART TX)
   0x7EE00 - 0x7EEFF : LED output (6 LEDs, bit 0-5)
   0x7F010 - 0x7F01F : Disk controller (RAMDiskController, 16 sectors x 512 bytes)
   0x7F800 - 0x7FBFF : LCD text buffer (30 columns x 16 rows)
@@ -156,7 +161,7 @@ gtkwave kronos.vcd
 
 ## Known Issues
 
-See [STATUS.md](STATUS.md) for current working status and [FINDINGS.md](FINDINGS.md) for technical debugging details.
+See [STATUS.md](STATUS.md) for current working status and technical details.
 
 ## Resources
 
