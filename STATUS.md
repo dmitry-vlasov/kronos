@@ -12,9 +12,18 @@
    RTL** with a latency-robust copy.
 3. **Same 2-cycle BSRAM latency on the CPU read path**: `ack_mem` was asserted 1
    cycle after the address, but `internal_ram` read data needs 2, so the CPU read
-   stale RAM and faulted — *regardless of RAM contents*, which is why fixing #2
-   alone changed nothing on the board. **Fixed in RTL** by delaying `ack_mem` one
-   cycle. #2 and #3 together need a re-synthesize + reflash.
+   stale RAM and faulted. **Fixed in RTL** by delaying `ack_mem` one cycle.
+   (Robustness fixes #2/#3 are correct but were not the actual blocker.)
+4. **THE BLOCKER — cache storage primitive (`GowinBlockRam`).** An LED self-test
+   build proved the main RAM reads+writes perfectly on hardware, yet the CPU still
+   ran the wrong code → the corruption was in the CPU's **cache path**. The CPU
+   logic is identical to the reference Tang Nano port; the only divergence in the
+   cache subsystem was `GowinBlockRam`, which hand-instantiated two 16-bit Gowin
+   DPB primitives with `BLK_SEL`. The GHDL testbenches use `BlockRam_sim` (an
+   inferred BSRAM), so `GowinBlockRam` was the one cache component **never
+   validated in simulation** — and it corrupts cache reads on silicon, while the
+   inferred `internal_ram` works. **Fixed** by reimplementing `GowinBlockRam` as
+   an inferred dual-port BSRAM identical to `BlockRam_sim`. Needs re-synth+reflash.
 
 > This file supersedes the earlier `CURRENT_STATUS.md`, `FINDINGS.md`,
 > `SOLUTION.md`, `BOOTLOADER_ANALYSIS.md`, and `BOOTLOADER_FIX_SUMMARY.md`
