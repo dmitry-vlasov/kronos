@@ -1,0 +1,269 @@
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.std_logic_arith.all;
+use ieee.std_logic_unsigned.all;
+
+-- SPI Flash Controller for W25Q32 (32 Mbit / 4 MB)
+-- Implements basic SPI commands: Read, Read ID
+-- Provides Wishbone bus interface for CPU access
+
+entity SPIFlashController is
+    port (
+        -- Wishbone interface
+        clk_i    : in std_logic;
+        rst_i    : in std_logic;
+        adr_i    : in std_logic_vector(21 downto 0);  -- 4MB address space
+        dat_i    : in std_logic_vector(31 downto 0);
+        dat_o    : out std_logic_vector(31 downto 0);
+        we_i     : in std_logic;
+        stb_i    : in std_logic;
+        cyc_i    : in std_logic;
+        ack_o    : out std_logic;
+
+        -- SPI Flash interface
+        spi_cs_n : out std_logic;
+        spi_clk  : out std_logic;
+        spi_mosi : out std_logic;
+        spi_miso : in std_logic
+    );
+end SPIFlashController;
+
+architecture Behaviour of SPIFlashController is
+
+    -- SPI Flash Commands
+    constant CMD_READ       : std_logic_vector(7 downto 0) := X"03";  -- Read Data
+    constant CMD_READ_ID    : std_logic_vector(7 downto 0) := X"9F";  -- Read ID
+    constant CMD_FAST_READ  : std_logic_vector(7 downto 0) := X"0B";  -- Fast Read
+
+    -- State machine
+    type state_type is (
+        IDLE,
+        START,
+        SEND_CMD,
+        SEND_ADDR_2,
+        SEND_ADDR_1,
+        SEND_ADDR_0,
+        READ_BYTE_0,
+        READ_BYTE_1,
+        READ_BYTE_2,
+        READ_BYTE_3,
+        FINISH
+    );
+    signal state : state_type;
+
+    -- SPI shift register
+    signal spi_shift : std_logic_vector(7 downto 0);
+    signal bit_count : integer range 0 to 7;
+    signal byte_data : std_logic_vector(7 downto 0);
+
+    -- Data buffer
+    signal data_buf : std_logic_vector(31 downto 0);
+
+    -- SPI clock divider (divide by 4 for ~6.75 MHz SPI clock from 27 MHz system clock)
+    signal spi_clk_div : std_logic_vector(1 downto 0);
+    signal spi_clk_en  : std_logic;
+    signal spi_clk_int : std_logic;
+
+begin
+
+    -- SPI clock generation (slower than system clock)
+    process (clk_i)
+    begin
+        if rising_edge(clk_i) then
+            if rst_i = '1' then
+                spi_clk_div <= "00";
+                spi_clk_en <= '0';
+            else
+                spi_clk_div <= spi_clk_div + 1;
+                if spi_clk_div = "11" then
+                    spi_clk_en <= '1';
+                else
+                    spi_clk_en <= '0';
+                end if;
+            end if;
+        end if;
+    end process;
+
+    -- SPI state machine
+    process (clk_i)
+    begin
+        if rising_edge(clk_i) then
+            if rst_i = '1' then
+                state <= IDLE;
+                spi_cs_n <= '1';
+                spi_clk_int <= '0';
+                ack_o <= '0';
+                bit_count <= 0;
+                data_buf <= (others => '0');
+                spi_shift <= (others => '0');
+
+            elsif spi_clk_en = '1' then
+                case state is
+                    when IDLE =>
+                        spi_cs_n <= '1';
+                        spi_clk_int <= '0';
+                        ack_o <= '0';
+
+                        if cyc_i = '1' and stb_i = '1' and we_i = '0' then
+                            -- Start read operation
+                            state <= START;
+                            spi_cs_n <= '0';  -- Assert CS
+                        end if;
+
+                    when START =>
+                        -- Prepare to send READ command
+                        spi_shift <= CMD_READ;
+                        bit_count <= 7;
+                        state <= SEND_CMD;
+                        spi_clk_int <= '0';
+
+                    when SEND_CMD =>
+                        -- Send command byte (bit by bit)
+                        if spi_clk_int = '0' then
+                            -- Clock low: setup data
+                            spi_mosi <= spi_shift(7);
+                            spi_clk_int <= '1';
+                        else
+                            -- Clock high: shift data
+                            spi_shift <= spi_shift(6 downto 0) & '0';
+                            spi_clk_int <= '0';
+                            if bit_count = 0 then
+                                -- Done sending command, send address
+                                spi_shift <= adr_i(21 downto 14);  -- Address bits [23:16]
+                                bit_count <= 7;
+                                state <= SEND_ADDR_2;
+                            else
+                                bit_count <= bit_count - 1;
+                            end if;
+                        end if;
+
+                    when SEND_ADDR_2 =>
+                        -- Send address byte 2 (bits 23:16)
+                        if spi_clk_int = '0' then
+                            spi_mosi <= spi_shift(7);
+                            spi_clk_int <= '1';
+                        else
+                            spi_shift <= spi_shift(6 downto 0) & '0';
+                            spi_clk_int <= '0';
+                            if bit_count = 0 then
+                                spi_shift <= adr_i(13 downto 6);  -- Address bits [15:8]
+                                bit_count <= 7;
+                                state <= SEND_ADDR_1;
+                            else
+                                bit_count <= bit_count - 1;
+                            end if;
+                        end if;
+
+                    when SEND_ADDR_1 =>
+                        -- Send address byte 1 (bits 15:8)
+                        if spi_clk_int = '0' then
+                            spi_mosi <= spi_shift(7);
+                            spi_clk_int <= '1';
+                        else
+                            spi_shift <= spi_shift(6 downto 0) & '0';
+                            spi_clk_int <= '0';
+                            if bit_count = 0 then
+                                spi_shift <= adr_i(5 downto 0) & "00";  -- Address bits [7:2] (word aligned)
+                                bit_count <= 7;
+                                state <= SEND_ADDR_0;
+                            else
+                                bit_count <= bit_count - 1;
+                            end if;
+                        end if;
+
+                    when SEND_ADDR_0 =>
+                        -- Send address byte 0 (bits 7:0)
+                        if spi_clk_int = '0' then
+                            spi_mosi <= spi_shift(7);
+                            spi_clk_int <= '1';
+                        else
+                            spi_shift <= spi_shift(6 downto 0) & '0';
+                            spi_clk_int <= '0';
+                            if bit_count = 0 then
+                                bit_count <= 7;
+                                state <= READ_BYTE_0;
+                            else
+                                bit_count <= bit_count - 1;
+                            end if;
+                        end if;
+
+                    when READ_BYTE_0 =>
+                        -- Read first byte
+                        if spi_clk_int = '0' then
+                            spi_clk_int <= '1';
+                        else
+                            spi_shift <= spi_shift(6 downto 0) & spi_miso;
+                            spi_clk_int <= '0';
+                            if bit_count = 0 then
+                                data_buf(31 downto 24) <= spi_shift(6 downto 0) & spi_miso;
+                                bit_count <= 7;
+                                state <= READ_BYTE_1;
+                            else
+                                bit_count <= bit_count - 1;
+                            end if;
+                        end if;
+
+                    when READ_BYTE_1 =>
+                        -- Read second byte
+                        if spi_clk_int = '0' then
+                            spi_clk_int <= '1';
+                        else
+                            spi_shift <= spi_shift(6 downto 0) & spi_miso;
+                            spi_clk_int <= '0';
+                            if bit_count = 0 then
+                                data_buf(23 downto 16) <= spi_shift(6 downto 0) & spi_miso;
+                                bit_count <= 7;
+                                state <= READ_BYTE_2;
+                            else
+                                bit_count <= bit_count - 1;
+                            end if;
+                        end if;
+
+                    when READ_BYTE_2 =>
+                        -- Read third byte
+                        if spi_clk_int = '0' then
+                            spi_clk_int <= '1';
+                        else
+                            spi_shift <= spi_shift(6 downto 0) & spi_miso;
+                            spi_clk_int <= '0';
+                            if bit_count = 0 then
+                                data_buf(15 downto 8) <= spi_shift(6 downto 0) & spi_miso;
+                                bit_count <= 7;
+                                state <= READ_BYTE_3;
+                            else
+                                bit_count <= bit_count - 1;
+                            end if;
+                        end if;
+
+                    when READ_BYTE_3 =>
+                        -- Read fourth byte
+                        if spi_clk_int = '0' then
+                            spi_clk_int <= '1';
+                        else
+                            spi_shift <= spi_shift(6 downto 0) & spi_miso;
+                            spi_clk_int <= '0';
+                            if bit_count = 0 then
+                                data_buf(7 downto 0) <= spi_shift(6 downto 0) & spi_miso;
+                                state <= FINISH;
+                            else
+                                bit_count <= bit_count - 1;
+                            end if;
+                        end if;
+
+                    when FINISH =>
+                        -- Done, deassert CS and acknowledge
+                        spi_cs_n <= '1';
+                        spi_clk_int <= '0';
+                        ack_o <= '1';
+                        state <= IDLE;
+
+                end case;
+            end if;
+        end if;
+    end process;
+
+    -- Output assignments
+    spi_clk <= spi_clk_int when spi_cs_n = '0' else '0';
+    dat_o <= data_buf;
+
+end Behaviour;

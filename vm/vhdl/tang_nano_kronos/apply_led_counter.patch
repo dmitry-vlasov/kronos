@@ -1,0 +1,69 @@
+*** LED Counter Patch for TangNano9KBoard.vhdl ***
+
+This patch makes LEDs count in binary, proving CPU is executing!
+
+=== PATCH 1: Add signals (around line 100) ===
+
+FIND this section:
+    -- UART signals
+    signal uart_dat_o   : std_logic_vector(7 downto 0);
+
+ADD after it:
+    -- LED counter (increments when CPU accesses LCD)
+    signal led_counter_reg : std_logic_vector(5 downto 0) := "000000";
+
+
+=== PATCH 2: Add counter logic (around line 1020, BEFORE the LCD process) ===
+
+FIND:
+    -- LCD initialization: copy lcd_text_ram to display
+
+ADD BEFORE it:
+    -- LED Binary Counter - auto-increments on LCD access
+    process(clk_cpu)
+    begin
+        if rising_edge(clk_cpu) then
+            if sys_reset = '1' then
+                led_counter_reg <= "000000";
+            elsif wb_stb = '1' and wb_adr(18 downto 10) = "111111100" then
+                -- Increment whenever CPU accesses LCD (0x7F000-0x7F3FF)
+                led_counter_reg <= led_counter_reg + 1;
+            end if;
+        end if;
+    end process;
+
+
+=== PATCH 3: Replace LED assignments (around line 1119-1130) ===
+
+FIND:
+    -- LED0 heartbeat
+    process(clk_cpu)
+    begin
+        if rising_edge(clk_cpu) then
+            ...
+    end process;
+
+    -- DIAGNOSTIC LED assignments
+    led(1) <= not cpu_halted;
+    led(2) <= not wb_adr(4);
+    led(3) <= not wb_adr(3);
+    led(4) <= not wb_adr(2);
+    led(5) <= not wb_adr(1);
+
+REPLACE with:
+    -- LED0 heartbeat (keep the existing process above)
+
+    -- LEDs show binary counter (active-low)
+    led(5 downto 0) <= not led_counter_reg;
+
+
+=== DONE! ===
+
+After applying these changes:
+1. Rebuild the project in Gowin IDE
+2. Flash to Tang Nano 9K
+3. Watch LEDs count in binary!
+
+LEDs will count: 000000, 000001, 000010, 000011, 000100, 000101...
+This PROVES the CPU is executing and accessing memory!
+

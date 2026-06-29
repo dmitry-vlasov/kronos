@@ -1,0 +1,42 @@
+<?xml version="1" encoding="UTF-8"?>
+<!DOCTYPE gowin-fpga-project>
+<Project>
+    <Template>FPGA</Template>
+    <Version>5</Version>
+    <Device name="GW1NR-9C" pn="GW1NR-LV9QN88PC6/I5">gw1nr9c-004</Device>
+    <FileList>
+        <File path="src/ALU.vhdl" type="file.vhdl" enable="1"/>
+        <File path="src/ATA33.vhdl" type="file.vhdl" enable="1"/>
+        <File path="src/BlockRam.vhdl" type="file.vhdl" enable="1"/>
+        <File path="src/BlockRamSym.vhdl" type="file.vhdl" enable="1"/>
+        <File path="src/DataCacheFM.vhdl" type="file.vhdl" enable="1"/>
+        <File path="src/DataStorage.vhdl" type="file.vhdl" enable="1"/>
+        <File path="src/Decode.vhdl" type="file.vhdl" enable="1"/>
+        <File path="src/DistrRam.vhdl" type="file.vhdl" enable="1"/>
+        <File path="src/DistrRamSym.vhdl" type="file.vhdl" enable="1"/>
+        <File path="src/FIFO.vhdl" type="file.vhdl" enable="1"/>
+        <File path="src/GowinBlockRam.vhdl" type="file.vhdl" enable="1"/>
+        <File path="src/GowinDistrRam.vhdl" type="file.vhdl" enable="1"/>
+        <File path="src/InstructionCache.vhdl" type="file.vhdl" enable="1"/>
+        <File path="src/Kronos.vhdl" type="file.vhdl" enable="1"/>
+        <File path="src/KronosSymBench.vhdl" type="file.vhdl" enable="1"/>
+        <File path="src/KronosTypes.vhdl" type="file.vhdl" enable="1"/>
+        <File path="src/Microcode.vhdl" type="file.vhdl" enable="1"/>
+        <File path="src/SerialPort.vhdl" type="file.vhdl" enable="1"/>
+        <File path="src/SerialPortSym.vhdl" type="file.vhdl" enable="1"/>
+        <File path="src/TangNano9KBoard.vhdl" type="file.vhdl" enable="1"/>
+        <File path="src/uCmdBits.vhdl" type="file.vhdl" enable="1"/>
+        <File path="src/tangnano9k.cst" type="file.cst" enable="1"/>
+        <File path="src/Kronos.lst" type="file.other" enable="1"/>
+        <File path="src/Kronos.mkas" type="file.other" enable="1"/>
+        <File path="src/README.md" type="file.other" enable="1"/>
+        <File path="src/SUMMARY.md" type="file.other" enable="1"/>
+        <File path="src/booter" type="file.other" enable="1"/>
+        <File path="src/fptest" type="file.other" enable="1"/>
+        <File path="src/fptest.txt" type="file.other" enable="1"/>
+        <File path="src/krest.ini" type="file.other" enable="1"/>
+        <File path="src/krest.txt" type="file.other" enable="1"/>
+        <File path="src/mkas" type="file.other" enable="1"/>
+        <File path="src/test" type="file.other" enable="1"/>
+    </FileList>
+</Project>

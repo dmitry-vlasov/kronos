@@ -1,0 +1,177 @@
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.std_logic_arith.all;
+use ieee.std_logic_unsigned.all;
+
+-- Flash Block Device Adapter
+-- Emulates IDE/ATA disk interface using SPI Flash
+-- Maps 512-byte sectors to SPI Flash addresses
+-- Disk image starts at flash offset 0x100000 (1 MB)
+
+entity FlashBlockDevice is
+    port (
+        -- Wishbone interface (from CPU)
+        clk_i    : in std_logic;
+        rst_i    : in std_logic;
+        adr_i    : in std_logic_vector(3 downto 0);  -- Register select
+        dat_i    : in std_logic_vector(31 downto 0);
+        dat_o    : out std_logic_vector(31 downto 0);
+        we_i     : in std_logic;
+        stb_i    : in std_logic;
+        cyc_i    : in std_logic;
+        ack_o    : out std_logic;
+
+        -- Flash controller interface (to SPI Flash)
+        flash_adr_o  : out std_logic_vector(21 downto 0);
+        flash_dat_i  : in std_logic_vector(31 downto 0);
+        flash_stb_o  : out std_logic;
+        flash_cyc_o  : out std_logic;
+        flash_ack_i  : in std_logic
+    );
+end FlashBlockDevice;
+
+architecture Behaviour of FlashBlockDevice is
+
+    -- Register addresses
+    constant REG_STATUS     : std_logic_vector(3 downto 0) := X"0";  -- Status/Command
+    constant REG_SECTOR_LO  : std_logic_vector(3 downto 0) := X"1";  -- Sector number low
+    constant REG_SECTOR_HI  : std_logic_vector(3 downto 0) := X"2";  -- Sector number high
+    constant REG_DATA       : std_logic_vector(3 downto 0) := X"3";  -- Data buffer
+
+    -- Status bits
+    constant STATUS_BUSY    : integer := 7;
+    constant STATUS_READY   : integer := 6;
+    constant STATUS_ERROR   : integer := 0;
+
+    -- Disk image offset in flash (1 MB = 0x100000)
+    constant DISK_OFFSET : std_logic_vector(21 downto 0) := "0100000000000000000000";  -- 0x100000
+
+    -- State machine
+    type state_type is (
+        IDLE,
+        READ_SECTOR,
+        READ_WORD,
+        WAIT_FLASH
+    );
+    signal state : state_type;
+
+    -- Registers
+    signal sector_num   : std_logic_vector(15 downto 0);  -- Current sector (0-1535 for 790KB)
+    signal word_offset  : std_logic_vector(6 downto 0);   -- Word offset in sector (0-127, 512 bytes / 4)
+    signal status_reg   : std_logic_vector(7 downto 0);
+    signal data_buffer  : std_logic_vector(31 downto 0);
+
+    -- Flash address calculation
+    signal flash_addr   : std_logic_vector(21 downto 0);
+
+begin
+
+    -- Flash address = DISK_OFFSET + (sector_num * 512) + (word_offset * 4)
+    -- = DISK_OFFSET + (sector_num * 128 * 4) + (word_offset * 4)
+    -- = DISK_OFFSET + ((sector_num * 128) + word_offset) * 4
+    flash_addr <= DISK_OFFSET + ((sector_num & "0000000") + ("000000000000000" & word_offset));
+
+    flash_adr_o <= flash_addr;
+
+    -- Main state machine
+    process (clk_i)
+    begin
+        if rising_edge(clk_i) then
+            if rst_i = '1' then
+                state <= IDLE;
+                sector_num <= (others => '0');
+                word_offset <= (others => '0');
+                status_reg <= X"40";  -- Ready, not busy
+                data_buffer <= (others => '0');
+                ack_o <= '0';
+                flash_stb_o <= '0';
+                flash_cyc_o <= '0';
+
+            else
+                case state is
+                    when IDLE =>
+                        ack_o <= '0';
+                        flash_stb_o <= '0';
+                        flash_cyc_o <= '0';
+
+                        if cyc_i = '1' and stb_i = '1' then
+                            if we_i = '1' then
+                                -- Write to register
+                                case adr_i is
+                                    when REG_STATUS =>
+                                        -- Command register
+                                        if dat_i(0) = '1' then
+                                            -- Read sector command
+                                            status_reg(STATUS_BUSY) <= '1';
+                                            status_reg(STATUS_READY) <= '0';
+                                            word_offset <= (others => '0');
+                                            state <= READ_SECTOR;
+                                        end if;
+
+                                    when REG_SECTOR_LO =>
+                                        sector_num(15 downto 0) <= dat_i(15 downto 0);
+
+                                    when REG_SECTOR_HI =>
+                                        -- For now, only support 16-bit sector numbers
+                                        -- (up to 32MB disk)
+
+                                    when others =>
+                                        null;
+                                end case;
+                                ack_o <= '1';
+
+                            else
+                                -- Read from register
+                                case adr_i is
+                                    when REG_STATUS =>
+                                        dat_o <= X"000000" & status_reg;
+
+                                    when REG_DATA =>
+                                        dat_o <= data_buffer;
+
+                                    when others =>
+                                        dat_o <= (others => '0');
+                                end case;
+                                ack_o <= '1';
+                            end if;
+                        end if;
+
+                    when READ_SECTOR =>
+                        -- Start reading sector from flash
+                        flash_stb_o <= '1';
+                        flash_cyc_o <= '1';
+                        state <= WAIT_FLASH;
+
+                    when WAIT_FLASH =>
+                        -- Wait for flash controller to respond
+                        if flash_ack_i = '1' then
+                            flash_stb_o <= '0';
+                            flash_cyc_o <= '0';
+                            data_buffer <= flash_dat_i;
+
+                            -- Increment word offset
+                            if word_offset = "1111111" then  -- 127 (last word)
+                                -- Sector read complete
+                                status_reg(STATUS_BUSY) <= '0';
+                                status_reg(STATUS_READY) <= '1';
+                                state <= IDLE;
+                            else
+                                word_offset <= word_offset + 1;
+                                state <= READ_WORD;
+                            end if;
+                        end if;
+
+                    when READ_WORD =>
+                        -- Wait for CPU to read the data
+                        if cyc_i = '1' and stb_i = '1' and we_i = '0' and adr_i = REG_DATA then
+                            -- CPU is reading data, fetch next word
+                            ack_o <= '1';
+                            state <= READ_SECTOR;
+                        end if;
+
+                end case;
+            end if;
+        end if;
+    end process;
+
+end Behaviour;

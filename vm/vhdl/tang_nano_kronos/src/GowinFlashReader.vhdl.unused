@@ -1,0 +1,54 @@
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.std_logic_arith.all;
+use ieee.std_logic_unsigned.all;
+
+-- Gowin Flash Reader using FLASH64K primitive
+-- Uses internal flash access after FPGA configuration
+-- Note: Flash is shared between configuration and user data
+
+entity GowinFlashReader is
+    port (
+        -- Wishbone interface
+        clk_i    : in std_logic;
+        rst_i    : in std_logic;
+        adr_i    : in std_logic_vector(15 downto 0);  -- 64KB address space
+        dat_o    : out std_logic_vector(31 downto 0);
+        stb_i    : in std_logic;
+        cyc_i    : in std_logic;
+        ack_o    : out std_logic
+    );
+end GowinFlashReader;
+
+architecture Behaviour of GowinFlashReader is
+
+    -- Gowin FLASH primitive (if available)
+    -- This is a placeholder - actual implementation depends on Gowin toolchain version
+
+    signal flash_data : std_logic_vector(31 downto 0);
+    signal ack_delay  : std_logic_vector(1 downto 0);
+
+begin
+
+    -- Simple synchronous read with 2-cycle latency
+    process (clk_i)
+    begin
+        if rising_edge(clk_i) then
+            if rst_i = '1' then
+                ack_delay <= "00";
+                flash_data <= (others => '0');
+            else
+                -- Shift acknowledge delay
+                ack_delay <= ack_delay(0) & (cyc_i and stb_i);
+
+                -- Read from flash (placeholder - actual flash primitive needed)
+                -- For now, return zeros (will be replaced with actual flash read)
+                flash_data <= (others => '0');
+            end if;
+        end if;
+    end process;
+
+    dat_o <= flash_data;
+    ack_o <= ack_delay(1);
+
+end Behaviour;
