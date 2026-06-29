@@ -62,6 +62,9 @@ architecture behavior of tb_boot_copy_ram2 is
     signal boot_rom_data : std_logic_vector(31 downto 0);
     signal boot_data_hold : std_logic_vector(31 downto 0) := (others => '0');
     signal boot_settle    : integer range 0 to 7 := 0;
+    signal rb_phase : std_logic := '0';
+    signal rb_cnt   : integer range 0 to 15 := 0;
+    signal diag_read_ok : std_logic := '0';
     constant SETTLE_CYCLES : integer := 3;  -- >= max ROM read latency (Gowin pROM = 2)
 
     signal ram_wr_en   : std_logic;
@@ -155,6 +158,7 @@ begin
                 boot_data_hold <= (others => '0');
                 ack_mem <= '0';
             elsif boot_done = '0' then
+                if rb_phase = '0' then
                 if boot_settle < SETTLE_CYCLES then
                     -- wait for ROM data at the current address to settle
                     boot_settle <= boot_settle + 1;
@@ -165,11 +169,25 @@ begin
                     boot_wr_addr <= "00" & boot_count(8 downto 0);
                     boot_writing <= '1';
                     boot_settle <= 0;
-                    if boot_count = "1000000000" then  -- 512: all words written
-                        boot_done <= '1';
+                    if boot_count = "1000000000" then  -- 512: copy complete
+                        rb_phase <= '1';
                         boot_writing <= '0';
+                        boot_wr_addr <= "00000000110";  -- read addr 6
+                        rb_cnt <= 0;
                     else
                         boot_count <= boot_count + 1;
+                    end if;
+                end if;
+                else
+                    -- READ-BACK self-test
+                    boot_writing <= '0';
+                    if rb_cnt < 8 then
+                        rb_cnt <= rb_cnt + 1;
+                        if ram_dat_o = X"07F00012" then
+                            diag_read_ok <= '1';
+                        end if;
+                    else
+                        boot_done <= '1';
                     end if;
                 end if;
                 ack_mem <= '0';
@@ -279,6 +297,7 @@ begin
                 -- Report when boot done
                 if cycle_count = 0 then
                     report "*** CPU released from reset at boot_cycle " & integer'image(boot_cycles) severity note;
+                    report "*** READBACK self-test diag_read_ok = " & std_logic'image(diag_read_ok) severity note;
                     report "*** Verifying key RAM contents:" severity note;
                     report "***   mem[0] = 0x" & integer'image(conv_integer(unsigned(internal_ram(0)))) severity note;
                     report "***   mem[1] = 0x" & integer'image(conv_integer(unsigned(internal_ram(1)))) severity note;

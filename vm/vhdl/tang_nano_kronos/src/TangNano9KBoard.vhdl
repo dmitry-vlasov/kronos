@@ -85,6 +85,11 @@ architecture Behaviour of TangNano9KBoard is
     signal boot_data_hold : std_logic_vector(31 downto 0) := (others => '0');
     signal boot_settle    : integer range 0 to 7 := 0;
     constant SETTLE_CYCLES : integer := 3;  -- >= Gowin pROM read latency (2); copy waits this many cycles per word
+    -- Read-back self-test phase (after copy, before releasing CPU): drives the
+    -- RAM read address to word 6 and checks the read port returns 0x07F00012.
+    -- Isolates "BSRAM read port works" from "CPU/cache reads correctly".
+    signal rb_phase : std_logic := '0';            -- '0' copying, '1' reading back
+    signal rb_cnt   : integer range 0 to 15 := 0;
     signal cpu_reset : std_logic;
 
     -- Unified RAM write port (muxed between boot copy and CPU write)
@@ -1235,22 +1240,42 @@ begin
                 boot_data_hold <= (others => '0');
                 ack_mem <= '0';
                 stb_mem_d1 <= '0';
+                rb_phase <= '0';
+                rb_cnt <= 0;
+                diag_read_ok <= '0';
             elsif boot_done = '0' then
-                if boot_settle < SETTLE_CYCLES then
-                    -- wait for ROM data at the current address to settle
-                    boot_settle <= boot_settle + 1;
-                    boot_writing <= '0';
-                else
-                    -- data valid: capture it and issue a one-cycle write to RAM
-                    boot_data_hold <= boot_rom_data;
-                    boot_wr_addr <= "00" & boot_count(8 downto 0);
-                    boot_writing <= '1';
-                    boot_settle <= 0;
-                    if boot_count = "1000000000" then  -- 512: all words written
-                        boot_done <= '1';
+                if rb_phase = '0' then
+                    -- COPY PHASE
+                    if boot_settle < SETTLE_CYCLES then
+                        -- wait for ROM data at the current address to settle
+                        boot_settle <= boot_settle + 1;
                         boot_writing <= '0';
                     else
-                        boot_count <= boot_count + 1;
+                        -- data valid: capture it and issue a one-cycle write to RAM
+                        boot_data_hold <= boot_rom_data;
+                        boot_wr_addr <= "00" & boot_count(8 downto 0);
+                        boot_writing <= '1';
+                        boot_settle <= 0;
+                        if boot_count = "1000000000" then  -- 512: copy complete
+                            rb_phase <= '1';                 -- enter read-back self-test
+                            boot_writing <= '0';
+                            boot_wr_addr <= "00000000110";   -- hold read address = word 6
+                            rb_cnt <= 0;
+                        else
+                            boot_count <= boot_count + 1;
+                        end if;
+                    end if;
+                else
+                    -- READ-BACK PHASE: address 6 is held, nothing is written; once
+                    -- the read settles, verify the RAM read port returns mem[6].
+                    boot_writing <= '0';
+                    if rb_cnt < 8 then
+                        rb_cnt <= rb_cnt + 1;
+                        if ram_dat_o = X"07F00012" then
+                            diag_read_ok <= '1';   -- read port works (independent of CPU)
+                        end if;
+                    else
+                        boot_done <= '1';
                     end if;
                 end if;
                 ack_mem <= '0';
@@ -1292,7 +1317,6 @@ begin
         if rising_edge(clk_cpu) then
             if sys_reset = '1' then
                 diag_copy_ok    <= '0';
-                diag_read_ok    <= '0';
                 diag_wrote_hash <= '0';
                 diag_wrote_tee  <= '0';
                 diag_cpu_idle   <= '0';
@@ -1303,10 +1327,7 @@ begin
                    and boot_data_hold = X"07F00012" then
                     diag_copy_ok <= '1';
                 end if;
-                -- READ path: RAM read port ever produced mem[6]'s distinctive value
-                if boot_done = '1' and ram_dat_o = X"07F00012" then
-                    diag_read_ok <= '1';
-                end if;
+                -- (diag_read_ok is driven by the boot FSM read-back self-test)
                 -- Console (0x7F000) bytes: '#' = our boot code; 'T' = Excelsior diag
                 if stb_lcd_text = '1' and wb_we = '1'
                    and wb_adr(18 downto 0) = "1111111000000000000" then
@@ -1328,7 +1349,7 @@ begin
     -- LEDs repurposed as DIAGNOSTIC latches (active-low -> LIT means TRUE):
     -- LED0 = heartbeat (FPGA/clock alive)
     -- LED1 = boot copy WROTE mem[6]=0x07F00012 correctly        (write path OK)
-    -- LED2 = CPU READ mem[6]=0x07F00012 correctly               (read path OK)
+    -- LED2 = RAM read-back self-test returned mem[6]=0x07F00012  (BSRAM read PORT ok, no CPU)
     -- LED3 = CPU wrote '#' to console                           (reached OUR boot code)
     -- LED4 = CPU wrote 'T' to console                           (running Excelsior diagnostic)
     -- LED5 = CPU reached IDLE                                   (boot completed/halted)
