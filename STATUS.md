@@ -2,8 +2,10 @@
 
 **Last updated:** 2026-06-29
 **Bottom line:** The minimal bootloader is **verified correct in simulation** (it
-prints the intended message and halts). The remaining problem is **hardware
-bring-up**, not CPU/bootloader logic.
+prints the intended message and halts). The hardware failure is a **build bug,
+not a logic bug**: the flashed bitstream was synthesized without `BootROM.vhdl`
+in the compile list (see "Root cause" below). Fix = re-synthesize with BootROM
+included, then reflash.
 
 > This file supersedes the earlier `CURRENT_STATUS.md`, `FINDINGS.md`,
 > `SOLUTION.md`, `BOOTLOADER_ANALYSIS.md`, and `BOOTLOADER_FIX_SUMMARY.md`
@@ -75,28 +77,55 @@ building; set it back to `true` to see the full PC/register trace.
 
 ---
 
-## Open issue: hardware shows zeros, not the message
+## Root cause (CONFIRMED): BootROM.vhdl was missing from the synthesized build
 
 On the physical board the LCD shows a register/diagnostic dump with **all-zero**
 `G`/`F`/`PC` and a repeating column flood — **not** the `failed to mount XD0`
-message and clean halt that simulation produces. Because the logic is
-sim-verified, the cause is at the hardware/bring-up layer. Ranked suspects:
+message that simulation produces. Re-flashing the existing `.fs` does **not**
+change it (confirmed 2026-06-29). The cause is now pinned down:
 
-1. **Stale bitstream on the board.** There is exactly one bitstream,
-   `impl/pnr/tang_nano_kronos.fs` (2026-02-28), and the screenshot may predate a
-   flash with it. **First step: re-flash with the current `.fs` and re-observe.**
+**The flashed bitstream was synthesized without `BootROM.vhdl` in the compile
+list**, so the `boot_rom_inst` instantiation had no implementation:
+
+- Synthesis log [impl/gwsynthesis/tang_nano_kronos.log](vm/vhdl/tang_nano_kronos/impl/gwsynthesis/tang_nano_kronos.log):
+  `WARN (EX4760) : 'bootrom' is not compiled in library 'work'` and
+  `WARN (EX4206) : Using initial value for 'boot_rom_data' since it is never assigned`.
+- The synthesis filelist [impl/gwsynthesis/tang_nano_kronos.prj](vm/vhdl/tang_nano_kronos/impl/gwsynthesis/tang_nano_kronos.prj)
+  lists 23 files; `BootROM.vhdl` is the **only** file in `tang_nano_kronos.gprj`
+  that is absent from it.
+- Effect: `boot_rom_data` is undriven (reads 0) → the boot copy fills RAM with
+  zeros → warm restart reads `P=G=F=PC=0` → the CPU executes all-zero memory,
+  faults, and the microcode dumps zeroed registers in a loop. This is exactly
+  the clean-zeros screen.
+
+Why it only fails on hardware: the GHDL sim explicitly compiles `BootROM.vhdl`
+(see `compile_boot_copy.sh`), so it has the real ROM; the Gowin build did not.
+
+How it happened: `BootROM.vhdl` was added to `tang_nano_kronos.gprj` at 14:44 on
+2026-02-28, but the Gowin IDE session that synthesized at 17:00 was started
+earlier and used a stale in-memory filelist, regenerating a `.prj` without it.
+
+### Fix
+
+1. In Gowin IDE, **close and re-open the project** (or restart the IDE) so it
+   reloads `tang_nano_kronos.gprj` — confirm `BootROM.vhdl` appears in the
+   source tree. (It is already in the `.gprj`, listed before `TangNano9KBoard`.)
+2. Re-run **Synthesize** and **Place & Route** to regenerate the bitstream.
+3. **Verify the new synthesis log no longer contains** `EX4760 'bootrom' is not
+   compiled` or `EX4206 ... 'boot_rom_data' ... never assigned`, and that
+   `Analyzing ... BootROM.vhdl` is present.
+4. Re-flash:
    ```bash
    openFPGALoader -b tangnano9k vm/vhdl/tang_nano_kronos/impl/pnr/tang_nano_kronos.fs
    ```
-2. **pROM/BSRAM fidelity.** If Gowin infers the BootROM pROM or the single-port
-   BRAM with a different read latency than the GHDL behavioral model, the
-   boot-copy can land data off-by-one and corrupt the `P→G→F` descriptor chain,
-   so the CPU executes garbage and traps into the microcode register dump
-   (matching the zeros on screen). Verify by reading back BRAM init / checking
-   the synthesis log for how `BootROM` and `internal_ram` were inferred.
-3. **No timing constraints.** The P&R report shows `Timing Constraints File: ---`.
-   The microcode pROM is large (117 KB source); add an SDC for the 27 MHz clock
-   and check for setup violations on the ROM read path.
+   Expected on the LCD: `#booter: too small memory` / `failed to mount XD0`,
+   then a clean halt (no flood).
+
+### Secondary cleanups (after the fix works)
+- Add an SDC timing constraint for the 27 MHz clock (P&R report currently shows
+  `Timing Constraints File: ---`).
+- The unused legacy modules (`DirectUARTtoLCD`, `UARTtoLCD`, `UARTDiagnostic`,
+  `TextScroller`) are still in the `.gprj`; they can be removed to speed builds.
 
 ---
 
