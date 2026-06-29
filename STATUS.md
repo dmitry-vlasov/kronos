@@ -9,7 +9,12 @@
 2. **The boot copy assumed a 1-cycle ROM read latency, but the real Gowin pROM
    is 2 cycles** → every RAM word landed one address off (`ram[k]=rom[k-1]`),
    corrupting the boot descriptor chain (non-zero garbage screen). **Fixed in
-   RTL** with a latency-robust copy; needs re-synthesize + reflash to take effect.
+   RTL** with a latency-robust copy.
+3. **Same 2-cycle BSRAM latency on the CPU read path**: `ack_mem` was asserted 1
+   cycle after the address, but `internal_ram` read data needs 2, so the CPU read
+   stale RAM and faulted — *regardless of RAM contents*, which is why fixing #2
+   alone changed nothing on the board. **Fixed in RTL** by delaying `ack_mem` one
+   cycle. #2 and #3 together need a re-synthesize + reflash.
 
 > This file supersedes the earlier `CURRENT_STATUS.md`, `FINDINGS.md`,
 > `SOLUTION.md`, `BOOTLOADER_ANALYSIS.md`, and `BOOTLOADER_FIX_SUMMARY.md`
@@ -154,7 +159,38 @@ Proven in simulation by wrapping the real ROM in a 2-cycle-latency model
 The copy no longer assumes a fixed latency: it holds each ROM address for
 `SETTLE_CYCLES` (=3, ≥ any BSRAM latency), then latches `boot_rom_data` into
 `boot_data_hold` and writes that. Verified correct in sim at **both** 1- and
-2-cycle latency. **Re-synthesize and reflash** to apply.
+2-cycle latency.
+
+---
+
+## Root cause #3 (fix in RTL, needs re-synth): CPU read path had the same latency bug
+
+Fixing #2 changed *nothing* on the board — the same garbage persisted. That was
+the key clue: the failure is **insensitive to how RAM is written**, so the
+problem is the **read** side. `internal_ram` is a Gowin BSRAM with 2-cycle read
+latency, but `ack_mem` was asserted only 1 cycle after the address, so the CPU
+sampled the bus a cycle early and read **stale RAM** on every access → it loads
+garbage registers and faults, no matter what the RAM actually contains.
+
+Proven in sim by modeling `internal_ram` with a 2-cycle read
+([sim/tb_boot_copy_ram2.vhdl](vm/vhdl/tang_nano_kronos/sim/tb_boot_copy_ram2.vhdl)):
+
+| RAM read latency | ack timing | result |
+|---|---|---|
+| 1 cycle | 1 cycle (orig) | message + clean halt |
+| 1 cycle | 2 cycle (delayed) | message + clean halt |
+| **2 cycle** | **1 cycle** | **CPU reads stale data, faults (the hardware bug)** |
+| 2 cycle | 2 cycle (delayed) | message + clean halt |
+
+### Fix
+Delay `ack_mem` one cycle (assert only after `stb_mem` has been high two cycles)
+so the read data is valid whatever the BSRAM latency. Verified correct in sim for
+all four combinations above — safe at 1-cycle, fixes 2-cycle.
+
+> #2 and #3 are the **same underlying fact** — Gowin BSRAM/pROM has 2-cycle read
+> latency, not the 1 cycle a behavioral `q <= mem(addr)` implies — biting both
+> the boot-copy write path and the CPU read path. Both are now latency-robust.
+> **Re-synthesize and reflash to apply.**
 
 ### Secondary cleanups (after the fix works)
 - Add an SDC timing constraint for the 27 MHz clock (P&R report currently shows

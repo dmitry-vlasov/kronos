@@ -75,6 +75,7 @@ architecture behavior of tb_boot_copy is
 
     -- Memory strobe decode
     signal stb_mem  : std_logic;
+    signal stb_mem_d1 : std_logic := '0';
     signal ack_mem  : std_logic;
 
     -- Clock period
@@ -173,7 +174,10 @@ begin
                 ack_mem <= '0';
             else
                 -- Normal operation: ack_mem for CPU bus transactions
-                if stb_mem = '1' then
+                -- ack one cycle later so the BSRAM read data is valid for any
+                -- read latency up to 2 cycles (Gowin BSRAM registers its output)
+                stb_mem_d1 <= stb_mem;
+                if stb_mem = '1' and stb_mem_d1 = '1' then
                     ack_mem <= '1';
                 else
                     ack_mem <= '0';

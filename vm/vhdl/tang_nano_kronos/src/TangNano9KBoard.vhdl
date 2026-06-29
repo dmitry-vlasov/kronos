@@ -111,6 +111,7 @@ architecture Behaviour of TangNano9KBoard is
 
     -- Peripheral select signals
     signal stb_mem      : std_logic;
+    signal stb_mem_d1   : std_logic := '0';  -- delays ack_mem to match BSRAM read latency
     signal stb_uart     : std_logic;
     signal stb_lcd_text : std_logic;
     signal stb_disk     : std_logic;
@@ -1225,6 +1226,7 @@ begin
                 boot_wr_addr <= (others => '0');
                 boot_data_hold <= (others => '0');
                 ack_mem <= '0';
+                stb_mem_d1 <= '0';
             elsif boot_done = '0' then
                 if boot_settle < SETTLE_CYCLES then
                     -- wait for ROM data at the current address to settle
@@ -1245,8 +1247,12 @@ begin
                 end if;
                 ack_mem <= '0';
             else
-                -- Normal operation: ack_mem for CPU bus transactions
-                if stb_mem = '1' then
+                -- Normal operation: ack one cycle later than stb so the BSRAM
+                -- read data (Gowin BSRAM registers its output -> 2-cycle read
+                -- latency) is valid when the CPU samples it. A 1-cycle ack made
+                -- the CPU read stale RAM and fault. Safe for 1-cycle reads too.
+                stb_mem_d1 <= stb_mem;
+                if stb_mem = '1' and stb_mem_d1 = '1' then
                     ack_mem <= '1';
                 else
                     ack_mem <= '0';
