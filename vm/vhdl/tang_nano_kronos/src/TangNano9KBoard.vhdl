@@ -80,7 +80,7 @@ architecture Behaviour of TangNano9KBoard is
     signal boot_done    : std_logic := '0';
     signal boot_count   : std_logic_vector(9 downto 0) := (others => '0');  -- 0-512
     signal boot_writing : std_logic := '0';
-    signal boot_wr_addr : std_logic_vector(10 downto 0) := (others => '0');
+    signal boot_wr_addr : std_logic_vector(11 downto 0) := (others => '0');
     signal boot_rom_data : std_logic_vector(31 downto 0);
     signal boot_data_hold : std_logic_vector(31 downto 0) := (others => '0');
     signal boot_settle    : integer range 0 to 7 := 0;
@@ -94,7 +94,7 @@ architecture Behaviour of TangNano9KBoard is
 
     -- Unified RAM write port (muxed between boot copy and CPU write)
     signal ram_wr_en   : std_logic;
-    signal ram_wr_addr : std_logic_vector(10 downto 0);
+    signal ram_wr_addr : std_logic_vector(11 downto 0);
     signal ram_wr_data : std_logic_vector(31 downto 0);
 
     -- Kronos CPU signals
@@ -221,7 +221,7 @@ architecture Behaviour of TangNano9KBoard is
     signal disk_dat_o       : std_logic_vector(31 downto 0);
 
     -- Internal memory (for now, until PSRAM is implemented)
-    type ram_type is array(0 to 2047) of std_logic_vector(31 downto 0);
+    type ram_type is array(0 to 4095) of std_logic_vector(31 downto 0);  -- 16KB main RAM
 
     -- LCD text buffer RAM (480 bytes for 30 columns x 16 rows)
     type lcd_ram_type is array(0 to 511) of std_logic_vector(7 downto 0);
@@ -1219,11 +1219,11 @@ begin
     -- Unified RAM write port mux (boot copy vs CPU write)
     -- A single address/data/enable ensures Gowin infers BSRAM correctly.
     ram_wr_en <= boot_writing when boot_done = '0'
-                 else '1' when stb_mem = '1' and wb_we = '1' and wb_adr(18 downto 11) = "00000000"
+                 else '1' when stb_mem = '1' and wb_we = '1' and wb_adr(18 downto 12) = "0000000"
                  else '0';
 
     ram_wr_addr <= boot_wr_addr when boot_done = '0'
-                   else wb_adr(10 downto 0);
+                   else wb_adr(11 downto 0);
 
     ram_wr_data <= boot_data_hold when boot_done = '0'
                    else wb_dat_o;
@@ -1261,13 +1261,13 @@ begin
                     else
                         -- data valid: capture it and issue a one-cycle write to RAM
                         boot_data_hold <= boot_rom_data;
-                        boot_wr_addr <= "00" & boot_count(8 downto 0);
+                        boot_wr_addr <= "000" & boot_count(8 downto 0);
                         boot_writing <= '1';
                         boot_settle <= 0;
                         if boot_count = "1000000000" then  -- 512: copy complete
                             rb_phase <= '1';                 -- enter read-back self-test
                             boot_writing <= '0';
-                            boot_wr_addr <= "00000000110";   -- hold read address = word 6
+                            boot_wr_addr <= "000000000110";  -- hold read address = word 6
                             rb_cnt <= 0;
                         else
                             boot_count <= boot_count + 1;
@@ -1318,7 +1318,7 @@ begin
             -- the booter's memory-sizing probe never finds the top of RAM and
             -- loops forever. (Out-of-range writes are already suppressed via
             -- ram_wr_en.) During boot the address is always in range.
-            if boot_done = '0' or wb_adr(18 downto 11) = "00000000" then
+            if boot_done = '0' or wb_adr(18 downto 12) = "0000000" then
                 ram_dat_o <= internal_ram(conv_integer(ram_wr_addr));
             else
                 ram_dat_o <= (others => '0');
