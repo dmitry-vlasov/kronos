@@ -156,14 +156,24 @@ keyboard, screen, speakers) sold as a retro-computer platform — it ships runni
 - **Reusable board HDL**: SDRAM/VGA/PS2/SD controllers exist in the OneChipMSX
   core for this exact board — a big head start vs writing them from scratch.
 - **Caveat:** niche Tindie product (limited availability); older FPGA.
-- **Programming needs a USB Blaster.** Unlike the Tang Nano boards (onboard
-  USB-JTAG → program directly over USB-C with openFPGALoader/Gowin, no extra
-  hardware), the Cyclone EP1C12 is JTAG-programmed and needs an external **USB
-  Blaster** (Altera or a ~$10 clone) + Quartus II 13. The board ships running MSX,
-  so it has onboard config flash (bitstream persists after power-off — the Blaster
-  is only needed to *write* a new bitstream). Whether a Blaster is in the box is
-  unclear: the official contents list only "main unit + USB-C cable," though a
-  buyer review says one is included — **confirm with the seller before ordering.**
+- **Programming needs a USB Blaster (confirmed by the official Technical
+  Reference, rev 1.01).** The board's "Firmware download port" is **Active Serial
+  Programming** (Altera AS) — i.e. you write the onboard EPCS config flash with a
+  **USB Blaster** (Altera or a ~$10 clone) in AS mode + Quartus II 13. There is no
+  onboard USB-JTAG bridge (the USB-C port is charge-only, 5 V/2 A; the other USB
+  port is a general FPGA IO port). Bitstream persists in the config flash; the
+  Blaster is only needed to *write* a new one. Whether a Blaster is in the box is
+  **not stated in the datasheet** (it's a technical reference, not a packing list)
+  and AliExpress's AI-generated blurb ("no extra components required") is
+  unreliable → **confirm with the seller.** Contrast: the Tang Nano boards program
+  directly over USB-C, no dongle.
+- **The Technical Reference is a real head-start for a port.** It gives the exact
+  FPGA pin assignments: **VGA** HSYNC=75, VSYNC=74, RGB 6:6:6 (R=104/101/100/99/98/95,
+  G=94/93/88/87/86/85, B=84/83/82/79/78/77); **PS/2 keyboard** CLK=68, DATA=67;
+  stereo audio R=120-115, L=114-105; plus the system architecture (FPGA → RGB D/A →
+  LCD/VGA toggle; PS/2 keyboard via an MCU OSD path, usable in parallel with an
+  external PS/2 port). So the VGA console + keyboard input the Kronos port needs are
+  fully documented — a meaningful de-risk for the display/keyboard work.
 
 ## Head-to-head
 
