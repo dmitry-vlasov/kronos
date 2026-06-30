@@ -179,6 +179,60 @@ watch on a real screen* — the way Excelsior was meant to be used — the
 reusable controllers), at the price of a one-time cross-vendor port to Altera.
 Both are credible; neither hits a physical wall the way the 9K does.
 
+## Performance outlook (both boards)
+
+Performance is set by three things, in order of impact:
+
+**1. Kronos is microcoded — inherently modest per instruction.** It's a stack
+machine (Modula-2 oriented) whose M-code ops are sequenced by a 2048×40-bit
+microcode ROM, so each instruction is several clock cycles. Our 9K boot ran at
+~4-8 cycles per M-code instruction (with the cache bypassed and the 2-cycle ack).
+No FPGA changes this ratio — it's a property of the core, not the silicon.
+
+**2. Clock (Fmax).** The 9K runs at the 27 MHz crystal (it was never timing-
+constrained, so there's headroom). Rough expectations for the *same* core:
+- **Tang Nano 20K (GW2A-18, modern):** ~40-60 MHz realistic for the Kronos
+  critical path (microcode-ROM → decode → ALU). Higher raw ceiling.
+- **OneChipBook (Cyclone EP1C12, speed grade 8, ~2002):** ~30-45 MHz — an older,
+  slower fabric. (For reference, its OneChipMSX core clocks its CPU in the tens of
+  MHz.)
+So ~1.5-2× the 9K's clock on both; the 20K a bit higher. Exact numbers need an
+actual place-and-route with timing constraints.
+
+**3. Memory — the dominant factor.** Both boards move main memory from fast on-
+chip BSRAM to **external SDRAM**, which has high *latency* (row activate + CAS +
+periodic refresh ≈ several cycles per random access). This is where the **caches
+decide everything**:
+- **Caches working** (I-cache + D-cache hit) → SDRAM latency is hidden; effective
+  throughput stays near the core's ~4-8 cycles/instruction → **a few million
+  M-code ops/s**.
+- **Caches bypassed** (the 9K workaround, forced by the Gowin cache bug) → *every*
+  fetch and load pays full SDRAM latency → roughly **2-4× slower**, memory-bound.
+
+### Net estimate
+
+| | clock | with caches | caches bypassed |
+|---|---|---|---|
+| Tang Nano 20K | ~40-60 MHz | several M ops/s | memory-bound (~½-⅓ of that) |
+| OneChipBook 1.2 | ~30-45 MHz | several M ops/s | memory-bound |
+| (original Kronos HW, ~1988) | ~10 MHz | ~1-2 M ops/s | — |
+
+**Takeaways:**
+- Both land in the **same ballpark — roughly original-Kronos-workstation class to
+  a few times faster.** Excelsior was written for ~10 MHz Kronos hardware, so it
+  would feel **usable and responsive**, not sluggish, on either.
+- **The cache, not the clock, is the real performance lever.** Getting the data/
+  instruction caches working on SDRAM matters far more than the ~10 MHz clock
+  difference between the boards.
+- On that score the **OneChipBook has an edge**: the Gowin cache-corruption bug we
+  hit on the 9K *cannot* recur on Altera silicon, so the caches are more likely to
+  work out of the box. On the **20K**, the same Gowin family means the cache may
+  need fixing (or bypassing → the slower, memory-bound column) — though its higher
+  clock partly offsets that.
+- Raw clock favors the 20K; cache-working-out-of-the-box favors the OneChipBook.
+  They roughly cancel — expect **comparable real-world speed**, both adequate for
+  an interactive OS.
+
 ## Sources
 - [Tang Nano 20K — Sipeed Wiki](https://wiki.sipeed.com/hardware/en/tang/tang-nano-20k/nano-20k.html)
 - [Sipeed Tang Nano 20K product listing (GW2AR-18, 64 Mbit SDRAM, 828 K BSRAM, microSD)](https://www.amazon.com/GW2AR-18-Development-64Mbits-Computer-Console/dp/B0C5XJV83K)
