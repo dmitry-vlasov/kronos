@@ -154,6 +154,11 @@ architecture Behaviour of TangNano9KBoard is
     signal diag_wrote_hash : std_logic := '0';  -- CPU wrote '#' to console (reached OUR boot code)
     signal diag_wrote_tee  : std_logic := '0';  -- CPU wrote 'T' to console (running Excelsior diagnostic)
     signal diag_cpu_idle   : std_logic := '0';  -- CPU reached IDLE (boot completed/halted)
+    -- Read-chain trace (post-boot): which distinctive RAM words appeared on the
+    -- read bus -> how far the warm-restart descriptor walk got before diverging.
+    signal diag_rd_p    : std_logic := '0';  -- ram_dat_o=0x90       => CPU read mem[0]/[1] (P)
+    signal diag_rd_g    : std_logic := '0';  -- ram_dat_o=0x000001B1 => CPU read mem[144] (G=433)
+    signal diag_rd_code : std_logic := '0';  -- ram_dat_o=0x07F00012 => CPU fetched mem[6] (our code)
 
     -- UART test pattern generator signals
     signal test_uart_dat : std_logic_vector(7 downto 0);
@@ -1316,18 +1321,20 @@ begin
     begin
         if rising_edge(clk_cpu) then
             if sys_reset = '1' then
-                diag_copy_ok    <= '0';
                 diag_wrote_hash <= '0';
                 diag_wrote_tee  <= '0';
-                diag_cpu_idle   <= '0';
+                diag_rd_p       <= '0';
+                diag_rd_g       <= '0';
+                diag_rd_code    <= '0';
             else
-                -- WRITE path: boot copy wrote mem[6] = 0x07F00012
-                if boot_done = '0' and boot_writing = '1'
-                   and boot_wr_addr = "00000000110"
-                   and boot_data_hold = X"07F00012" then
-                    diag_copy_ok <= '1';
+                -- Read-chain trace: after boot, the RAM read bus (ram_dat_o)
+                -- carries each word the CPU reads. Latch the distinctive descriptor
+                -- values so we can see how far the warm-restart walk got.
+                if boot_done = '1' then
+                    if ram_dat_o = X"00000090" then diag_rd_p    <= '1'; end if;
+                    if ram_dat_o = X"000001B1" then diag_rd_g    <= '1'; end if;
+                    if ram_dat_o = X"07F00012" then diag_rd_code <= '1'; end if;
                 end if;
-                -- (diag_read_ok is driven by the boot FSM read-back self-test)
                 -- Console (0x7F000) bytes: '#' = our boot code; 'T' = Excelsior diag
                 if stb_lcd_text = '1' and wb_we = '1'
                    and wb_adr(18 downto 0) = "1111111000000000000" then
@@ -1338,27 +1345,24 @@ begin
                         diag_wrote_tee <= '1';
                     end if;
                 end if;
-                -- CPU reached IDLE (boot completed / halted cleanly)
-                if cpu_idle = '1' then
-                    diag_cpu_idle <= '1';
-                end if;
             end if;
         end if;
     end process;
 
-    -- LEDs repurposed as DIAGNOSTIC latches (active-low -> LIT means TRUE):
+    -- LEDs = READ-CHAIN TRACE (active-low -> LIT means TRUE). Traces how far the
+    -- warm-restart descriptor walk gets by what appears on the RAM read bus:
     -- LED0 = heartbeat (FPGA/clock alive)
-    -- LED1 = boot copy WROTE mem[6]=0x07F00012 correctly        (write path OK)
-    -- LED2 = RAM read-back self-test returned mem[6]=0x07F00012  (BSRAM read PORT ok, no CPU)
-    -- LED3 = CPU wrote '#' to console                           (reached OUR boot code)
-    -- LED4 = CPU wrote 'T' to console                           (running Excelsior diagnostic)
-    -- LED5 = CPU reached IDLE                                   (boot completed/halted)
+    -- LED1 = CPU read P    : ram_dat_o = 0x00000090   (mem[0]/[1])
+    -- LED2 = CPU read G    : ram_dat_o = 0x000001B1   (mem[144] = 433)
+    -- LED3 = CPU read CODE : ram_dat_o = 0x07F00012   (mem[6], our 1st instruction)
+    -- LED4 = CPU wrote 'T' to console                 (running Excelsior diagnostic)
+    -- LED5 = CPU wrote '#' to console                 (reached OUR boot code)
     led(0) <= not led_prescaler(19);
-    led(1) <= not diag_copy_ok;
-    led(2) <= not diag_read_ok;
-    led(3) <= not diag_wrote_hash;
+    led(1) <= not diag_rd_p;
+    led(2) <= not diag_rd_g;
+    led(3) <= not diag_rd_code;
     led(4) <= not diag_wrote_tee;
-    led(5) <= not diag_cpu_idle;
+    led(5) <= not diag_wrote_hash;
     -- Debug output - removed to avoid Bank 2 voltage conflict
     -- debug_out <= wb_adr(7 downto 0);
 
