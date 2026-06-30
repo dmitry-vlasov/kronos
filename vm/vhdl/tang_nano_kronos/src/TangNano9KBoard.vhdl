@@ -1314,7 +1314,15 @@ begin
             if ram_wr_en = '1' then
                 internal_ram(conv_integer(ram_wr_addr)) <= ram_wr_data;
             end if;
-            ram_dat_o <= internal_ram(conv_integer(ram_wr_addr));
+            -- Out-of-range reads return 0 (NOT aliased to low RAM). Without this
+            -- the booter's memory-sizing probe never finds the top of RAM and
+            -- loops forever. (Out-of-range writes are already suppressed via
+            -- ram_wr_en.) During boot the address is always in range.
+            if boot_done = '0' or wb_adr(18 downto 11) = "00000000" then
+                ram_dat_o <= internal_ram(conv_integer(ram_wr_addr));
+            else
+                ram_dat_o <= (others => '0');
+            end if;
         end if;
     end process;
 
