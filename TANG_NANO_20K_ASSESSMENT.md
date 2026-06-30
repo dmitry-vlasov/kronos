@@ -1,9 +1,17 @@
-# Can the Tang Nano 20K boot Excelsior OS? — Feasibility assessment
+# Platforms for booting Excelsior OS — feasibility assessment
+
+Two candidate boards are assessed here: the **Tang Nano 20K** (first) and the
+**OneChipBook 1.2** (second, see bottom). Both clear the 9K's RAM wall; they trade
+off toolchain effort vs. usability. A head-to-head comparison is at the end.
+
+---
+
+## Tang Nano 20K
 
 **Date:** 2026-06-30
 **Verdict:** **Plausible** — unlike the Tang Nano 9K, where it is *physically
-impossible*. The 20K provides the two resources the 9K fundamentally lacks (bulk
-RAM and a real disk). It becomes a substantial but tractable engineering project,
+impossible*. The 20K provides the bulk RAM the 9K fundamentally lacks. It becomes
+a substantial but tractable engineering project,
 not a hard-wall dead end.
 
 ## Why the 9K cannot (recap)
@@ -102,7 +110,78 @@ platform if pursuing a real OS boot is the goal.
 > memory` verdict — *if* the warm-restart loop is first resolved. It still cannot
 > boot the OS (RAM), but it would exercise the real boot path on real disk data.
 
+---
+
+## OneChipBook 1.2
+
+**Verdict:** **The strongest candidate for a genuinely *usable* Kronos/Excelsior
+workstation.** It clears the RAM wall with room to spare AND brings the two things
+every other board lacks out of the box — a real **keyboard** and a real
+**display** — which matter enormously for an interactive multi-user OS. The cost
+is a bigger **cross-vendor port** (Altera Cyclone / Quartus, not Gowin).
+
+### What it is
+A self-contained, battery-powered FPGA "laptop" (3D-printed case, mechanical
+keyboard, screen, speakers) sold as a retro-computer platform — it ships running
+**OneChipMSX** (a full MSX home computer in FPGA). So the board already has
+*working HDL* for SDRAM, VGA, PS/2 keyboard and SD — reusable for a Kronos port.
+
+| Resource | Spec | Relevance to Excelsior |
+|---|---|---|
+| FPGA | Altera **Cyclone EP1C12** (12,060 LEs) | Fits Kronos (~5-6 K LE core) + SDRAM/SD/VGA/PS2 controllers (~2.5 K LE) → ~8 K of 12 K |
+| On-chip RAM | **239,616 bits** (52× M4K) | Microcode (2048×40 = 80 Kbit) + BootROM (16 Kbit) + caches (~64 Kbit) ≈ 160 Kbit → fits, main RAM goes to SDRAM |
+| **External RAM** | **32 MB SDRAM** | **Clears the 64 KB floor and OS-size wall with a huge margin (4× the 20K)** |
+| **Display** | **1024×768 VGA** (+ S-Video/CVBS) | A *real screen* — vs the 9K's 240×135 LCD |
+| **Keyboard** | **PS/2 mechanical** | **Interactive input — essential to actually *use* a Unix-like OS** |
+| Storage | **microSD (FAT16)** | Serve real `xd0.dsk` sectors |
+| Misc | Type-C, Li battery (~5 h), stereo speakers | Portable, self-contained |
+
+### Wall-by-wall
+1. **RAM floor + OS size** → **CLEARED** (32 MB).
+2. **Disk** → microSD present; needs an SD controller (the MSX core has one to reuse).
+3. **Display + interactive use** → **uniquely strong**: VGA + keyboard make a real
+   terminal. Kronos's console (currently mapped to the LCD) would retarget to VGA
+   text; PS/2 feeds the keyboard device the OS expects.
+4. **Gowin cache bug** → **does not apply** (different vendor). The cache may well
+   synthesise correctly on Altera M4K; bypass remains a fallback.
+5. **Warm-restart loop** → same software unknown as on any platform.
+
+### Fit & effort
+- **Logic & on-chip RAM: fits** (numbers above), with main RAM in SDRAM. Tighter
+  than the 20K but sufficient.
+- **Cross-vendor port is the real cost**: Quartus II 13.0sp1 (last to support
+  Cyclone I, ~2013) instead of Gowin EDA; re-do the memory primitives for Altera
+  **M4K** blocks (replacing GowinBlockRam/pROM). Precedented — the original Kronos
+  targeted Xilinx Spartan-3, so it has already crossed vendors once.
+- **Reusable board HDL**: SDRAM/VGA/PS2/SD controllers exist in the OneChipMSX
+  core for this exact board — a big head start vs writing them from scratch.
+- **Caveat:** niche Tindie product (limited availability); older FPGA.
+
+## Head-to-head
+
+| | Tang Nano 20K | OneChipBook 1.2 |
+|---|---|---|
+| Clears RAM wall? | ✅ 8 MB SDRAM | ✅ **32 MB SDRAM** |
+| Disk | microSD (write controller) | microSD (controller reusable from MSX core) |
+| Display | tiny LCD / add HDMI | ✅ **1024×768 VGA built in** |
+| Keyboard | none (add-on) | ✅ **PS/2 mechanical built in** |
+| FPGA / logic | Gowin GW2AR-18, 20.7 K LUT, 828 Kbit | Altera Cyclone EP1C12, 12 K LE, 239 Kbit (tighter) |
+| Toolchain | **Gowin (modern, already in use)** | Quartus II 13 (old, cross-vendor port) |
+| Cache bug | may recur (Gowin family) | **N/A (Altera)** |
+| Availability / cost | cheap, widely available | niche Tindie product |
+| Form factor | bare dev board | **self-contained FPGA "laptop"** |
+
+**Recommendation.** If the goal is the *least-effort path to a booting OS*, the
+**Tang Nano 20K** wins — same Gowin toolchain already in use, cheap, well
+supported. If the goal is a *usable Kronos workstation you can actually type at and
+watch on a real screen* — the way Excelsior was meant to be used — the
+**OneChipBook 1.2** is the more compelling target (32 MB RAM, VGA, keyboard,
+reusable controllers), at the price of a one-time cross-vendor port to Altera.
+Both are credible; neither hits a physical wall the way the 9K does.
+
 ## Sources
 - [Tang Nano 20K — Sipeed Wiki](https://wiki.sipeed.com/hardware/en/tang/tang-nano-20k/nano-20k.html)
 - [Sipeed Tang Nano 20K product listing (GW2AR-18, 64 Mbit SDRAM, 828 K BSRAM, microSD)](https://www.amazon.com/GW2AR-18-Development-64Mbits-Computer-Console/dp/B0C5XJV83K)
+- [Tang Nano 9K — Sipeed Wiki (confirms microSD/TF slot)](https://wiki.sipeed.com/hardware/en/tang/Tang-Nano-9K/Nano-9K.html)
+- [OneChipBook 1.2 — Tindie (Cyclone EP1C12, 32 MB SDRAM, VGA, PS/2 keyboard, SD)](https://www.tindie.com/products/cycle/onechipbook-12-a-fpga-development-platform/)
 - [CNX Software — Tang Nano 20K can simulate a RISC-V core, run Linux](https://www.cnx-software.com/2023/05/22/25-sipeed-tang-nano-20k-fpga-board-can-simulate-a-risc-v-core-run-linux-retro-games/)

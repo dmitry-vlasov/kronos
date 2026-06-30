@@ -19,9 +19,11 @@ wall is **RAM**: 8 KB, ~58 KB ceiling, vs the 64 KB floor and a far larger OS.
 (The disk is *not* a wall — the 9K has a microSD slot; this project just used a
 BSRAM stub instead of writing an SD controller. There is also a software blocker:
 the genuine boot loops in the warm-restart on the 9K before any disk access.)
-→ The **Tang Nano 20K** removes the RAM wall with **8 MB SDRAM** (both boards have
-microSD) and is the credible next platform — see
-[TANG_NANO_20K_ASSESSMENT.md](TANG_NANO_20K_ASSESSMENT.md).
+→ Boards with bulk external RAM remove this wall and are credible next platforms:
+the **Tang Nano 20K** (8 MB SDRAM, least-effort same-Gowin port) and the
+**OneChipBook 1.2** (32 MB SDRAM + built-in VGA + PS/2 keyboard — a usable
+workstation, at the cost of a cross-vendor Altera port). Full analysis +
+head-to-head in [TANG_NANO_20K_ASSESSMENT.md](TANG_NANO_20K_ASSESSMENT.md).
 
 The bootloader logic is correct (verified in simulation). The hardware-only bugs,
 in the order they were peeled back:
