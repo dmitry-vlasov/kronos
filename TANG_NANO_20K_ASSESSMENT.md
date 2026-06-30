@@ -8,13 +8,18 @@ not a hard-wall dead end.
 
 ## Why the 9K cannot (recap)
 
-Booting the genuine Excelsior OS on the 9K is blocked by hard walls (see
-[STATUS.md](STATUS.md)):
+Booting the genuine Excelsior OS on the 9K is blocked by **one hard wall: RAM**
+(see [STATUS.md](STATUS.md)):
 - Booter requires **≥64 KB** RAM (`word 316 = 0x10000`); the 9K has 8 KB, ceiling
   ~58 KB even using every BSRAM block.
 - The OS is a multi-user Unix-like system needing far more than any 9K BSRAM.
-- The boot sector is a **two-stage loader** that reads the booter + `SYSTEM.BOOT`
-  from **disk**; the 9K only has a tiny BSRAM stub disk, all zeros.
+
+The disk is **not** a hard wall on the 9K — the board **does** have a microSD/TF
+slot. This project simply never wrote an SD controller; it used a BSRAM stub disk
+(all zeros). So the two-stage loader could in principle read the real `xd0.dsk`
+from microSD on the 9K too — but it would still hit the 64 KB / OS-size RAM wall.
+(There is also a separate software blocker: the genuine boot loops in the
+warm-restart on the 9K, before any disk access — see "wall-by-wall" #4.)
 
 ## What the Tang Nano 20K provides
 
@@ -22,8 +27,8 @@ Booting the genuine Excelsior OS on the 9K is blocked by hard walls (see
 |---|---|---|---|
 | FPGA | GW1NR-9 (8640 LUT4) | **GW2AR-18 (20736 LUT4)** | ~2.4× logic — room for memory + SD controllers |
 | BSRAM | 468 Kbit | **828 Kbit** | ~1.8× on-chip RAM (caches, buffers) |
-| **External RAM** | **none** | **64 Mbit (8 MB) SDRAM, 32-bit** | **Clears the 64 KB floor and the OS-size wall** |
-| **Disk** | BSRAM stub (zeros) | **microSD slot** | **Can serve the real `xd0.dsk`** |
+| **External RAM** | **none** | **64 Mbit (8 MB) SDRAM, 32-bit** | **THE decisive difference — clears the 64 KB floor and OS-size wall** |
+| Disk | microSD slot (project used a BSRAM stub) | microSD slot | Same on both — needs an SD controller either way; not a differentiator |
 | Display / IO | ST7789 LCD, UART | HDMI + RGB LCD + UART | Console/output options |
 | Flash | 32 Mbit (config only) | 64 Mbit QSPI NOR | Optional storage |
 
@@ -34,9 +39,12 @@ comfortably in 8 MB.
 
 ## Wall-by-wall: does the 20K clear them?
 
-1. **64 KB memory floor + OS size** → **CLEARED.** 8 MB SDRAM is ~125× the floor.
-2. **Real disk (2-stage loader)** → **CLEARED in principle.** A microSD/SD card
-   controller can serve the actual `xd0.dsk` sectors to the booter's ATA reads.
+1. **64 KB memory floor + OS size** → **CLEARED, and this is the whole point.**
+   8 MB SDRAM is ~125× the floor. This is the *only* wall that is fundamental to
+   the 9K hardware, and the 20K is the answer to it.
+2. **Real disk (2-stage loader)** → solvable on **both** boards: each has a
+   microSD slot, so an SD controller can serve the actual `xd0.dsk` sectors to the
+   booter's ATA reads. Not a 20K-specific advantage — just unimplemented on the 9K.
 3. **Gowin data-cache corruption** (the bug we had to bypass on the 9K) → **likely
    resolved.** It was specific to how the GW1NR-9 maps the cache BSRAM; the
    GW2A-18 is a different family and may synthesise the cache correctly. Must be
@@ -80,10 +88,19 @@ This is **not** a recompile — it is a new bring-up, but along well-trodden pat
 The Tang Nano 9K result is complete: **Kronos runs and boots a working booter** —
 but the **full OS is physically out of reach** (no bulk RAM, no disk).
 
-The **Tang Nano 20K removes both physical walls** (8 MB SDRAM + microSD). Booting
-Excelsior OS on it is a **credible, worthwhile project** — the remaining work is
-two memory/IO controllers and a bring-up campaign, not an impossibility. It is the
-right next platform if pursuing a real OS boot is the goal.
+The 9K's one *physical* wall is **RAM** (8 KB, ~58 KB ceiling vs the 64 KB floor
+and a far larger OS). The disk is not a wall — the 9K has a microSD slot too; it
+was just never wired up. The **Tang Nano 20K removes the RAM wall with 8 MB
+SDRAM** (and shares the microSD for the disk). Booting Excelsior OS on it is a
+**credible, worthwhile project** — the remaining work is two memory/IO controllers
+(SDRAM + SD) and a bring-up campaign, not an impossibility. It is the right next
+platform if pursuing a real OS boot is the goal.
+
+> Footnote: because the 9K *does* have microSD, a smaller milestone is reachable
+> on the 9K itself — wire up an SD controller, read the real `xd0.dsk`, and let the
+> genuine booter run far enough to print its real `<n>KB memory` / `too small
+> memory` verdict — *if* the warm-restart loop is first resolved. It still cannot
+> boot the OS (RAM), but it would exercise the real boot path on real disk data.
 
 ## Sources
 - [Tang Nano 20K — Sipeed Wiki](https://wiki.sipeed.com/hardware/en/tang/tang-nano-20k/nano-20k.html)

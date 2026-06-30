@@ -14,10 +14,13 @@ bypass, the 16 KB RAM expansion, and the out-of-range-reads-return-0 fix.
 
 **Real Excelsior OS boot — investigated, out of reach on the 9K.** The genuine
 `xd0.dsk` boot sector is a two-stage loader (entry F=434) that reads the booter +
-`SYSTEM.BOOT` from disk and requires ≥64 KB RAM (`word 316`). On the 9K it loops
-in the warm-restart and cannot proceed: no bulk RAM (8 KB, ~58 KB ceiling), no
-real disk. The OS itself dwarfs any 9K BSRAM. → The **Tang Nano 20K** (8 MB SDRAM
-+ microSD) removes both walls and is the credible next platform — see
+`SYSTEM.BOOT` from disk and requires ≥64 KB RAM (`word 316`). The 9K's one *hard*
+wall is **RAM**: 8 KB, ~58 KB ceiling, vs the 64 KB floor and a far larger OS.
+(The disk is *not* a wall — the 9K has a microSD slot; this project just used a
+BSRAM stub instead of writing an SD controller. There is also a software blocker:
+the genuine boot loops in the warm-restart on the 9K before any disk access.)
+→ The **Tang Nano 20K** removes the RAM wall with **8 MB SDRAM** (both boards have
+microSD) and is the credible next platform — see
 [TANG_NANO_20K_ASSESSMENT.md](TANG_NANO_20K_ASSESSMENT.md).
 
 The bootloader logic is correct (verified in simulation). The hardware-only bugs,
