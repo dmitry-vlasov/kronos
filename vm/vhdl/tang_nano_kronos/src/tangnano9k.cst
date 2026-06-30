@@ -86,7 +86,21 @@ IO_PORT "lcd_data" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8;
 //IO_PORT "tmds_d_n[2]" IO_TYPE=LVCMOS33D PULL_MODE=NONE DRIVE=8;
 
 //SPI Flash pins (59-62) are dedicated MSPI for FPGA configuration
-//Cannot be used for user logic - will use SD card instead
+//Cannot be used for user logic - using the microSD/TF slot instead
+
+//microSD / TF card (SPI mode) - boot sector is loaded from here at power-on
+//Tang Nano 9K TF slot: SCLK=36, MOSI=37, CS=38, MISO=39 (LVCMOS33)
+IO_LOC "sd_clk" 36;
+IO_PORT "sd_clk" IO_TYPE=LVCMOS33 DRIVE=8;
+
+IO_LOC "sd_mosi" 37;
+IO_PORT "sd_mosi" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8;
+
+IO_LOC "sd_cs" 38;
+IO_PORT "sd_cs" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8;
+
+IO_LOC "sd_miso" 39;
+IO_PORT "sd_miso" IO_TYPE=LVCMOS33 PULL_MODE=UP;
 
 //Debug outputs (using unused GPIO)
 //NOTE: Disabled because these pins are in Bank 2, which is set to 1.8V for LCD

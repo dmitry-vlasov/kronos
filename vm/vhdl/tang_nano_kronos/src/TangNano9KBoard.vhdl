@@ -51,7 +51,13 @@ entity TangNano9KBoard is
         -- psram_dq    : inout std_logic_vector(7 downto 0);
 
         -- SPI Flash removed - pins 59-62 are dedicated MSPI for configuration
-        -- TODO: Add SD card interface for disk images instead
+
+        -- microSD / TF card (SPI mode) - boot sector is loaded from here
+        --   SCLK=36, MOSI=37, CS=38, MISO=39 (LVCMOS33)
+        sd_clk      : out std_logic;
+        sd_mosi     : out std_logic;
+        sd_cs       : out std_logic;
+        sd_miso     : in  std_logic;
 
         -- Debug/Status - REMOVED to avoid Bank 2 voltage conflict with LCD
         -- debug_out   : out std_logic_vector(7 downto 0)
@@ -75,9 +81,18 @@ architecture Behaviour of TangNano9KBoard is
     signal reset_counter : std_logic_vector(19 downto 0) := (others => '0');  -- Binary counter
     signal reset_released : std_logic := '0';  -- Latch signal for reset release
 
-    -- Boot state machine: copies boot ROM (pROM entity) to BRAM on startup
-    -- (Gowin synthesizer doesn't preserve VHDL signal initialization for inferred BSRAM)
-    signal boot_done    : std_logic := '0';
+    -- Boot state machine: loads the boot sector into BRAM on startup, then
+    -- releases the CPU. Boot source is SD-first with a BootROM fallback:
+    --   BS_SD     : load 512 words from the microSD card (sd_boot_loader)
+    --   BS_SD_RB  : read-back self-test of the SD-loaded image (verify mem[6])
+    --   BS_ROM    : fall back to copying the on-chip BootROM pROM (no/bad card)
+    --   BS_ROM_RB : read-back self-test of the ROM-copied image
+    --   BS_RUN    : boot complete, normal CPU operation
+    -- (Gowin synthesizer doesn't preserve VHDL signal initialization for inferred
+    -- BSRAM, so the image must be written in at runtime regardless of source.)
+    type boot_st_t is (BS_SD, BS_SD_RB, BS_ROM, BS_ROM_RB, BS_RUN);
+    signal boot_st      : boot_st_t := BS_SD;
+    signal boot_done    : std_logic := '0';   -- '1' only in BS_RUN (releases CPU)
     signal boot_count   : std_logic_vector(9 downto 0) := (others => '0');  -- 0-512
     signal boot_writing : std_logic := '0';
     signal boot_wr_addr : std_logic_vector(11 downto 0) := (others => '0');
@@ -85,12 +100,19 @@ architecture Behaviour of TangNano9KBoard is
     signal boot_data_hold : std_logic_vector(31 downto 0) := (others => '0');
     signal boot_settle    : integer range 0 to 7 := 0;
     constant SETTLE_CYCLES : integer := 3;  -- >= Gowin pROM read latency (2); copy waits this many cycles per word
-    -- Read-back self-test phase (after copy, before releasing CPU): drives the
-    -- RAM read address to word 6 and checks the read port returns 0x07F00012.
-    -- Isolates "BSRAM read port works" from "CPU/cache reads correctly".
-    signal rb_phase : std_logic := '0';            -- '0' copying, '1' reading back
+    -- Read-back self-test counter (drives the RAM read address to word 6 and
+    -- checks the read port returns 0x07F00012). Isolates "BSRAM read port works"
+    -- from "CPU/cache reads correctly". Shared by BS_SD_RB and BS_ROM_RB.
     signal rb_cnt   : integer range 0 to 15 := 0;
     signal cpu_reset : std_logic;
+
+    -- SD boot loader interface (reads boot sector from the microSD card)
+    signal loader_wr_addr : std_logic_vector(8 downto 0);
+    signal loader_wr_data : std_logic_vector(31 downto 0);
+    signal loader_wr_en   : std_logic;
+    signal loader_done    : std_logic;
+    signal loader_fail    : std_logic;
+    signal loader_reset   : std_logic;
 
     -- Unified RAM write port (muxed between boot copy and CPU write)
     signal ram_wr_en   : std_logic;
@@ -1216,30 +1238,63 @@ begin
             addr  => boot_count(8 downto 0),
             data  => boot_rom_data);
 
-    -- Unified RAM write port mux (boot copy vs CPU write)
-    -- A single address/data/enable ensures Gowin infers BSRAM correctly.
-    ram_wr_en <= boot_writing when boot_done = '0'
-                 else '1' when stb_mem = '1' and wb_we = '1' and wb_adr(18 downto 12) = "0000000"
+    -- SD boot loader: reads the 512-word boot sector from the microSD card and
+    -- drives the RAM write port during BS_SD. CLK_DIV=64 => ~211 kHz SPI (safe
+    -- for the card's 400 kHz init limit). On card error it asserts `fail`, and
+    -- the boot FSM falls back to the on-chip BootROM.
+    loader_reset <= sys_reset;
+    sd_loader : entity work.sd_boot_loader
+        generic map (NUM_SECTORS => 4, CLK_DIV => 64)
+        port map (
+            clk     => clk_cpu,
+            reset   => loader_reset,
+            wr_addr => loader_wr_addr,
+            wr_data => loader_wr_data,
+            wr_en   => loader_wr_en,
+            done    => loader_done,
+            fail    => loader_fail,
+            sd_clk  => sd_clk,
+            sd_cs   => sd_cs,
+            sd_mosi => sd_mosi,
+            sd_miso => sd_miso);
+
+    -- Unified RAM write port mux. A single address/data/enable ensures Gowin
+    -- infers BSRAM correctly. Three sources, selected by the boot state:
+    --   BS_SD  -> SD loader   BS_ROM -> BootROM copy   BS_RUN -> CPU write
+    ram_wr_en <= loader_wr_en when boot_st = BS_SD
+                 else boot_writing when boot_st = BS_ROM
+                 else '1' when (boot_st = BS_RUN and stb_mem = '1' and wb_we = '1' and wb_adr(18 downto 12) = "0000000")
                  else '0';
 
-    ram_wr_addr <= boot_wr_addr when boot_done = '0'
+    ram_wr_addr <= ("000" & loader_wr_addr) when boot_st = BS_SD
+                   else boot_wr_addr when (boot_st = BS_ROM or boot_st = BS_ROM_RB)
+                   else "000000000110" when boot_st = BS_SD_RB   -- read-back: hold addr = word 6
                    else wb_adr(11 downto 0);
 
-    ram_wr_data <= boot_data_hold when boot_done = '0'
+    ram_wr_data <= loader_wr_data when boot_st = BS_SD
+                   else boot_data_hold when boot_st = BS_ROM
                    else wb_dat_o;
 
-    -- Boot state machine: manages boot_count, boot_done, boot_wr_addr, boot_writing, ack_mem
-    -- Phase 1 (boot_done='0'): copy 512 words from BootROM pROM to BRAM.
-    --   Latency-robust: hold each ROM address for SETTLE_CYCLES cycles so the
-    --   data is valid regardless of pROM read latency (1 cycle in behavioral
-    --   sim, 2 cycles in the real Gowin pROM), then latch and write it. A fixed
-    --   1-cycle assumption here previously caused an off-by-one copy on hardware
-    --   (ram[k]=rom[k-1]), corrupting the boot descriptor chain.
-    -- Phase 2 (boot_done='1'): Normal CPU operation
+    -- Boot state machine: loads the boot sector into BRAM, self-tests it, then
+    -- releases the CPU. Drives boot_st, boot_count, boot_done, boot_wr_addr,
+    -- boot_writing, ack_mem.
+    --
+    -- BS_SD: the SD loader streams 512 words into RAM (via the write mux). On
+    --   loader_done -> self-test (BS_SD_RB); on loader_fail (no/bad card) ->
+    --   fall back to the on-chip BootROM (BS_ROM).
+    -- BS_ROM: copy 512 words from BootROM pROM to BRAM. Latency-robust: hold each
+    --   ROM address for SETTLE_CYCLES cycles so the data is valid regardless of
+    --   pROM read latency (1 cycle in sim, 2 in the real Gowin pROM), then latch
+    --   and write it. A fixed 1-cycle assumption previously caused an off-by-one
+    --   copy on hardware (ram[k]=rom[k-1]), corrupting the descriptor chain.
+    -- BS_SD_RB / BS_ROM_RB: hold read address = word 6, verify the RAM read port
+    --   returns mem[6]=0x07F00012 (read path works, independent of the CPU).
+    -- BS_RUN: boot_done='1', normal CPU operation.
     process (clk_cpu)
     begin
         if rising_edge(clk_cpu) then
             if sys_reset = '1' then
+                boot_st <= BS_SD;
                 boot_done <= '0';
                 boot_count <= (others => '0');
                 boot_settle <= 0;
@@ -1248,56 +1303,82 @@ begin
                 boot_data_hold <= (others => '0');
                 ack_mem <= '0';
                 stb_mem_d1 <= '0';
-                rb_phase <= '0';
                 rb_cnt <= 0;
                 diag_read_ok <= '0';
-            elsif boot_done = '0' then
-                if rb_phase = '0' then
-                    -- COPY PHASE
-                    if boot_settle < SETTLE_CYCLES then
-                        -- wait for ROM data at the current address to settle
-                        boot_settle <= boot_settle + 1;
-                        boot_writing <= '0';
-                    else
-                        -- data valid: capture it and issue a one-cycle write to RAM
-                        boot_data_hold <= boot_rom_data;
-                        boot_wr_addr <= "000" & boot_count(8 downto 0);
-                        boot_writing <= '1';
-                        boot_settle <= 0;
-                        if boot_count = "1000000000" then  -- 512: copy complete
-                            rb_phase <= '1';                 -- enter read-back self-test
-                            boot_writing <= '0';
-                            boot_wr_addr <= "000000000110";  -- hold read address = word 6
-                            rb_cnt <= 0;
-                        else
-                            boot_count <= boot_count + 1;
-                        end if;
-                    end if;
-                else
-                    -- READ-BACK PHASE: address 6 is held, nothing is written; once
-                    -- the read settles, verify the RAM read port returns mem[6].
-                    boot_writing <= '0';
-                    if rb_cnt < 8 then
-                        rb_cnt <= rb_cnt + 1;
-                        if ram_dat_o = X"07F00012" then
-                            diag_read_ok <= '1';   -- read port works (independent of CPU)
-                        end if;
-                    else
-                        boot_done <= '1';
-                    end if;
-                end if;
-                ack_mem <= '0';
             else
-                -- Normal operation: ack one cycle later than stb so the BSRAM
-                -- read data (Gowin BSRAM registers its output -> 2-cycle read
-                -- latency) is valid when the CPU samples it. A 1-cycle ack made
-                -- the CPU read stale RAM and fault. Safe for 1-cycle reads too.
-                stb_mem_d1 <= stb_mem;
-                if stb_mem = '1' and stb_mem_d1 = '1' then
-                    ack_mem <= '1';
-                else
-                    ack_mem <= '0';
-                end if;
+                case boot_st is
+
+                    when BS_SD =>
+                        -- SD loader writes RAM via the mux; just watch its status.
+                        boot_writing <= '0';
+                        if loader_fail = '1' then
+                            boot_st     <= BS_ROM;          -- no/bad card -> BootROM
+                            boot_count  <= (others => '0');
+                            boot_settle <= 0;
+                        elsif loader_done = '1' then
+                            boot_st <= BS_SD_RB;            -- card loaded -> self-test
+                            rb_cnt  <= 0;
+                        end if;
+                        ack_mem <= '0';
+
+                    when BS_SD_RB =>
+                        -- read address held at word 6 by the mux; verify the read.
+                        if rb_cnt < 8 then
+                            rb_cnt <= rb_cnt + 1;
+                            if ram_dat_o = X"07F00012" then
+                                diag_read_ok <= '1';
+                            end if;
+                        else
+                            boot_st   <= BS_RUN;
+                            boot_done <= '1';
+                        end if;
+                        ack_mem <= '0';
+
+                    when BS_ROM =>
+                        if boot_settle < SETTLE_CYCLES then
+                            boot_settle <= boot_settle + 1;
+                            boot_writing <= '0';
+                        else
+                            boot_data_hold <= boot_rom_data;
+                            boot_wr_addr <= "000" & boot_count(8 downto 0);
+                            boot_writing <= '1';
+                            boot_settle <= 0;
+                            if boot_count = "1000000000" then  -- 512: copy complete
+                                boot_st <= BS_ROM_RB;
+                                boot_writing <= '0';
+                                boot_wr_addr <= "000000000110";  -- read address = word 6
+                                rb_cnt <= 0;
+                            else
+                                boot_count <= boot_count + 1;
+                            end if;
+                        end if;
+                        ack_mem <= '0';
+
+                    when BS_ROM_RB =>
+                        boot_writing <= '0';
+                        if rb_cnt < 8 then
+                            rb_cnt <= rb_cnt + 1;
+                            if ram_dat_o = X"07F00012" then
+                                diag_read_ok <= '1';
+                            end if;
+                        else
+                            boot_st   <= BS_RUN;
+                            boot_done <= '1';
+                        end if;
+                        ack_mem <= '0';
+
+                    when BS_RUN =>
+                        -- Normal operation: ack one cycle later than stb so the
+                        -- BSRAM read data (Gowin BSRAM registers its output ->
+                        -- 2-cycle read latency) is valid when the CPU samples it.
+                        -- A 1-cycle ack made the CPU read stale RAM and fault.
+                        stb_mem_d1 <= stb_mem;
+                        if stb_mem = '1' and stb_mem_d1 = '1' then
+                            ack_mem <= '1';
+                        else
+                            ack_mem <= '0';
+                        end if;
+                end case;
             end if;
         end if;
     end process;
@@ -1337,6 +1418,7 @@ begin
                 diag_rd_p       <= '0';
                 diag_rd_g       <= '0';
                 diag_rd_code    <= '0';
+                diag_cpu_idle   <= '0';
             else
                 -- Read-chain trace: after boot, the RAM read bus (ram_dat_o)
                 -- carries each word the CPU reads. Latch the distinctive descriptor
@@ -1345,6 +1427,7 @@ begin
                     if ram_dat_o = X"00000090" then diag_rd_p    <= '1'; end if;
                     if ram_dat_o = X"000001B1" then diag_rd_g    <= '1'; end if;
                     if ram_dat_o = X"07F00012" then diag_rd_code <= '1'; end if;
+                    if cpu_idle = '1'           then diag_cpu_idle <= '1'; end if;
                 end if;
                 -- Console (0x7F000) bytes: '#' = our boot code; 'T' = Excelsior diag
                 if stb_lcd_text = '1' and wb_we = '1'
@@ -1360,20 +1443,20 @@ begin
         end if;
     end process;
 
-    -- LEDs = READ-CHAIN TRACE (active-low -> LIT means TRUE). Traces how far the
-    -- warm-restart descriptor walk gets by what appears on the RAM read bus:
+    -- LEDs = SD-BOOT STATUS (active-low -> LIT means TRUE). Tells the whole story
+    -- of booting from the microSD card:
     -- LED0 = heartbeat (FPGA/clock alive)
-    -- LED1 = CPU read P    : ram_dat_o = 0x00000090   (mem[0]/[1])
-    -- LED2 = CPU read G    : ram_dat_o = 0x000001B1   (mem[144] = 433)
-    -- LED3 = CPU read CODE : ram_dat_o = 0x07F00012   (mem[6], our 1st instruction)
-    -- LED4 = CPU wrote 'T' to console                 (running Excelsior diagnostic)
-    -- LED5 = CPU wrote '#' to console                 (reached OUR boot code)
+    -- LED1 = SD loaded   : sd_boot_loader read 512 words from the card (boot OK)
+    -- LED2 = SD failed   : card error -> fell back to the on-chip BootROM
+    -- LED3 = CPU fetched : ram_dat_o = 0x07F00012  (CPU reached our boot code)
+    -- LED4 = CPU ran     : wrote '#' to console     (executed the booter)
+    -- LED5 = CPU halted  : reached IDLE             (booter ran to completion)
     led(0) <= not led_prescaler(19);
-    led(1) <= not diag_rd_p;
-    led(2) <= not diag_rd_g;
+    led(1) <= not loader_done;
+    led(2) <= not loader_fail;
     led(3) <= not diag_rd_code;
-    led(4) <= not diag_wrote_tee;
-    led(5) <= not diag_wrote_hash;
+    led(4) <= not diag_wrote_hash;
+    led(5) <= not diag_cpu_idle;
     -- Debug output - removed to avoid Bank 2 voltage conflict
     -- debug_out <= wb_adr(7 downto 0);
 

@@ -21,6 +21,8 @@
         <File path="src/KronosTypes.vhdl" type="file.vhdl" enable="1"/>
         <File path="src/Microcode.vhdl" type="file.vhdl" enable="1"/>
         <File path="src/RAMDiskController.vhdl" type="file.vhdl" enable="1"/>
+        <File path="src/sd_reader.vhdl" type="file.vhdl" enable="1"/>
+        <File path="src/sd_boot_loader.vhdl" type="file.vhdl" enable="1"/>
         <File path="src/SerialPort.vhdl" type="file.vhdl" enable="1"/>
         <File path="src/SerialPortSym.vhdl" type="file.vhdl" enable="1"/>
         <File path="src/TangNano9KBoard.vhdl" type="file.vhdl" enable="1"/>
