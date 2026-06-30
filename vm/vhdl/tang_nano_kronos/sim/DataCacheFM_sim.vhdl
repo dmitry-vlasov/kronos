@@ -360,8 +360,11 @@ begin
     cache_en0 <= (tlb_off and not a0_bus1(31)) or (tlb_hit0 and tlb_data0(tlb_tag_ce));
     cache_en1 <= tlb_off or (tlb_hit1 and tlb_data1(tlb_tag_ce));
 
-    cache_hit0 <= cache_en0 and do0_keys(cache_valid) when do0_keys(cache_key) = di0_keys(cache_key) else '0';
-    cache_hit1 <= cache_en1 and do1_keys(cache_valid) and not collision when do1_keys(cache_key) = di1_keys(cache_key) else '0';
+    -- CACHE BYPASS (mirror of src/DataCacheFM.vhdl): force every access to miss.
+    --   cache_hit0 <= cache_en0 and do0_keys(cache_valid) when do0_keys(cache_key) = di0_keys(cache_key) else '0';
+    --   cache_hit1 <= cache_en1 and do1_keys(cache_valid) and not collision when do1_keys(cache_key) = di1_keys(cache_key) else '0';
+    cache_hit0 <= '0';
+    cache_hit1 <= '0';
 
     we0 <= ack_any and cache_en0 when rd0_state = READ else '0';
     we1 <= ack_any and cache_en1 when rd1_state = READ else '0';
