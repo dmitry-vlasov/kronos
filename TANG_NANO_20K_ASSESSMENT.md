@@ -1,0 +1,91 @@
+# Can the Tang Nano 20K boot Excelsior OS? — Feasibility assessment
+
+**Date:** 2026-06-30
+**Verdict:** **Plausible** — unlike the Tang Nano 9K, where it is *physically
+impossible*. The 20K provides the two resources the 9K fundamentally lacks (bulk
+RAM and a real disk). It becomes a substantial but tractable engineering project,
+not a hard-wall dead end.
+
+## Why the 9K cannot (recap)
+
+Booting the genuine Excelsior OS on the 9K is blocked by hard walls (see
+[STATUS.md](STATUS.md)):
+- Booter requires **≥64 KB** RAM (`word 316 = 0x10000`); the 9K has 8 KB, ceiling
+  ~58 KB even using every BSRAM block.
+- The OS is a multi-user Unix-like system needing far more than any 9K BSRAM.
+- The boot sector is a **two-stage loader** that reads the booter + `SYSTEM.BOOT`
+  from **disk**; the 9K only has a tiny BSRAM stub disk, all zeros.
+
+## What the Tang Nano 20K provides
+
+| Resource | Tang Nano 9K | Tang Nano 20K | Impact |
+|---|---|---|---|
+| FPGA | GW1NR-9 (8640 LUT4) | **GW2AR-18 (20736 LUT4)** | ~2.4× logic — room for memory + SD controllers |
+| BSRAM | 468 Kbit | **828 Kbit** | ~1.8× on-chip RAM (caches, buffers) |
+| **External RAM** | **none** | **64 Mbit (8 MB) SDRAM, 32-bit** | **Clears the 64 KB floor and the OS-size wall** |
+| **Disk** | BSRAM stub (zeros) | **microSD slot** | **Can serve the real `xd0.dsk`** |
+| Display / IO | ST7789 LCD, UART | HDMI + RGB LCD + UART | Console/output options |
+| Flash | 32 Mbit (config only) | 64 Mbit QSPI NOR | Optional storage |
+
+The board is explicitly marketed running **RISC-V Linux** and NES emulators off
+its SDRAM — i.e. it is designed to host a real OS-scale workload. Excelsior (a
+late-1980s Kronos Unix-like OS that ran on workstations with 256 KB–2 MB) fits
+comfortably in 8 MB.
+
+## Wall-by-wall: does the 20K clear them?
+
+1. **64 KB memory floor + OS size** → **CLEARED.** 8 MB SDRAM is ~125× the floor.
+2. **Real disk (2-stage loader)** → **CLEARED in principle.** A microSD/SD card
+   controller can serve the actual `xd0.dsk` sectors to the booter's ATA reads.
+3. **Gowin data-cache corruption** (the bug we had to bypass on the 9K) → **likely
+   resolved.** It was specific to how the GW1NR-9 maps the cache BSRAM; the
+   GW2A-18 is a different family and may synthesise the cache correctly. Must be
+   re-verified, but the bypass (read straight from RAM) remains a safe fallback.
+4. **Warm-restart microcode loop** seen with the real boot descriptor → **unknown
+   / needs investigation.** It may be an artefact of the 9K's cache-bypass timing
+   or minimal environment rather than a true microcode bug; a working cache + real
+   memory may avoid it. This is the main software risk.
+5. **Booter expects a fuller Kronos environment** (MMU/traps/supervisor) → the
+   Kronos core already implements these (they worked on the original Xilinx
+   Spartan-3 reference); with real RAM + disk the environment is far closer to
+   what the booter assumes.
+
+## Engineering work required (the real cost)
+
+This is **not** a recompile — it is a new bring-up, but along well-trodden paths:
+
+1. **Port the design to GW2AR-18 / new Gowin project.** Mostly the same flow;
+   re-check BSRAM/pROM primitive inference (the 9K had pROM/BSRAM latency quirks).
+2. **SDRAM controller** (Wishbone → 8 MB SDRAM, with refresh + row/column timing).
+   Open-source Gowin SDRAM controllers exist and are used by the 20K's
+   RISC-V/retro-console projects — adapt one to the Kronos bus. SDRAM latency is
+   variable, so the CPU's ack handshake (already made latency-tolerant here) and a
+   working data cache matter for performance.
+3. **SD card controller** (SPI or SD mode) to read `xd0.dsk` sectors, presented to
+   the booter through the existing ATA-style `RAMDiskController` register
+   interface (so the boot code is unchanged).
+4. **Bring-up & debug**: confirm the cache works (or bypass), resolve the
+   warm-restart path with real memory, then watch the genuine booter run its
+   memory test → mount XD0 → load `SYSTEM.BOOT`.
+
+## Risks / unknowns
+
+- **Warm-restart loop** (#4 above) — could need real microcode debugging.
+- **SDRAM controller correctness + latency** integration with the Kronos cache.
+- **General bring-up effort** — realistically weeks, not hours; comparable to the
+  effort that got the 9K to boot the stub.
+
+## Bottom line
+
+The Tang Nano 9K result is complete: **Kronos runs and boots a working booter** —
+but the **full OS is physically out of reach** (no bulk RAM, no disk).
+
+The **Tang Nano 20K removes both physical walls** (8 MB SDRAM + microSD). Booting
+Excelsior OS on it is a **credible, worthwhile project** — the remaining work is
+two memory/IO controllers and a bring-up campaign, not an impossibility. It is the
+right next platform if pursuing a real OS boot is the goal.
+
+## Sources
+- [Tang Nano 20K — Sipeed Wiki](https://wiki.sipeed.com/hardware/en/tang/tang-nano-20k/nano-20k.html)
+- [Sipeed Tang Nano 20K product listing (GW2AR-18, 64 Mbit SDRAM, 828 K BSRAM, microSD)](https://www.amazon.com/GW2AR-18-Development-64Mbits-Computer-Console/dp/B0C5XJV83K)
+- [CNX Software — Tang Nano 20K can simulate a RISC-V core, run Linux](https://www.cnx-software.com/2023/05/22/25-sipeed-tang-nano-20k-fpga-board-can-simulate-a-risc-v-core-run-linux-retro-games/)

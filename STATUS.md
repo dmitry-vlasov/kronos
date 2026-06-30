@@ -1,13 +1,24 @@
 # Kronos on Tang Nano 9K — Status
 
 **Last updated:** 2026-06-30
-**Status: BOOTING ON HARDWARE.** With the data cache bypassed, the board runs our
-bootloader and prints `#booter: too small memory` / `failed to mount XD0` (LED
-read-trace confirms: reads P, G, code; writes '#', not 'T'). The root cause was a
-chain of *hardware-only* bugs the behavioural sim could not reproduce — the final
-and decisive one (#5) being the Gowin-synthesized **data cache** corrupting CPU
-read data; bypassing it (force every access to miss → read straight from the
-proven-good RAM) fixed the boot.
+**Status: BOOTING ON HARDWARE (wrapped up).** With the data cache bypassed, the
+board runs our bootloader and prints `#booter: too small memory` /
+`failed to mount XD0` (LED read-trace confirms: reads P, G, code; writes '#', not
+'T'). The root cause was a chain of *hardware-only* bugs the behavioural sim could
+not reproduce — the decisive one (#5) being the Gowin-synthesized **data cache**
+corrupting CPU read data; bypassing it (every access misses → read straight from
+the proven-good RAM) fixed the boot.
+
+**Final wrap-up (2026-06-30):** kept the working print-stub booter, the cache
+bypass, the 16 KB RAM expansion, and the out-of-range-reads-return-0 fix.
+
+**Real Excelsior OS boot — investigated, out of reach on the 9K.** The genuine
+`xd0.dsk` boot sector is a two-stage loader (entry F=434) that reads the booter +
+`SYSTEM.BOOT` from disk and requires ≥64 KB RAM (`word 316`). On the 9K it loops
+in the warm-restart and cannot proceed: no bulk RAM (8 KB, ~58 KB ceiling), no
+real disk. The OS itself dwarfs any 9K BSRAM. → The **Tang Nano 20K** (8 MB SDRAM
++ microSD) removes both walls and is the credible next platform — see
+[TANG_NANO_20K_ASSESSMENT.md](TANG_NANO_20K_ASSESSMENT.md).
 
 The bootloader logic is correct (verified in simulation). The hardware-only bugs,
 in the order they were peeled back:
