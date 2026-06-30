@@ -1135,8 +1135,11 @@ begin
                 end if;
                 ack_lcd_text <= '0';
             else
-                -- Normal operation: stops at bottom (no scrolling)
-                if stb_lcd_text = '1' and wb_we = '1' then
+                -- Normal operation: stops at bottom (no scrolling).
+                -- Fire ONCE per write transaction (rising edge of stb_lcd_text):
+                -- the Wishbone master holds stb high for several cycles until ack,
+                -- and writing every cycle would print each character repeatedly.
+                if stb_lcd_text = '1' and wb_we = '1' and stb_lcd_delayed = '0' then
                     if wb_adr(18 downto 0) = "1111111000000000000" then
                         -- Console write at 0x7F000 with filtering
                         if console_cursor_y <= 15 then
