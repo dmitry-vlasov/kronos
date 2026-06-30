@@ -36,6 +36,11 @@ architecture Behaviour of BlockRam is
     type ram_type is array (0 to 511) of std_logic_vector(31 downto 0);
     signal ram : ram_type := (others => (others => '0'));
 begin
+    -- NO-CHANGE write mode: the read output is updated only on non-write cycles.
+    -- (Reading unconditionally during a write infers WRITE_MODE=2'b10, which the
+    -- Gowin DPB does not support -- it allows only 2'b00/2'b01. The cache never
+    -- uses the read data on a write cycle, so no-change is correct here and
+    -- matches the original DPB's WRITE_MODE="00".)
     process (clock)
     begin
         if rising_edge(clock) then
@@ -45,8 +50,9 @@ begin
             elsif en0 = '1' then
                 if we0 = '1' then
                     ram(conv_integer(unsigned(a0))) <= di0;
+                else
+                    do0 <= ram(conv_integer(unsigned(a0)));
                 end if;
-                do0 <= ram(conv_integer(unsigned(a0)));
             end if;
 
             -- Port 1
@@ -55,8 +61,9 @@ begin
             elsif en1 = '1' then
                 if we1 = '1' then
                     ram(conv_integer(unsigned(a1))) <= di1;
+                else
+                    do1 <= ram(conv_integer(unsigned(a1)));
                 end if;
-                do1 <= ram(conv_integer(unsigned(a1)));
             end if;
         end if;
     end process;

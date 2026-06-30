@@ -30,14 +30,15 @@ begin
     process (clock)
     begin
         if rising_edge(clock) then
-            -- Port 0
+            -- Port 0 (NO-CHANGE write mode: matches GowinBlockRam / Gowin DPB "00")
             if reset = '1' then
                 do0 <= (others => '0');  -- Reset output register
             elsif en0 = '1' then
                 if we0 = '1' then
                     ram(conv_integer(unsigned(a0))) <= di0;
+                else
+                    do0 <= ram(conv_integer(unsigned(a0)));
                 end if;
-                do0 <= ram(conv_integer(unsigned(a0)));
             end if;
 
             -- Port 1
@@ -46,8 +47,9 @@ begin
             elsif en1 = '1' then
                 if we1 = '1' then
                     ram(conv_integer(unsigned(a1))) <= di1;
+                else
+                    do1 <= ram(conv_integer(unsigned(a1)));
                 end if;
-                do1 <= ram(conv_integer(unsigned(a1)));
             end if;
         end if;
     end process;
