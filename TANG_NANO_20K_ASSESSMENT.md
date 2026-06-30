@@ -156,6 +156,14 @@ keyboard, screen, speakers) sold as a retro-computer platform — it ships runni
 - **Reusable board HDL**: SDRAM/VGA/PS2/SD controllers exist in the OneChipMSX
   core for this exact board — a big head start vs writing them from scratch.
 - **Caveat:** niche Tindie product (limited availability); older FPGA.
+- **Programming needs a USB Blaster.** Unlike the Tang Nano boards (onboard
+  USB-JTAG → program directly over USB-C with openFPGALoader/Gowin, no extra
+  hardware), the Cyclone EP1C12 is JTAG-programmed and needs an external **USB
+  Blaster** (Altera or a ~$10 clone) + Quartus II 13. The board ships running MSX,
+  so it has onboard config flash (bitstream persists after power-off — the Blaster
+  is only needed to *write* a new bitstream). Whether a Blaster is in the box is
+  unclear: the official contents list only "main unit + USB-C cable," though a
+  buyer review says one is included — **confirm with the seller before ordering.**
 
 ## Head-to-head
 
