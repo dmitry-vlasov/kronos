@@ -79,7 +79,19 @@ begin
         else
             report "*** FAIL: " & integer'image(errors) & " mismatched bytes ***" severity failure;
         end if;
-        wait for 5 us;
+        -- check the reader returns to ready/idle (needed for back-to-back reads)
+        wait for 50 us;
+        report "ready after read = " & std_logic'image(ready) severity note;
+        if ready = '1' then
+            report "*** ready RETURNED after read (good for Phase 2) ***" severity note;
+        else
+            report "*** BUG: reader did NOT return to ready after read ***" severity warning;
+        end if;
+        -- try a second read to confirm back-to-back works
+        lba <= std_logic_vector(to_unsigned(LBA_TEST, 32));
+        rd_req <= '1'; wait until rising_edge(clk); rd_req <= '0';
+        wait for 600 us;
+        report "second read: byte_idx reached " & integer'image(byte_idx) severity note;
         std.env.stop;
     end process;
 end sim;

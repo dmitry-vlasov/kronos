@@ -68,7 +68,7 @@ architecture rtl of sd_reader is
 
     signal init_ph  : integer range 0 to 5 := 0;   -- CMD0,CMD8,CMD55,ACMD41,CMD58,done
     signal byte_cnt : integer range 0 to 511 := 0;
-    signal crc_cnt  : integer range 0 to 1 := 0;
+    signal crc_cnt  : integer range 0 to 7 := 0;  -- 2 CRC bytes + extra trailing clocks
     signal poll_cnt : integer range 0 to 2000000 := 0;
     signal sdhc     : std_logic := '0';
     signal powerup  : integer range 0 to 9 := 0;
@@ -281,11 +281,14 @@ begin
                         end if;
 
                     -- consume the two CRC bytes
+                    -- read the 2 CRC bytes, then send extra trailing 0xFF clocks so
+                    -- the card releases the bus before the next command (some cards
+                    -- hold the line for a few bytes after a read).
                     when ST_CRC =>
                         if spi_busy = '0' and spi_start = '0' and spi_done = '0' then
                             tx_byte <= x"FF"; spi_start <= '1';
                         elsif spi_done = '1' then
-                            if crc_cnt = 1 then ready <= '1'; state <= ST_IDLE;
+                            if crc_cnt = 5 then ready <= '1'; state <= ST_IDLE;
                             else crc_cnt <= crc_cnt + 1; end if;
                         end if;
 
