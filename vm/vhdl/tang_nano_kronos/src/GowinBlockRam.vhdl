@@ -171,6 +171,10 @@ begin
         );
 
     -- Upper 16 bits - DPB instance 1
+    -- BLK_SEL "000" (matching the low half), not "001": the two halves form a
+    -- 32-bit word by WIDTH cascading (both blocks active in parallel at the same
+    -- address). BLK_SEL is for DEPTH cascading (pick one block by address); using
+    -- "001" here is the wrong idiom and can mis-decode the upper 16 bits.
     dpb_inst_high : DPB
         generic map (
             READ_MODE0 => '0',
@@ -179,8 +183,8 @@ begin
             WRITE_MODE1 => "00",
             BIT_WIDTH_0 => 16,
             BIT_WIDTH_1 => 16,
-            BLK_SEL_0 => "001",
-            BLK_SEL_1 => "001",
+            BLK_SEL_0 => "000",
+            BLK_SEL_1 => "000",
             RESET_MODE => "SYNC"
         )
         port map (
@@ -196,8 +200,8 @@ begin
             CEB => en1,
             RESETB => reset,  -- Connect reset signal
             WREB => we1,
-            BLKSELA => "001",
-            BLKSELB => "001",
+            BLKSELA => "000",
+            BLKSELB => "000",
             ADA => ada_extended,
             DIA => di0(31 downto 16),
             ADB => adb_extended,
