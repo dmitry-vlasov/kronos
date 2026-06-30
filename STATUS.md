@@ -1,8 +1,16 @@
 # Kronos on Tang Nano 9K — Status
 
-**Last updated:** 2026-06-29
-**Bottom line:** The bootloader logic is correct (verified in simulation). Two
-*hardware-only* bugs blocked it, both now understood:
+**Last updated:** 2026-06-30
+**Status: BOOTING ON HARDWARE.** With the data cache bypassed, the board runs our
+bootloader and prints `#booter: too small memory` / `failed to mount XD0` (LED
+read-trace confirms: reads P, G, code; writes '#', not 'T'). The root cause was a
+chain of *hardware-only* bugs the behavioural sim could not reproduce — the final
+and decisive one (#5) being the Gowin-synthesized **data cache** corrupting CPU
+read data; bypassing it (force every access to miss → read straight from the
+proven-good RAM) fixed the boot.
+
+The bootloader logic is correct (verified in simulation). The hardware-only bugs,
+in the order they were peeled back:
 1. **BootROM.vhdl was missing from the synthesized build** → RAM came up all
    zero (clean-zero register screen). **Fixed** by adding it to the Gowin
    project and re-synthesizing (done 2026-06-29).
@@ -14,16 +22,26 @@
    cycle after the address, but `internal_ram` read data needs 2, so the CPU read
    stale RAM and faulted. **Fixed in RTL** by delaying `ack_mem` one cycle.
    (Robustness fixes #2/#3 are correct but were not the actual blocker.)
-4. **THE BLOCKER — cache storage primitive (`GowinBlockRam`).** An LED self-test
-   build proved the main RAM reads+writes perfectly on hardware, yet the CPU still
-   ran the wrong code → the corruption was in the CPU's **cache path**. The CPU
-   logic is identical to the reference Tang Nano port; the only divergence in the
-   cache subsystem was `GowinBlockRam`, which hand-instantiated two 16-bit Gowin
-   DPB primitives with `BLK_SEL`. The GHDL testbenches use `BlockRam_sim` (an
-   inferred BSRAM), so `GowinBlockRam` was the one cache component **never
-   validated in simulation** — and it corrupts cache reads on silicon, while the
-   inferred `internal_ram` works. **Fixed** by reimplementing `GowinBlockRam` as
-   an inferred dual-port BSRAM identical to `BlockRam_sim`. Needs re-synth+reflash.
+4. **Localising the corruption (LED self-tests).** A series of LED diagnostic
+   builds proved: the main RAM reads+writes perfectly on hardware (LED1/LED2), so
+   the CPU's *cache path* corrupts read data. A read-chain trace then showed the
+   RAM bus carries the correct value yet the CPU latches a wrong one — corruption
+   on the cache **return** path, not the RAM or the cache storage. (Reimplementing
+   `GowinBlockRam` as an inferred BSRAM was tried and abandoned — Gowin can't infer
+   a legal `WRITE_MODE` for a true dual-port RAM; the explicit DPB is required and
+   is functionally fine.)
+5. **THE BLOCKER — the Gowin-synthesized data cache (`DataCacheFM`) corrupts CPU
+   reads.** The CPU logic is identical to the reference Tang Nano port and works in
+   behavioural sim, so the divergence is purely in how Gowin maps the cache (its
+   BSRAM/timing), which behavioural sim can't reproduce. **Fixed** by **bypassing
+   the cache**: force `cache_hit0/1 = '0'` so every access misses and reads
+   straight from the proven-good RAM (`do_rg_data <= dat_i`). Slower but correct;
+   verified in sim and **on hardware** (boots, prints the message). Re-enabling the
+   cache later (as an optimisation) would need post-synthesis simulation to find
+   the exact Gowin cache bug.
+6. **Console printed each char repeatedly** (cosmetic, surfaced once the boot
+   actually ran): the LCD console logic wrote every cycle `stb` was held high.
+   **Fixed** by firing once per transaction (rising edge of `stb_lcd_text`).
 
 > This file supersedes the earlier `CURRENT_STATUS.md`, `FINDINGS.md`,
 > `SOLUTION.md`, `BOOTLOADER_ANALYSIS.md`, and `BOOTLOADER_FIX_SUMMARY.md`
