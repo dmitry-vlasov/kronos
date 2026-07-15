@@ -24,8 +24,6 @@ entity sdram_controller is
         T_INIT    : integer := 5000;    -- power-up NOP cycles (>=100 us); sim shrinks
         T_REFI    : integer := 150;     -- auto-refresh interval in cycles (~7.8 us)
         CAS_LAT   : integer := 2;
-        READ_LAT  : integer := 4;        -- cycles from READ cmd to first captured half-word
-                                         -- (CAS_LAT + round-trip register skew; tune on hardware)
         T_RCD     : integer := 2;        -- ACTIVE -> READ/WRITE
         T_RP      : integer := 2;        -- PRECHARGE period
         T_RFC     : integer := 4;        -- AUTO_REFRESH period
@@ -44,6 +42,9 @@ entity sdram_controller is
         wb_cyc   : in  std_logic;
         wb_ack   : out std_logic;
         ready    : out std_logic;        -- '1' once init done
+        read_lat : in  std_logic_vector(3 downto 0) := "0100";  -- READ cmd -> first captured
+                                         -- half-word, in cycles (CAS_LAT + register skew).
+                                         -- Runtime-adjustable to tune SDRAM read capture on HW.
         -- SDRAM device
         sd_a     : out std_logic_vector(12 downto 0);
         sd_ba    : out std_logic_vector(1 downto 0);
@@ -87,7 +88,7 @@ architecture rtl of sdram_controller is
     signal req_we   : std_logic := '0';
     signal req_dat  : std_logic_vector(31 downto 0) := (others => '0');
     signal hw_addr  : unsigned(23 downto 0);          -- half-word address = word*2 (full 24-bit)
-    signal cap_cnt  : integer range 0 to 7 := 0;
+    signal cap_cnt  : integer range 0 to 15 := 0;
 
     signal dq_out   : std_logic_vector(15 downto 0) := (others => '0');
     signal dq_oe    : std_logic := '0';
@@ -198,7 +199,7 @@ begin
                                 state <= S_WRITE_DATA;
                             else
                                 cmd <= CMD_READ; dqm <= "00"; dq_oe <= '0';
-                                cap_cnt <= READ_LAT; state <= S_READ_DATA;
+                                cap_cnt <= to_integer(unsigned(read_lat)); state <= S_READ_DATA;
                             end if;
                         else
                             delay <= delay - 1;

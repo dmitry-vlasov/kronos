@@ -139,11 +139,12 @@ begin
     sdc_cyc   <= boot_cyc when boot_done = '0' else cpu_stb_sdram;
 
     sdc : entity work.sdram_controller
-        generic map (ADDR_BITS => 19, T_INIT => SD_T_INIT, T_REFI => SD_T_REFI, READ_LAT => SD_READ_LAT)
+        generic map (ADDR_BITS => 19, T_INIT => SD_T_INIT, T_REFI => SD_T_REFI)
         port map (
             clk => clk_sys, reset => reset,
             wb_adr => sdc_adr, wb_dat_i => sdc_dat_i, wb_dat_o => sdc_dat_o,
             wb_we => sdc_we, wb_stb => sdc_stb, wb_cyc => sdc_cyc, wb_ack => sdc_ack, ready => sdc_ready,
+            read_lat => conv_std_logic_vector(SD_READ_LAT, 4),
             sd_a => sd_a, sd_ba => sd_ba, sd_dq => sd_dq, sd_cke => sd_cke,
             sd_cs_n => sd_cs_n, sd_ras_n => sd_ras_n, sd_cas_n => sd_cas_n, sd_we_n => sd_we_n,
             sd_dqml => sd_dqml, sd_dqmh => sd_dqmh);
