@@ -31,9 +31,22 @@ synthesises [OneChipKronos](src/OneChipKronos.vhdl) — Kronos + caches + microc
 a 1024-word init'd bring-up RAM holding the stub booter — to confirm the core
 **fits the EP1C12** and meets timing.
 
-Before a board-level build, fill in the real device + pins in
-[kronos_onechip.qsf](kronos_onechip.qsf) from the OneChipBook schematic (the part
-is assumed `EP1C12Q240C8N`; confirm it).
+Device is `EP1C12Q240C8` (Quartus 11.0 has no "N" suffix; C8 = slowest/safest grade).
+Pins are set from the board schematic — see [ONECHIPBOOK_PINOUT.md](ONECHIPBOOK_PINOUT.md).
+
+### Installing Quartus 11.0 on a modern Linux
+
+The 2011 32-bit installer crashes on modern distros ("ImportError: No module named
+_md5"). [tools/install_quartus11_linux.sh](tools/install_quartus11_linux.sh) works
+around it (LD_PRELOAD the installer's own OpenSSL 0.9.8 + the system 32-bit zlib,
+and call `altera_installer_cmd` directly). The installed tools then run natively —
+no workaround needed for `quartus_sh`/`quartus_map`/`quartus_fit`.
+
+### Headless compile (no GUI)
+
+```sh
+~/altera/11.0/quartus/bin/quartus_sh --flow compile kronos_onechip
+```
 
 ### M4K budget (why the bring-up RAM is only 1024 words)
 

@@ -15,13 +15,14 @@
 # ============================================================================
 
 set_global_assignment -name FAMILY "Cyclone"
-set_global_assignment -name DEVICE EP1C12Q240C8N
+set_global_assignment -name DEVICE EP1C12Q240C8
 set_global_assignment -name TOP_LEVEL_ENTITY OneChipKronos
 set_global_assignment -name ORIGINAL_QUARTUS_VERSION 11.0
 set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files
 set_global_assignment -name SDC_FILE kronos_onechip.sdc
-# Board configures from an EPCS flash via Active Serial -> generate a .pof
-set_global_assignment -name CONFIGURATION_SCHEME "ACTIVE SERIAL"
+# Board configures from an EPCS flash via Active Serial. (The .pof is generated
+# separately with quartus_cpf against the EPCS device, so no CONFIGURATION_SCHEME
+# assignment here -- its accepted value differs across Quartus versions.)
 
 # ---- VHDL sources --------------------------------------------------------
 # Local: OneChipBook-specific KronosTypes (trace=false), inferred Altera memory,
@@ -69,3 +70,6 @@ set_location_assignment PIN_48  -to led[5]
 set_location_assignment PIN_49  -to led[6]
 set_location_assignment PIN_50  -to led[7]
 set_location_assignment PIN_240 -to led[8]
+
+set_global_assignment -name LAST_QUARTUS_VERSION 11.0
+set_global_assignment -name RESERVE_ALL_UNUSED_PINS_NO_OUTPUT_GND "AS INPUT TRI-STATED"
