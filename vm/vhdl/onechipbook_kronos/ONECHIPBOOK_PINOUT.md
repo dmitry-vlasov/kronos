@@ -4,11 +4,12 @@ FPGA: **Altera Cyclone EP1C12Q240** (12,060 LE, 239,616 bits M4K RAM), 240-pin P
 Confirm the exact speed grade from the chip marking — assumed **C8N** (Intel refs also list C6N).
 Source: *OneChipBook Series-12 Technical Reference, Rev 1.0* (8086YES!). All numbers below are FPGA pin numbers.
 
-## ⚠ Still needed: master clock
-The Technical Reference tables do **not** list the input oscillator frequency or its
-FPGA clock pin (it's only in the full schematic, p.17). This is the one missing
-constraint for a build — see the question to the user. The FPGA drives the SDRAM
-clock out on pin 38; the *input* reference clock pin is TBD.
+## Clock (confirmed from schematic p.17)
+- **Master oscillator: 21.47727 MHz → pin 28** (`CLK0/LVDSCLK1p`, net `CLK21M`). This is the CPU clock input.
+- Pin 29 (`CLK1/LVDSCLK1n`, net `EXTCLK`) = alternate external clock input.
+- Pin 38 (`IO38/PLL1_OUTp`, net `MCLK`, via R8 33Ω) = **SDRAM clock, a PLL1 output** — the SDRAM is clocked by the FPGA's PLL, not the raw oscillator. Pin 39 (`PLL1_OUTn`) = `MCKE`.
+- So the real design feeds pin 28 → altpll (PLL1) → CPU clock + SDRAM clock (out pin 38). The bring-up just clocks the core directly from pin 28.
+- Active Serial config pins (from schematic): 24 nCSO/AS_CS, 25 DATA0/AS_DI, 36 DCLK/AS_CK, 37 ASDO/AS_DO, 26 nCONFIG.
 
 ## Configuration / programming
 - **Active Serial (AS)** to an EPCS config flash via a USB Blaster (a "simplified"
