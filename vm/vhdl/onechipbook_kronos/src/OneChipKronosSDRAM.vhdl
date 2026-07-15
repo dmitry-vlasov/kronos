@@ -18,11 +18,15 @@ use work.BootImage.all;
 
 entity OneChipKronosSDRAM is
     generic (
-        USE_PLL      : boolean := true;
-        RESET_CYCLES : integer := 200000;   -- power-on delay after PLL lock; sim shrinks
-        SD_T_INIT    : integer := 5000;
-        SD_T_REFI    : integer := 150;
-        SD_READ_LAT  : integer := 4
+        -- USE_PLL=false: clock the CPU/controller straight from the 21.48 MHz
+        -- oscillator and drive the SDRAM clock (pin 38) from logic -- no PLL
+        -- needed for a first bring-up. Set true (+ a MegaWizard `sdram_pll`) for
+        -- the robust, phase-tuned version.
+        USE_PLL      : boolean := false;
+        RESET_CYCLES : integer := 200000;   -- power-on delay (~9 ms); sim shrinks
+        SD_T_INIT    : integer := 5000;     -- SDRAM power-up NOPs (~230 us > 100 us)
+        SD_T_REFI    : integer := 150;      -- refresh every ~7 us
+        SD_READ_LAT  : integer := 4         -- read-capture latency; tune on hardware
     );
     port (
         clk      : in    std_logic;                       -- board osc, pin 28 (21.48 MHz)

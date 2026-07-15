@@ -3,10 +3,13 @@
 # Target: Altera Cyclone EP1C12Q240C8 (Quartus II 11.0sp1).
 # Top: OneChipKronosSDRAM (CPU + SDRAM controller + boot-copy from M4K image).
 #
-# PREREQUISITE: generate the PLL wrapper `sdram_pll` with the MegaWizard (altpll):
-#   inclk0 = 21.48 MHz (pin 28); c0 = 21.48 MHz 0deg (system);
-#   c1 = 21.48 MHz, phase -90deg (SDRAM clock, out pin 38); locked output on.
-#   Save it as sdram_pll and add the generated file to this project.
+# FIRST TEST: no PLL needed -- the top defaults to USE_PLL=false, clocking the
+#   CPU straight from the 21.48 MHz oscillator and driving the SDRAM clock (pin 38)
+#   from logic. Just compile + flash. If SDRAM reads are unreliable, either tune
+#   SD_READ_LAT (top generic) or move to the PLL version:
+# ROBUST: generate a MegaWizard altpll `sdram_pll` (inclk0 21.48MHz -> c0 sys,
+#   c1 -90deg SDRAM clock pin 38, locked on), add its file below, and set the
+#   top's USE_PLL generic true.
 # ============================================================================
 
 set_global_assignment -name FAMILY "Cyclone"
