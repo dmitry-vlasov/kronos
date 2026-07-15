@@ -65,15 +65,30 @@ Uses the `*_sim.vhdl` CPU variants (the real `cpu/` files don't compile under GH
 due to a textio `write()` overload — Quartus is unaffected) plus the **same**
 inferred Altera memory the synthesis build uses.
 
-## Next stages (need the board / its schematic)
+## M0 done on hardware; M2 (SDRAM) sim-verified
 
-1. **altpll** clocking (replace the raw clock).
-2. **SDRAM controller** — 32 MB main memory on the Wishbone bus (reuse the board's
-   OneChipMSX reference core). This is what lets the genuine 2-stage `xd0.dsk`
-   loader (needs ≥64 KB) and the full OS fit.
-3. **SD boot** — `sd_reader` + `sd_boot_loader` are already written and
-   vendor-neutral (see `../tang_nano_kronos`); just reassign pins.
-4. **VGA** text console (replace the LED/console latch) + **PS/2** keyboard — first
-   interactive I/O. Reuse the OneChipMSX VGA/PS2 controllers.
-5. Re-test the **data cache** on Altera silicon (its read-corruption bug was
-   Gowin-synthesis-specific; it may work here, or need the same bypass).
+- **M0** (blink/boot from M4K) — flashed, runs on the board ✓
+- **M2** — the CPU boots from the **32 MB SDRAM** ([OneChipKronosSDRAM](src/OneChipKronosSDRAM.vhdl)):
+  `sdram_controller` (Wishbone SDR controller) + a boot-copy FSM that fills SDRAM
+  from an M4K image, then the CPU warm-restarts out of SDRAM. Sim-verified
+  (`sim/compile_onechip_sdram.sh` → PASS). **This clears the RAM wall** — the OS
+  can fit. Synthesis project: `kronos_onechip_sdram.{qpf,qsf,sdc}`.
+
+### M2 hardware bring-up
+
+1. **Generate the PLL** in Quartus (MegaWizard → altpll), name it `sdram_pll`:
+   inclk0 = 21.48 MHz; c0 = 21.48 MHz 0°; **c1 = 21.48 MHz, −90°** (SDRAM clock,
+   pin 38); enable `locked`. Add the generated file to the `.qsf` (uncomment the line).
+2. Compile `kronos_onechip_sdram` (11.0sp1) → `.pof`, flash as in M0.
+3. Watch the LEDs: **LED1 blink**, **LED2** = SDRAM ready, **LED3** = boot image
+   copied, **LED4** = CPU fetched code from SDRAM, **LED5** = wrote `#`, **LED6** = halted.
+4. If reads are wrong, **tune** `SD_READ_LAT` (in the top's generic) and the PLL c1
+   phase together — the classic SDRAM read-capture alignment.
+
+## Next stages
+
+3. **SD boot** — `sd_reader` + `sd_boot_loader` are written and vendor-neutral
+   (see `../tang_nano_kronos`); load the real OS image into SDRAM, then boot it.
+4. **VGA** text console + **PS/2** keyboard — first interactive I/O (reuse OneChipMSX).
+5. Re-test the **data cache** on Altera silicon (its Gowin read-corruption bug may
+   not recur; its altsyncram RDW is DONT_CARE now).
