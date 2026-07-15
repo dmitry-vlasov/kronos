@@ -15,8 +15,9 @@ W="--workdir=work"
 STD="--std=93 -fsynopsys -fexplicit -frelaxed"
 STD0="--std=93 -fsynopsys -frelaxed"
 
-echo "-- inferred Altera memory (Quartus M4K / LUT-RAM; same file for sim) --"
-ghdl -a $STD  $W $SRC/BlockRam.vhdl $SRC/DistrRam.vhdl
+echo "-- memory: DistrRam from src (portable); BlockRam behavioural for sim --"
+echo "   (synthesis uses the altsyncram BlockRam in ../src; GHDL can't elaborate it)"
+ghdl -a $STD  $W BlockRam_sim.vhdl $SRC/DistrRam.vhdl
 
 echo "-- core (microcode/types real; logic via *_sim) --"
 ghdl -a $STD0 $W $CPU/uCmdBits.vhdl $CPU/KronosTypes.vhdl $CPU/Microcode.vhdl
