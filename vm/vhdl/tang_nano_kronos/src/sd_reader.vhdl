@@ -14,7 +14,8 @@ use ieee.numeric_std.all;
 
 entity sd_reader is
     generic (
-        CLK_DIV : integer := 64
+        CLK_DIV  : integer := 64;
+        POLL_MAX : integer := 1000000   -- response poll timeout (SPI bytes) before error
     );
     port (
         clk        : in  std_logic;                      -- system clock
@@ -219,7 +220,7 @@ begin
                         elsif spi_done = '1' then
                             if rx_byte(7) = '0' then
                                 r1 <= rx_byte; state <= ST_AFTER_R1;
-                            elsif poll_cnt >= 1000000 then
+                            elsif poll_cnt >= POLL_MAX then
                                 err_r <= '1'; state <= ST_FAIL;
                             else
                                 poll_cnt <= poll_cnt + 1;
@@ -263,7 +264,7 @@ begin
                         elsif spi_done = '1' then
                             if rx_byte = x"FE" then
                                 byte_cnt <= 0; state <= ST_DATA;
-                            elsif poll_cnt >= 1000000 then
+                            elsif poll_cnt >= POLL_MAX then
                                 err_r <= '1'; state <= ST_FAIL;
                             else
                                 poll_cnt <= poll_cnt + 1;
