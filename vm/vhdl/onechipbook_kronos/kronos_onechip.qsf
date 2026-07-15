@@ -2,7 +2,8 @@
 # Quartus settings for the OneChipBook Kronos core port (bring-up / fit test).
 #
 # Target: Altera Cyclone EP1C12 on the OneChipBook 1.2.
-# Toolchain: Quartus II 13.0sp1 (last version supporting Cyclone I).
+# Toolchain: Quartus II 11.0sp1 -- the LAST version supporting the original
+# Cyclone (EP1C12); support was removed in 11.1. NOT 13.0sp1 (that's Cyclone II).
 #
 # This builds the vendor-neutral Kronos core (CPU + caches + microcode) with
 # inferred M4K memory and the stub booter, to confirm it synthesises and FITS
@@ -16,7 +17,7 @@
 set_global_assignment -name FAMILY "Cyclone"
 set_global_assignment -name DEVICE EP1C12Q240C8N
 set_global_assignment -name TOP_LEVEL_ENTITY OneChipKronos
-set_global_assignment -name ORIGINAL_QUARTUS_VERSION 13.0
+set_global_assignment -name ORIGINAL_QUARTUS_VERSION 11.0
 set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files
 set_global_assignment -name SDC_FILE kronos_onechip.sdc
 # Board configures from an EPCS flash via Active Serial -> generate a .pof

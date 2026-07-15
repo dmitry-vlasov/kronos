@@ -24,8 +24,9 @@ The one inferred memory file is shared by **both** Quartus (M4K) and GHDL (sim).
 
 ## Build (Quartus)
 
-The EP1C12 is Cyclone I — supported only up to **Quartus II 13.0sp1** (not modern
-Quartus Prime). Open [kronos_onechip.qpf](kronos_onechip.qpf), then Compile. This
+The EP1C12 is the *original* Cyclone — supported only up to **Quartus II 11.0sp1**
+(removed in 11.1; note 13.0sp1 is the last for Cyclone *II*, not I). Not modern
+Quartus Prime. Open [kronos_onechip.qpf](kronos_onechip.qpf), then Compile. This
 synthesises [OneChipKronos](src/OneChipKronos.vhdl) — Kronos + caches + microcode +
 a 1024-word init'd bring-up RAM holding the stub booter — to confirm the core
 **fits the EP1C12** and meets timing.
