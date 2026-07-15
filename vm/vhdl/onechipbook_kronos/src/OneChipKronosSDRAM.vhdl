@@ -26,7 +26,8 @@ entity OneChipKronosSDRAM is
         RESET_CYCLES : integer := 200000;   -- power-on delay (~9 ms); sim shrinks
         SD_T_INIT    : integer := 5000;     -- SDRAM power-up NOPs (~230 us > 100 us)
         SD_T_REFI    : integer := 150;      -- refresh every ~7 us
-        SD_READ_LAT  : integer := 4         -- read-capture latency; tune on hardware
+        SD_READ_LAT  : integer := 3         -- read-capture latency: 3 measured on hardware
+                                            -- (self-test lit LED3); sim uses 4 explicitly
     );
     port (
         clk      : in    std_logic;                       -- board osc, pin 28 (21.48 MHz)
