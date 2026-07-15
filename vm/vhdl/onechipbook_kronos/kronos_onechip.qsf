@@ -39,9 +39,29 @@ set_global_assignment -name VHDL_FILE ../5.0/cpu/DataCacheFM.vhdl
 set_global_assignment -name VHDL_FILE ../5.0/cpu/DataStorage.vhdl
 set_global_assignment -name VHDL_FILE ../5.0/cpu/Kronos.vhdl
 
-# ---- Pins (PLACEHOLDERS -- fill from the OneChipBook schematic) -----------
-# The board clock and LED/GPIO pins are unknown until the schematic is in hand.
-# Until then, leave them unassigned (Quartus auto-places with a warning, which is
-# fine for a synthesis/fit test). Example once known:
-#   set_location_assignment PIN_xx -to clk
-#   set_location_assignment PIN_yy -to led[0]
+# ---- Pins (from the OneChipBook-12 Technical Reference; see ONECHIPBOOK_PINOUT.md) ----
+
+# IMPORTANT on a populated board: don't let Quartus drive unused pins (they touch
+# the SDRAM/VGA/keyboard/etc). Tri-state everything we don't assign.
+set_global_assignment -name RESERVE_ALL_UNUSED_PINS "AS INPUT TRI-STATED"
+
+# !! CLOCK -- STILL UNKNOWN !! The Tech-Ref tables don't give the input oscillator
+# pin/frequency (it's only in the schematic, p.17). The design CANNOT run on the
+# board until clk is on the real oscillator pin. Fill this in, then remove the
+# VIRTUAL note below:
+# set_location_assignment PIN_?? -to clk        # <-- board oscillator input (TBD)
+
+# RESET, active-low (pin 153); weak pull-up in case it floats when FN+R isn't pressed
+set_location_assignment PIN_153 -to rst_n
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to rst_n
+
+# 9 status LEDs
+set_location_assignment PIN_43  -to led[0]
+set_location_assignment PIN_44  -to led[1]
+set_location_assignment PIN_45  -to led[2]
+set_location_assignment PIN_46  -to led[3]
+set_location_assignment PIN_47  -to led[4]
+set_location_assignment PIN_48  -to led[5]
+set_location_assignment PIN_49  -to led[6]
+set_location_assignment PIN_50  -to led[7]
+set_location_assignment PIN_240 -to led[8]

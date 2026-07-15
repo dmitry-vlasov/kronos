@@ -11,13 +11,13 @@ end tb_onechip;
 
 architecture sim of tb_onechip is
     signal clk : std_logic := '0';
-    signal led : std_logic_vector(7 downto 0);
+    signal led : std_logic_vector(8 downto 0);
     signal done : boolean := false;
 begin
     -- DUT with a short power-on reset so the sim reaches the CPU quickly
     dut : entity work.OneChipKronos
         generic map (RESET_CYCLES => 20)
-        port map (clk => clk, led => led);
+        port map (clk => clk, rst_n => '1', led => led);
 
     clk_gen : process
     begin

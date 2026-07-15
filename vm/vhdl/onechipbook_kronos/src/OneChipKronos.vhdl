@@ -25,7 +25,8 @@ entity OneChipKronos is
     );
     port (
         clk   : in  std_logic;                       -- raw board clock (altpll added later)
-        led   : out std_logic_vector(7 downto 0)     -- status / diagnostics (placeholder pins)
+        rst_n : in  std_logic;                       -- board RESET, active-low (pin 153 / FN+R)
+        led   : out std_logic_vector(8 downto 0)     -- the 9 status LEDs (pins 43-50, 240)
     );
 end OneChipKronos;
 
@@ -76,12 +77,17 @@ begin
 
     clock <= clk;   -- raw clock for the bring-up; altpll comes with the real board
 
-    -- power-on reset (~1M cycles), then the CPU is free to run (RAM already loaded)
+    -- Reset: power-on delay (~RESET_CYCLES), restarted while the board reset
+    -- (active-low, pin 153 / FN+R) is held. The RAM is already loaded, so once
+    -- reset releases the CPU runs immediately.
     process (clock)
     begin
         if rising_edge(clock) then
             prescaler <= prescaler + 1;
-            if reset_cnt = RESET_CYCLES then
+            if rst_n = '0' then
+                reset <= '1';
+                reset_cnt <= 0;
+            elsif reset_cnt = RESET_CYCLES then
                 reset <= '0';
             else
                 reset <= '1';
@@ -163,14 +169,16 @@ begin
         end if;
     end process;
 
-    -- LEDs (active-high here; invert in the .qsf/board if the LEDs are active-low)
-    led(0) <= prescaler(23);     -- heartbeat
-    led(1) <= diag_rd_code;      -- CPU fetched the boot code
+    -- 9 status LEDs (polarity assumed active-high; if the board's LEDs are
+    -- active-low, the heartbeat still proves life — invert here or in the .qsf).
+    led(0) <= prescaler(23);     -- heartbeat (FPGA + clock alive)
+    led(1) <= diag_rd_code;      -- CPU fetched the boot code (0x07F00012)
     led(2) <= diag_wrote;        -- CPU ran the booter (wrote '#')
     led(3) <= diag_idle;         -- CPU halted (booter completed)
     led(4) <= cpu_halted;
-    led(5) <= reset;
-    led(6) <= '0';
+    led(5) <= reset;             -- lit while held in reset
+    led(6) <= wb_cyc;            -- Wishbone bus activity (CPU is running)
     led(7) <= '0';
+    led(8) <= '0';
 
 end architecture Behaviour;
