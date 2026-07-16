@@ -116,15 +116,62 @@ then the CPU executes from address 0 (mem[0]=0x90) in a loop. The fault is a
   FPGA microcode ever actually booted the real OS on hardware — the stub is all
   that's proven — so the microcode itself is a live suspect for complex paths.
 
-### Recommended next approach (top-level probing has hit its limit)
-1. Instrument the reference VM (vm/int, C++, fast) to print a PC/opcode/regs
-   trace of the boot (it has `trace()` calls — find the enable). That's the
-   golden path.
-2. Get a comparable RTL trace: sim/Decode_trace.vhdl prints opcode(i_bus)+uaddr
-   per cmd_end, time-gated — widen the gate to the trap window and correlate.
-   Or instrument DataCacheFM_realcache to log hit/miss+data for the faulting
-   line once F_fault is known.
-3. Diff the two traces to find the first divergent instruction/value.
+### Eliminations (each proven by an identical trap, don't re-test)
+* **The CPU core is NOT the bug.** A 100%-REAL core (real Decode /
+  InstructionCache / DataStorage / Kronos with only trace stripped, in
+  sim/real_*.vhdl, + DataCacheFM_realcache) traps IDENTICALLY to the *_sim
+  build. So the *_sim stand-ins are faithful and the real core (proven to boot
+  the OS on Spartan-3 per user photos) reproduces the fault. Build: analyze
+  real_Decode/real_InstructionCache/real_DataStorage/real_Kronos instead of the
+  *_sim ones (all entity names match; they're drop-in).
+
+* **The SDRAM controller is NOT the bug.** Swapping it for sim/ideal_memory.vhdl
+  (a flat 1-cycle SRAM-like memory, drop-in for the sdram_controller entity)
+  produces the IDENTICAL trap (`... PC 00000156 -> 0`, same panic, same mem[0]
+  loop). So the fault is deterministic and memory-timing-independent — not the
+  SDRAM controller, cache-vs-SDRAM coherence, or read latency. Build it with the
+  same compile as compile_onechip_m3b.sh but analyze ideal_memory.vhdl in place
+  of sdram_controller.vhdl (probes must use to_integer(SIGNED(..)) — data words
+  have bit 31 set and overflow unsigned->integer).
+* **Boot register setup matches the VM.** vm/int RestoreRegisters (VM.cpp) does
+  P=mem[0], G=mem[P], F=mem[G], L=mem[P+1], PC=mem[P+2], M/S/H=mem[P+3..5] —
+  identical to the microcode rs_mode="01". (The VM also does H-=AStackSize+1 +
+  RestoreAStack, but that's for its SOFTWARE expr-stack; the FPGA uses hardware
+  stack regs, so N/A.)
+
+### The fault is in memory_top's probe loop (golden VM trace obtained)
+The reference VM boots (`vm/int/build-release`, built -DKTRACE, traces PC/IR/
+regs to stderr; `kronos_vm xd0.dsk xd1.dsk 2>trace`). Decoded:
+* Boot: F=434 stage-1 → CF → ... → **memory_top is the procedure at F=227**.
+* **PC is a BYTE offset from F**, not a word address — my earlier "cl6 at word
+  342" was WRONG. Trap PC=0x156=342 is byte 342 from F=227 = the memory_top
+  loop's **NEQ (0xA5)** comparison. The loop (bytes 321-361): MOVE fill, li4
+  pattern, ssw0 (write mem[a]), lsw0 (read mem[a]), **NEQ** (readback != pattern),
+  NOT, jzf (exit if differs), a+=bank, repeat. The VM runs it 16× (16×64K =
+  4 MB) then the 17th read is OutOfRange → exits → "4096KB memory".
+* My RTL faults on ~the FIRST iteration (range reaches 65493 = one 64K bank,
+  then collapses). So the write/read/compare of the probe word faults where the
+  VM succeeds. The trap "-> 00000000" is the boot's panic handler.
+* One concrete VM-vs-RTL delta seen in the trace: **H=917 in the VM vs 933 in my
+  RTL** (the VM does H-=AStackSize+1 for its software expr-stack; the FPGA uses
+  hardware stack regs). Probably benign (higher H = more permissive) but not yet
+  ruled out.
+
+### Recommended next approach
+The core is proven (boots the OS on Spartan-3 per user photos), memory and
+register setup are ruled out, and the trap is before any io2/io0/io1 (pure
+computation: memory_top + read_system start, using standard opcodes that are
+byte-identical to the proven ROM). So the suspect list is now: (a) a *_sim CPU
+variant diverging from the REAL core on a complex sequence (they were only ever
+validated on the stub) — BUILD THE FULLY-REAL CORE in sim: strip the trace
+blocks from the real Decode/InstructionCache/DataStorage/Kronos like
+DataCacheFM_realcache, and run; if it boots, a *_sim was the culprit; (b) the
+microcode dispatch retarget interacting with something. Cross-check with a
+reference-VM instruction trace (vm/int has trace() calls) vs sim/Decode_trace.
+NB: the 5.0 ROM's ORIGINAL 0x90-0x97 dispatch was sio_read/sio_write/IO6/IO7,
+NOT io0/io1/io2 — so Spartan-3 booted a disk via a DIFFERENT (ATA/memory-mapped)
+path; the vm/int xd0.dsk + io2 convention (what we target) is proven only by the
+reference VM, not by that Spartan-3 build.
 
 ### Console is MEMORY-MAPPED at 0x7F000 (not the DL11!)
 

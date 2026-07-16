@@ -278,12 +278,6 @@ begin
                                         dma_adr_r <= wr_ptr;
                                         dma_dat_r <= s_data & wbuf;   -- little-endian word
                                         dma_pend  <= '1';
-                                        -- synthesis translate_off
-                                        if wr_ptr = 0 or wr_ptr = 233 or wr_ptr = 342 or wr_ptr = 434 then
-                                            report "BOOTLD word " & integer'image(to_integer(wr_ptr)) &
-                                                   " = " & integer'image(to_integer(unsigned(s_data & wbuf))) severity note;
-                                        end if;
-                                        -- synthesis translate_on
                                         wr_ptr    <= wr_ptr + 1;
                                     else                          -- io2: DATA register
                                         if dat_valid = '1' then dma_over <= '1'; end if;

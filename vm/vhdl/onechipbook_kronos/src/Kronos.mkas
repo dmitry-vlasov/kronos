@@ -433,8 +433,6 @@ trap-41:[ x_const=0x41 z=1 ]
 trap-49:[ x_const=0x49 z=1 ]
         [ goto=trap ]
 
-trap-4a-push-r3-r2:
-        [ x=3 z=rg_stk ]
 trap-4a-push-r2:
         [ x=2 z=rg_stk ]
 trap-4a:[ x_const=0x4a z=1 ]
@@ -1189,15 +1187,17 @@ cl_m:   [ mem_write=2 x=rg_s y=rg_pc ]
         [ x=rg_s z=rg_l ]
         [ x=rg_s alu=alu_add y_const=4 z=rg_s return ]
 
-INCL:   [ x=2 alu=alu_sub y_const=0x20 flag=flag_not_c ]
-        [ x=rg_stk z=3 goto=trap-4a-push-r3-r2 ]
+INCL:   [ x=2 alu=alu_bic y_const=0x1f z=3 ]
+        [ x=3 alu=alu_ror_xy y_const=5 z=3 ]
+        [ x=rg_stk alu=alu_add y=3 z=3 ]
         [ x_const=1 alu=alu_rol_xy y=2 z=1 ]
         [ mem_read=0 x=3 z=4 ]
         [ x=4 alu=alu_or y=1 z=4 ]
         [ mem_write=0 x=3 y=4 return ]
 
-EXCL:   [ x=2 alu=alu_sub y_const=0x20 flag=flag_not_c ]
-        [ x=rg_stk z=3 goto=trap-4a-push-r3-r2 ]
+EXCL:   [ x=2 alu=alu_bic y_const=0x1f z=3 ]
+        [ x=3 alu=alu_ror_xy y_const=5 z=3 ]
+        [ x=rg_stk alu=alu_add y=3 z=3 ]
         [ x_const=1 alu=alu_rol_xy y=2 z=1 ]
         [ mem_read=0 x=3 z=4 ]
         [ x=4 alu=alu_bic y=1 z=4 ]
@@ -1613,10 +1613,6 @@ QUIT:   [ goto=console ]
         [ x=rg_stk z=2 flag=flag_z goto=SHR ]
         [ x=rg_stk alu=alu_rol_xy y=rg_stk z=rg_stk return ]
         [ x=rg_stk alu=alu_ror_xy y=rg_stk z=rg_stk return ]
-// Kronos-3 VM convention (see defCodes.d + M3B_DESIGN.md):
-// 0x90 inp, 0x91 out, 0x92 io2(disk), 0x93 io3(putchar->console),
-// 0x95 rcmp, 0x96 wmv, 0x97 bmv(deferred: traps). Old-convention
-// sio_read@92 and IO6/IO7@96/97 retired (routines kept, unreferenced).
 0x790   [ goto=IO0 ]
         [ goto=IO1 ]
         [ goto=IO2 ]

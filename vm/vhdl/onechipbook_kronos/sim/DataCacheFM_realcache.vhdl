@@ -282,19 +282,6 @@ begin
     d0_error <= do0_rg_error;
     d1_error <= do1_rg_error;
 
-    -- DEBUG: watch cache reads of word 233 (cl6 target mem[F+6])
-    dbg233 : process (clock)
-    begin
-        if clock'event and clock = '1' and stall = '0' then
-            if a0_read = '1' and a0_bus(18 downto 0) = "0000000000011101001" then
-                report "CACHE233 rd hit0=" & std_logic'image(cache_hit0) &
-                       " do0_data=" & integer'image(to_integer(unsigned(do0_data))) &
-                       " en0=" & std_logic'image(cache_en0) &
-                       " valid=" & std_logic'image(do0_keys(cache_valid)) severity note;
-            end if;
-        end if;
-    end process;
-
     process (clock)
         variable rd : boolean;
         variable wr : boolean;

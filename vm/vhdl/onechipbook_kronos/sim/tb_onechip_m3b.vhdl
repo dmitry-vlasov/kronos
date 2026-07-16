@@ -126,8 +126,8 @@ begin
             if dbg_stb = '1' and dbg_ack = '1' then
                 h_adr(hp) := to_integer(unsigned(dbg_adr));
                 h_we(hp)  := 0; if dbg_we = '1' then h_we(hp) := 1; end if;
-                h_dat(hp) := to_integer(unsigned(dbg_dat));
-                h_dati(hp):= to_integer(unsigned(dbg_dati));
+                h_dat(hp) := to_integer(signed(dbg_dat));
+                h_dati(hp):= to_integer(signed(dbg_dati));
                 hp := (hp + 1) mod 48;
                 if to_integer(unsigned(dbg_adr)) = 0 then zrun := zrun + 1;
                 else zrun := 0; end if;
@@ -146,8 +146,8 @@ begin
             -- probe every completed access to word 233 (mem[F+6], the cl6 target)
             if dbg_stb = '1' and dbg_ack = '1' and to_integer(unsigned(dbg_adr)) = 233 then
                 report "MEM233 we=" & std_logic'image(dbg_we) &
-                       " wdata=" & integer'image(to_integer(unsigned(dbg_dat))) &
-                       " rdata=" & integer'image(to_integer(unsigned(dbg_dati))) severity note;
+                       " wdata=" & integer'image(to_integer(signed(dbg_dat))) &
+                       " rdata=" & integer'image(to_integer(signed(dbg_dati))) severity note;
             end if;
             if dbg_stb = '1' and prev_stb = '0' then
                 ad := to_integer(unsigned(dbg_adr));

@@ -660,6 +660,13 @@ void VM::Run(bool init_bDebug)
         PCs = PC;
         IR  = code[PC++];
 
+#ifdef KTRACE
+        { static long _n=0;
+          if (_n < 60000)
+            fprintf(stderr, "%ld PC=%d IR=%02X F=%d G=%d L=%d S=%d H=%d sp=%d\n",
+                    _n, PCs, IR, F, G, L, S, H, sp);
+          _n++; }
+#endif
 //      Sleep(0);
 //      trace("PC = %08x IR = %02X\n", PC, IR);
 
