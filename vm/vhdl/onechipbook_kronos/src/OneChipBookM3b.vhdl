@@ -218,13 +218,13 @@ begin
             sd_clk => sd_sclk, sd_cs => sd_cs, sd_mosi => sd_mosi, sd_miso => sd_miso);
 
     -- ------------------------------------------------ DL11 console + UART
-    -- The real Excelsior boot chain writes its console via a MEMORY-MAPPED
-    -- console at word 0x7F000 (like the bring-up stub), NOT the DL11 inp/out
-    -- registers. So a write to 0x7F000 is steered into the DL11's XBUF (reg 3)
-    -- and transmitted on the UART; genuine DL11 register access (0xFB8-0xFBB)
-    -- still works for code that uses inp/out. (con_stb = either source.)
-    con_stb    <= dl11_stb or (sel_legacy and cpu_cyc and cpu_stb and cpu_we and not io_ack);
-    con_reg    <= "11" when (sel_legacy = '1' and cpu_we = '1') else cpu_adr(1 downto 0);
+    -- The real Excelsior boot chain writes its console via io1 (out) to the
+    -- DL11 at 0xFB8-0xFBB (confirmed in the reference-VM trace), NOT a
+    -- memory-mapped console at 0x7F000. 0x7F000 is just plain RAM the booter's
+    -- memory_top() probe fills -- routing it to the UART produced phantom
+    -- "trap dump" garbage. So the DL11 is the ONLY console.
+    con_stb    <= dl11_stb;
+    con_reg    <= cpu_adr(1 downto 0);
 
     console : entity work.dl11_console
         generic map (BAUD_DIV => BAUD_DIV)
