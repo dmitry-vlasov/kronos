@@ -241,6 +241,37 @@ takes a different branch there. The panic string format ("G .. F .. PC .. -> .."
 should be findable in the boot code / excelsior sources to identify the routine
 and what calls it.
 
+### Iteration 6 (2026-07-16) — ROOT CAUSE: cache serves hit=1 with data=0 for code
+Traced the exact "branch." It is NOT a software branch — the CPU executes ZEROS:
+* PC trajectory after the MOVE: the li4 at pc=322 decodes (op=0x12), but every
+  fetched byte from pc=323 on reads 0 (the li4 immediate at pc=325 should be 0x01,
+  reads 0; pc=327+ = slw4/etc. all read 0x00=li0). So the instruction fetch of the
+  memory_top code (words 307+) returns 0.
+* Cache probe on the instruction port (a1) for words 305-317: **cache_hit1='1'
+  (valid tag, key match, no collision) but do1_data=0** for words 309-313. The
+  cache has VALID TAGS but ZERO DATA for the code. (Word 308: miss, and the refill
+  data register still holds word 307 = an off-by-one/stale refill too.)
+* MEMORY holds the code correctly (mem[307..317] = disk). So the shared I/D
+  DataCache's DATA store is zeroed for the code lines while the TAG store still
+  says valid+matching -> the fetch "hits" and returns 0x00.
+* Mechanism: the MOVE writes mem[453..65535] via the data port (a0). Those
+  addresses ALIAS the code lines in the direct-mapped 512-entry cache (e.g. word
+  821 -> index 309, same as word 309). The write updates the tag/valid (and/or the
+  dual-port BlockRam read-during-write) but leaves the DATA store 0 for the
+  instruction port -> tag/data inconsistency. So the CPU fetches 0x00 for the code,
+  runs li0 garbage to pc=342, and falls into the panic printer that hangs.
+* Sim-specific: the OS boots on Spartan-3 with the same cache, so the real
+  Xilinx/Altera dual-port BSRAM does NOT exhibit this. The bug is in how
+  BlockRam_sim / the DataCache tag-vs-data update behaves in GHDL.
+
+NEXT: find the DataCache FSM path that updates the key/valid BlockRam but not the
+data BlockRam for an aliasing write (the `a0_write1 and (tlb_hit0=0 or
+tlb_data0(tlb_tag_ce)=1)` case, ~line 469, updates only dirty/valid/key/error),
+or the cross-port (a0 write / a1 read) read-during-write in BlockRam_sim. Probe
+we0dat vs we0key and di1_data on the refill of word 309, and check the dual-port
+same-index write/read behaviour. Fixing the BlockRam model or that FSM case
+should let the code fetch return real data and the boot proceed.
+
 ### Earlier recommended approach (still valid)
 The core is proven (boots the OS on Spartan-3 per user photos), memory and
 register setup are ruled out, and the trap is before any io2/io0/io1 (pure
