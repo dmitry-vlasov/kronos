@@ -56,9 +56,10 @@ set_global_assignment -name RESERVE_ALL_UNUSED_PINS "AS INPUT TRI-STATED"
 # PLL1_OUTp on pin 38). EXTCLK on pin 29 is an alternate external clock input.
 set_location_assignment PIN_28 -to clk
 
-# RESET, active-low (pin 153); weak pull-up in case it floats when FN+R isn't pressed
+# RESET, active-low (pin 153). NB: 153 is a dedicated clock pin (CLK2) used here as
+# a plain input -- it does NOT support a weak pull-up, so none is set (the board
+# drives this signal from FN+R / the expansion slot).
 set_location_assignment PIN_153 -to rst_n
-set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to rst_n
 
 # 9 status LEDs
 set_location_assignment PIN_43  -to led[0]

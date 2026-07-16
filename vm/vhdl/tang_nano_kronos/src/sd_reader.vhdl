@@ -6,7 +6,9 @@ use ieee.numeric_std.all;
 --
 -- Initialises the card in SPI mode (CMD0 / CMD8 / ACMD41 / CMD58) and reads
 -- 512-byte sectors with CMD17, streaming the bytes out one per strobe. Supports
--- SDv2 / SDHC (block addressing) and SDv1 / SDSC (byte addressing).
+-- SDv2 / SDHC (block addressing) and SDv1 / SDSC (byte addressing). If CMD8 is
+-- rejected (v1 card) ACMD41 is sent with arg 0 (HCS/window bits are reserved
+-- there); if ACMD41 gets nowhere for ACMD_MAX/2 rounds, falls back to CMD1.
 --
 -- Tang Nano 9K pins (LVCMOS33): SCLK=36, MOSI=37, CS=38, MISO=39.
 -- SPI clock = clk / (2*CLK_DIV); at 27 MHz, CLK_DIV=64 => ~211 kHz (safe for the
@@ -15,7 +17,8 @@ use ieee.numeric_std.all;
 entity sd_reader is
     generic (
         CLK_DIV  : integer := 64;
-        POLL_MAX : integer := 1000000   -- response poll timeout (SPI bytes) before error
+        POLL_MAX : integer := 1000000;  -- response poll timeout (SPI bytes) before error
+        ACMD_MAX : integer := 5000      -- ACMD41 init retries before error (~5 s @ 168 kHz)
     );
     port (
         clk        : in  std_logic;                      -- system clock
@@ -29,7 +32,15 @@ entity sd_reader is
         sd_clk     : out std_logic;
         sd_cs      : out std_logic;
         sd_mosi    : out std_logic;
-        sd_miso    : in  std_logic
+        sd_miso    : in  std_logic;
+        -- debug taps (leave unconnected in normal use)
+        dbg_ph     : out std_logic_vector(2 downto 0);  -- init phase (freezes at failure point)
+        dbg_r1     : out std_logic_vector(7 downto 0);  -- last R1 response
+        dbg_flags  : out std_logic_vector(5 downto 0);  -- sticky per-command init results:
+                                                        -- 0 CMD0 R1=01, 1 CMD8 R1=01, 2 CMD8 illegal,
+                                                        -- 3 CMD8 CRC err, 4 CMD8 R7 echo ok, 5 CMD55 R1=01
+        dbg_acmd_r1 : out std_logic_vector(7 downto 0); -- last R1 from ACMD41
+        dbg_cmd1_r1 : out std_logic_vector(7 downto 0)  -- last R1 from CMD1 (FF = never sent)
     );
 end sd_reader;
 
@@ -71,10 +82,16 @@ architecture rtl of sd_reader is
     signal byte_cnt : integer range 0 to 511 := 0;
     signal crc_cnt  : integer range 0 to 7 := 0;  -- 2 CRC bytes + extra trailing clocks
     signal poll_cnt : integer range 0 to 2000000 := 0;
+    signal acmd_cnt : integer range 0 to 2000000 := 0;
     signal sdhc     : std_logic := '0';
+    signal card_v2  : std_logic := '1';  -- CMD8 accepted (0 = v1/legacy card)
+    signal use_cmd1 : std_logic := '0';  -- ACMD41 gave up -> legacy CMD1 init
     signal powerup  : integer range 0 to 9 := 0;
     signal err_r    : std_logic := '0';
     signal cs_r     : std_logic := '1';
+    signal dbg_f    : std_logic_vector(5 downto 0) := (others => '0');
+    signal acmd_r1_r : std_logic_vector(7 downto 0) := (others => '1');
+    signal cmd1_r1_r : std_logic_vector(7 downto 0) := (others => '1');
 
     -- launch a command: load idx/arg/crc + the "kind" of post-R1 handling
     procedure load_cmd(signal s_idx : out std_logic_vector(5 downto 0);
@@ -91,6 +108,11 @@ begin
     sd_clk <= sclk_r;
     sd_cs  <= cs_r;
     error  <= err_r;
+    dbg_ph <= std_logic_vector(to_unsigned(init_ph, 3));
+    dbg_r1 <= r1;
+    dbg_flags <= dbg_f;
+    dbg_acmd_r1 <= acmd_r1_r;
+    dbg_cmd1_r1 <= cmd1_r1_r;
 
     -- SPI half-period tick
     process (clk)
@@ -154,7 +176,10 @@ begin
 
                     when ST_RESET =>                       -- 80 clocks, CS high
                         cs_r <= '1'; ready <= '0'; err_r <= '0';
-                        tx_byte <= x"FF"; powerup <= 0;
+                        tx_byte <= x"FF"; powerup <= 0; acmd_cnt <= 0;
+                        card_v2 <= '1'; use_cmd1 <= '0';
+                        dbg_f <= (others => '0');
+                        acmd_r1_r <= (others => '1'); cmd1_r1_r <= (others => '1');
                         spi_start <= '1'; state <= ST_POWERUP;
                     when ST_POWERUP =>
                         if spi_done = '1' then
@@ -173,9 +198,19 @@ begin
                                       kind <= K_INIT_NEXT; extra_n <= 0; state <= ST_SEND;
                             when 1 => load_cmd(cmd_idx,cmd_arg,cmd_crc,"001000",x"000001AA",x"87");  -- CMD8
                                       kind <= K_EXTRA_NEXT; extra_n <= 4; state <= ST_SEND;
-                            when 2 => load_cmd(cmd_idx,cmd_arg,cmd_crc,"110111",x"00000000",x"65");  -- CMD55
-                                      kind <= K_INIT_NEXT; extra_n <= 0; state <= ST_SEND;
-                            when 3 => load_cmd(cmd_idx,cmd_arg,cmd_crc,"101001",x"40000000",x"77");  -- ACMD41 (HCS)
+                            when 2 => if use_cmd1 = '1' then                                         -- legacy CMD1 init (last resort)
+                                          load_cmd(cmd_idx,cmd_arg,cmd_crc,"000001",x"00000000",x"F9");
+                                          kind <= K_ACMD41;
+                                      else                                                           -- CMD55 (ACMD prefix)
+                                          load_cmd(cmd_idx,cmd_arg,cmd_crc,"110111",x"00000000",x"65");
+                                          kind <= K_INIT_NEXT;
+                                      end if;
+                                      extra_n <= 0; state <= ST_SEND;
+                            when 3 => if card_v2 = '1' then  -- ACMD41: HCS + 2.7-3.6V window (v2)
+                                          load_cmd(cmd_idx,cmd_arg,cmd_crc,"101001",x"40FF8000",x"17");
+                                      else                   -- v1 card: HCS/window bits are RESERVED, must be 0
+                                          load_cmd(cmd_idx,cmd_arg,cmd_crc,"101001",x"00000000",x"E5");
+                                      end if;
                                       kind <= K_ACMD41; extra_n <= 0; state <= ST_SEND;
                             when 4 => load_cmd(cmd_idx,cmd_arg,cmd_crc,"111010",x"00000000",x"75");  -- CMD58
                                       kind <= K_EXTRA_NEXT; extra_n <= 4; state <= ST_SEND;
@@ -228,15 +263,35 @@ begin
                         end if;
 
                     when ST_AFTER_R1 =>
+                        -- debug: record how each init command was answered
+                        if init_ph = 0 and r1 = x"01" then dbg_f(0) <= '1'; end if;
+                        if init_ph = 1 then
+                            if r1 = x"01" then dbg_f(1) <= '1'; end if;
+                            dbg_f(2) <= r1(2);           -- CMD8 illegal (SDv1 card)
+                            dbg_f(3) <= r1(3);           -- CMD8 CRC rejected
+                            card_v2  <= not r1(2);       -- v1/legacy: ACMD41 arg must be 0
+                        end if;
+                        if init_ph = 2 and use_cmd1 = '0' and r1 = x"01" then dbg_f(5) <= '1'; end if;
                         case kind is
                             when K_INIT_NEXT =>
                                 init_ph <= init_ph + 1; state <= ST_NEXT;
                             when K_EXTRA_NEXT =>
                                 extra <= (others => '0'); state <= ST_EXTRA;
                             when K_ACMD41 =>
-                                if r1 = x"00" then init_ph <= 4;    -- card ready -> CMD58
-                                else init_ph <= 2; end if;          -- retry CMD55+ACMD41
-                                state <= ST_NEXT;
+                                -- debug: remember how each init command is answered
+                                if use_cmd1 = '1' then cmd1_r1_r <= r1;
+                                else acmd_r1_r <= r1; end if;
+                                if r1 = x"00" then
+                                    init_ph <= 4; state <= ST_NEXT;  -- card ready -> CMD58
+                                elsif acmd_cnt >= ACMD_MAX then
+                                    err_r <= '1'; state <= ST_FAIL;  -- card never left idle
+                                else
+                                    acmd_cnt <= acmd_cnt + 1;
+                                    -- halfway through the budget, give up on ACMD41 and
+                                    -- fall back to legacy CMD1 init (oldest cards)
+                                    if acmd_cnt >= ACMD_MAX/2 then use_cmd1 <= '1'; end if;
+                                    init_ph <= 2; state <= ST_NEXT;  -- retry CMD55+ACMD41 / CMD1
+                                end if;
                             when K_READ =>
                                 if r1 = x"00" then poll_cnt <= 0; state <= ST_TOKEN;
                                 else err_r <= '1'; state <= ST_FAIL; end if;
@@ -250,6 +305,12 @@ begin
                             extra <= extra(23 downto 0) & rx_byte;
                             -- CCS = OCR bit 30 = bit 6 of the FIRST OCR byte (byte0)
                             if init_ph = 4 and extra_n = 4 then sdhc <= rx_byte(6); end if;
+                            -- debug: CMD8 R7 = [ver][rsvd][voltage=01][echo=AA]; at the last
+                            -- byte, extra(7:0) holds byte3 (voltage) and rx_byte byte4 (echo)
+                            if init_ph = 1 and extra_n = 1
+                               and extra(7 downto 0) = x"01" and rx_byte = x"AA" then
+                                dbg_f(4) <= '1';
+                            end if;
                             if extra_n = 1 then
                                 init_ph <= init_ph + 1; state <= ST_NEXT;
                             else

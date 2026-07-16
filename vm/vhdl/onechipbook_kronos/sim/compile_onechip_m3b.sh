@@ -1,0 +1,39 @@
+#!/bin/bash
+# Build + run the M3b sim: OneChipBookM3b (CPU + SDRAM + sd_disk_controller +
+# DL11 console) boots the REAL xd0.dsk boot chain from the modelled SD card.
+# Needs xd0.dec (python3 gen_xd0_dec.py). Same *_sim CPU substitution story as
+# the other OneChipBook sims. Pass a --stop-time to override the default.
+set -e
+cd "$(dirname "$0")"
+SIM=../../tang_nano_kronos/sim
+TSRC=../../tang_nano_kronos/src
+CPU=../../5.0/cpu
+SRC=../src
+STOP=${1:---stop-time=500ms}
+[ -f xd0.dec ] || python3 gen_xd0_dec.py
+rm -rf work_m3b && mkdir work_m3b
+W="--workdir=work_m3b"
+STD="--std=93 -fsynopsys -fexplicit -frelaxed"
+STD0="--std=93 -fsynopsys -frelaxed"
+
+echo "-- inferred memory --"
+ghdl -a $STD  $W BlockRam_sim.vhdl $SRC/DistrRam.vhdl
+echo "-- CPU core (microcode real; logic via *_sim) --"
+# NOTE: the VM-convention Microcode (assembled from $SRC/Kronos.mkas by mkas.py),
+# NOT the 5.0 one -- xd0.dsk needs io0/io1/io2/wmv/rcmp at the Kronos-3 numbers
+ghdl -a $STD0 $W $CPU/uCmdBits.vhdl $CPU/KronosTypes.vhdl $SRC/Microcode.vhdl
+# IMPORTANT: use the REAL data cache (DataCacheFM_realcache = the synthesis
+# DataCacheFM with only its trace blocks stripped for GHDL). DataCacheFM_sim
+# BYPASSES the cache (cache_hit forced to 0 -- a leftover Tang Nano/Gowin
+# workaround) which corrupts the booter's memory_top() probe and makes the sim
+# UNFAITHFUL to the synthesized hardware. The other *_sim files are logic-
+# identical to the real ones (verified by diff); only DataCacheFM differed.
+ghdl -a $STD  $W $CPU/ALU.vhdl $SIM/Decode_sim.vhdl $SIM/InstructionCache_sim.vhdl \
+                DataCacheFM_realcache.vhdl $SIM/DataStorage_sim.vhdl $SIM/Kronos_sim.vhdl
+echo "-- SD disk + DL11 + SDRAM + top + tb --"
+ghdl -a $STD  $W $TSRC/sd_reader.vhdl $SRC/sd_disk_controller.vhdl $SRC/dl11_console.vhdl \
+                sd_model_xd0.vhdl $SRC/sdram_controller.vhdl sdram_model.vhdl \
+                $SRC/OneChipBookM3b.vhdl tb_onechip_m3b.vhdl
+ghdl -e $STD  $W tb_onechip_m3b
+echo "-- run ($STOP) --"
+ghdl -r $STD  $W tb_onechip_m3b $STOP 2>&1 | grep -aE "HB |MMCON|IOACC|FIRST|CONSOLE|PASS|FAIL|\*\*\*|failure" | head -400

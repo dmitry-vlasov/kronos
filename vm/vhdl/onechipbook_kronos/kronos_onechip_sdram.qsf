@@ -90,3 +90,6 @@ set_location_assignment PIN_216 -to sd_dq[12]
 set_location_assignment PIN_215 -to sd_dq[13]
 set_location_assignment PIN_214 -to sd_dq[14]
 set_location_assignment PIN_213 -to sd_dq[15]
+
+set_global_assignment -name LAST_QUARTUS_VERSION 11.0
+set_global_assignment -name RESERVE_ALL_UNUSED_PINS_NO_OUTPUT_GND "AS INPUT TRI-STATED"

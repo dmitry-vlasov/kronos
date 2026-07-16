@@ -1,0 +1,198 @@
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
+use std.textio.all;
+
+-- M3b sim: boot the REAL Excelsior boot chain from the (modelled) SD card.
+-- sd_model_xd0 serves the genuine xd0.dsk; the disk controller auto-loads
+-- sectors 0-3 and releases the CPU; the real stage-1/booter then reads the
+-- rest of the disk through io2 and talks on the DL11 console. The testbench
+-- decodes the UART TX line and prints every console line; it passes when the
+-- booter reports "Loaded OK" (with the VM-compatible microcode in place).
+--
+-- LED map: 2(idx1)=SDRAM ready, 3(idx2)=boot loaded, 4(idx3)=disk busy,
+--          5(idx4)=console activity, 7(idx6)=cpu idle, 8(idx7)=boot fail.
+
+entity tb_onechip_m3b is
+    generic (
+        SIM_BAUD_DIV : integer := 32;      -- fast UART for sim
+        RUN_FOR      : time    := 400 ms   -- hard stop
+    );
+end tb_onechip_m3b;
+
+architecture sim of tb_onechip_m3b is
+    signal clk   : std_logic := '0';
+    signal rst_n : std_logic := '1';
+    signal led   : std_logic_vector(8 downto 0);
+
+    signal sd_sclk, sd_mosi, sd_cs, sd_miso : std_logic;
+    signal uart_txd : std_logic;
+    signal uart_rxd : std_logic := '1';
+
+    signal a  : std_logic_vector(12 downto 0);
+    signal ba : std_logic_vector(1 downto 0);
+    signal dq : std_logic_vector(15 downto 0);
+    signal cke, csn, rasn, casn, wen, dqml, dqmh, sclk : std_logic;
+
+    signal dbg_adr : std_logic_vector(18 downto 0);
+    signal dbg_stb, dbg_we, dbg_ack : std_logic;
+    signal dbg_dat, dbg_dati : std_logic_vector(31 downto 0);
+
+    constant BIT_TIME : time := 18.5 ns * 2 * SIM_BAUD_DIV;
+
+    signal loaded_ok : boolean := false;
+    signal done      : boolean := false;
+begin
+    -- stopping the clock quiesces every process and ends the simulation (VHDL-93)
+    clk <= not clk after 18.5 ns when not done else '0';
+
+    dut : entity work.OneChipBookM3b
+        generic map (RESET_CYCLES => 20, SD_T_INIT => 20, SD_T_REFI => 400,
+                     SD_READ_LAT => 4, SD_CLK_DIV => 2,
+                     BAUD_DIV => SIM_BAUD_DIV, DISK_4KB => 197)
+        port map (clk => clk, rst_n => rst_n, led => led,
+                  sd_sclk => sd_sclk, sd_mosi => sd_mosi, sd_cs => sd_cs, sd_miso => sd_miso,
+                  uart_txd => uart_txd, uart_rxd => uart_rxd,
+                  sd_a => a, sd_ba => ba, sd_dq => dq, sd_cke => cke,
+                  sd_cs_n => csn, sd_ras_n => rasn, sd_cas_n => casn, sd_we_n => wen,
+                  sd_dqml => dqml, sd_dqmh => dqmh, sd_clk => sclk,
+                  dbg_adr => dbg_adr, dbg_stb => dbg_stb, dbg_we => dbg_we, dbg_dat => dbg_dat,
+                  dbg_dati => dbg_dati, dbg_ack => dbg_ack);
+
+    card : entity work.sd_model_xd0
+        generic map (FNAME => "xd0.dec", SECTORS => 1580)
+        port map (sclk => sd_sclk, cs => sd_cs, mosi => sd_mosi, miso => sd_miso);
+
+    ram : entity work.sdram_model
+        generic map (MEM_HW => 1048576)    -- back the full 19-bit word space
+        port map (clk => clk, a => a, ba => ba, dq => dq, cke => cke,
+                  cs_n => csn, ras_n => rasn, cas_n => casn, we_n => wen, dqml => dqml, dqmh => dqmh);
+
+    -- ------------------------------------------------ UART decoder
+    console : process
+        variable byte  : std_logic_vector(7 downto 0);
+        variable l     : line;
+        variable ch    : character;
+        variable nbytes: integer := 0;
+    begin
+        wait until uart_txd = '0';                 -- start bit
+        wait for BIT_TIME + BIT_TIME/2;            -- centre of data bit 0
+        for i in 0 to 7 loop
+            byte(i) := uart_txd;                   -- LSB first
+            wait for BIT_TIME;
+        end loop;
+        nbytes := nbytes + 1;
+        if nbytes = 1 then
+            report "FIRST CONSOLE BYTE: 0x" & integer'image(to_integer(unsigned(byte))) severity note;
+        end if;
+        -- accumulate into a line; print on CR or LF
+        if byte = x"0D" or byte = x"0A" then
+            if l /= null then
+                if l'length > 0 then
+                    report "CONSOLE: " & l.all severity note;
+                    if l'length >= 9 then
+                        if l.all(l'length-8 to l'length) = "Loaded OK" then
+                            loaded_ok <= true;
+                        end if;
+                    end if;
+                end if;
+                deallocate(l); l := null;
+            end if;
+        else
+            ch := character'val(to_integer(unsigned(byte)));
+            write(l, ch);
+        end if;
+    end process;
+
+    -- periodic heartbeat: shows progress (or a stuck CPU) while the booter
+    -- churns through its ~1 MB memory probe before the first console write
+    -- track the CPU address bus and emit a windowed heartbeat (one process, so
+    -- min/max/acc are plain variables with a single writer). ~270270 clocks = 5 ms.
+    track : process
+        type iarr is array(0 to 47) of integer;
+        variable h_adr, h_we, h_dat, h_dati : iarr := (others => 0);
+        variable hp : integer := 0;
+        variable dumped : boolean := false;
+        variable zrun : integer := 0;            -- consecutive addr==0 accesses
+        variable prev_stb : std_logic := '0';
+        variable ad, wmin, wmax, wacc, cyc, t, k, idx : integer := 0;
+    begin
+        wmin := 524287; wmax := 0; wacc := 0; cyc := 0; t := 0;
+        loop
+            wait until rising_edge(clk);
+            exit when done;
+            -- ring buffer of completed accesses; dump when the CPU first jumps
+            -- to a very low address (the fault -> execute-from-0) after startup
+            if dbg_stb = '1' and dbg_ack = '1' then
+                h_adr(hp) := to_integer(unsigned(dbg_adr));
+                h_we(hp)  := 0; if dbg_we = '1' then h_we(hp) := 1; end if;
+                h_dat(hp) := to_integer(unsigned(dbg_dat));
+                h_dati(hp):= to_integer(unsigned(dbg_dati));
+                hp := (hp + 1) mod 48;
+                if to_integer(unsigned(dbg_adr)) = 0 then zrun := zrun + 1;
+                else zrun := 0; end if;
+                -- once we've clearly entered the mem[0] loop, dump the ring
+                -- buffer: its oldest ~40 entries captured the transition
+                if zrun = 8 and not dumped then
+                    dumped := true;
+                    report "=== ENTERED mem[0] LOOP at t~=" & integer'image(t) & "ms; last 48 accesses (oldest first) ===" severity note;
+                    for k in 0 to 47 loop
+                        idx := (hp + k) mod 48;
+                        report "  adr=" & integer'image(h_adr(idx)) & " we=" & integer'image(h_we(idx)) &
+                               " wdat=" & integer'image(h_dat(idx)) & " rdat=" & integer'image(h_dati(idx)) severity note;
+                    end loop;
+                end if;
+            end if;
+            -- probe every completed access to word 233 (mem[F+6], the cl6 target)
+            if dbg_stb = '1' and dbg_ack = '1' and to_integer(unsigned(dbg_adr)) = 233 then
+                report "MEM233 we=" & std_logic'image(dbg_we) &
+                       " wdata=" & integer'image(to_integer(unsigned(dbg_dat))) &
+                       " rdata=" & integer'image(to_integer(unsigned(dbg_dati))) severity note;
+            end if;
+            if dbg_stb = '1' and prev_stb = '0' then
+                ad := to_integer(unsigned(dbg_adr));
+                -- ignore I/O-page addresses (>=0x7F000) for the RAM-range window
+                if ad < 520192 then
+                    if ad < wmin then wmin := ad; end if;
+                    if ad > wmax then wmax := ad; end if;
+                elsif ad = 520192 and dbg_we = '1' then
+                    report "MMCON byte=0x" & integer'image(to_integer(unsigned(dbg_dat(7 downto 0)))) &
+                           " '" & character'val(to_integer(unsigned(dbg_dat(7 downto 0)))) & "'" severity note;
+                else
+                    report "IOACC adr=0x" & integer'image(ad) & " we=" & std_logic'image(dbg_we) severity note;
+                end if;
+                wacc := wacc + 1;
+            end if;
+            prev_stb := dbg_stb;
+            cyc := cyc + 1;
+            if cyc = 270270 then
+                t := t + 5;
+                report "HB " & integer'image(t) & "ms: adr[" & integer'image(wmin) &
+                       ".." & integer'image(wmax) & "] acc=" & integer'image(wacc) &
+                       " boot=" & std_logic'image(led(2)) & " disk=" & std_logic'image(led(3)) &
+                       " con=" & std_logic'image(led(4)) & " idle=" & std_logic'image(led(6)) severity note;
+                wmin := 524287; wmax := 0; wacc := 0; cyc := 0;
+            end if;
+        end loop;
+        wait;
+    end process;
+
+    check : process
+    begin
+        wait until led(2) = '1' for 100 ms;        -- boot image loaded
+        assert led(2) = '1'
+            report "FAIL: boot sectors never loaded from SD (fail=" & std_logic'image(led(7)) & ")"
+            severity failure;
+        report "*** boot code loaded from xd0.dsk, CPU released ***" severity note;
+
+        wait until loaded_ok for RUN_FOR;
+        if loaded_ok then
+            report "*** PASS: real booter loaded SYSTEM.BOOT (Loaded OK on console) ***" severity note;
+        else
+            report "*** did not reach 'Loaded OK' (cpu_idle=" & std_logic'image(led(6)) &
+                   " diskbusy=" & std_logic'image(led(3)) & ") ***" severity note;
+        end if;
+        done <= true;
+        wait;
+    end process;
+end sim;
