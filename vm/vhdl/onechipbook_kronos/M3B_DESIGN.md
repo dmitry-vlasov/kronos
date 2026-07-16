@@ -157,6 +157,35 @@ regs to stderr; `kronos_vm xd0.dsk xd1.dsk 2>trace`). Decoded:
   hardware stack regs). Probably benign (higher H = more permissive) but not yet
   ruled out.
 
+### Deeper isolation (2026-07-16, second pass) — the collapse is NOT a trap
+Using the reference-VM golden trace + a ring-buffer probe in tb_onechip_m3b
+(dumps the last 48 CPU accesses on a high→0 address jump) and a trap probe in
+sim/real_Kronos.vhdl (reports trap_mem/sh/stk):
+* **No hardware trap fires** (trap_mem/sh/stk stay 0 through the collapse). So
+  the jump to addr 0 is a SOFTWARE control transfer, not a CPU trap.
+* The "panic" text `... PC 00000156 -> 00000000` written to 0x7F000 IS real (the
+  boot's diagnostic), and PC byte-342 from F=227 = memory_top's NEQ compare.
+* The collapse happens right after memory_top's FIRST heavy write burst — the
+  initial fill `move(S,0,bank-S)` copies mem[0..] to mem[453..65535]; the cache
+  writes complete to word 65535, then the CPU jumps to 0 BEFORE the next probe
+  write (no cache write at 65536). So it's the transition after a ~65K-word
+  write burst — the first time the cache's write/flush path is exercised hard
+  (the M2/M3 stub only ever did cache READS).
+* Fixed a real sim bug along the way: DataCacheFM's `base` register has no reset;
+  GHDL leaves it 'U' → tlb_off=0 → spurious TLB behavior. Initialised to 0 in
+  DataCacheFM_realcache (Altera powers regs to 0, so HW was fine). Did NOT change
+  the collapse, but is correct.
+* MOVE direction ruled out: both the VM (VM.cpp 0xC0: mem[i++]=mem[j++]) and the
+  microcode copy FORWARD, so the overlapping fill produces identical content.
+
+Since the OS demonstrably boots on Spartan-3 (real cache, real MOVE, real
+memory_top), this is SIM-SPECIFIC: most likely another uninitialised register in
+the real cache/fetch path that GHDL leaves 'U' but Altera powers to 0, exposed
+only by the write-heavy memory_top. NEXT: hunt uninitialised signals in
+DataCacheFM/InstructionCache/DataStorage (grep `signal .*std_logic` without
+`:=`), or capture the instruction-fetch (I-cache) address/data right at the
+jump-to-0 to see if the fetch returns a corrupt opcode after the write burst.
+
 ### Recommended next approach
 The core is proven (boots the OS on Spartan-3 per user photos), memory and
 register setup are ruled out, and the trap is before any io2/io0/io1 (pure

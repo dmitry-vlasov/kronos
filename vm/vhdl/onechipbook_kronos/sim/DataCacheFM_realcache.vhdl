@@ -148,7 +148,7 @@ architecture Variant1 of DataCache is
     signal tlb_tags_ok1: std_logic;
     signal tlb_frame0  : std_logic_vector(tlb_frame);
     signal tlb_frame1  : std_logic_vector(tlb_frame);
-    signal base        : std_logic_vector(address_size - 1 downto va_page'low);
+    signal base        : std_logic_vector(address_size - 1 downto va_page'low) := (others => '0');  -- init to 0 (Altera power-up); GHDL leaves 'U'
     signal tlb_en      : std_logic;
     signal tlb_off     : std_logic;
     signal tlb_hit0    : std_logic;
@@ -156,7 +156,7 @@ architecture Variant1 of DataCache is
 
 begin
 
-    -- [trace block removed for GHDL]
+    -- [trace stripped for GHDL]
 
     cache_keys : entity work.BlockRam
 	port map (
@@ -440,7 +440,7 @@ begin
                 end if;
             end if;
 
-    -- [trace block removed for GHDL]
+    -- [trace stripped for GHDL]
 
             if ae_a0 then
                 adr_o <= tlb_frame0 & a0_bus1(va_offs);

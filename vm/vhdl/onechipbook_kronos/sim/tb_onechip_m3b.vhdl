@@ -113,7 +113,7 @@ begin
         variable h_adr, h_we, h_dat, h_dati : iarr := (others => 0);
         variable hp : integer := 0;
         variable dumped : boolean := false;
-        variable zrun : integer := 0;            -- consecutive addr==0 accesses
+        variable prev_hi : integer := 0;         -- last high address seen (memory_top)
         variable prev_stb : std_logic := '0';
         variable ad, wmin, wmax, wacc, cyc, t, k, idx : integer := 0;
     begin
@@ -124,24 +124,28 @@ begin
             -- ring buffer of completed accesses; dump when the CPU first jumps
             -- to a very low address (the fault -> execute-from-0) after startup
             if dbg_stb = '1' and dbg_ack = '1' then
-                h_adr(hp) := to_integer(unsigned(dbg_adr));
-                h_we(hp)  := 0; if dbg_we = '1' then h_we(hp) := 1; end if;
-                h_dat(hp) := to_integer(signed(dbg_dat));
-                h_dati(hp):= to_integer(signed(dbg_dati));
-                hp := (hp + 1) mod 48;
-                if to_integer(unsigned(dbg_adr)) = 0 then zrun := zrun + 1;
-                else zrun := 0; end if;
-                -- once we've clearly entered the mem[0] loop, dump the ring
-                -- buffer: its oldest ~40 entries captured the transition
-                if zrun = 8 and not dumped then
+                ad := to_integer(unsigned(dbg_adr));
+                -- trigger: the CPU was running high in memory (memory_top) and
+                -- suddenly drops to a very low address = the fault/jump-to-0.
+                -- Dump the ring buffer (captured the transition) BEFORE storing
+                -- this access, then store it.
+                if ad < 16 and prev_hi > 4096 and not dumped and t >= 5 then
                     dumped := true;
-                    report "=== ENTERED mem[0] LOOP at t~=" & integer'image(t) & "ms; last 48 accesses (oldest first) ===" severity note;
+                    report "=== JUMP low (adr=" & integer'image(ad) & ") after high=" &
+                           integer'image(prev_hi) & " at t~=" & integer'image(t) &
+                           "ms; last 48 accesses ===" severity note;
                     for k in 0 to 47 loop
                         idx := (hp + k) mod 48;
                         report "  adr=" & integer'image(h_adr(idx)) & " we=" & integer'image(h_we(idx)) &
                                " wdat=" & integer'image(h_dat(idx)) & " rdat=" & integer'image(h_dati(idx)) severity note;
                     end loop;
                 end if;
+                if ad > 64 then prev_hi := ad; end if;
+                h_adr(hp) := ad;
+                h_we(hp)  := 0; if dbg_we = '1' then h_we(hp) := 1; end if;
+                h_dat(hp) := to_integer(signed(dbg_dat));
+                h_dati(hp):= to_integer(signed(dbg_dati));
+                hp := (hp + 1) mod 48;
             end if;
             -- probe every completed access to word 233 (mem[F+6], the cl6 target)
             if dbg_stb = '1' and dbg_ack = '1' and to_integer(unsigned(dbg_adr)) = 233 then
