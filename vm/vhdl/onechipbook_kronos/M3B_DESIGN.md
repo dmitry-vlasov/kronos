@@ -186,7 +186,37 @@ DataCacheFM/InstructionCache/DataStorage (grep `signal .*std_logic` without
 `:=`), or capture the instruction-fetch (I-cache) address/data right at the
 jump-to-0 to see if the fetch returns a corrupt opcode after the write burst.
 
-### Recommended next approach
+### Iteration 4 (2026-07-16) — opcode trace pins the exact transition
+Captured the RTL's executed-opcode stream at the collapse (probe in real_Decode
+at cmd_end, gated to the window; run with --ieee-asserts=disable to survive the
+metavalue flood). Result: after memory_top's initial bank-fill MOVE completes
+(cache writes reach word 65535), the CPU executes exactly ONE `li4` (0x12), then
+the instruction fetch STALLS ~25 us and resolves to address 0 (then loops on
+mem[0]=0x00). The reference VM does `li4` then `slw4` (0x34) and continues. So
+the divergence is the instruction FETCH immediately after that li4 — the fetch
+address (InstructionCache: a_bus = f + pc/4) drops to 0.
+
+MORE eliminations this iteration (all reproduce the identical collapse — word
+65172 @19.985ms):
+- Initialised EVERY signal in ALL 5 real CPU files to 0 (not just base) → no
+  change. So it's NOT 'X'/uninitialised-register propagation, despite a
+  persistent metavalue warning flood (that flood comes from the tb's numeric_std
+  probes / a non-CPU source, not the fault).
+- BlockRam_sim write-first vs read-first → no change. So it's NOT the cache RAM
+  read-during-write semantics (Xilinx-vs-Altera hypothesis disproved).
+- The register file (src/DistrRam.vhdl) is already init 0.
+
+So the fault is a deterministic instruction-fetch corruption right after the
+first heavy write burst, reproducing with the real core + defined signals + both
+memory models + both BlockRam modes. This is at the limit of what black-box sim
+probing reveals. NEXT: expose the InstructionCache f/pc/pc_new/write_f every
+cycle across the li4→fetch transition (the earlier attempt didn't fire because
+the CPU is stalled — gate on the clock only, no stall/cmd_end condition, tight
+window, and run with --ieee-asserts=disable); watch for a spurious write_f (f→0)
+or a pc wrap. Alternatively single-step the reference VM through the exact same
+transition and compare the fetch address arithmetic.
+
+### Earlier recommended approach (still valid)
 The core is proven (boots the OS on Spartan-3 per user photos), memory and
 register setup are ruled out, and the trap is before any io2/io0/io1 (pure
 computation: memory_top + read_system start, using standard opcodes that are
