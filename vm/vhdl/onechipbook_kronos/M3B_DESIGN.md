@@ -216,6 +216,31 @@ window, and run with --ieee-asserts=disable); watch for a spurious write_f (f→
 or a pc wrap. Alternatively single-step the reference VM through the exact same
 transition and compare the fetch address arithmetic.
 
+### Iteration 5 (2026-07-16) — it's a panic-handler HANG, not corruption/deadlock
+Deep probing at the collapse (fetch ring in real_InstructionCache; Wishbone bus
+probe in the tb; write logging in ideal_memory). Corrected/definitive picture:
+* **The boot load is CORRECT.** mem[312] = 0xAEA51234 = the disk value exactly
+  (an earlier "code corruption" claim was a hex-conversion mistake on my part;
+  every boot-DMA write to words 305-320 matches the disk). memory_top does NOT
+  write the code region (0 writes to 300-320 post-boot).
+* **The CPU is NOT deadlocked and does NOT trap.** The Wishbone bus at the
+  collapse shows the CPU actively WRITING bytes to 0x7F000 (the memory-mapped
+  console) in a repeating pattern = a panic/diagnostic routine printing
+  "G 000000A4 F 000000E3 PC 00000156 -> 00000000" over and over (a HANG in that
+  routine). No trap_mem/sh/stk fires.
+* The InstructionCache pc_r is frozen at 342 (=byte 342 from F=227, memory_top's
+  NEQ) with d_bus=0 only because the fetch is idle while the panic routine does
+  data writes — NOT a stuck fetch.
+
+So: memory_top runs, then the boot code BRANCHES (in software) to a
+panic/diagnostic printer that hangs looping. The trigger is a software decision
+in the boot code, not a hardware fault. NEXT: capture the executed-opcode +
+PC-jump stream through the memory_top→panic transition (a jump/call target, or a
+comparison result) and compare with the reference VM at the same point — the VM
+takes a different branch there. The panic string format ("G .. F .. PC .. -> ..")
+should be findable in the boot code / excelsior sources to identify the routine
+and what calls it.
+
 ### Earlier recommended approach (still valid)
 The core is proven (boots the OS on Spartan-3 per user photos), memory and
 register setup are ruled out, and the trap is before any io2/io0/io1 (pure
