@@ -15,6 +15,8 @@ set_global_assignment -name VHDL_FILE ../tang_nano_kronos/src/sd_reader.vhdl
 set_global_assignment -name VHDL_FILE src/sd_disk_controller.vhdl
 set_global_assignment -name VHDL_FILE src/dl11_console.vhdl
 set_global_assignment -name VHDL_FILE src/OneChipBookM3b.vhdl
+set_global_assignment -name VHDL_FILE src/font_rom.vhdl
+set_global_assignment -name VHDL_FILE src/vga_console.vhdl
 set_global_assignment -name VHDL_FILE src/OneChipBookM3bTop.vhdl
 set_global_assignment -name VHDL_FILE ../5.0/cpu/uCmdBits.vhdl
 set_global_assignment -name VHDL_FILE src/Microcode.vhdl
@@ -96,3 +98,25 @@ set_location_assignment PIN_57 -to sw[4]
 set_location_assignment PIN_58 -to sw[5]
 set_location_assignment PIN_59 -to sw[6]
 set_location_assignment PIN_60 -to sw[7]
+
+# VGA text console (18-bit resistor DAC)
+set_location_assignment PIN_75 -to vga_hsync
+set_location_assignment PIN_74 -to vga_vsync
+set_location_assignment PIN_104 -to vga_r[5]
+set_location_assignment PIN_101 -to vga_r[4]
+set_location_assignment PIN_100 -to vga_r[3]
+set_location_assignment PIN_99 -to vga_r[2]
+set_location_assignment PIN_98 -to vga_r[1]
+set_location_assignment PIN_95 -to vga_r[0]
+set_location_assignment PIN_94 -to vga_g[5]
+set_location_assignment PIN_93 -to vga_g[4]
+set_location_assignment PIN_88 -to vga_g[3]
+set_location_assignment PIN_87 -to vga_g[2]
+set_location_assignment PIN_86 -to vga_g[1]
+set_location_assignment PIN_85 -to vga_g[0]
+set_location_assignment PIN_84 -to vga_b[5]
+set_location_assignment PIN_83 -to vga_b[4]
+set_location_assignment PIN_82 -to vga_b[3]
+set_location_assignment PIN_79 -to vga_b[2]
+set_location_assignment PIN_78 -to vga_b[1]
+set_location_assignment PIN_77 -to vga_b[0]

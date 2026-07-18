@@ -56,6 +56,12 @@ entity OneChipBookM3b is
         sd_dqml  : out   std_logic;
         sd_dqmh  : out   std_logic;
         sd_clk   : out   std_logic;
+        -- VGA text console (18-bit resistor DAC; we drive white-on-black)
+        vga_hsync : out  std_logic;
+        vga_vsync : out  std_logic;
+        vga_r     : out  std_logic_vector(5 downto 0);
+        vga_g     : out  std_logic_vector(5 downto 0);
+        vga_b     : out  std_logic_vector(5 downto 0);
         -- debug taps (unconnected in synthesis; used by the testbench)
         dbg_adr  : out   std_logic_vector(18 downto 0);
         dbg_stb  : out   std_logic;
@@ -321,6 +327,18 @@ begin
             rx_irq => dl11_rx_irq, tx_irq => dl11_tx_irq,
             uart_txd => uart_txd, uart_rxd => uart_rxd,
             tx_byte => con_byte, tx_strobe => con_strobe);
+
+    -- ------------------------------------------------ VGA text console
+    -- Renders the SAME console byte stream the DL11 sends to the (unusable)
+    -- DB9 UART, so the OS's output is finally readable on a monitor without
+    -- touching the OS. Costs no memory bandwidth: it has its own text RAM and
+    -- font ROM and never touches SDRAM. The 21.477 MHz system clock IS the
+    -- pixel clock -- no PLL, so the tuned SDRAM timing is left alone.
+    vga : entity work.vga_console
+        port map (clk => clk, reset => reset,
+                  ch => con_byte, ch_stb => con_strobe,
+                  hsync => vga_hsync, vsync => vga_vsync,
+                  r => vga_r, g => vga_g, b => vga_b);
 
     -- stretch UART TX activity so it is visible on a LED; and LATCH the two
     -- "the OS actually ran" milestones (they only ever happen on a correct boot,

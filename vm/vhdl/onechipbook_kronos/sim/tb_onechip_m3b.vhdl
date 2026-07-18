@@ -57,6 +57,8 @@ begin
                   sd_a => a, sd_ba => ba, sd_dq => dq, sd_cke => cke,
                   sd_cs_n => csn, sd_ras_n => rasn, sd_cas_n => casn, sd_we_n => wen,
                   sd_dqml => dqml, sd_dqmh => dqmh, sd_clk => sclk,
+                  vga_hsync => open, vga_vsync => open,
+                  vga_r => open, vga_g => open, vga_b => open,
                   dbg_adr => dbg_adr, dbg_stb => dbg_stb, dbg_we => dbg_we, dbg_dat => dbg_dat,
                   dbg_dati => dbg_dati, dbg_ack => dbg_ack);
 

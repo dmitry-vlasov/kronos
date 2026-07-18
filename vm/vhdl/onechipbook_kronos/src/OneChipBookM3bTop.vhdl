@@ -46,7 +46,13 @@ entity OneChipBookM3bTop is
         sd_we_n  : out   std_logic;
         sd_dqml  : out   std_logic;
         sd_dqmh  : out   std_logic;
-        sd_clk   : out   std_logic
+        sd_clk   : out   std_logic;
+        -- VGA text console
+        vga_hsync : out  std_logic;
+        vga_vsync : out  std_logic;
+        vga_r     : out  std_logic_vector(5 downto 0);
+        vga_g     : out  std_logic_vector(5 downto 0);
+        vga_b     : out  std_logic_vector(5 downto 0)
     );
 end OneChipBookM3bTop;
 
@@ -62,6 +68,8 @@ begin
             sd_a => sd_a, sd_ba => sd_ba, sd_dq => sd_dq, sd_cke => sd_cke,
             sd_cs_n => sd_cs_n, sd_ras_n => sd_ras_n, sd_cas_n => sd_cas_n,
             sd_we_n => sd_we_n, sd_dqml => sd_dqml, sd_dqmh => sd_dqmh, sd_clk => sd_clk,
+            vga_hsync => vga_hsync, vga_vsync => vga_vsync,
+            vga_r => vga_r, vga_g => vga_g, vga_b => vga_b,
             -- testbench-only taps: left open so the fitter prunes them
             dbg_adr => open, dbg_stb => open, dbg_we => open,
             dbg_dat => open, dbg_dati => open, dbg_ack => open);
