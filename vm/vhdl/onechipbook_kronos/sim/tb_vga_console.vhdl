@@ -57,16 +57,30 @@ begin
         wait for PERIOD * 20;
         reset <= '0';
         wait for PERIOD * 8000;          -- INIT now blanks ROWS*STRIDE = 6912 cells
-        -- SCROLL-REGION TEST. The OS scrolls by positioning to ITS bottom
-        -- line and sending FF, so the console learns the window height from
-        -- the cursor row. Here the window is 2 rows: rows 0..1 must rotate,
-        -- and row 4 -- outside the window -- must be left alone. Rotating all
-        -- ROWS instead is what blanked the editor on a page scroll.
+        -- EX PAGE-DOWN TEST -- replays the exact byte stream the editor emits.
+        -- ex scrolls a page one line at a time through exScreen.rollup(), and
+        -- EVERY rollup starts by clearing its status line:
+        --     pushandclearinfo:  set_pos(bottom+1,0)  then  erase(0) -> ESC J
+        -- ESC J is "erase from the cursor to the END OF SCREEN" (defTerminal.d
+        -- documents _erase 0 as "к концу"), so from the status line it must
+        -- touch that line ONLY. Implementing it as a full-screen wipe blanked
+        -- the whole text area on every scrolled line -- a blank page.
         put(string'(1 => character'val(27))); put("[1;1H"); put("AAA");
         put(string'(1 => character'val(27))); put("[2;1H"); put("BBB");
+        put(string'(1 => character'val(27))); put("[3;1H"); put("CCC");
         put(string'(1 => character'val(27))); put("[5;1H"); put("ZZZ");
-        put(string'(1 => character'val(27))); put("[2;1H");
-        put(string'(1 => character'val(12)));   -- FF: window = 2 rows
+        -- ---- one ex rollup(), byte for byte
+        put(string'(1 => character'val(27))); put("[50;1H");  -- to the info line
+        put(string'(1 => character'val(27))); put("J");       -- Clear: info line ONLY
+        put(string'(1 => character'val(27))); put("[50;1H");  -- roll_up, part 1
+        put(string'(1 => character'val(10)));                 -- roll_up, part 2: scroll
+        put(string'(1 => character'val(27))); put("[49;1H");  -- pos(bottom,0)
+        put("NEW");                                           -- the line rolled in
+        -- ---- now one ex rolldw(), i.e. PAGE UP. rolldw() asks for
+        -- _scroll_down (commented out in the driver -> inv_op) and falls back
+        -- to _roll_down = ESC[1T. Ignoring that left the text standing still
+        -- while the editor believed it had scrolled.
+        put(string'(1 => character'val(27))); put("[1T");
         wait;
     end process;
 
@@ -81,6 +95,8 @@ begin
         variable art  : string(1 to 520);
         variable ln   : line;
         variable measured : boolean := false;
+        type litv_t is array(0 to 4) of boolean;
+        variable lit_r : litv_t := (others => false);   -- which rows hold text
     begin
         -- ---- measure timing over a couple of frames
         wait until falling_edge(hsync);
@@ -141,28 +157,34 @@ begin
                     c := c + 1;
                     exit when fx >= 520;
                 end loop;
-                if vy < 14 then
-                    -- after the FF this must read BBB (row 1 rotated up)
-                    write(ln, string'("ROW0|") & art(1 to 60));
-                elsif vy >= 56 then
-                    -- row 4: outside the scroll window, must still read ZZZ
-                    write(ln, string'("ROW4|") & art(1 to 60));
-                elsif vy >= 42 then
-                    next;
-                elsif vy >= 28 then
-                    -- ESC[3;5H is 1-BASED, so it targets screen row 2 (vy 32..47)
-                    -- and column 4; "OK" must appear there, with no litter
-                    write(ln, string'("ROW2|") & art(1 to 120));
-                else
-                    -- right edge: columns 60..63 sit at fx 483..514, so anything
-                    -- lit at 515+ would mean the window runs past its 512 pixels
-                    write(ln, string'("EDGE|") & art(481 to 520));
-                end if;
+                for k in 1 to 60 loop
+                    if art(k) = '#' then lit_r(vy / 14) := true; end if;
+                end loop;
+                write(ln, string'("ROW") & integer'image(vy / 14) &
+                          string'("|") & art(1 to 60));
                 writeline(std.textio.output, ln);
             end if;
         end loop;
 
-        report "*** PASS: VGA timing within spec and text rendered ***" severity note;
+        -- AAA BBB CCC on rows 0,1,2 and ZZZ on row 4; rollup moved them up one
+        -- (AAA off the top), then rolldw moved them back down one. So:
+        --   row 0 blank (rolled in), 1 BBB, 2 CCC, 3 blank, 4 ZZZ
+        assert lit_r(1) or lit_r(2) or lit_r(4)
+            report "FAIL: text area is BLANK -- ESC J erased the whole screen "
+                 & "instead of cursor-to-end. This is the editor's blank page "
+                 & "on page-down."
+            severity failure;
+        assert lit_r(1) and lit_r(2) and lit_r(4)
+            report "FAIL: rows lost across the rollup/rolldw pair"
+            severity failure;
+        assert not lit_r(0) and not lit_r(3)
+            report "FAIL: ESC[1T did not roll the window down -- ex's PageUp "
+                 & "would leave the text standing still"
+            severity failure;
+
+        report "*** PASS: VGA timing within spec; text SURVIVED an ex page-down "
+             & "rollup and came back to the right rows after a page-up ***"
+             severity note;
         done <= true;
         wait;
     end process;
