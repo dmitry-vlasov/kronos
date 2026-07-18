@@ -19,11 +19,17 @@ entity sd_model_xd0 is
         sclk : in  std_logic;
         cs   : in  std_logic;   -- active low
         mosi : in  std_logic;
-        miso : out std_logic
+        miso : out std_logic;
+        -- what the last CMD24 actually delivered, so a testbench can check that
+        -- the bytes reaching the card are the bytes the CPU sent
+        dbg_wsec  : out std_logic_vector(31 downto 0);
+        dbg_wxor  : out std_logic_vector(31 downto 0);
+        dbg_wdone : out std_logic
     );
 end sd_model_xd0;
 
 architecture sim of sd_model_xd0 is
+    -- (write-capture taps are driven concurrently at the end)
     type img_t is array(0 to SECTORS*512-1) of integer range 0 to 255;
 
     impure function load_img(fname : string) return img_t is
@@ -45,7 +51,10 @@ architecture sim of sd_model_xd0 is
 
     signal image : img_t := load_img(FNAME);
 
-    type resp_t is (R_IDLE, R_GAP, R_R1, R_EXTRA, R_TOKGAP, R_TOKEN, R_DATA, R_CRC);
+    type resp_t is (R_IDLE, R_GAP, R_R1, R_EXTRA, R_TOKGAP, R_TOKEN, R_DATA, R_CRC,
+                    -- CMD24: swallow the host's data token + 512 bytes + CRC,
+                    -- then answer 0x05 (accepted) and hold busy briefly
+                    W_TOK, W_RECV, W_CRC, W_RESP, W_BUSY);
     signal resp     : resp_t := R_IDLE;
     signal resp_cnt : integer := 0;
 
@@ -56,6 +65,9 @@ architecture sim of sd_model_xd0 is
     signal in_cmd   : boolean := false;
     signal cmd_cnt  : integer range 0 to 5 := 0;
     signal cmd_idx  : std_logic_vector(5 downto 0) := (others => '0');
+    signal wcnt     : integer range 0 to 511 := 0;
+    signal wxor_r   : std_logic_vector(31 downto 0) := (others => '0');
+    signal wsec_r   : std_logic_vector(31 downto 0) := (others => '0');
     signal arg32    : std_logic_vector(31 downto 0) := (others => '0');
     signal app_next : boolean := false;
 
@@ -77,7 +89,9 @@ begin
                 bitcnt <= 0;
 
                 -- ---- command parser ---------------------------------------
-                if not in_cmd then
+                if resp = W_TOK or resp = W_RECV or resp = W_CRC then
+                    null;                       -- payload, not commands
+                elsif not in_cmd then
                     if rxb(7 downto 6) = "01" then
                         in_cmd  <= true; cmd_cnt <= 0;
                         cmd_idx <= rxb(5 downto 0);
@@ -94,6 +108,7 @@ begin
                             when 41 => null;
                             when 58 => extra <= x"C0FF8000";        -- OCR: CCS=1
                             when 17 => null;
+                            when 24 => wsec_r <= arg32; wxor_r <= (others => '0');
                             when others => null;
                         end case;
                         if to_integer(unsigned(cmd_idx)) /= 55 then app_next <= false; end if;
@@ -111,14 +126,40 @@ begin
                         if cmd_idx = "101001" then next_tx := x"00";
                         elsif cmd_idx = "111010" then next_tx := x"00";
                         elsif cmd_idx = "010001" then next_tx := x"00";
+                        elsif cmd_idx = "011000" then next_tx := x"00";
                         else next_tx := x"01"; end if;
                         if cmd_idx = "001000" or cmd_idx = "111010" then
                             resp <= R_EXTRA; resp_cnt <= 0;
                         elsif cmd_idx = "010001" then
                             resp <= R_TOKGAP; resp_cnt <= 0;
+                        elsif cmd_idx = "011000" then       -- CMD24
+                            resp <= W_TOK;
                         else
                             resp <= R_IDLE;
                         end if;
+                    -- ---- CMD24 write capture ----
+                    -- Command parsing must NOT run here: payload bytes can look
+                    -- exactly like a command (bits 7:6 = "01").
+                    when W_TOK =>
+                        if rxb = x"FE" then resp <= W_RECV; wcnt <= 0; end if;
+                    when W_RECV =>
+                        wxor_r <= wxor_r xor (x"000000" & rxb);
+                        if wcnt = 511 then resp <= W_CRC; resp_cnt <= 0;
+                        else wcnt <= wcnt + 1; end if;
+                    when W_CRC =>
+                        if resp_cnt = 1 then resp <= W_RESP;
+                        else resp_cnt <= resp_cnt + 1; end if;
+                    when W_RESP =>
+                        next_tx := x"05";               -- data accepted
+                        resp <= W_BUSY; resp_cnt <= 0;
+                    when W_BUSY =>
+                        if resp_cnt = 2 then
+                            next_tx := x"FF"; resp <= R_IDLE;   -- released
+                        else
+                            next_tx := x"00";                   -- programming
+                            resp_cnt <= resp_cnt + 1;
+                        end if;
+
                     when R_EXTRA =>
                         case resp_cnt is
                             when 0 => next_tx := extra(31 downto 24);
@@ -159,5 +200,9 @@ begin
             end if;
         end if;
     end process;
+
+    dbg_wsec  <= wsec_r;
+    dbg_wxor  <= wxor_r;
+    dbg_wdone <= '1' when resp = W_RESP else '0';
 
 end sim;

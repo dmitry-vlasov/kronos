@@ -25,6 +25,13 @@ entity sd_reader is
         clk        : in  std_logic;
         reset      : in  std_logic;
         rd_req     : in  std_logic;
+        -- Write side: this fast model ACCEPTS and DISCARDS written blocks. It
+        -- exists to keep the boot sim from hanging if the OS writes; use the
+        -- real sd_reader + a writable card model to verify write CONTENT.
+        wr_req     : in  std_logic := '0';
+        wr_data    : in  std_logic_vector(7 downto 0) := (others => '0');
+        wr_valid   : in  std_logic := '1';   -- ignored: this model discards writes
+        wr_next    : out std_logic;
         lba        : in  std_logic_vector(31 downto 0);
         data       : out std_logic_vector(7 downto 0);
         data_valid : out std_logic;
@@ -65,6 +72,8 @@ architecture turbo of sd_reader is
     end function;
 
     signal image  : img_t := load_img("xd0.dec");
+    signal wbusy : std_logic := '0';
+    signal wcnt  : integer range 0 to 511 := 0;
     signal rdy    : std_logic := '0';
     signal initc  : integer range 0 to 127 := 0;
     signal busy   : std_logic := '0';
@@ -77,6 +86,7 @@ begin
     dbg_ph <= (others => '0'); dbg_r1 <= (others => '0'); dbg_flags <= (others => '0');
     dbg_acmd_r1 <= (others => '0'); dbg_cmd1_r1 <= (others => '0');
     ready <= rdy;
+
     error <= '0';
 
     process (clk)
@@ -84,8 +94,18 @@ begin
         if rising_edge(clk) then
             if reset = '1' then
                 rdy <= '0'; initc <= 0; busy <= '0'; data_valid <= '0'; bidx <= 0; tick <= 0;
+                wr_next <= '0'; wbusy <= '0'; wcnt <= 0;
             else
                 data_valid <= '0';
+                wr_next    <= '0';
+                -- swallow a written block, one byte per tick
+                if wbusy = '1' then
+                    wr_next <= '1';
+                    if wcnt = 511 then wbusy <= '0'; rdy <= '1'; wcnt <= 0;
+                    else wcnt <= wcnt + 1; end if;
+                elsif wr_req = '1' then
+                    wbusy <= '1'; rdy <= '0'; wcnt <= 0;
+                end if;
                 if rdy = '0' then                       -- brief "card init"
                     if initc = 64 then rdy <= '1'; else initc <= initc + 1; end if;
                 elsif busy = '0' then

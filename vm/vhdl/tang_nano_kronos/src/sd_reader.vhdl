@@ -26,6 +26,19 @@ entity sd_reader is
         clk        : in  std_logic;                      -- system clock
         reset      : in  std_logic;                      -- active high
         rd_req     : in  std_logic;                      -- pulse to read sector `lba`
+        -- write side (CMD24): pulse wr_req, then feed 512 bytes -- the reader
+        -- pulls each one by strobing wr_next, and wr_data must be valid when it
+        -- does. SPI is host-clocked, so stalling between bytes is harmless: the
+        -- card simply waits, which is why no 512-byte buffer is needed.
+        wr_req     : in  std_logic := '0';
+        wr_data    : in  std_logic_vector(7 downto 0) := (others => '0');
+        -- '0' means the source has no byte ready yet. SPI is host-clocked, so
+        -- simply not clocking is safe -- the card waits. Without this the
+        -- reader re-loaded the previous (already-shifted) byte while the CPU
+        -- was still fetching the next word, and the card received one wrong
+        -- byte per word boundary.
+        wr_valid   : in  std_logic := '1';
+        wr_next    : out std_logic;                      -- 1-cycle strobe per byte consumed
         lba        : in  std_logic_vector(31 downto 0);
         data       : out std_logic_vector(7 downto 0);
         data_valid : out std_logic;                      -- 1-cycle strobe per byte (512/sector)
@@ -50,7 +63,11 @@ architecture rtl of sd_reader is
 
     -- SPI half-period tick
     signal clkdiv_cnt : integer range 0 to CLK_DIV-1 := 0;
-    signal div_lim    : integer range 0 to CLK_DIV-1 := CLK_DIV-1;  -- slow for init, fast for reads
+    -- Range must cover BOTH dividers: div_lim takes CLK_DIV_FAST-1 after init,
+    -- which overflows a 0..CLK_DIV-1 range whenever CLK_DIV <= CLK_DIV_FAST
+    -- (a fast simulation divider, for instance) -- a bound-check failure that
+    -- has nothing to do with the caller's actual mistake.
+    signal div_lim    : integer range 0 to (CLK_DIV + CLK_DIV_FAST) := CLK_DIV-1;
     signal spi_tick   : std_logic := '0';
     signal sclk_r     : std_logic := '0';
 
@@ -66,11 +83,14 @@ architecture rtl of sd_reader is
     -- control FSM
     type state_t is (
         ST_RESET, ST_POWERUP, ST_SEND, ST_RESP, ST_AFTER_R1,
-        ST_EXTRA, ST_TOKEN, ST_DATA, ST_CRC, ST_NEXT, ST_IDLE, ST_FAIL);
+        ST_EXTRA, ST_TOKEN, ST_DATA, ST_CRC, ST_NEXT, ST_IDLE, ST_FAIL,
+        -- CMD24 write: gap byte, 0xFE start token, 512 data bytes, 2 CRC
+        -- bytes, the data-response token, then wait out the card's busy
+        ST_WPRE, ST_WTOKEN, ST_WDATA, ST_WGAP, ST_WCRC, ST_WRESP, ST_WBUSY);
     signal state    : state_t := ST_RESET;
 
     -- what to do after the current command's R1 comes back
-    type kind_t is (K_INIT_NEXT, K_EXTRA_NEXT, K_ACMD41, K_READ);
+    type kind_t is (K_INIT_NEXT, K_EXTRA_NEXT, K_ACMD41, K_READ, K_WRITE);
     signal kind     : kind_t := K_INIT_NEXT;
 
     signal cmd_idx  : std_logic_vector(5 downto 0) := (others => '0');
@@ -83,7 +103,8 @@ architecture rtl of sd_reader is
 
     signal init_ph  : integer range 0 to 5 := 0;   -- CMD0,CMD8,CMD55,ACMD41,CMD58,done
     signal byte_cnt : integer range 0 to 511 := 0;
-    signal crc_cnt  : integer range 0 to 7 := 0;  -- 2 CRC bytes + extra trailing clocks
+    signal crc_cnt  : integer range 0 to 7 := 0;
+    signal wgap_cnt : integer range 0 to 3 := 0;  -- 2 CRC bytes + extra trailing clocks
     signal poll_cnt : integer range 0 to 2000000 := 0;
     signal acmd_cnt : integer range 0 to 2000000 := 0;
     signal sdhc     : std_logic := '0';
@@ -174,6 +195,7 @@ begin
         if rising_edge(clk) then
             spi_start  <= '0';
             data_valid <= '0';
+            wr_next    <= '0';        -- both are 1-cycle strobes
 
             if reset = '1' then
                 state <= ST_RESET; cs_r <= '1'; ready <= '0'; err_r <= '0';
@@ -226,7 +248,14 @@ begin
 
                     when ST_IDLE =>
                         ready <= '1';
-                        if rd_req = '1' then
+                        if wr_req = '1' then
+                            ready <= '0'; cmd_step <= 0; r1 <= x"FF";
+                            cmd_idx <= "011000";           -- CMD24 write single block
+                            if sdhc = '1' then cmd_arg <= lba;
+                            else cmd_arg <= std_logic_vector(shift_left(unsigned(lba), 9)); end if;
+                            cmd_crc <= x"FF"; kind <= K_WRITE; extra_n <= 0;
+                            state <= ST_SEND;
+                        elsif rd_req = '1' then
                             ready <= '0'; cmd_step <= 0; r1 <= x"FF";
                             cmd_idx <= "010001";           -- CMD17
                             if sdhc = '1' then cmd_arg <= lba;
@@ -302,6 +331,9 @@ begin
                             when K_READ =>
                                 if r1 = x"00" then poll_cnt <= 0; state <= ST_TOKEN;
                                 else err_r <= '1'; state <= ST_FAIL; end if;
+                            when K_WRITE =>
+                                if r1 = x"00" then state <= ST_WPRE;
+                                else err_r <= '1'; state <= ST_FAIL; end if;
                         end case;
 
                     -- read extra_n trailing bytes (R3/R7), then advance init
@@ -359,6 +391,84 @@ begin
                         elsif spi_done = '1' then
                             if crc_cnt = 5 then ready <= '1'; state <= ST_IDLE;
                             else crc_cnt <= crc_cnt + 1; end if;
+                        end if;
+
+                    -- ---------------- CMD24 write ----------------
+                    -- one idle byte between the response and the data token
+                    when ST_WPRE =>
+                        if spi_busy = '0' and spi_start = '0' and spi_done = '0' then
+                            tx_byte <= x"FF"; spi_start <= '1';
+                        elsif spi_done = '1' then
+                            state <= ST_WTOKEN;
+                        end if;
+
+                    when ST_WTOKEN =>
+                        if spi_busy = '0' and spi_start = '0' and spi_done = '0' then
+                            tx_byte <= x"FE"; spi_start <= '1';   -- start block
+                        elsif spi_done = '1' then
+                            byte_cnt <= 0; state <= ST_WDATA;
+                        end if;
+
+                    when ST_WDATA =>
+                        if spi_busy = '0' and spi_start = '0' and spi_done = '0'
+                           and wr_valid = '1' then
+                            tx_byte <= wr_data; spi_start <= '1';
+                        elsif spi_done = '1' then
+                            wr_next <= '1';                 -- consumed: advance source
+                            if byte_cnt = 511 then crc_cnt <= 0; state <= ST_WCRC;
+                            else byte_cnt <= byte_cnt + 1; wgap_cnt <= 0; state <= ST_WGAP; end if;
+                        end if;
+
+                    -- Let the source actually advance before loading the next
+                    -- byte. wr_next is registered here, so the source only sees
+                    -- it a cycle later and updates the cycle after that --
+                    -- reloading immediately re-sent the same byte, which put an
+                    -- extra byte at the head of the block and pushed the last
+                    -- one off the end. SPI is host-clocked, so idling here is
+                    -- free.
+                    when ST_WGAP =>
+                        if wgap_cnt = 3 then state <= ST_WDATA;
+                        else wgap_cnt <= wgap_cnt + 1; end if;
+
+                    -- CRC is not checked in SPI mode unless explicitly enabled
+                    when ST_WCRC =>
+                        if spi_busy = '0' and spi_start = '0' and spi_done = '0' then
+                            tx_byte <= x"FF"; spi_start <= '1';
+                        elsif spi_done = '1' then
+                            if crc_cnt = 1 then poll_cnt <= 0; state <= ST_WRESP;
+                            else crc_cnt <= crc_cnt + 1; end if;
+                        end if;
+
+                    -- data response: xxx0sss1, sss=010 means the block was accepted
+                    when ST_WRESP =>
+                        if spi_busy = '0' and spi_start = '0' and spi_done = '0' then
+                            tx_byte <= x"FF"; spi_start <= '1';
+                        elsif spi_done = '1' then
+                            if (rx_byte and x"11") = x"01" then
+                                if (rx_byte and x"1F") = x"05" then
+                                    poll_cnt <= 0; state <= ST_WBUSY;
+                                else
+                                    err_r <= '1'; state <= ST_FAIL;   -- CRC/write error
+                                end if;
+                            elsif poll_cnt >= POLL_MAX then
+                                err_r <= '1'; state <= ST_FAIL;
+                            else
+                                poll_cnt <= poll_cnt + 1;
+                            end if;
+                        end if;
+
+                    -- the card holds MISO low while it programs the block
+                    when ST_WBUSY =>
+                        if spi_busy = '0' and spi_start = '0' and spi_done = '0' then
+                            tx_byte <= x"FF"; spi_start <= '1';
+                        elsif spi_done = '1' then
+                            if rx_byte /= x"00" then
+                                ready <= '1'; state <= ST_IDLE;
+                            elsif poll_cnt >= POLL_MAX then
+                                err_r <= '1'; state <= ST_FAIL;
+                            else
+                                poll_cnt <= poll_cnt + 1;
+                            end if;
                         end if;
 
                     when ST_FAIL =>

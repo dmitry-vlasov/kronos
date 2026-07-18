@@ -21,7 +21,10 @@ use ieee.numeric_std.all;
 --                  5 write, 6 gettime  -- writing starts the operation
 --       STATUS (r) bit0 = busy
 --   +4  RESULT (r) result of the last op (valid at FLAGS.done): 1 ok, 0 fail
---   +5  FLAGS  (r) bit0 = data word available, bit1 = op done
+--   +5  FLAGS  (r) bit0 = data word available, bit1 = op done,
+--                  bit2 = controller WANTS a word (write ops: the microcode
+--                  reads mem[adr] and writes it to DATA)
+--   +7  DATA   (w) next word to write (op 5)
 --   +6  DSK    (w) disk number (only 0 is backed; others fail)
 --   +7  DATA   (r) next data word; reading it consumes the word
 --
@@ -96,8 +99,12 @@ architecture rtl of sd_disk_controller is
     signal dat_reg  : std_logic_vector(31 downto 0) := (others => '0');
 
     -- engine
+    -- W_FILL: ask the CPU for a word.  W_RUN: stream it out to the card.
     type st_t is (D_WAITCARD, D_BOOT, D_IDLE, D_DISPATCH,
-                  R_REQ, R_DATA, R_NEXT, R_FINISH, D_SIZE, D_FAILED);
+                  R_REQ, R_DATA, R_NEXT, R_FINISH, D_SIZE, D_FAILED,
+                  -- W_FILL: ask the CPU for a word. W_START: kick off CMD24.
+                  -- W_RUN: stream bytes until the card releases busy.
+                  W_FILL, W_START, W_RUN, W_NEXT, D_TIME);
     signal st        : st_t := D_WAITCARD;
     signal booting   : std_logic := '1';
     signal boot_done_r : std_logic := '0';
@@ -119,6 +126,24 @@ architecture rtl of sd_disk_controller is
 
     signal cmd_op    : unsigned(3 downto 0) := (others => '0');
 
+    -- write side. No 512-byte buffer: SPI is host-clocked, so the reader simply
+    -- stalls between bytes if the CPU is slow, and words are streamed straight
+    -- from the CPU through a 4-byte shift register. Bytes go out LOW BYTE FIRST
+    -- to match the little-endian order the read path assembles.
+    signal wsh       : std_logic_vector(31 downto 0) := (others => '0');
+    signal bsel      : integer range 0 to 3 := 0;
+    signal wants     : std_logic := '0';   -- FLAGS bit2: waiting for a word
+    signal wr_req    : std_logic := '0';
+    signal wr_next_i : std_logic;
+    signal wr_valid_s: std_logic;
+    -- PER-BYTE ready. "not wants" is not enough: it only drops at word
+    -- boundaries, so within a word the reader could re-load wr_data before the
+    -- shift had landed and send the same byte twice (the card then received one
+    -- extra leading byte and lost the last one).
+    signal byte_rdy  : std_logic := '0';
+    signal wr_active : std_logic := '0';
+    signal tsel      : integer range 0 to 5 := 0;   -- gettime word index
+
     -- re-init the card after a failed read, so the caller's retry loop
     -- (the booter does REPEAT read UNTIL ok) gets a fresh attempt
     signal rdr_clear : std_logic := '0';
@@ -130,7 +155,10 @@ begin
         generic map (CLK_DIV => CLK_DIV)
         port map (clk => clk, reset => rdr_reset, rd_req => rd_req, lba => lba,
                   data => s_data, data_valid => s_dvalid, ready => s_ready, error => s_error,
-                  sd_clk => sd_clk, sd_cs => sd_cs, sd_mosi => sd_mosi, sd_miso => sd_miso);
+                  wr_req => wr_req, wr_data => wsh(7 downto 0), wr_next => wr_next_i,
+            -- hold the card's clock while we are still waiting on the CPU
+            wr_valid => wr_valid_s,
+            sd_clk => sd_clk, sd_cs => sd_cs, sd_mosi => sd_mosi, sd_miso => sd_miso);
 
     boot_done <= boot_done_r;
     boot_fail <= boot_fail_r;
@@ -142,10 +170,14 @@ begin
     dma_dat <= dma_dat_r;
 
     -- register reads (combinational)
+    -- hold the card's clock while we are still waiting on the CPU for a word
+    wr_valid_s <= byte_rdy;
+
     reg_dat_o <=
         (0 => r_busy, others => '0')                     when reg_adr = "011" else
         (0 => r_result, others => '0')                   when reg_adr = "100" else
-        (1 => op_done, 0 => dat_valid, others => '0')    when reg_adr = "101" else
+        (2 => wants, 1 => op_done, 0 => dat_valid, others => '0')
+                                                         when reg_adr = "101" else
         dat_reg                                          when reg_adr = "111" else
         std_logic_vector(r_sec)                          when reg_adr = "000" else
         std_logic_vector(r_len(31 downto 0))             when reg_adr = "010" else
@@ -155,6 +187,7 @@ begin
     begin
         if rising_edge(clk) then
             rd_req <= '0';
+            wr_req <= '0';        -- both are 1-cycle request pulses
             rdr_clear <= '0';
             if reset = '1' then
                 st <= D_WAITCARD; booting <= '1';
@@ -173,6 +206,17 @@ begin
                 -- reading DATA consumes the word (delivery below may override)
                 if reg_stb = '1' and reg_we = '0' and reg_adr = "111" then
                     dat_valid <= '0';
+                end if;
+
+                -- WRITING DATA supplies the next word for a write op. This must
+                -- sit OUTSIDE the r_busy guard below: the CPU hands words over
+                -- precisely while the controller is busy streaming them to the
+                -- card, so gating it on "idle" left `wants` set forever and the
+                -- operation never finished.
+                if reg_stb = '1' and reg_we = '1' and reg_adr = "111" then
+                    wsh      <= reg_dat_i;
+                    wants    <= '0';
+                    byte_rdy <= '1';      -- fresh word: low byte is ready
                 end if;
 
                 -- register writes (allowed while idle; CMD dispatches)
@@ -239,7 +283,22 @@ begin
                                         wr_ptr     <= r_adr;
                                         st <= R_REQ;
                                     end if;
-                                when others =>          -- write / gettime / unknown
+                                when 5 =>               -- write LEN bytes at SEC
+                                    if r_len = 0 then
+                                        r_result <= '1'; op_done <= '1'; r_busy <= '0'; st <= D_IDLE;
+                                    else
+                                        cur_sec    <= r_sec;
+                                        secs_left  <= resize(shift_right(r_len + 511, 9), 16);
+                                        words_left <= resize(shift_right(r_len + 3, 2), 16);
+                                        bsel <= 0;
+                                        st <= W_FILL;
+                                    end if;
+                                when 6 =>               -- gettime: 6 words via DATA
+                                    tsel <= 0;
+                                    dat_reg <= std_logic_vector(to_unsigned(126, 32)); -- 2026-1900
+                                    dat_valid <= '1';
+                                    st <= D_TIME;
+                                when others =>          -- unknown op
                                     r_result <= '0'; op_done <= '1'; r_busy <= '0'; st <= D_IDLE;
                             end case;
                         end if;
@@ -324,6 +383,88 @@ begin
                                 r_result <= '1';
                             end if;
                             op_done <= '1'; r_busy <= '0'; st <= D_IDLE;
+                        end if;
+
+                    -- ---------------- write (op 5) ----------------
+                    when W_FILL =>
+                        -- ask the CPU for the next word; it answers by writing
+                        -- DATA, which loads wsh and clears `wants` above
+                        if wants = '0' then
+                            if words_left /= 0 then
+                                wants <= '1'; words_left <= words_left - 1;
+                                st <= W_START;
+                            else
+                                wsh <= (others => '0');   -- pad a short tail
+                                st <= W_START;
+                            end if;
+                        end if;
+
+                    when W_START =>
+                        if wants = '0' and s_ready = '1' then
+                            lba <= std_logic_vector(cur_sec);
+                            wr_req <= '1';
+                            wr_active <= '1';
+                            bsel <= 0;
+                            st <= W_RUN;
+                        end if;
+
+                    when W_RUN =>
+                        if wr_next_i = '1' then
+                            byte_rdy <= '0';        -- consumed; nothing valid yet
+                            if bsel = 3 then
+                                bsel <= 0;
+                                -- next word: ask the CPU, or pad once the
+                                -- caller's length has been satisfied
+                                if words_left /= 0 then
+                                    wants <= '1'; words_left <= words_left - 1;
+                                else
+                                    wsh <= (others => '0');
+                                    byte_rdy <= '1';
+                                end if;
+                            else
+                                bsel <= bsel + 1;
+                                wsh <= x"00" & wsh(31 downto 8);
+                                byte_rdy <= '1';    -- valid together with the shift
+                            end if;
+                        end if;
+                        if s_error = '1' then
+                            r_result <= '0'; op_done <= '1'; r_busy <= '0';
+                            wr_active <= '0'; st <= D_IDLE;
+                        elsif wr_active = '1' and s_ready = '1' and wr_req = '0' then
+                            wr_active <= '0'; st <= W_NEXT;   -- block written
+                        end if;
+
+                    when W_NEXT =>
+                        if secs_left = 1 then
+                            r_result <= '1'; op_done <= '1'; r_busy <= '0';
+                            st <= D_IDLE;
+                        else
+                            secs_left <= secs_left - 1;
+                            cur_sec   <= cur_sec + 1;
+                            st <= W_FILL;
+                        end if;
+
+                    -- ---------------- gettime (op 6) ----------------
+                    -- No RTC on this board, so a fixed plausible stamp: the OS
+                    -- only needs something monotonic-ish for file dates, and
+                    -- failing the call produced an I/O error instead.
+                    -- Word order follows the VM: year-1900, month, wday, h, m, s.
+                    when D_TIME =>
+                        if dat_valid = '0' then
+                            if tsel = 5 then
+                                r_result <= '1'; op_done <= '1'; r_busy <= '0';
+                                st <= D_IDLE;
+                            else
+                                tsel <= tsel + 1;
+                                case tsel is
+                                    when 0 => dat_reg <= std_logic_vector(to_unsigned(6, 32));  -- July
+                                    when 1 => dat_reg <= std_logic_vector(to_unsigned(6, 32));  -- wday
+                                    when 2 => dat_reg <= std_logic_vector(to_unsigned(12, 32)); -- hour
+                                    when 3 => dat_reg <= std_logic_vector(to_unsigned(0, 32));
+                                    when others => dat_reg <= std_logic_vector(to_unsigned(0, 32));
+                                end case;
+                                dat_valid <= '1';
+                            end if;
                         end if;
 
                     when D_FAILED =>

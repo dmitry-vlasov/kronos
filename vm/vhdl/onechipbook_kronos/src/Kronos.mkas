@@ -1387,11 +1387,19 @@ IO2:    [ mem_write=0x12 x_io y=rg_stk ]      // LEN (bytes)  -- pop len
 io2lp:  [ mem_read=0x15 x_io z=2 ]            // r2 = FLAGS
         [ x=2 alu=alu_and y_const=1 flag=flag_not_z ]  // data available?
         [ goto=io2drn ]
+        [ x=2 alu=alu_and y_const=4 flag=flag_not_z ]  // wants a word (write)?
+        [ goto=io2fil ]
         [ x=2 alu=alu_and y_const=2 flag=flag_z ]      // op done?
-        [ goto=io2lp ]                        // neither: keep polling
+        [ goto=io2lp ]                        // none of those: keep polling
         [ mem_read=0x14 x_io z=rg_stk return ]         // push RESULT, done
 io2drn: [ mem_read=0x17 x_io z=2 ]            // r2 = DATA (consumes the word)
         [ mem_write=0 x=1 y=2 ]               // mem[adr] = word (cached store)
+        [ x=1 alu=alu_add y_const=1 z=1 ]     // adr := adr + 1
+        [ goto=io2lp ]
+// write direction (op 5), the mirror of io2drn: take the next word from
+// memory and hand it to the controller, which streams it to the card.
+io2fil: [ mem_read=0  x=1 z=2 ]               // r2 = mem[adr]
+        [ mem_write=0x17 x_io y=2 ]           // DATA = word (controller takes it)
         [ x=1 alu=alu_add y_const=1 z=1 ]     // adr := adr + 1
         [ goto=io2lp ]
 
