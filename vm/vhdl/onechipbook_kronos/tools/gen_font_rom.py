@@ -22,7 +22,7 @@ import os
 import struct
 import sys
 
-FIRST, LAST = 0x20, 0x7E
+FIRST, LAST = 0x20, 0xFF
 OUT = os.path.join(os.path.dirname(__file__), "..", "src", "font_rom.vhdl")
 
 PCF_BITMAPS = 1 << 3
@@ -124,9 +124,48 @@ def main():
     stride = 1
     while stride < height:
         stride *= 2
+    # Pseudographics. The OS's terminal driver draws frames with a CUSTOM
+    # high-range set (sys/drvvm/TT2ANSI.m): HBAR/VBAR plus a 3x3 BARS array of
+    # corners and tees. It is NOT CP437 -- only 0xBF and 0xB4 happen to land in
+    # the same slots -- so no stock font has these, and they are drawn here.
+    # Without them the file manager's panels rendered as blank space.
+    V     = 0x10            # vertical stroke, column 3
+    LEFT  = 0xF0            # columns 0..3
+    RIGHT = 0x1F            # columns 3..7
+    FULL  = 0xFF
+    mid   = height // 2 - 1
+    def frame(up, down, left, right):
+        g = []
+        for r in range(height):
+            v = 0
+            if (r < mid and up) or (r > mid and down):
+                v |= V
+            if r == mid:
+                v |= V
+                if left:  v |= LEFT
+                if right: v |= RIGHT
+            g.append(v)
+        return g
+    box = {
+        0xA4: [FULL if r == mid else 0 for r in range(height)],   # HBAR
+        0xB3: [V] * height,                                       # VBAR
+        0x8A: frame(0, 1, 0, 1),   # top-left
+        0xA2: frame(0, 1, 1, 1),   # top tee
+        0xBF: frame(0, 1, 1, 0),   # top-right
+        0xA3: frame(1, 1, 0, 1),   # left tee
+        0xA5: frame(1, 1, 1, 1),   # cross
+        0xB4: frame(1, 1, 1, 0),   # right tee
+        0xA0: frame(1, 0, 0, 1),   # bottom-left
+        0xA1: frame(1, 0, 1, 1),   # bottom tee
+        0x89: frame(1, 0, 1, 0),   # bottom-right
+    }
+
     rows = []
     for code in range(FIRST, LAST + 1):
-        g = glyphs.get(code) or [0] * height
+        if code in box:
+            g = box[code]
+        else:
+            g = glyphs.get(code) or [0] * height
         rows.extend((g[:height] + [0] * stride)[:stride])
     depth = 1
     while depth < len(rows):
@@ -178,6 +217,10 @@ end architecture rom;
     for ch in "AKg":
         print("--- '%s' ---" % ch)
         for r in glyphs.get(ord(ch), [0] * height)[:height]:
+            print("   " + "".join("#" if r & (0x80 >> b) else "." for b in range(width)))
+    for code, nm in ((0xA5, "cross"), (0x8A, "top-left")):
+        print("--- 0x%02X %s ---" % (code, nm))
+        for r in box[code]:
             print("   " + "".join("#" if r & (0x80 >> b) else "." for b in range(width)))
 
 

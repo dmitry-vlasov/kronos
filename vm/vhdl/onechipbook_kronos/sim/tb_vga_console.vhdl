@@ -65,6 +65,12 @@ begin
         put("Kronos");
         put(string'(1 => character'val(10)));   -- LF
         put("SECOND");
+        -- pseudographics must RENDER, not blank out: cross, top-left, HBAR.
+        -- On the same line as SECOND so the post-scroll capture of row 0 shows
+        -- them; the OS draws its window frames entirely from these codes.
+        put(string'(1 => character'val(16#A5#)));
+        put(string'(1 => character'val(16#8A#)));
+        put(string'(1 => character'val(16#A4#)));
         put(string'(1 => character'val(10)));   -- LF
         put(string'(1 => character'val(12)));   -- FF = roll up
         wait;

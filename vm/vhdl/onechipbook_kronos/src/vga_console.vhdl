@@ -87,7 +87,7 @@ architecture Behaviour of vga_console is
     signal wr_data : std_logic_vector(7 downto 0);
     signal wr_en   : std_logic;
 
-    signal font_addr : std_logic_vector(10 downto 0);
+    signal font_addr : std_logic_vector(11 downto 0);
     signal font_q    : std_logic_vector(7 downto 0);
     signal shifter   : std_logic_vector(7 downto 0) := (others => '0');
     signal col_d     : integer range 0 to COLS - 1 := 0;   -- column being SHOWN
@@ -182,9 +182,14 @@ begin
     -- (char-32)*14 + row. That multiply sat between the text RAM and the font
     -- ROM and cost ~0.9 ns of setup at 64.43 MHz -- the only path that failed
     -- timing when the console moved to the pixel clock.
-    font_addr <= (char_q(6 downto 0) - 32) & conv_std_logic_vector(cell_y, 4)
-                 when (char_q >= x"20" and char_q <= x"7E")
-                 else "0000000" & conv_std_logic_vector(cell_y, 4);
+    -- The ROM now covers 0x20..0xFF, because the OS draws its window frames
+    -- with a custom HIGH-RANGE pseudographic set (TT2ANSI.m: HBAR 0xA4, VBAR
+    -- 0xB3 and a 3x3 BARS array of corners and tees). Folding those to a space
+    -- is what rendered the file manager's panels as blank space.
+    -- Only 0x00..0x1F (control codes) fold to a space now.
+    font_addr <= (char_q - 32) & conv_std_logic_vector(cell_y, 4)
+                 when char_q >= x"20"
+                 else x"00" & conv_std_logic_vector(cell_y, 4);
 
     process (pclk)
     begin
@@ -373,7 +378,7 @@ begin
                                 clr_row <= top_row;
                                 clr_col <= 0;
                                 wstate  <= CLEAR;
-                            elsif ch_in >= x"20" and ch_in <= x"7E" then
+                            elsif ch_in >= x"20" then   -- printable + pseudographics
                                 wr_en   <= '1';
                                 wr_addr <= cur_row * STRIDE + cur_col;
                                 wr_data <= ch_in;
