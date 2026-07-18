@@ -30,6 +30,9 @@ entity OneChipBookM3b is
         SD_CLK_DIV   : integer := 64;        -- SPI = clk/(2*DIV); 64 => ~168 kHz
         BAUD_DIV     : integer := 373;       -- 21.47727 MHz / 57600
         DISK_4KB     : integer := 197;       -- xd0.dsk = 808960 bytes
+        -- GHDL cannot elaborate altpll, so simulation substitutes the system
+        -- clock for the pixel clock (video timing wrong, everything else fine).
+        USE_PLL      : boolean := true;
         -- Console RECEIVE off the DB9. Leave FALSE on this board.
         -- uart_txd is PIN_3 and uart_rxd is PIN_2, right next to it, with
         -- nothing attached to the connector. The console's own transmissions
@@ -167,6 +170,9 @@ architecture Behaviour of OneChipBookM3b is
     signal rbuf_seen  : std_logic := '0';              -- latched
     signal vga_ch     : std_logic_vector(7 downto 0);
     signal vga_stb    : std_logic;
+    signal pclk       : std_logic;                     -- 65 MHz pixel clock
+    signal cdc_byte   : std_logic_vector(7 downto 0) := (others => '0');
+    signal cdc_tog    : std_logic := '0';
 
     -- "Loaded OK" console matcher: definitive proof the OS booted, since there is
     -- no serial console to read on the board. Watches the DL11 TX byte stream.
@@ -455,9 +461,32 @@ begin
     -- touching the OS. Costs no memory bandwidth: it has its own text RAM and
     -- font ROM and never touches SDRAM. The 21.477 MHz system clock IS the
     -- pixel clock -- no PLL, so the tuned SDRAM timing is left alone.
+    -- 1024x768@60 needs a 65 MHz pixel clock, so the console lives in its own
+    -- clock domain. The PLL synthesises the video clock ONLY -- clk (and with
+    -- it the SDRAM interface) is untouched.
+    vpll : entity work.video_pll
+        generic map (USE_PLL => USE_PLL)
+        port map (inclk => clk, pclk => pclk, locked => open);
+
+    -- Cross the console byte stream into the pixel domain: flip a toggle once
+    -- per byte and let the console synchronise it. The data is stable for
+    -- thousands of cycles either side (bytes are ~174 us apart at 57600 baud),
+    -- so a toggle handshake is sufficient and no FIFO is needed.
+    process (clk)
+    begin
+        if rising_edge(clk) then
+            if reset = '1' then
+                cdc_tog <= '0';
+            elsif vga_stb = '1' then
+                cdc_byte <= vga_ch;
+                cdc_tog  <= not cdc_tog;
+            end if;
+        end if;
+    end process;
+
     vga : entity work.vga_console
-        port map (clk => clk, reset => reset,
-                  ch => vga_ch, ch_stb => vga_stb,
+        port map (pclk => pclk, reset => reset,
+                  ch => cdc_byte, ch_tog => cdc_tog,
                   hsync => vga_hsync, vsync => vga_vsync,
                   r => vga_r, g => vga_g, b => vga_b);
 

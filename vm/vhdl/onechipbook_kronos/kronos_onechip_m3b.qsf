@@ -16,6 +16,7 @@ set_global_assignment -name VHDL_FILE src/sd_disk_controller.vhdl
 set_global_assignment -name VHDL_FILE src/dl11_console.vhdl
 set_global_assignment -name VHDL_FILE src/OneChipBookM3b.vhdl
 set_global_assignment -name VHDL_FILE src/font_rom.vhdl
+set_global_assignment -name VHDL_FILE src/video_pll.vhdl
 set_global_assignment -name VHDL_FILE src/vga_console.vhdl
 set_global_assignment -name VHDL_FILE src/ps2_keyboard.vhdl
 set_global_assignment -name VHDL_FILE src/OneChipBookM3bTop.vhdl

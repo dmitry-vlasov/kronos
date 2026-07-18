@@ -1,71 +1,164 @@
 #!/usr/bin/env python3
-"""Generate src/font_rom.vhdl -- an 8x16 VGA font ROM for the OneChipBook
-text console.
+"""Generate src/font_rom.vhdl -- the text-console font ROM.
 
-Source: /usr/share/consolefonts/Lat15-VGA16.psf.gz (Debian/Ubuntu console-data),
-the classic IBM VGA 8x16 face. PSF1 layout: 4-byte header (magic 0x36 0x04,
-mode, charsize) then 256 glyphs of `charsize` bytes, one byte per row, MSB =
-leftmost pixel. Positions 32..126 are plain ASCII, so no translation is needed.
+Default source is the PSF 8x14 fixed font. The OS's terminal driver hardcodes
+an 80x50 terminal (sys/drvvm/TT2ANSI.m: lines:=50, columns:=80), and at 8x14
+the 1024x768 video mode gives 128x54 -- covering 80x50 with margin, in large
+crisp glyphs, while keeping 8-pixel cells so the console indexes columns with a
+shift rather than a divider.
 
-Only the printable range 0x20..0x7E is emitted (95 glyphs = 1520 bytes); the
-array is padded to 2048 entries so the address decode is a clean 11 bits and
-Quartus infers M4K block RAM (2048x8 = 16 Kbit = 4 M4Ks) with no bounds check.
+FONT=6x10 selects the X11 misc-fixed 6x10 face instead (85x48 in a 512x480
+mode). That one ships only as PCF with no extraction tool installed, so this
+also parses PCF directly: header -> table of contents -> PCF_BDF_ENCODINGS
+(code -> glyph index) and PCF_BITMAPS (glyph bitmaps).
 
-Re-run only if the font changes; the generated file is checked in.
+Glyph rows are emitted left-aligned in a byte (MSB = leftmost pixel), so the
+console can shift them out of an 8-bit register regardless of the real width.
+Set FONT=vga8x16 to fall back to the old PSF 8x16 face.
 """
+import glob
 import gzip
 import os
+import struct
 import sys
 
-PSF = "/usr/share/consolefonts/Lat15-VGA16.psf.gz"
 FIRST, LAST = 0x20, 0x7E
 OUT = os.path.join(os.path.dirname(__file__), "..", "src", "font_rom.vhdl")
 
+PCF_BITMAPS = 1 << 3
+PCF_BDF_ENCODINGS = 1 << 5
+
+
+def _u32(b, o, be):
+    return struct.unpack(">I" if be else "<I", b[o:o + 4])[0]
+
+
+def _u16(b, o, be):
+    return struct.unpack(">H" if be else "<H", b[o:o + 2])[0]
+
+
+def read_pcf(path, width, height):
+    d = gzip.open(path, "rb").read() if path.endswith(".gz") else open(path, "rb").read()
+    if d[:4] != b"\x01fcp":
+        sys.exit("not a PCF file: %s" % path)
+    ntab = struct.unpack("<I", d[4:8])[0]
+    tables = {}
+    for i in range(ntab):
+        t, fmt, size, off = struct.unpack("<4I", d[8 + i * 16:24 + i * 16])
+        tables[t] = (fmt, size, off)
+
+    # ---- encodings: character code -> glyph index
+    fmt, size, off = tables[PCF_BDF_ENCODINGS]
+    efmt = struct.unpack("<I", d[off:off + 4])[0]
+    be = bool(efmt & 4)
+    p = off + 4
+    min2, max2, min1, max1, _def = [_u16(d, p + 2 * i, be) for i in range(5)]
+    p += 10
+    enc = {}
+    for hi in range(min1, max1 + 1):
+        for lo in range(min2, max2 + 1):
+            gi = _u16(d, p, be)
+            p += 2
+            if gi != 0xFFFF:
+                enc[(hi << 8) | lo if max1 else lo] = gi
+
+    # ---- bitmaps
+    fmt, size, off = tables[PCF_BITMAPS]
+    bfmt = struct.unpack("<I", d[off:off + 4])[0]
+    be = bool(bfmt & 4)
+    msb_first = bool(bfmt & 8)
+    glyphpad = 1 << (bfmt & 3)
+    n = _u32(d, off + 4, be)
+    offsets = [_u32(d, off + 8 + 4 * i, be) for i in range(n)]
+    sizes = [_u32(d, off + 8 + 4 * n + 4 * i, be) for i in range(4)]
+    data = off + 8 + 4 * n + 16
+    row_bytes = glyphpad          # 6-pixel rows fit in one padded unit
+
+    glyphs = {}
+    for code, gi in enc.items():
+        base = data + offsets[gi]
+        rows = []
+        for r in range(height):
+            byte = d[base + r * row_bytes]
+            if not msb_first:     # reverse bit order within the byte
+                byte = int('{:08b}'.format(byte)[::-1], 2)
+            rows.append(byte & (0xFF << (8 - width)) & 0xFF)
+        glyphs[code] = rows
+    return glyphs
+
+
+def read_psf(path, height):
+    d = gzip.open(path, "rb").read()
+    if d[0] != 0x36 or d[1] != 0x04:
+        sys.exit("not a PSF1 font")
+    cs = d[3]
+    return {c: list(d[4 + c * cs:4 + c * cs + height]) for c in range(256)}
+
 
 def main():
-    if not os.path.exists(PSF):
-        sys.exit("font source not found: %s (install console-data)" % PSF)
-    d = gzip.open(PSF, "rb").read()
-    if d[0] != 0x36 or d[1] != 0x04:
-        sys.exit("not a PSF1 font: magic %02x%02x" % (d[0], d[1]))
-    charsize = d[3]
-    if charsize != 16:
-        sys.exit("expected an 8x16 font, got charsize=%d" % charsize)
-    glyphs = d[4:]
+    which = os.environ.get("FONT", "8x14")
+    if which == "vga8x16":
+        width, height = 8, 16
+        src = "/usr/share/consolefonts/Lat15-VGA16.psf.gz"
+        glyphs = read_psf(src, height)
+    elif which == "8x14":
+        # 1024x768 / 14 = 54 rows, /8 = 128 cols -- covers the OS's 80x50 with
+        # room to spare, keeps 8-pixel cells (shift, not divide) and a
+        # power-of-two text-RAM stride.
+        width, height = 8, 14
+        src = "/usr/share/consolefonts/Lat15-Fixed14.psf.gz"
+        glyphs = read_psf(src, height)
+    else:
+        width, height = 6, 10
+        cands = sorted(glob.glob("/usr/share/fonts/X11/misc/6x10-ISO8859-1.pcf.gz"))
+        if not cands:
+            sys.exit("6x10 PCF not found (install xfonts-base)")
+        src = cands[0]
+        glyphs = read_pcf(src, width, height)
 
+    # Pad each glyph to the next power of two so the console can form the ROM
+    # address by CONCATENATION instead of multiplying by the glyph height.
+    # (char-32)*14 + row put a multiplier between two RAMs and broke timing at
+    # the 64.43 MHz pixel clock by ~0.9 ns; a 16-row stride costs nothing here
+    # because the ROM rounds up to 2048 bytes either way.
+    stride = 1
+    while stride < height:
+        stride *= 2
     rows = []
     for code in range(FIRST, LAST + 1):
-        base = code * charsize
-        for r in range(charsize):
-            rows.append(glyphs[base + r])
-    assert len(rows) == (LAST - FIRST + 1) * charsize, len(rows)
-    padded = rows + [0] * (2048 - len(rows))
+        g = glyphs.get(code) or [0] * height
+        rows.extend((g[:height] + [0] * stride)[:stride])
+    depth = 1
+    while depth < len(rows):
+        depth *= 2
+    padded = rows + [0] * (depth - len(rows))
 
     lines = []
     for i in range(0, len(padded), 16):
         lines.append("        " + ", ".join('x"%02X"' % b for b in padded[i:i + 16]))
 
+    abits = (depth - 1).bit_length()
     with open(OUT, "w") as f:
         f.write("""library ieee;
 use ieee.std_logic_1164.all;
 use ieee.std_logic_unsigned.all;
 
--- 8x16 text font ROM -- GENERATED by tools/gen_font_rom.py, do not hand-edit.
--- Source: Lat15-VGA16.psf (the classic IBM VGA 8x16 face).
+-- %dx%d text font ROM -- GENERATED by tools/gen_font_rom.py, do not hand-edit.
+-- Source: %s
 --
--- Holds the printable ASCII range 0x%02X..0x%02X; a character outside it must be
--- folded to a space by the caller. Address = (char - 32) * 16 + row, so the
--- console's scanner just concatenates the two. One byte per glyph row, MSB =
--- leftmost pixel. Padded to 2048 entries so this infers a plain M4K ROM.
+-- Holds printable ASCII 0x%02X..0x%02X; a character outside that range must be
+-- folded to a space by the caller. Address = (char - 32) * %d + row.
+-- Each byte is one glyph row, LEFT-ALIGNED with MSB = leftmost pixel, so the
+-- console shifts it out of an 8-bit register whatever the real glyph width is.
 entity font_rom is
     port (
         clk  : in  std_logic;
-        addr : in  std_logic_vector(10 downto 0);  -- (char-32)*16 + row
-        data : out std_logic_vector(7 downto 0));  -- registered, 1 cycle late
+        addr : in  std_logic_vector(%d downto 0);   -- (char-32)*%d + row
+        data : out std_logic_vector(7 downto 0));   -- registered, 1 cycle late
 end font_rom;
 
 architecture rom of font_rom is
-    type rom_t is array(0 to 2047) of std_logic_vector(7 downto 0);
+    type rom_t is array(0 to %d) of std_logic_vector(7 downto 0);
     constant FONT : rom_t := (
 %s);
 begin
@@ -76,8 +169,16 @@ begin
         end if;
     end process;
 end architecture rom;
-""" % (FIRST, LAST, ",\n".join(lines)))
-    print("wrote %s (%d glyphs, %d ROM bytes)" % (OUT, LAST - FIRST + 1, len(padded)))
+""" % (width, height, src, FIRST, LAST, stride, abits - 1, stride,
+       depth - 1, ",\n".join(lines)))
+    print("wrote %s: %dx%d, %d glyphs, %d ROM bytes, addr %d bits"
+          % (OUT, width, height, LAST - FIRST + 1, depth, abits))
+
+    # visual check -- a wrong bit order or pad shows up instantly here
+    for ch in "AKg":
+        print("--- '%s' ---" % ch)
+        for r in glyphs.get(ord(ch), [0] * height)[:height]:
+            print("   " + "".join("#" if r & (0x80 >> b) else "." for b in range(width)))
 
 
 if __name__ == "__main__":

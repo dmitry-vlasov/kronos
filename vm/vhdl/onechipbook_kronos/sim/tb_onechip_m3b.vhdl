@@ -52,6 +52,7 @@ begin
 
     dut : entity work.OneChipBookM3b
         generic map (RESET_CYCLES => 20, SD_T_INIT => 20, SD_T_REFI => 150,
+                     USE_PLL => false,     -- GHDL cannot elaborate altpll
                      SD_READ_LAT => 4, SD_CLK_DIV => 16,
                      BAUD_DIV => SIM_BAUD_DIV, DISK_4KB => 197)
         port map (clk => clk, rst_n => rst_n, led => led,

@@ -4,42 +4,47 @@ use ieee.std_logic_arith.all;
 use ieee.std_logic_unsigned.all;
 
 -- VGA text console for the OneChipBook: renders the OS console byte stream
--- (the DL11 TX bytes) as 64x30 characters of 8x16 white-on-black text.
+-- (the DL11 TX bytes) as 128x54 characters of 8x14 white-on-black text at
+-- 1024x768@60, the board's and the monitor's native resolution.
 --
--- WHY a text console and not the 5.0 framebuffer: 5.0/vga/ADV7125 scans an
--- 800x600 24bpp framebuffer out of main memory, which needs ~86 MB/s. This
--- board's 16-bit SDRAM at 21.5 MHz peaks near 43 MB/s and is already busy
--- serving the CPU, so that design cannot fit here. Rendering the console byte
--- stream instead costs no memory bandwidth at all, needs no change to the OS,
--- and gives us the thing we actually lack: somewhere to READ the console. (The
--- board's DB9s are a dead end -- capacitive crosstalk, see the uart_beacon
--- commit -- so this is the only usable console output.)
+-- WHY 1024x768: the OS's terminal driver hardcodes an 80x50 terminal
+-- (sys/drvvm/TT2ANSI.m: lines:=50, columns:=80) and cannot be told otherwise
+-- without rebuilding it. 8x14 cells here give 128x54, which covers 80x50 with
+-- margin, so nothing wraps and the prompt/status line on row 50 has a real row
+-- to live on. (An earlier 512x480 mode driven straight from the 21.5 MHz system
+-- clock gave only 64x30: every padded line wrapped and the prompt was clamped
+-- onto the bottom line, effectively invisible.)
 --
--- CLOCKING: the 21.47727 MHz system clock is used DIRECTLY as the pixel clock,
--- with no PLL. 640x480@60 would need 25.175 MHz, but a PLL would put the SDRAM
--- clock at risk (read_lat=3 was tuned by hand on this board and the capture
--- window is narrow), and GHDL cannot elaborate altpll. Instead the line is
--- timed to STANDARD VGA rates with a narrower active area:
---     line  = 682 px @ 21.47727 MHz -> 31.49 kHz  (VGA spec 31.469 kHz)
---     frame = 525 lines             -> 59.98 Hz   (VGA spec 59.94 Hz)
---     hsync = 82 px = 3.82 us       (VGA spec 3.813 us)
--- Both rates and the sync width are within ~0.1% of spec, so any VGA monitor
--- locks; only the visible width differs (512 px instead of 640). Sync polarity
--- is negative on both, as 640x480@60 requires.
+-- WHY a separate pixel clock: 1024x768@60 needs ~65 MHz, so the console runs on
+-- a PLL output while the rest of the design stays on the 21.47727 MHz
+-- oscillator. The PLL synthesises only the VIDEO clock -- the system and SDRAM
+-- clocks are untouched, which matters because the SDRAM read-capture window on
+-- this board was tuned by hand and is narrow.
 --
--- The horizontal counter starts 2 pixels BEFORE the visible area so the
--- character/glyph fetch pipeline (text RAM -> font ROM, one registered cycle
--- each) is already primed when the first pixel is due.
+-- The console byte stream therefore crosses clock domains. It is crossed with a
+-- toggle plus a two-flop synchroniser: the sender flips ch_tog once per byte,
+-- and ch is stable long before the toggle is observed (bytes arrive ~174 us
+-- apart at 57600 baud, thousands of cycles), so no FIFO is needed.
+--
+-- Timing (1024x768@60 at the 64.43 MHz the Cyclone I PLL can actually make --
+-- see video_pll.vhdl; blanking is trimmed to keep the scan rates on spec):
+--   H: 1024 visible + 24 front + 136 sync + 144 back = 1328  -> 48.52 kHz
+--                                                              (spec 48.36)
+--   V:  756 visible + 15 front +   6 sync +  31 back =  808  -> 60.05 Hz
+-- Both syncs are NEGATIVE. The horizontal counter starts 3 pixels before the
+-- visible area so the fetch pipeline (text RAM -> font ROM, one registered
+-- cycle each) is primed, and because the glyph byte is REGISTERED into the
+-- shifter the first pixel of column k only emerges at fx = 8k+3.
 
 entity vga_console is
     generic (
-        COLS : integer := 64;
-        ROWS : integer := 30);
+        COLS : integer := 128;      -- 128*8 = 1024
+        ROWS : integer := 54);      -- 54*14 = 756 of the 768 lines
     port (
-        clk    : in  std_logic;                     -- 21.47727 MHz = pixel clock
+        pclk   : in  std_logic;                     -- 65 MHz pixel clock
         reset  : in  std_logic;
-        ch     : in  std_logic_vector(7 downto 0);  -- console byte
-        ch_stb : in  std_logic;                     -- 1-cycle strobe with ch
+        ch     : in  std_logic_vector(7 downto 0);  -- console byte (other domain)
+        ch_tog : in  std_logic;                     -- toggles once per byte
         hsync  : out std_logic;
         vsync  : out std_logic;
         r      : out std_logic_vector(5 downto 0);
@@ -49,103 +54,96 @@ end vga_console;
 
 architecture Behaviour of vga_console is
 
-    -- horizontal: 3 warm-up + 512 visible + 15 front + 82 sync + 70 back = 682
-    -- (the warm-up pixels are the tail of the back porch, so the real back
-    -- porch is 73 -- they exist only to prime the fetch pipeline)
-    --
-    -- H_VIS_S is 3, not 2, because the glyph byte is REGISTERED into `shifter`:
-    -- the load happens at fx(2:0)="010" (fx=8k+2) so column k's first pixel only
-    -- emerges at fx=8k+3. Declaring the window from 2 would blank the final
-    -- pixel column of character 63 (it would land on fx=514, one past the end).
-    -- Verified against the rendered pixel dump in tb_vga_console.
+    constant CELL_H  : integer := 14;
+    constant STRIDE  : integer := 128;              -- text RAM row pitch = COLS
+
     constant H_VIS_S : integer := 3;
-    constant H_VIS_E : integer := 515;
-    constant H_SYN_S : integer := 530;
-    constant H_SYN_E : integer := 612;
-    constant H_TOT   : integer := 682;
-    -- vertical: 480 visible + 10 front + 2 sync + 33 back = 525
-    constant V_VIS_E : integer := 480;
-    constant V_SYN_S : integer := 490;
-    constant V_SYN_E : integer := 492;
-    constant V_TOT   : integer := 525;
+    constant H_VIS_E : integer := 3 + 1024;         -- 1027
+    constant H_SYN_S : integer := 1051;
+    constant H_SYN_E : integer := 1187;
+    constant H_TOT   : integer := 1328;
+    constant V_VIS_E : integer := ROWS * CELL_H;    -- 756
+    constant V_SYN_S : integer := 771;
+    constant V_SYN_E : integer := 777;
+    constant V_TOT   : integer := 808;
 
-    signal fx      : std_logic_vector(9 downto 0) := (others => '0');  -- 0..681
-    signal vy      : std_logic_vector(9 downto 0) := (others => '0');  -- 0..524
-    signal frame   : std_logic_vector(5 downto 0) := (others => '0');  -- cursor blink
+    signal fx      : std_logic_vector(10 downto 0) := (others => '0');  -- 0..1343
+    signal vy      : std_logic_vector(10 downto 0) := (others => '0');  -- 0..805
+    signal cell_y  : integer range 0 to CELL_H - 1 := 0;
+    signal row_s   : integer range 0 to 63 := 0;    -- screen row
+    signal frame   : std_logic_vector(5 downto 0) := (others => '0');
 
-    -- text RAM: 2048 x 8 (only COLS*ROWS used) -- one write port, one read port
-    type text_ram_t is array(0 to 2047) of std_logic_vector(7 downto 0);
+    type text_ram_t is array(0 to ROWS * STRIDE - 1) of std_logic_vector(7 downto 0);
     signal tram    : text_ram_t;
     signal char_q  : std_logic_vector(7 downto 0);
-    signal rd_addr : std_logic_vector(10 downto 0);
-    signal wr_addr : std_logic_vector(10 downto 0);
+    signal rd_addr : integer range 0 to ROWS * STRIDE - 1 := 0;
+    signal wr_addr : integer range 0 to ROWS * STRIDE - 1 := 0;
     signal wr_data : std_logic_vector(7 downto 0);
     signal wr_en   : std_logic;
 
     signal font_addr : std_logic_vector(10 downto 0);
     signal font_q    : std_logic_vector(7 downto 0);
     signal shifter   : std_logic_vector(7 downto 0) := (others => '0');
+    signal col_d     : integer range 0 to COLS - 1 := 0;   -- column being SHOWN
 
-    -- scroll is a circular row window: screen row s shows physical row
-    -- (top_row + s) mod ROWS, so scrolling costs ONE increment plus clearing
-    -- the row that rotates in -- never a 1920-byte copy.
-    signal top_row   : std_logic_vector(4 downto 0) := (others => '0');
-    signal cur_row   : std_logic_vector(4 downto 0) := (others => '0');  -- PHYSICAL row
-    signal cur_col   : std_logic_vector(5 downto 0) := (others => '0');
-    signal phys_row  : std_logic_vector(4 downto 0);
-    signal scr_row   : std_logic_vector(4 downto 0);
+    -- circular scroll window: screen row s shows physical row
+    -- (top_row + s) mod ROWS, so a scroll is one increment plus blanking the
+    -- row that rotates in -- never a full-screen copy.
+    signal top_row   : integer range 0 to ROWS - 1 := 0;
+    signal cur_row   : integer range 0 to ROWS - 1 := 0;   -- PHYSICAL row
+    signal cur_col   : integer range 0 to COLS - 1 := 0;
+    signal phys_row  : integer range 0 to ROWS - 1;
+    signal cur_scr   : integer range 0 to ROWS - 1;
 
-    -- ANSI/CSI parser. The OS's terminal driver (sys/drvvm/TT2ANSI.m) drives
-    -- the console with escape sequences; without a parser they printed as
-    -- literal "[50H" litter all over the screen.
+    -- ANSI/CSI parser: the OS drives the console with escape sequences, which
+    -- would otherwise print as literal "[50H" litter.
     type estate_t is (E_NONE, E_ESC, E_CSI);
     signal estate    : estate_t := E_NONE;
     signal p0, p1    : integer range 0 to 255 := 0;
-    signal pn        : integer range 0 to 1 := 0;   -- which parameter
-    signal erase_end : std_logic_vector(6 downto 0) := (others => '0');
+    signal pn        : integer range 0 to 1 := 0;
 
     type wstate_t is (INIT, IDLE, CLEAR, ERASE);
     signal wstate    : wstate_t := INIT;
-    signal clr_addr  : std_logic_vector(10 downto 0) := (others => '0');
-    signal clr_col   : std_logic_vector(6 downto 0) := (others => '0');
-    signal clr_row   : std_logic_vector(4 downto 0) := (others => '0');
-    -- a byte arriving while a row is being cleared is held here (64 clear
-    -- cycles = 3 us, versus ~175 us per byte at 57600 baud, so this is
-    -- essentially never used -- but dropping console output is not acceptable)
+    signal clr_addr  : integer range 0 to ROWS * STRIDE - 1 := 0;
+    signal clr_col   : integer range 0 to 255 := 0;
+    signal clr_row   : integer range 0 to ROWS - 1 := 0;
+    signal erase_end : integer range 0 to 255 := 0;
+
+    -- byte-stream CDC + a 1-deep holding slot for a byte that lands while a row
+    -- is being blanked (that takes COLS cycles, versus ~174 us between bytes)
+    signal tog_s     : std_logic_vector(2 downto 0) := (others => '0');
+    signal ch_stb    : std_logic;
     signal pend      : std_logic_vector(7 downto 0) := (others => '0');
     signal pend_v    : std_logic := '0';
+    signal ch_in     : std_logic_vector(7 downto 0);
+    signal ch_go     : std_logic;
 
-    signal col_disp : std_logic_vector(9 downto 0);   -- pixel column being SHOWN
     signal h_active, v_active, active : std_logic;
     signal pix, cursor_on : std_logic;
-    signal cur_scr   : integer range 0 to 63;
-    signal ch_in     : std_logic_vector(7 downto 0);
-
-    -- screen row -> physical row through the scroll window
-    function scr_to_phys_f(s_row, t_row : integer) return integer is
-        variable r : integer;
-    begin
-        r := s_row + t_row;
-        if r >= ROWS then r := r - ROWS; end if;
-        return r;
-    end function;
-    signal ch_go     : std_logic;
 
 begin
 
     -- ---------------------------------------------------------------- timing
-    process (clk)
+    process (pclk)
     begin
-        if rising_edge(clk) then
+        if rising_edge(pclk) then
             if reset = '1' then
                 fx <= (others => '0'); vy <= (others => '0');
+                cell_y <= 0; row_s <= 0;
             elsif fx = H_TOT - 1 then
                 fx <= (others => '0');
                 if vy = V_TOT - 1 then
                     vy <= (others => '0');
+                    cell_y <= 0; row_s <= 0;
                     frame <= frame + 1;
                 else
                     vy <= vy + 1;
+                    if cell_y = CELL_H - 1 then
+                        cell_y <= 0;
+                        if row_s < 63 then row_s <= row_s + 1; end if;
+                    else
+                        cell_y <= cell_y + 1;
+                    end if;
                 end if;
             else
                 fx <= fx + 1;
@@ -161,57 +159,56 @@ begin
     active   <= h_active and v_active;
 
     -- ------------------------------------------------------ fetch pipeline
-    -- screen row -> physical row through the circular scroll window
-    scr_row  <= vy(8 downto 4);
-    phys_row <= scr_row + top_row when (scr_row + top_row) < ROWS
-                else (scr_row + top_row) - ROWS;
+    phys_row <= row_s + top_row when (row_s + top_row) < ROWS
+                else (row_s + top_row) - ROWS;
 
-    -- fx(8 downto 3) is the column being FETCHED; its glyph is loaded into the
-    -- shifter at fx(2 downto 0)="010", exactly when that column becomes visible.
-    rd_addr <= phys_row & fx(8 downto 3);
+    -- fx(9 downto 3) is the column being FETCHED. Taking only 7 bits makes it
+    -- wrap past column 127, which keeps the address inside the row's slots;
+    -- those pixels are blanked anyway. The DISPLAYED column is registered
+    -- separately at load time, so the cursor never re-derives it from fx --
+    -- doing that previously dropped a high bit and drew a second cursor at the
+    -- opposite edge of the screen.
+    rd_addr <= phys_row * STRIDE + conv_integer(fx(9 downto 3));
 
-    -- fold anything outside 0x20..0x7E to a space, so the ROM is never indexed
-    -- out of its 95-glyph range
-    font_addr <= (char_q(6 downto 0) - 32) & vy(3 downto 0)
+    -- fold anything outside 0x20..0x7E to a space so the ROM is never indexed
+    -- outside its 95 glyphs
+    -- The ROM pads every glyph to 16 rows, so this is a CONCATENATION, not
+    -- (char-32)*14 + row. That multiply sat between the text RAM and the font
+    -- ROM and cost ~0.9 ns of setup at 64.43 MHz -- the only path that failed
+    -- timing when the console moved to the pixel clock.
+    font_addr <= (char_q(6 downto 0) - 32) & conv_std_logic_vector(cell_y, 4)
                  when (char_q >= x"20" and char_q <= x"7E")
-                 else (others => '0');
+                 else "0000000" & conv_std_logic_vector(cell_y, 4);
 
-    process (clk)
+    process (pclk)
     begin
-        if rising_edge(clk) then
+        if rising_edge(pclk) then
             if wr_en = '1' then
-                tram(conv_integer(wr_addr)) <= wr_data;
+                tram(wr_addr) <= wr_data;
             end if;
-            -- read-during-write on the same address is undefined on an M4K, but
-            -- here it can only mis-colour one character for one frame
-            char_q <= tram(conv_integer(rd_addr));
+            -- read-during-write on one address can only mis-colour a single
+            -- character for a single frame
+            char_q <= tram(rd_addr);
         end if;
     end process;
 
     font : entity work.font_rom
-        port map (clk => clk, addr => font_addr, data => font_q);
+        port map (clk => pclk, addr => font_addr, data => font_q);
 
-    process (clk)
+    process (pclk)
     begin
-        if rising_edge(clk) then
+        if rising_edge(pclk) then
             if fx(2 downto 0) = "010" then
                 shifter <= font_q;
+                col_d   <= conv_integer(fx(9 downto 3));
             else
                 shifter <= shifter(6 downto 0) & '0';
             end if;
         end if;
     end process;
 
-    -- blinking underline cursor on the cell the next character will occupy.
-    -- Compare against the DISPLAYED column, not fx(8 downto 3): fx runs to 681,
-    -- so fx(8 downto 3) drops bit 9 and matches again 512 pixels later -- which
-    -- put a second cursor at the right-hand edge of the screen (fx 512..514 are
-    -- still inside the visible window). Subtracting H_VIS_S first keeps the
-    -- comparison inside 0..511 for the whole visible line, so it is unique.
-    -- fx < H_VIS_S underflows here, but `active` masks those pixels anyway.
-    col_disp  <= fx - H_VIS_S;
     cursor_on <= '1' when frame(5) = '1' and phys_row = cur_row and
-                          col_disp(8 downto 3) = cur_col and vy(3 downto 0) >= 14
+                          col_d = cur_col and cell_y >= CELL_H - 2
                  else '0';
 
     pix <= (shifter(7) or cursor_on) and active;
@@ -221,48 +218,50 @@ begin
     b <= (others => pix);
 
     -- ------------------------------------------------------- console writer
-    -- take a new byte, or the one held while a row was being cleared
+    -- CDC: one edge of ch_tog per byte, synchronised into the pixel domain
+    process (pclk)
+    begin
+        if rising_edge(pclk) then
+            tog_s <= tog_s(1 downto 0) & ch_tog;
+        end if;
+    end process;
+    ch_stb <= tog_s(2) xor tog_s(1);
+
     ch_in <= pend when pend_v = '1' else ch;
     ch_go <= '1' when (wstate = IDLE and (ch_stb = '1' or pend_v = '1')) else '0';
 
-    -- cursor's SCREEN row (escape sequences address the screen, while cur_row
-    -- is a PHYSICAL row inside the circular scroll window)
-    cur_scr <= conv_integer(cur_row) - conv_integer(top_row) when cur_row >= top_row
-               else conv_integer(cur_row) - conv_integer(top_row) + ROWS;
+    cur_scr <= cur_row - top_row when cur_row >= top_row
+               else cur_row - top_row + ROWS;
 
-    process (clk)
-        variable nrow : std_logic_vector(4 downto 0);
+    process (pclk)
+        variable nrow : integer range 0 to ROWS - 1;
         variable nl   : boolean;
-        variable scr  : integer range 0 to 63;
-        variable col  : integer range 0 to 63;
+        variable scr  : integer range 0 to 255;
+        variable col  : integer range 0 to 255;
     begin
-        if rising_edge(clk) then
+        if rising_edge(pclk) then
             if reset = '1' then
-                wstate <= INIT; clr_addr <= (others => '0');
-                top_row <= (others => '0'); cur_row <= (others => '0');
-                cur_col <= (others => '0'); pend_v <= '0';
-                wr_en <= '0';
+                wstate <= INIT; clr_addr <= 0;
+                top_row <= 0; cur_row <= 0; cur_col <= 0;
+                pend_v <= '0'; wr_en <= '0'; estate <= E_NONE;
             else
                 wr_en <= '0';
-                -- hold a byte that arrives while we are busy clearing
                 if ch_stb = '1' and wstate /= IDLE then
                     pend <= ch; pend_v <= '1';
                 end if;
 
                 case wstate is
                     when INIT =>
-                        -- blank the whole RAM once at reset
                         wr_en <= '1'; wr_addr <= clr_addr; wr_data <= x"20";
-                        if clr_addr = 2047 then
+                        if clr_addr = ROWS * STRIDE - 1 then
                             wstate <= IDLE;
                         else
                             clr_addr <= clr_addr + 1;
                         end if;
 
                     when CLEAR =>
-                        -- blank the single row that just rotated in
                         wr_en <= '1';
-                        wr_addr <= clr_row & clr_col(5 downto 0);
+                        wr_addr <= clr_row * STRIDE + clr_col;
                         wr_data <= x"20";
                         if clr_col = COLS - 1 then
                             wstate <= IDLE;
@@ -271,10 +270,8 @@ begin
                         end if;
 
                     when ERASE =>
-                        -- blank cur_col..erase_end on the cursor's row (ESC[K,
-                        -- ESC[nX). One column per cycle, like CLEAR.
                         wr_en <= '1';
-                        wr_addr <= cur_row & clr_col(5 downto 0);
+                        wr_addr <= cur_row * STRIDE + clr_col;
                         wr_data <= x"20";
                         if clr_col + 1 >= erase_end or clr_col = COLS - 1 then
                             wstate <= IDLE;
@@ -286,17 +283,15 @@ begin
                         if ch_go = '1' then
                             pend_v <= '0';
                             nl := false;
-                            -- ---------- escape sequence parsing ----------
                             if estate = E_ESC then
-                                if ch_in = x"5B" then          -- '['
+                                if ch_in = x"5B" then              -- '['
                                     estate <= E_CSI; p0 <= 0; p1 <= 0; pn <= 0;
-                                elsif ch_in = x"4A" then       -- ESC J = erase
+                                elsif ch_in = x"4A" then           -- ESC J erase
                                     estate <= E_NONE;
-                                    clr_addr <= (others => '0');
-                                    cur_col <= (others => '0');
-                                    wstate <= INIT;            -- blank everything
+                                    clr_addr <= 0; cur_col <= 0;
+                                    wstate <= INIT;
                                 else
-                                    estate <= E_NONE;          -- ESC=, etc: ignore
+                                    estate <= E_NONE;              -- ESC=, ...
                                 end if;
                             elsif estate = E_CSI then
                                 if ch_in >= x"30" and ch_in <= x"39" then
@@ -305,83 +300,80 @@ begin
                                     else
                                         p1 <= (p1 * 10 + conv_integer(ch_in(3 downto 0))) mod 256;
                                     end if;
-                                elsif ch_in = x"3B" then       -- ';'
+                                elsif ch_in = x"3B" then           -- ';'
                                     pn <= 1;
                                 else
-                                    estate <= E_NONE;          -- final byte
+                                    estate <= E_NONE;
                                     case ch_in is
-                                        when x"48" =>          -- 'H' set position (1-based)
+                                        when x"48" =>              -- 'H' position (1-based)
                                             scr := 0;
                                             if p0 > 0 then scr := p0 - 1; end if;
                                             if scr > ROWS - 1 then scr := ROWS - 1; end if;
                                             col := 0;
                                             if p1 > 0 then col := p1 - 1; end if;
                                             if col > COLS - 1 then col := COLS - 1; end if;
-                                            cur_row <= conv_std_logic_vector(scr_to_phys_f(scr, conv_integer(top_row)), 5);
-                                            cur_col <= conv_std_logic_vector(col, 6);
-                                        when x"41" =>          -- 'A' up
-                                            scr := cur_scr;
-                                            if scr > 0 then scr := scr - 1; end if;
-                                            cur_row <= conv_std_logic_vector(scr_to_phys_f(scr, conv_integer(top_row)), 5);
-                                        when x"42" =>          -- 'B' down
-                                            scr := cur_scr;
-                                            if scr < ROWS - 1 then scr := scr + 1; end if;
-                                            cur_row <= conv_std_logic_vector(scr_to_phys_f(scr, conv_integer(top_row)), 5);
-                                        when x"43" =>          -- 'C' right
-                                            if cur_col < COLS - 1 then cur_col <= cur_col + 1; end if;
-                                        when x"44" =>          -- 'D' left
-                                            if cur_col /= 0 then cur_col <= cur_col - 1; end if;
-                                        when x"4B" =>          -- 'K' erase to end of line
-                                            clr_col <= '0' & cur_col;
-                                            erase_end <= conv_std_logic_vector(COLS, 7);
-                                            wstate <= ERASE;
-                                        when x"58" =>          -- 'X' erase n chars
-                                            clr_col <= '0' & cur_col;
-                                            if p0 = 0 then
-                                                erase_end <= ('0' & cur_col) + 1;
+                                            if scr + top_row < ROWS then
+                                                cur_row <= scr + top_row;
                                             else
-                                                erase_end <= ('0' & cur_col) + conv_std_logic_vector(p0, 7);
+                                                cur_row <= scr + top_row - ROWS;
                                             end if;
+                                            cur_col <= col;
+                                        when x"41" =>              -- 'A' up
+                                            if cur_scr > 0 then
+                                                if cur_row = 0 then cur_row <= ROWS - 1;
+                                                else cur_row <= cur_row - 1; end if;
+                                            end if;
+                                        when x"42" =>              -- 'B' down
+                                            if cur_scr < ROWS - 1 then
+                                                if cur_row = ROWS - 1 then cur_row <= 0;
+                                                else cur_row <= cur_row + 1; end if;
+                                            end if;
+                                        when x"43" =>              -- 'C' right
+                                            if cur_col < COLS - 1 then cur_col <= cur_col + 1; end if;
+                                        when x"44" =>              -- 'D' left
+                                            if cur_col > 0 then cur_col <= cur_col - 1; end if;
+                                        when x"4B" =>              -- 'K' erase to EOL
+                                            clr_col <= cur_col;
+                                            erase_end <= COLS;
+                                            wstate <= ERASE;
+                                        when x"58" =>              -- 'X' erase n chars
+                                            clr_col <= cur_col;
+                                            if p0 = 0 then erase_end <= cur_col + 1;
+                                            else erase_end <= cur_col + p0; end if;
                                             wstate <= ERASE;
                                         when others =>
-                                            null;              -- @ P L M T r u: ignored
+                                            null;                  -- @ P L M T r u
                                     end case;
                                 end if;
-                            elsif ch_in = x"1B" then           -- ESC
+                            elsif ch_in = x"1B" then               -- ESC
                                 estate <= E_ESC;
-                            elsif ch_in = x"0D" then           -- CR
-                                cur_col <= (others => '0');
-                            elsif ch_in = x"0A" then           -- LF
+                            elsif ch_in = x"0D" then               -- CR
+                                cur_col <= 0;
+                            elsif ch_in = x"0A" then               -- LF
                                 nl := true;
-                            elsif ch_in = x"08" then           -- BS
-                                if cur_col /= 0 then cur_col <= cur_col - 1; end if;
+                            elsif ch_in = x"08" then               -- BS
+                                if cur_col > 0 then cur_col <= cur_col - 1; end if;
                             elsif ch_in >= x"20" and ch_in <= x"7E" then
                                 wr_en   <= '1';
-                                wr_addr <= cur_row & cur_col;
+                                wr_addr <= cur_row * STRIDE + cur_col;
                                 wr_data <= ch_in;
                                 if cur_col = COLS - 1 then
-                                    cur_col <= (others => '0');
-                                    nl := true;
+                                    cur_col <= 0; nl := true;
                                 else
                                     cur_col <= cur_col + 1;
                                 end if;
-                            end if;   -- other control codes ignored
+                            end if;
 
                             if nl then
-                                if cur_row = ROWS - 1 then nrow := (others => '0');
+                                if cur_row = ROWS - 1 then nrow := 0;
                                 else nrow := cur_row + 1; end if;
                                 cur_row <= nrow;
-                                cur_col <= (others => '0');
-                                -- wrapping onto the top line means the window
-                                -- must scroll and that row must be blanked
-                                if nrow = top_row then
-                                    if top_row = ROWS - 1 then
-                                        top_row <= (others => '0');
-                                    else
-                                        top_row <= top_row + 1;
-                                    end if;
+                                cur_col <= 0;
+                                if nrow = top_row then      -- wrapped onto the top line
+                                    if top_row = ROWS - 1 then top_row <= 0;
+                                    else top_row <= top_row + 1; end if;
                                     clr_row <= nrow;
-                                    clr_col <= (others => '0');
+                                    clr_col <= 0;
                                     wstate  <= CLEAR;
                                 end if;
                             end if;

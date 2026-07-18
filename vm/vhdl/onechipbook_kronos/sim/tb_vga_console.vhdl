@@ -20,12 +20,12 @@ entity tb_vga_console is
 end tb_vga_console;
 
 architecture sim of tb_vga_console is
-    constant PERIOD : time := 46561 ps;      -- 21.47727 MHz
+    constant PERIOD : time := 15521 ps;      -- 64.43 MHz pixel clock
 
     signal clk    : std_logic := '0';
     signal reset  : std_logic := '1';
     signal ch     : std_logic_vector(7 downto 0) := (others => '0');
-    signal ch_stb : std_logic := '0';
+    signal ch_tog : std_logic := '0';
     signal hsync, vsync : std_logic;
     signal r, g, b : std_logic_vector(5 downto 0);
     signal done   : boolean := false;
@@ -33,7 +33,7 @@ begin
     clk <= not clk after PERIOD / 2 when not done else '0';
 
     dut : entity work.vga_console
-        port map (clk => clk, reset => reset, ch => ch, ch_stb => ch_stb,
+        port map (pclk => clk, reset => reset, ch => ch, ch_tog => ch_tog,
                   hsync => hsync, vsync => vsync, r => r, g => g, b => b);
 
     -- feed a console string, including a newline and a wrap-inducing run
@@ -43,18 +43,20 @@ begin
             for i in s'range loop
                 wait until rising_edge(clk);
                 ch <= conv_std_logic_vector(character'pos(s(i)), 8);
-                ch_stb <= '1';
                 wait until rising_edge(clk);
-                ch_stb <= '0';
-                -- the writer needs a cycle between bytes; real console bytes
-                -- are ~175 us apart at 57600 baud
-                wait until rising_edge(clk);
+                ch_tog <= not ch_tog;          -- one toggle per byte
+                -- A toggle CDC needs the level held long enough for the
+                -- receiving domain's synchroniser to sample it; back-to-back
+                -- toggles are simply missed. Real console bytes are ~174 us
+                -- apart at 57600 baud (thousands of cycles), so pace the
+                -- testbench rather than the hardware.
+                for k in 1 to 24 loop wait until rising_edge(clk); end loop;
             end loop;
         end procedure;
     begin
         wait for PERIOD * 20;
         reset <= '0';
-        wait for PERIOD * 2100;          -- let the INIT blank finish (2048 writes)
+        wait for PERIOD * 8000;          -- INIT now blanks ROWS*STRIDE = 6912 cells
         put("Kronos");
         put(string'(1 => character'val(10)));   -- LF
         -- exactly COLS wide, so column 63 is occupied: this is what proves the
@@ -102,27 +104,30 @@ begin
                "  frame=" & time'image(frame_p) severity note;
         -- NB: compute vfreq from microseconds -- 1e12 overflows VHDL's 32-bit integer
         report "VGA RATES   hfreq=" & integer'image(1000000000 / (line_p / 1 ns)) &
-               " Hz (spec 31469)   vfreq_mHz=" &
+               " Hz (spec 48518)   vfreq_mHz=" &
                integer'image(1000000000 / (frame_p / 1 us)) &
                " (spec 59940)" severity note;
 
-        assert line_p > 31600 ns and line_p < 31900 ns
-            report "FAIL: line period out of VGA range" severity failure;
-        assert hs_w > 3700 ns and hs_w < 3950 ns
-            report "FAIL: hsync width out of VGA range" severity failure;
-        assert frame_p > 16500 us and frame_p < 16850 us
-            report "FAIL: frame period out of VGA range" severity failure;
+        -- VESA 1024x768@60: 20.68 us line, 2.09 us hsync, 16.67 ms frame
+        assert line_p > 20300 ns and line_p < 20900 ns
+            report "FAIL: line period out of 1024x768 range" severity failure;
+        assert hs_w > 2000 ns and hs_w < 2300 ns
+            report "FAIL: hsync width out of 1024x768 range" severity failure;
+        assert frame_p > 16400 us and frame_p < 16950 us
+            report "FAIL: frame period out of 1024x768 range" severity failure;
 
         -- ---- reconstruct the first text row (16 scanlines) as ASCII art.
-        -- hsync falls at fx=530 and vsync falls at vy=490, so counting from
-        -- those edges gives absolute position: fx = c-152, vy = L-35.
+        -- hsync falls at fx=1051 of 1344 and vsync at vy=771 of 806, so
+        -- counting from those edges gives absolute position:
+        --   fx = (1051 + c) mod 1328  ->  fx = c - 277 across the visible area
+        --   vy = (771 + L) mod 808    ->  vy = L - 37
         wait until falling_edge(vsync);
         L := 0;
         loop
             wait until falling_edge(hsync);
             L := L + 1;
-            vy := L - 35;
-            exit when vy >= 64;
+            vy := L - 37;   -- vsync falls at vy=771 of 808
+            exit when vy >= 42;
             if vy >= 0 then
                 art := (others => ' ');
                 c := 0;
@@ -133,18 +138,18 @@ begin
                 -- pixel BEFORE the edge and reports the image a pixel skewed.
                 for k in 0 to 700 loop
                     wait until falling_edge(clk);
-                    fx := c - 152;
+                    fx := c - 277;
                     if fx >= 0 and fx < 520 then
                         if r(0) = '1' then art(fx + 1) := '#'; else art(fx + 1) := '.'; end if;
                     end if;
                     c := c + 1;
                     exit when fx >= 520;
                 end loop;
-                if vy < 16 then
+                if vy < 14 then
                     write(ln, string'("ART |") & art(1 to 160));       -- "Kronos"
-                elsif vy >= 48 then
+                elsif vy >= 42 then
                     next;
-                elsif vy >= 32 then
+                elsif vy >= 28 then
                     -- ESC[3;5H is 1-BASED, so it targets screen row 2 (vy 32..47)
                     -- and column 4; "OK" must appear there, with no litter
                     write(ln, string'("ROW2|") & art(1 to 120));
