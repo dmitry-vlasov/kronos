@@ -16,6 +16,11 @@ use ieee.numeric_std.all;
 -- bit2 ("wants a word") is set, hand over the next word.
 
 entity tb_sdwrite is
+    generic (
+        -- FAILMODE=true: the card rejects CMD24. The write must then FAIL
+        -- cleanly rather than hang -- the CPU waits on FLAGS.done inside the
+        -- io2 loop, so a controller that never finishes freezes the machine.
+        FAILMODE : boolean := false);
 end tb_sdwrite;
 
 architecture sim of tb_sdwrite is
@@ -41,7 +46,9 @@ architecture sim of tb_sdwrite is
     signal wdone : std_logic;
 
     constant SEC_UNDER_TEST : integer := 100;
-    constant NWORDS : integer := 128;        -- one 512-byte sector
+    constant NSECS  : integer := 3;          -- MULTI-sector: the single-sector
+                                             -- case hid a word-accounting bug
+    constant NWORDS : integer := 128 * NSECS;
 
     -- the data the "CPU" hands over: a recognisable pattern
     function testword(i : integer) return std_logic_vector is
@@ -52,7 +59,8 @@ begin
     clk <= not clk after PERIOD / 2 when not done else '0';
 
     dut : entity work.sd_disk_controller
-        generic map (CLK_DIV => 16, BOOT_SECTORS => 0, DISK_4KB => 197)
+        generic map (CLK_DIV => 16, BOOT_SECTORS => 0, DISK_4KB => 197,
+                     WDOG_CYCLES => 2000000)
         port map (clk => clk, reset => reset,
                   reg_adr => reg_adr, reg_dat_i => reg_dat_i, reg_dat_o => reg_dat_o,
                   reg_stb => reg_stb, reg_we => reg_we,
@@ -62,7 +70,7 @@ begin
                   sd_clk => sclk, sd_cs => scs, sd_mosi => smosi, sd_miso => smiso);
 
     card : entity work.sd_model_xd0
-        generic map (FNAME => "xd0.dec", SECTORS => 1580)
+        generic map (FNAME => "xd0.dec", SECTORS => 1580, FAIL_WRITE => FAILMODE)
         port map (sclk => sclk, cs => scs, mosi => smosi, miso => smiso,
                   dbg_wsec => wsec, dbg_wxor => wxor, dbg_wdone => wdone);
 
@@ -81,9 +89,9 @@ begin
             reg_stb <= '0'; reg_we <= '0';
         end procedure;
     begin
-        -- expected checksum: the card XORs every byte it receives, and words go
-        -- out LOW BYTE FIRST to match the read path's little-endian assembly
-        for i in 0 to NWORDS - 1 loop
+        -- expected checksum of the LAST sector (the model keeps the most recent
+        -- CMD24 payload), so this also proves the sector-to-sector handover
+        for i in NWORDS - 128 to NWORDS - 1 loop
             w := testword(i);
             for b in 0 to 3 loop
                 expect_xor := expect_xor xor
@@ -102,6 +110,26 @@ begin
         wreg(2, std_logic_vector(to_unsigned(NWORDS * 4, 32)));       -- LEN bytes
         wreg(6, (others => '0'));                                     -- DSK
         wreg(3, std_logic_vector(to_unsigned(5, 32)));                -- CMD = write
+
+        if FAILMODE then
+            -- do not feed anything: the point is that the operation must end
+            guard := 0;
+            loop
+                wait until rising_edge(clk);
+                reg_adr <= "101"; reg_stb <= '1'; reg_we <= '0';
+                wait until rising_edge(clk);
+                reg_stb <= '0';
+                exit when reg_dat_o(1) = '1';
+                guard := guard + 1;
+                assert guard < 2000000
+                    report "FAIL: stuck write never completed -- this would HANG the machine"
+                    severity failure;
+            end loop;
+            report "*** PASS: a card that refuses CMD24 fails cleanly instead of hanging ***"
+                   severity note;
+            done <= true;
+            wait;
+        end if;
 
         -- play the io2 microcode loop
         while sent < NWORDS loop
@@ -144,10 +172,10 @@ begin
         assert reg_dat_o(0) = '1'
             report "FAIL: controller reported write failure" severity failure;
 
-        assert unsigned(wsec) = SEC_UNDER_TEST
+        assert unsigned(wsec) = SEC_UNDER_TEST + NSECS - 1
             report "FAIL: card was written at sector "
                    & integer'image(to_integer(unsigned(wsec)))
-                   & ", expected " & integer'image(SEC_UNDER_TEST)
+                   & ", expected " & integer'image(SEC_UNDER_TEST + NSECS - 1)
             severity failure;
         assert unsigned(wxor) = expect_xor
             report "FAIL: card received different bytes (xor "
@@ -155,7 +183,8 @@ begin
                    & integer'image(to_integer(expect_xor)) & ")"
             severity failure;
 
-        report "*** PASS: io2 write reached sector " & integer'image(SEC_UNDER_TEST)
+        report "*** PASS: io2 write of " & integer'image(NSECS)
+               & " sectors, last at " & integer'image(SEC_UNDER_TEST + NSECS - 1)
                & " with the right bytes (xor "
                & integer'image(to_integer(expect_xor)) & ") ***" severity note;
         done <= true;

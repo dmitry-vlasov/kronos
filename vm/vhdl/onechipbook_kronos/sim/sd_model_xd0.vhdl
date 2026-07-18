@@ -13,7 +13,10 @@ use std.textio.all;
 entity sd_model_xd0 is
     generic (
         FNAME   : string  := "xd0.dec";
-        SECTORS : integer := 1580
+        SECTORS : integer := 1580;
+        -- reject CMD24 with an illegal-command R1, to exercise the host's
+        -- failure path (a real card that will not take a write)
+        FAIL_WRITE : boolean := false
     );
     port (
         sclk : in  std_logic;
@@ -126,13 +129,15 @@ begin
                         if cmd_idx = "101001" then next_tx := x"00";
                         elsif cmd_idx = "111010" then next_tx := x"00";
                         elsif cmd_idx = "010001" then next_tx := x"00";
-                        elsif cmd_idx = "011000" then next_tx := x"00";
+                        elsif cmd_idx = "011000" then
+                            if FAIL_WRITE then next_tx := x"04";   -- illegal cmd
+                            else next_tx := x"00"; end if;
                         else next_tx := x"01"; end if;
                         if cmd_idx = "001000" or cmd_idx = "111010" then
                             resp <= R_EXTRA; resp_cnt <= 0;
                         elsif cmd_idx = "010001" then
                             resp <= R_TOKGAP; resp_cnt <= 0;
-                        elsif cmd_idx = "011000" then       -- CMD24
+                        elsif cmd_idx = "011000" and not FAIL_WRITE then
                             resp <= W_TOK;
                         else
                             resp <= R_IDLE;

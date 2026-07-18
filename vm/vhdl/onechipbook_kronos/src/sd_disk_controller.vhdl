@@ -49,7 +49,9 @@ entity sd_disk_controller is
     generic (
         CLK_DIV      : integer := 64;    -- sd_reader SPI divider
         BOOT_SECTORS : integer := 4;     -- sectors auto-loaded to word 0 at reset
-        DISK_4KB     : integer := 197    -- getsize4kb answer (xd0.dsk = 808960 B)
+        DISK_4KB     : integer := 197;
+        -- watchdog length; a testbench shortens it to prove the no-hang path
+        WDOG_CYCLES  : integer := 10000000    -- getsize4kb answer (xd0.dsk = 808960 B)
     );
     port (
         clk       : in  std_logic;
@@ -141,6 +143,13 @@ architecture rtl of sd_disk_controller is
     -- shift had landed and send the same byte twice (the card then received one
     -- extra leading byte and lost the last one).
     signal byte_rdy  : std_logic := '0';
+    -- Watchdog. A stuck write must NOT hang the machine: the CPU sits in the
+    -- io2 poll loop waiting for FLAGS.done, so anything that never completes
+    -- freezes the whole system rather than returning an error the OS can
+    -- report. ~0.5 s at 21.5 MHz is far longer than any legitimate block write
+    -- (a slow card takes a few ms).
+    constant WDOG_MAX : integer := WDOG_CYCLES;
+    signal wdog      : integer range 0 to WDOG_MAX := 0;
     signal wr_active : std_logic := '0';
     signal tsel      : integer range 0 to 5 := 0;   -- gettime word index
 
@@ -230,9 +239,25 @@ begin
                             cmd_op <= unsigned(reg_dat_i(3 downto 0));
                             r_busy <= '1'; op_done <= '0';
                             dat_valid <= '0'; r_result <= '0';
+                            wdog <= 0;
                             st <= D_DISPATCH;
                         when others => null;
                     end case;
+                end if;
+
+                -- WATCHDOG: only while an operation is outstanding. A stuck
+                -- write must not hang the machine -- the CPU sits in the io2
+                -- poll loop waiting for FLAGS.done, so anything that never
+                -- finishes freezes the whole system instead of returning an
+                -- error the OS can report and recover from.
+                if r_busy = '1' then
+                    if wdog = WDOG_MAX then
+                        r_result <= '0'; op_done <= '1'; r_busy <= '0';
+                        wants <= '0'; wr_active <= '0';
+                        st <= D_IDLE;
+                    else
+                        wdog <= wdog + 1;
+                    end if;
                 end if;
 
                 case st is
@@ -400,7 +425,14 @@ begin
                         end if;
 
                     when W_START =>
-                        if wants = '0' and s_ready = '1' then
+                        -- s_error MUST be checked here too: a card that rejects
+                        -- CMD24 leaves the reader in its failure state, which
+                        -- never asserts ready -- waiting on ready alone hung the
+                        -- machine instead of reporting a failed write.
+                        if s_error = '1' then
+                            r_result <= '0'; op_done <= '1'; r_busy <= '0';
+                            wants <= '0'; st <= D_IDLE;
+                        elsif wants = '0' and s_ready = '1' then
                             lba <= std_logic_vector(cur_sec);
                             wr_req <= '1';
                             wr_active <= '1';
@@ -441,7 +473,12 @@ begin
                         else
                             secs_left <= secs_left - 1;
                             cur_sec   <= cur_sec + 1;
-                            st <= W_FILL;
+                            -- straight to W_START, NOT W_FILL: the first word of
+                            -- this sector was already requested at the previous
+                            -- sector's last byte boundary. Going through W_FILL
+                            -- asked for it a second time, so from sector 2 on the
+                            -- word accounting drifted and the data was wrong.
+                            st <= W_START;
                         end if;
 
                     -- ---------------- gettime (op 6) ----------------
