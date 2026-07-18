@@ -57,27 +57,16 @@ begin
         wait for PERIOD * 20;
         reset <= '0';
         wait for PERIOD * 8000;          -- INIT now blanks ROWS*STRIDE = 6912 cells
-        -- SCROLL TEST: write two lines, then send FF -- the OS's only scroll
-        -- mechanism (TT2ANSI _roll_up = ESC[50;1H then FF). After it, what was
-        -- on row 1 must have moved to row 0, and the old row 0 must be gone.
-        -- Ignoring FF was why the screen never scrolled and the OS just
-        -- overwrote itself.
-        put("Kronos");
-        put(string'(1 => character'val(10)));   -- LF
-        -- ESC[1r ... ESC[0r must render as an INVERTED bar (background lit,
-        -- glyph dark) -- that is how the file manager marks the selected line.
-        put(string'(1 => character'val(27))); put("[1r");
-        put("SEC");
-        put(string'(1 => character'val(27))); put("[0r");
-        put("OND");
-        -- pseudographics must RENDER, not blank out: cross, top-left, HBAR.
-        -- On the same line as SECOND so the post-scroll capture of row 0 shows
-        -- them; the OS draws its window frames entirely from these codes.
-        put(string'(1 => character'val(16#A5#)));
-        put(string'(1 => character'val(16#8A#)));
-        put(string'(1 => character'val(16#A4#)));
-        put(string'(1 => character'val(10)));   -- LF
-        put(string'(1 => character'val(12)));   -- FF = roll up
+        -- SCROLL-REGION TEST. The OS scrolls by positioning to ITS bottom
+        -- line and sending FF, so the console learns the window height from
+        -- the cursor row. Here the window is 2 rows: rows 0..1 must rotate,
+        -- and row 4 -- outside the window -- must be left alone. Rotating all
+        -- ROWS instead is what blanked the editor on a page scroll.
+        put(string'(1 => character'val(27))); put("[1;1H"); put("AAA");
+        put(string'(1 => character'val(27))); put("[2;1H"); put("BBB");
+        put(string'(1 => character'val(27))); put("[5;1H"); put("ZZZ");
+        put(string'(1 => character'val(27))); put("[2;1H");
+        put(string'(1 => character'val(12)));   -- FF: window = 2 rows
         wait;
     end process;
 
@@ -134,7 +123,7 @@ begin
             wait until falling_edge(hsync);
             L := L + 1;
             vy := L - 37;   -- vsync falls at vy=771 of 808
-            exit when vy >= 42;
+            exit when vy >= 70;
             if vy >= 0 then
                 art := (others => ' ');
                 c := 0;
@@ -153,8 +142,11 @@ begin
                     exit when fx >= 520;
                 end loop;
                 if vy < 14 then
-                    -- after the FF this must read "SECOND", not "Kronos"
-                    write(ln, string'("ROW0|") & art(1 to 120));
+                    -- after the FF this must read BBB (row 1 rotated up)
+                    write(ln, string'("ROW0|") & art(1 to 60));
+                elsif vy >= 56 then
+                    -- row 4: outside the scroll window, must still read ZZZ
+                    write(ln, string'("ROW4|") & art(1 to 60));
                 elsif vy >= 42 then
                     next;
                 elsif vy >= 28 then

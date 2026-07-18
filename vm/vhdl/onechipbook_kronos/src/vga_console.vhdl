@@ -100,6 +100,14 @@ architecture Behaviour of vga_console is
     -- circular scroll window: screen row s shows physical row
     -- (top_row + s) mod ROWS, so a scroll is one increment plus blanking the
     -- row that rotates in -- never a full-screen copy.
+    -- The OS's terminal height is NOT ours. Its driver hardcodes a value
+    -- (25 in the on-disk TT2ANSI, 50 in the repo copy) and scrolls by
+    -- positioning to its own bottom line and sending FF -- so the cursor row at
+    -- that moment IS its height. Learning it here keeps the scroll region equal
+    -- to the OS's window whatever the driver says. Rotating all ROWS instead
+    -- pulled our never-written lower rows into view: a full page scroll in the
+    -- editor left the screen blank.
+    signal nrows     : integer range 1 to ROWS := ROWS;
     signal top_row   : integer range 0 to ROWS - 1 := 0;
     signal cur_row   : integer range 0 to ROWS - 1 := 0;   -- PHYSICAL row
     signal cur_col   : integer range 0 to COLS - 1 := 0;
@@ -170,8 +178,14 @@ begin
     active   <= h_active and v_active;
 
     -- ------------------------------------------------------ fetch pipeline
-    phys_row <= row_s + top_row when (row_s + top_row) < ROWS
-                else (row_s + top_row) - ROWS;
+    -- inside the OS's window the rows rotate; below it they map straight
+    -- through (those lines are outside the scroll region and stay put)
+    -- row_s keeps counting through vertical blanking (past ROWS), so clamp
+    -- first: that address is never displayed, but it still indexes the RAM.
+    phys_row <= 0                            when row_s >= ROWS  else
+                row_s                        when row_s >= nrows else
+                row_s + top_row              when (row_s + top_row) < nrows else
+                (row_s + top_row) - nrows;
 
     -- fx(9 downto 3) is the column being FETCHED. Taking only 7 bits makes it
     -- wrap past column 127, which keeps the address inside the row's slots;
@@ -248,7 +262,7 @@ begin
     ch_go <= '1' when (wstate = IDLE and (ch_stb = '1' or pend_v = '1')) else '0';
 
     cur_scr <= cur_row - top_row when cur_row >= top_row
-               else cur_row - top_row + ROWS;
+               else cur_row - top_row + nrows;
 
     process (pclk)
         variable nrow : integer range 0 to ROWS - 1;
@@ -384,7 +398,12 @@ begin
                                 -- overwrote the same lines. Advancing the
                                 -- circular window rotates the old top row to the
                                 -- bottom, so blank it and land the cursor there.
-                                if top_row = ROWS - 1 then top_row <= 0;
+                                -- the cursor is on the OS's bottom line right
+                                -- now, so this reveals its window height
+                                if cur_scr + 1 <= ROWS then
+                                    nrows <= cur_scr + 1;
+                                end if;
+                                if top_row + 1 >= cur_scr + 1 then top_row <= 0;
                                 else top_row <= top_row + 1; end if;
                                 cur_row <= top_row;
                                 cur_col <= 0;
@@ -403,12 +422,12 @@ begin
                             end if;
 
                             if nl then
-                                if cur_row = ROWS - 1 then nrow := 0;
+                                if cur_row + 1 >= nrows then nrow := 0;
                                 else nrow := cur_row + 1; end if;
                                 cur_row <= nrow;
                                 cur_col <= 0;
                                 if nrow = top_row then      -- wrapped onto the top line
-                                    if top_row = ROWS - 1 then top_row <= 0;
+                                    if top_row + 1 >= nrows then top_row <= 0;
                                     else top_row <= top_row + 1; end if;
                                     clr_row <= nrow;
                                     clr_col <= 0;
