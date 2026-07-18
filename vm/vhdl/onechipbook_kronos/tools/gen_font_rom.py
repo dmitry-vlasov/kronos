@@ -1,194 +1,155 @@
 #!/usr/bin/env python3
 """Generate src/font_rom.vhdl -- the text-console font ROM.
 
-Default source is the PSF 8x14 fixed font. The OS's terminal driver hardcodes
-an 80x50 terminal (sys/drvvm/TT2ANSI.m: lines:=50, columns:=80), and at 8x14
-the 1024x768 video mode gives 128x54 -- covering 80x50 with margin, in large
-crisp glyphs, while keeping 8-pixel cells so the console indexes columns with a
-shift rather than a divider.
+The console must render the OS's FULL character set, not just ASCII:
+  0x20..0x7E  ASCII
+  0x80..0xBF  pseudographics (window frames, shading)
+  0xC0..0xFF  CYRILLIC -- the system's own sources are commented in Russian,
+              so without these, viewing any OS source shows garbage
 
-FONT=6x10 selects the X11 misc-fixed 6x10 face instead (85x48 in a 512x480
-mode). That one ships only as PCF with no extraction tool installed, so this
-also parses PCF directly: header -> table of contents -> PCF_BDF_ENCODINGS
-(code -> glyph index) and PCF_BITMAPS (glyph bitmaps).
+The authoritative mapping is the reference VM's own translation table,
+vm/int/SourceCode/cO_win32_display.cpp: `tr[256]` converts a Kronos character
+code into the CP866 code the Windows console displays. So for any Kronos code:
 
-Glyph rows are emitted left-aligned in a byte (MSB = leftmost pixel), so the
-console can shift them out of an 8-bit register regardless of the real width.
-Set FONT=vga8x16 to fall back to the old PSF 8x16 face.
+    kronos -> tr[] -> CP866 -> Unicode -> glyph
+
+That table is PARSED from the C++ source rather than transcribed, so it cannot
+drift from the VM. Guessing the high range from appearances is exactly how this
+went wrong before: an earlier build left Latin-1 accented letters at 0xC0..0xFF
+and Russian text came out as noise. (The table also confirms the frame
+characters independently: Kronos 0xA4 -> CP866 0xC4 = U+2500, 0xB3 -> U+2502.)
+
+Glyphs come from an 8x14 console font, looked up BY UNICODE through the font's
+own PSF unicode table -- console fonts share a single glyph between visually
+identical Latin and Cyrillic letters, and the unicode table resolves that
+correctly where a positional guess would not. Box-drawing characters absent
+from the font are drawn procedurally.
 """
-import glob
 import gzip
 import os
-import struct
+import re
 import sys
 
 FIRST, LAST = 0x20, 0xFF
-OUT = os.path.join(os.path.dirname(__file__), "..", "src", "font_rom.vhdl")
-
-PCF_BITMAPS = 1 << 3
-PCF_BDF_ENCODINGS = 1 << 5
-
-
-def _u32(b, o, be):
-    return struct.unpack(">I" if be else "<I", b[o:o + 4])[0]
-
-
-def _u16(b, o, be):
-    return struct.unpack(">H" if be else "<H", b[o:o + 2])[0]
+WIDTH, HEIGHT = 8, 14
+HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = os.path.join(HERE, "..", "src", "font_rom.vhdl")
+TRSRC = os.path.join(HERE, "..", "..", "..", "int", "SourceCode",
+                     "cO_win32_display.cpp")
+FONTS = ["/usr/share/consolefonts/CyrKoi-VGA14.psf.gz",
+         "/usr/share/consolefonts/Lat15-VGA14.psf.gz"]
 
 
-def read_pcf(path, width, height):
-    d = gzip.open(path, "rb").read() if path.endswith(".gz") else open(path, "rb").read()
-    if d[:4] != b"\x01fcp":
-        sys.exit("not a PCF file: %s" % path)
-    ntab = struct.unpack("<I", d[4:8])[0]
-    tables = {}
-    for i in range(ntab):
-        t, fmt, size, off = struct.unpack("<4I", d[8 + i * 16:24 + i * 16])
-        tables[t] = (fmt, size, off)
-
-    # ---- encodings: character code -> glyph index
-    fmt, size, off = tables[PCF_BDF_ENCODINGS]
-    efmt = struct.unpack("<I", d[off:off + 4])[0]
-    be = bool(efmt & 4)
-    p = off + 4
-    min2, max2, min1, max1, _def = [_u16(d, p + 2 * i, be) for i in range(5)]
-    p += 10
-    enc = {}
-    for hi in range(min1, max1 + 1):
-        for lo in range(min2, max2 + 1):
-            gi = _u16(d, p, be)
-            p += 2
-            if gi != 0xFFFF:
-                enc[(hi << 8) | lo if max1 else lo] = gi
-
-    # ---- bitmaps
-    fmt, size, off = tables[PCF_BITMAPS]
-    bfmt = struct.unpack("<I", d[off:off + 4])[0]
-    be = bool(bfmt & 4)
-    msb_first = bool(bfmt & 8)
-    glyphpad = 1 << (bfmt & 3)
-    n = _u32(d, off + 4, be)
-    offsets = [_u32(d, off + 8 + 4 * i, be) for i in range(n)]
-    sizes = [_u32(d, off + 8 + 4 * n + 4 * i, be) for i in range(4)]
-    data = off + 8 + 4 * n + 16
-    row_bytes = glyphpad          # 6-pixel rows fit in one padded unit
-
-    glyphs = {}
-    for code, gi in enc.items():
-        base = data + offsets[gi]
-        rows = []
-        for r in range(height):
-            byte = d[base + r * row_bytes]
-            if not msb_first:     # reverse bit order within the byte
-                byte = int('{:08b}'.format(byte)[::-1], 2)
-            rows.append(byte & (0xFF << (8 - width)) & 0xFF)
-        glyphs[code] = rows
-    return glyphs
+def read_tr():
+    """Kronos code -> CP866 code, parsed from the VM's own table."""
+    src = open(TRSRC).read()
+    m = re.search(r"const\s+int\s+tr\s*\[\s*256\s*\]\s*=\s*\{(.*?)\}", src, re.S)
+    if not m:
+        sys.exit("tr[256] not found in %s" % TRSRC)
+    vals = [int(x, 0) for x in re.findall(r"0x[0-9A-Fa-f]+", m.group(1))]
+    if len(vals) != 256:
+        sys.exit("tr[] has %d entries, expected 256" % len(vals))
+    return vals
 
 
-def read_psf(path, height):
+def read_psf(path):
+    """-> (glyphs by index, unicode -> index). PSF1, 8 px wide."""
     d = gzip.open(path, "rb").read()
     if d[0] != 0x36 or d[1] != 0x04:
-        sys.exit("not a PSF1 font")
-    cs = d[3]
-    return {c: list(d[4 + c * cs:4 + c * cs + height]) for c in range(256)}
+        sys.exit("not a PSF1 font: %s" % path)
+    mode, cs = d[2], d[3]
+    n = 512 if mode & 1 else 256
+    glyphs = [list(d[4 + i * cs: 4 + i * cs + cs]) for i in range(n)]
+    uni = {}
+    if mode & 2:                       # unicode table present
+        tab, idx, pos = d[4 + n * cs:], 0, 0
+        while pos + 1 < len(tab) and idx < n:
+            v = tab[pos] | (tab[pos + 1] << 8)
+            pos += 2
+            if v == 0xFFFF:
+                idx += 1
+            elif v != 0xFFFE:
+                uni.setdefault(v, idx)
+    return glyphs, uni
+
+
+def box_glyph(u):
+    """Single-line frame characters, for anything the font lacks."""
+    V, LEFT, RIGHT, FULL = 0x10, 0xF0, 0x1F, 0xFF
+    mid = HEIGHT // 2 - 1
+    spec = {0x2500: (0, 0, 1, 1), 0x2502: (1, 1, 0, 0),
+            0x250C: (0, 1, 0, 1), 0x2510: (0, 1, 1, 0),
+            0x2514: (1, 0, 0, 1), 0x2518: (1, 0, 1, 0),
+            0x251C: (1, 1, 0, 1), 0x2524: (1, 1, 1, 0),
+            0x252C: (0, 1, 1, 1), 0x2534: (1, 0, 1, 1),
+            0x253C: (1, 1, 1, 1)}
+    if u not in spec:
+        return None
+    up, down, left, right = spec[u]
+    g = []
+    for r in range(HEIGHT):
+        v = 0
+        if (r < mid and up) or (r > mid and down):
+            v |= V
+        if r == mid:
+            if up or down:
+                v |= V
+            if left:
+                v |= LEFT
+            if right:
+                v |= RIGHT
+            if not (up or down):
+                v = FULL
+        g.append(v)
+    return g
 
 
 def main():
-    which = os.environ.get("FONT", "8x14")
-    if which == "vga8x16":
-        width, height = 8, 16
-        src = "/usr/share/consolefonts/Lat15-VGA16.psf.gz"
-        glyphs = read_psf(src, height)
-    elif which == "8x14":
-        # 1024x768 / 14 = 54 rows, /8 = 128 cols -- covers the OS's 80x50 with
-        # room to spare, keeps 8-pixel cells (shift, not divide) and a
-        # power-of-two text-RAM stride.
-        width, height = 8, 14
-        src = "/usr/share/consolefonts/Lat15-Fixed14.psf.gz"
-        glyphs = read_psf(src, height)
-    else:
-        width, height = 6, 10
-        cands = sorted(glob.glob("/usr/share/fonts/X11/misc/6x10-ISO8859-1.pcf.gz"))
-        if not cands:
-            sys.exit("6x10 PCF not found (install xfonts-base)")
-        src = cands[0]
-        glyphs = read_pcf(src, width, height)
+    tr = read_tr()
+    fonts = [read_psf(p) for p in FONTS if os.path.exists(p)]
+    if not fonts:
+        sys.exit("no 8x14 console font found (install console-data)")
 
-    # Pad each glyph to the next power of two so the console can form the ROM
-    # address by CONCATENATION instead of multiplying by the glyph height.
-    # (char-32)*14 + row put a multiplier between two RAMs and broke timing at
-    # the 64.43 MHz pixel clock by ~0.9 ns; a 16-row stride costs nothing here
-    # because the ROM rounds up to 2048 bytes either way.
-    stride = 1
-    while stride < height:
-        stride *= 2
-    # Pseudographics. The OS's terminal driver draws frames with a CUSTOM
-    # high-range set (sys/drvvm/TT2ANSI.m): HBAR/VBAR plus a 3x3 BARS array of
-    # corners and tees. It is NOT CP437 -- only 0xBF and 0xB4 happen to land in
-    # the same slots -- so no stock font has these, and they are drawn here.
-    # Without them the file manager's panels rendered as blank space.
-    V     = 0x10            # vertical stroke, column 3
-    LEFT  = 0xF0            # columns 0..3
-    RIGHT = 0x1F            # columns 3..7
-    FULL  = 0xFF
-    mid   = height // 2 - 1
-    def frame(up, down, left, right):
-        g = []
-        for r in range(height):
-            v = 0
-            if (r < mid and up) or (r > mid and down):
-                v |= V
-            if r == mid:
-                v |= V
-                if left:  v |= LEFT
-                if right: v |= RIGHT
-            g.append(v)
-        return g
-    box = {
-        0xA4: [FULL if r == mid else 0 for r in range(height)],   # HBAR
-        0xB3: [V] * height,                                       # VBAR
-        0x8A: frame(0, 1, 0, 1),   # top-left
-        0xA2: frame(0, 1, 1, 1),   # top tee
-        0xBF: frame(0, 1, 1, 0),   # top-right
-        0xA3: frame(1, 1, 0, 1),   # left tee
-        0xA5: frame(1, 1, 1, 1),   # cross
-        0xB4: frame(1, 1, 1, 0),   # right tee
-        0xA0: frame(1, 0, 0, 1),   # bottom-left
-        0xA1: frame(1, 0, 1, 1),   # bottom tee
-        0x89: frame(1, 0, 1, 0),   # bottom-right
-    }
+    def glyph_for(u):
+        for glyphs, uni in fonts:
+            i = uni.get(u)
+            if i is not None:
+                return glyphs[i][:HEIGHT]
+        return box_glyph(u)
 
-    rows = []
+    def uni_of(code):
+        return code if code < 0x80 else ord(bytes([tr[code]]).decode("cp866"))
+
+    stride = 16                        # power of two: address is a concatenation
+    rows, missing = [], []
     for code in range(FIRST, LAST + 1):
-        if code in box:
-            g = box[code]
-        else:
-            g = glyphs.get(code) or [0] * height
-        rows.extend((g[:height] + [0] * stride)[:stride])
+        g = glyph_for(uni_of(code))
+        if g is None:
+            missing.append((code, uni_of(code)))
+            g = [0] * HEIGHT
+        rows.extend((g + [0] * stride)[:stride])
+
     depth = 1
     while depth < len(rows):
         depth *= 2
     padded = rows + [0] * (depth - len(rows))
-
-    lines = []
-    for i in range(0, len(padded), 16):
-        lines.append("        " + ", ".join('x"%02X"' % b for b in padded[i:i + 16]))
-
+    lines = ["        " + ", ".join('x"%02X"' % b for b in padded[i:i + 16])
+             for i in range(0, len(padded), 16)]
     abits = (depth - 1).bit_length()
+
     with open(OUT, "w") as f:
-        f.write("""library ieee;
+        f.write('''library ieee;
 use ieee.std_logic_1164.all;
 use ieee.std_logic_unsigned.all;
 
 -- %dx%d text font ROM -- GENERATED by tools/gen_font_rom.py, do not hand-edit.
--- Source: %s
 --
--- Holds printable ASCII 0x%02X..0x%02X; a character outside that range must be
--- folded to a space by the caller. Address = (char - 32) * %d + row.
--- Each byte is one glyph row, LEFT-ALIGNED with MSB = leftmost pixel, so the
--- console shifts it out of an 8-bit register whatever the real glyph width is.
+-- Covers 0x%02X..0x%02X: ASCII, the OS's pseudographics, and CYRILLIC. The high
+-- range is derived from the reference VM's own translation table
+-- (vm/int/SourceCode/cO_win32_display.cpp, tr[256]) through CP866 and Unicode,
+-- so it cannot drift from what the VM shows. Glyphs are %d rows, left-aligned
+-- with MSB = leftmost pixel; the stride is %d so the console builds the address
+-- by concatenation instead of a multiply (which failed timing at 64 MHz).
 entity font_rom is
     port (
         clk  : in  std_logic;
@@ -208,20 +169,21 @@ begin
         end if;
     end process;
 end architecture rom;
-""" % (width, height, src, FIRST, LAST, stride, abits - 1, stride,
+''' % (WIDTH, HEIGHT, FIRST, LAST, HEIGHT, stride, abits - 1, stride,
        depth - 1, ",\n".join(lines)))
-    print("wrote %s: %dx%d, %d glyphs, %d ROM bytes, addr %d bits"
-          % (OUT, width, height, LAST - FIRST + 1, depth, abits))
 
-    # visual check -- a wrong bit order or pad shows up instantly here
-    for ch in "AKg":
-        print("--- '%s' ---" % ch)
-        for r in glyphs.get(ord(ch), [0] * height)[:height]:
-            print("   " + "".join("#" if r & (0x80 >> b) else "." for b in range(width)))
-    for code, nm in ((0xA5, "cross"), (0x8A, "top-left")):
-        print("--- 0x%02X %s ---" % (code, nm))
-        for r in box[code]:
-            print("   " + "".join("#" if r & (0x80 >> b) else "." for b in range(width)))
+    print("wrote %s: %dx%d, %d codes, %d ROM bytes, addr %d bits"
+          % (OUT, WIDTH, HEIGHT, LAST - FIRST + 1, depth, abits))
+    if missing:
+        print("WARNING: no glyph for %d codes: %s"
+              % (len(missing), ", ".join("%02X(U+%04X)" % m for m in missing[:12])))
+
+    for code, nm in ((0xC1, "Cyrillic a"), (0xE1, "Cyrillic A"),
+                     (0xA4, "frame HBAR")):
+        g = glyph_for(uni_of(code)) or [0] * HEIGHT
+        print("--- 0x%02X %s (U+%04X) ---" % (code, nm, uni_of(code)))
+        for r in g:
+            print("   " + "".join("#" if r & (0x80 >> b) else "." for b in range(WIDTH)))
 
 
 if __name__ == "__main__":
