@@ -47,10 +47,11 @@ begin
     clk <= not clk after 18.5 ns when not done else '0';
 
     dut : entity work.OneChipBookM3b
-        generic map (RESET_CYCLES => 20, SD_T_INIT => 20, SD_T_REFI => 400,
-                     SD_READ_LAT => 4, SD_CLK_DIV => 2,
+        generic map (RESET_CYCLES => 20, SD_T_INIT => 20, SD_T_REFI => 150,
+                     SD_READ_LAT => 4, SD_CLK_DIV => 16,
                      BAUD_DIV => SIM_BAUD_DIV, DISK_4KB => 197)
         port map (clk => clk, rst_n => rst_n, led => led,
+                  sw => "00000000",     -- debug readout: view 00 = live status
                   sd_sclk => sd_sclk, sd_mosi => sd_mosi, sd_cs => sd_cs, sd_miso => sd_miso,
                   uart_txd => uart_txd, uart_rxd => uart_rxd,
                   sd_a => a, sd_ba => ba, sd_dq => dq, sd_cke => cke,
@@ -116,6 +117,7 @@ begin
         variable prev_hi : integer := 0;         -- last high address seen (memory_top)
         variable prev_stb : std_logic := '0';
         variable ad, wmin, wmax, wacc, cyc, t, k, idx : integer := 0;
+        variable nfirst : integer := 0;          -- TEMP: trace the first accesses
     begin
         wmin := 524287; wmax := 0; wacc := 0; cyc := 0; t := 0;
         loop
@@ -125,6 +127,19 @@ begin
             -- to a very low address (the fault -> execute-from-0) after startup
             if dbg_stb = '1' and dbg_ack = '1' then
                 ad := to_integer(unsigned(dbg_adr));
+                -- Trace the first 40 completed CPU accesses after release. This
+                -- is the fastest "is the machine even alive" check there is: a
+                -- healthy boot reads mem[0]=144 and walks the descriptor chain
+                -- 0 -> 144 -> 433 -> ...; all-zero rdat means the CPU is executing
+                -- zeros (e.g. a wrong SDRAM read_lat), which otherwise just looks
+                -- like a mysterious hang tens of ms later.
+                if nfirst < 40 then
+                    nfirst := nfirst + 1;
+                    report "FIRST#" & integer'image(nfirst) & " adr=" & integer'image(ad) &
+                           " we=" & std_logic'image(dbg_we) &
+                           " wdat=" & integer'image(to_integer(signed(dbg_dat))) &
+                           " rdat=" & integer'image(to_integer(signed(dbg_dati))) severity note;
+                end if;
                 -- trigger: the CPU was running high in memory (memory_top) and
                 -- suddenly drops to a very low address = the fault/jump-to-0.
                 -- Dump the ring buffer (captured the transition) BEFORE storing
@@ -162,6 +177,9 @@ begin
                 elsif ad = 520192 and dbg_we = '1' then
                     report "MMCON byte=0x" & integer'image(to_integer(unsigned(dbg_dat(7 downto 0)))) &
                            " '" & character'val(to_integer(unsigned(dbg_dat(7 downto 0)))) & "'" severity note;
+                elsif ad >= 520208 and ad <= 520215 and dbg_we = '1' then
+                    report "DISKW off=" & integer'image(ad - 520208) &
+                           " data=" & integer'image(to_integer(unsigned(dbg_dat))) severity note;
                 else
                     report "IOACC adr=0x" & integer'image(ad) & " we=" & std_logic'image(dbg_we) severity note;
                 end if;
@@ -183,17 +201,22 @@ begin
 
     check : process
     begin
-        wait until led(2) = '1' for 100 ms;        -- boot image loaded
+        wait until led(2) = '1' for 400 ms;        -- boot image loaded (slow at CLK_DIV=64)
         assert led(2) = '1'
-            report "FAIL: boot sectors never loaded from SD (fail=" & std_logic'image(led(7)) & ")"
+            report "FAIL: boot sectors never loaded from SD (fail=" & std_logic'image(led(6)) & ")"
             severity failure;
         report "*** boot code loaded from xd0.dsk, CPU released ***" severity note;
 
         wait until loaded_ok for RUN_FOR;
         if loaded_ok then
             report "*** PASS: real booter loaded SYSTEM.BOOT (Loaded OK on console) ***" severity note;
+            report "lok_seen(led7/LED8)=" & std_logic'image(led(7)) &
+                   " panic(led8/LED9)=" & std_logic'image(led(8)) & " at Loaded OK" severity note;
+            wait for 120 ms;    -- keep running to observe POST-"Loaded OK" behaviour
+            report "POST: panic(led8/LED9)=" & std_logic'image(led(8)) &
+                   " cpu_idle(led5)=" & std_logic'image(led(5)) severity note;
         else
-            report "*** did not reach 'Loaded OK' (cpu_idle=" & std_logic'image(led(6)) &
+            report "*** did not reach 'Loaded OK' (cpu_idle=" & std_logic'image(led(5)) &
                    " diskbusy=" & std_logic'image(led(3)) & ") ***" severity note;
         end if;
         done <= true;

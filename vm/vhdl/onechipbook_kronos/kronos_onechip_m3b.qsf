@@ -3,7 +3,7 @@
 # dd boot.img to the SD card (raw), insert it, flash, unplug USB-Blaster, power-cycle.
 set_global_assignment -name FAMILY "Cyclone"
 set_global_assignment -name DEVICE EP1C12Q240C8
-set_global_assignment -name TOP_LEVEL_ENTITY OneChipBookM3b
+set_global_assignment -name TOP_LEVEL_ENTITY OneChipBookM3bTop
 set_global_assignment -name ORIGINAL_QUARTUS_VERSION 11.0
 set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files
 set_global_assignment -name RESERVE_ALL_UNUSED_PINS "AS INPUT TRI-STATED"
@@ -15,12 +15,13 @@ set_global_assignment -name VHDL_FILE ../tang_nano_kronos/src/sd_reader.vhdl
 set_global_assignment -name VHDL_FILE src/sd_disk_controller.vhdl
 set_global_assignment -name VHDL_FILE src/dl11_console.vhdl
 set_global_assignment -name VHDL_FILE src/OneChipBookM3b.vhdl
+set_global_assignment -name VHDL_FILE src/OneChipBookM3bTop.vhdl
 set_global_assignment -name VHDL_FILE ../5.0/cpu/uCmdBits.vhdl
 set_global_assignment -name VHDL_FILE src/Microcode.vhdl
 set_global_assignment -name VHDL_FILE ../5.0/cpu/ALU.vhdl
 set_global_assignment -name VHDL_FILE ../5.0/cpu/Decode.vhdl
 set_global_assignment -name VHDL_FILE ../5.0/cpu/InstructionCache.vhdl
-set_global_assignment -name VHDL_FILE ../5.0/cpu/DataCacheFM.vhdl
+set_global_assignment -name VHDL_FILE src/DataCacheFM.vhdl
 set_global_assignment -name VHDL_FILE ../5.0/cpu/DataStorage.vhdl
 set_global_assignment -name VHDL_FILE ../5.0/cpu/Kronos.vhdl
 # microSD (SPI): SCLK=63, MOSI/CMD=64, MISO/DAT0=62, CS/DAT3=65
@@ -85,3 +86,13 @@ set_location_assignment PIN_213 -to sd_dq[15]
 set_global_assignment -name LAST_QUARTUS_VERSION 11.0
 set_global_assignment -name RESERVE_ALL_UNUSED_PINS_NO_OUTPUT_GND "AS INPUT TRI-STATED"
 set_global_assignment -name SDC_FILE kronos_onechip_m3b.sdc
+
+# DIP switches SW1..8 = pins 53..60 (sw(3:0) selects SDRAM read_lat for bring-up)
+set_location_assignment PIN_53 -to sw[0]
+set_location_assignment PIN_54 -to sw[1]
+set_location_assignment PIN_55 -to sw[2]
+set_location_assignment PIN_56 -to sw[3]
+set_location_assignment PIN_57 -to sw[4]
+set_location_assignment PIN_58 -to sw[5]
+set_location_assignment PIN_59 -to sw[6]
+set_location_assignment PIN_60 -to sw[7]

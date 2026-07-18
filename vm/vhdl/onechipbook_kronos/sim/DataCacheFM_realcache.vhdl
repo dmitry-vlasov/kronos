@@ -124,6 +124,10 @@ architecture Variant1 of DataCache is
     signal cache_en1   : std_logic;
     signal cache_hit0  : std_logic;
     signal cache_hit1  : std_logic;
+    -- bypass levers -- mirrors src/DataCacheFM.vhdl, see the note there.
+    signal cache_dirty0: std_logic;
+    signal cache_dirty1: std_logic;
+    signal tag_ce0     : std_logic;
     signal d0_ready_i  : std_logic;
     signal d1_ready_i  : std_logic;
     signal cache_ready0: std_logic;
@@ -151,6 +155,7 @@ architecture Variant1 of DataCache is
     signal base        : std_logic_vector(address_size - 1 downto va_page'low) := (others => '0');  -- init 0 (Altera power-up)
     signal tlb_en      : std_logic;
     signal tlb_off     : std_logic;
+    signal mem_cacheable0 : std_logic;
     signal tlb_hit0    : std_logic;
     signal tlb_hit1    : std_logic;
 
@@ -237,17 +242,43 @@ begin
     collision <= '1' when a0_bus1(va_cache_hash) = a1_bus1(va_cache_hash) and
         (rd0_state = CACHE or d0_ready1 = '0') else '0';
 
-    cache_en0 <= (tlb_off and not a0_bus1(31)) or (tlb_hit0 and tlb_data0(tlb_tag_ce));
+    -- Physical RAM is [0, 2^17) = 512 KB (a0_bus1(18:17) = "00"); the region
+    -- above it is NON-CACHEABLE during tlb_off. This makes the booter's
+    -- memory_top() out-of-range probe READ miss the cache and go to memory,
+    -- which reads 0 (past physical RAM) -> the probe's NEQ mismatches and
+    -- memory_top stops there -- exactly the reference VM's out-of-range-read=0
+    -- behaviour. (The uncached refill READ also takes the top-level bus error,
+    -- giving the interrupt-3 memory fault the booter also watches for.) The
+    -- data cache masks this otherwise: it write-back-caches the probe's store,
+    -- so the read-back would hit and match. AND over the whole cache_en0 since
+    -- the tlb_hit0/tagce term is also 1 during tlb_off. Boundary must be a
+    -- power of two (single high bit) and a >=64K multiple, as memory_top fills a
+    -- 64K block before probing its top; 2^17 = 512 KB is the minimum that boots.
+    cache_en0 <= ((tlb_off and not a0_bus1(31)) or (tlb_hit0 and tlb_data0(tlb_tag_ce))) and mem_cacheable0;
+    mem_cacheable0 <= '1' when a0_bus1(18 downto 17) = "00" else '0';
     cache_en1 <= tlb_off or (tlb_hit1 and tlb_data1(tlb_tag_ce));
 
-    cache_hit0 <= cache_en0 and do0_keys(cache_valid) when do0_keys(cache_key) = di0_keys(cache_key) else '0';
-    cache_hit1 <= cache_en1 and do1_keys(cache_valid) and not collision when do1_keys(cache_key) = di1_keys(cache_key) else '0';
+    -- CACHE BYPASS (mirrors src/DataCacheFM.vhdl for hardware): force every access
+    -- to MISS so reads come straight from SDRAM, never the BlockRam. See src note.
+    --   cache_hit0 <= cache_en0 and do0_keys(cache_valid) when do0_keys(cache_key) = di0_keys(cache_key) else '0';
+    --   cache_hit1 <= cache_en1 and do1_keys(cache_valid) and not collision when do1_keys(cache_key) = di1_keys(cache_key) else '0';
+    cache_hit0 <= '0';
+    cache_hit1 <= '0';
 
-    we0 <= ack_any and cache_en0 when rd0_state = READ else '0';
-    we1 <= ack_any and cache_en1 when rd1_state = READ else '0';
-
-    we0dat <= we0 or (a0_write and not stall);
-    we0key <= not d0_ready_i when rd0_state = CACHE else we0;
+    -- FULL bypass -- never write the cache RAMs, never mark a line dirty, treat
+    -- every page as non-cacheable so stores write through. Forcing only the hits
+    -- to 0 left stores flowing through the BlockRam and reaching SDRAM via a
+    -- FLUSH that READS it (dat_o <= do0_data) while the other port refilled it --
+    -- undefined on a Cyclone M4K, so garbage went into SDRAM. Invisible here
+    -- (GHDL's BlockRam is deterministic); it derailed the real board at io2 op#2.
+    -- See src/DataCacheFM.vhdl for the full note and how to restore the cache.
+    we0 <= '0';                                 -- was: ack_any and cache_en0 when rd0_state = READ else '0'
+    we1 <= '0';                                 -- was: ack_any and cache_en1 when rd1_state = READ else '0'
+    we0dat <= '0';                              -- was: we0 or (a0_write and not stall)
+    we0key <= '0';                              -- was: not d0_ready_i when rd0_state = CACHE else we0
+    cache_dirty0 <= '0';                        -- was: do0_keys(cache_dirty)
+    cache_dirty1 <= '0';                        -- was: do1_keys(cache_dirty)
+    tag_ce0      <= '0';                        -- was: tlb_data0(tlb_tag_ce)
 
     tlb_en <= a0_stb or a0_wtlb;
     tlb_in(tlb_tag_re) <= d0_in(0);
@@ -340,12 +371,12 @@ begin
                 elsif tlb_hit0 = '0' then
                     do0_rg_error <= '1';
                     rd0_state <= IDLE;
-                elsif do0_keys(cache_dirty) = '1' then
+                elsif cache_dirty0 = '1' then
                     rd0_state <= FLUSH;
                     ae_o0 := true;
                     de_o0 := true;
                     wr := true;
-                elsif a0_write1 = '1' and (tlb_hit0 = '0' or tlb_data0(tlb_tag_ce) = '1') then
+                elsif a0_write1 = '1' and (tlb_hit0 = '0' or tag_ce0 = '1') then
                     -- only update dirty, valid, key and error
                     rd0_state <= IDLE;
                     do0_rg_error <= not tlb_hit0;
@@ -362,7 +393,7 @@ begin
             elsif rd0_state = FLUSH then
                 if ack_any = '0' then
                     wr := true;
-                elsif a0_write1 = '1' and (tlb_hit0 = '0' or tlb_data0(tlb_tag_ce) = '1') then
+                elsif a0_write1 = '1' and (tlb_hit0 = '0' or tag_ce0 = '1') then
                     rd0_state <= IDLE;
                     do0_rg_error <= not tlb_hit0;
                 elsif a0_write1 = '1' then
@@ -412,7 +443,7 @@ begin
                     rd1_state <= IDLE;
                 elsif rd or wr or collision = '1' then
                     null;
-                elsif do1_keys(cache_dirty) = '1' and cache_en1 = '1' then
+                elsif cache_dirty1 = '1' and cache_en1 = '1' then
                     rd1_state <= FLUSH;
                     ae_o1 := true;
                     de_o1 := true;

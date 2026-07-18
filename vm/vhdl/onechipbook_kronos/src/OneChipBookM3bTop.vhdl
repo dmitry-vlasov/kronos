@@ -1,0 +1,68 @@
+library ieee;
+use ieee.std_logic_1164.all;
+
+-- Synthesis top for M3b: OneChipBookM3b with ONLY the real board I/O.
+--
+-- OneChipBookM3b carries dbg_* taps (dbg_adr/stb/we/dat/dati/ack) that the
+-- testbench probes. They are testbench-only, but they are still ENTITY PORTS,
+-- so synthesizing OneChipBookM3b directly turns all 86 of them into real FPGA
+-- pins at locations the fitter picks arbitrarily ("Critical Warning: No exact
+-- pin location assignment(s) for 86 pins"). On a populated board that is bad in
+-- two ways:
+--   * those pins are wired to actual peripherals (VGA, PS/2, USB, DB9, DIP),
+--     so the FPGA drives against whatever else is on the net;
+--   * dbg_dat/dbg_dati are the full 32-bit CPU bus data and toggle on EVERY
+--     memory access -- and with the cache bypassed every access goes to SDRAM.
+--     64 outputs switching together is exactly the simultaneous-switching noise
+--     that eats VCCIO/ground margin, and the SDRAM read-capture window on this
+--     board is already narrow (read_lat=3 was the only value that worked).
+-- Note the working M2/M3a tops have no such ports -- this was unique to M3b.
+--
+-- Wrapping is the fix: dbg_* are left `open`, so the fitter prunes them and the
+-- design presents exactly the 64 real board pins the .qsf assigns. The
+-- testbench keeps instantiating OneChipBookM3b directly and is unaffected.
+entity OneChipBookM3bTop is
+    port (
+        clk      : in    std_logic;
+        rst_n    : in    std_logic;
+        led      : out   std_logic_vector(8 downto 0);
+        sw       : in    std_logic_vector(7 downto 0);
+        -- microSD (SPI)
+        sd_sclk  : out   std_logic;
+        sd_mosi  : out   std_logic;
+        sd_cs    : out   std_logic;
+        sd_miso  : in    std_logic;
+        -- UART (DB9 #1)
+        uart_txd : out   std_logic;
+        uart_rxd : in    std_logic;
+        -- SDRAM
+        sd_a     : out   std_logic_vector(12 downto 0);
+        sd_ba    : out   std_logic_vector(1 downto 0);
+        sd_dq    : inout std_logic_vector(15 downto 0);
+        sd_cke   : out   std_logic;
+        sd_cs_n  : out   std_logic;
+        sd_ras_n : out   std_logic;
+        sd_cas_n : out   std_logic;
+        sd_we_n  : out   std_logic;
+        sd_dqml  : out   std_logic;
+        sd_dqmh  : out   std_logic;
+        sd_clk   : out   std_logic
+    );
+end OneChipBookM3bTop;
+
+architecture Behaviour of OneChipBookM3bTop is
+begin
+    -- generics left at their defaults: they are already the hardware values
+    -- (SD_READ_LAT=3, SD_CLK_DIV=64, BAUD_DIV=373, DISK_4KB=197).
+    m3b : entity work.OneChipBookM3b
+        port map (
+            clk => clk, rst_n => rst_n, led => led, sw => sw,
+            sd_sclk => sd_sclk, sd_mosi => sd_mosi, sd_cs => sd_cs, sd_miso => sd_miso,
+            uart_txd => uart_txd, uart_rxd => uart_rxd,
+            sd_a => sd_a, sd_ba => sd_ba, sd_dq => sd_dq, sd_cke => sd_cke,
+            sd_cs_n => sd_cs_n, sd_ras_n => sd_ras_n, sd_cas_n => sd_cas_n,
+            sd_we_n => sd_we_n, sd_dqml => sd_dqml, sd_dqmh => sd_dqmh, sd_clk => sd_clk,
+            -- testbench-only taps: left open so the fitter prunes them
+            dbg_adr => open, dbg_stb => open, dbg_we => open,
+            dbg_dat => open, dbg_dati => open, dbg_ack => open);
+end architecture Behaviour;

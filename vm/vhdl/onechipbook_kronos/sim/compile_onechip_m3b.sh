@@ -31,9 +31,24 @@ ghdl -a $STD0 $W $CPU/uCmdBits.vhdl $CPU/KronosTypes.vhdl $SRC/Microcode.vhdl
 ghdl -a $STD  $W $CPU/ALU.vhdl $SIM/Decode_sim.vhdl $SIM/InstructionCache_sim.vhdl \
                 DataCacheFM_realcache.vhdl $SIM/DataStorage_sim.vhdl $SIM/Kronos_sim.vhdl
 echo "-- SD disk + DL11 + SDRAM + top + tb --"
-ghdl -a $STD  $W $TSRC/sd_reader.vhdl $SRC/sd_disk_controller.vhdl $SRC/dl11_console.vhdl \
+# TURBO=1 swaps in sd_reader_turbo (SIM-ONLY drop-in: serves sectors from
+# xd0.dec directly, no SPI bit-banging) -> a full boot to "Loaded OK" runs in
+# ~40 min instead of hours. Leave it unset for the FAITHFUL build (real
+# sd_reader) when SPI timing itself is what's under test.
+READER=${TURBO:+sd_reader_turbo.vhdl}
+READER=${READER:-$TSRC/sd_reader.vhdl}
+echo "   reader: $READER"
+ghdl -a $STD  $W $READER $SRC/sd_disk_controller.vhdl $SRC/dl11_console.vhdl \
                 sd_model_xd0.vhdl $SRC/sdram_controller.vhdl sdram_model.vhdl \
                 $SRC/OneChipBookM3b.vhdl tb_onechip_m3b.vhdl
 ghdl -e $STD  $W tb_onechip_m3b
 echo "-- run ($STOP) --"
-ghdl -r $STD  $W tb_onechip_m3b $STOP 2>&1 | grep -aE "HB |MMCON|IOACC|FIRST|CONSOLE|PASS|FAIL|\*\*\*|failure" | head -400
+# NOTE: do NOT put IOACC in the default filter. Every io2 DATA word drained is
+# one IOACC line (~1024 per disk op), so it blows past any head limit the moment
+# the OS load starts -- head then closes the pipe, SIGPIPEs ghdl, and the run
+# dies right after "512KB memory" looking like a boot failure when it isn't.
+# Set IOTRACE=1 to include it (and expect a flood). head limit is high enough
+# that a normal run is never truncated.
+FILT="HB |MMCON|FIRST|CONSOLE|PASS|FAIL|\*\*\*|failure"
+[ -n "$IOTRACE" ] && FILT="$FILT|IOACC"
+ghdl -r $STD  $W tb_onechip_m3b $STOP 2>&1 | grep -aE "$FILT" | head -20000

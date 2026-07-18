@@ -75,7 +75,7 @@ architecture rtl of sdram_controller is
     constant MODE_REG : std_logic_vector(12 downto 0) := "0000000100001";
 
     type state_t is (S_RESET, S_INIT_WAIT, S_INIT_PRE, S_INIT_REF, S_INIT_MRS,
-                     S_IDLE, S_REFRESH, S_ACTIVE, S_READ_DATA, S_WRITE_DATA, S_RECOVER, S_ACK);
+                     S_IDLE, S_REFRESH, S_ACTIVE, S_READ_DATA, S_WRITE_DATA, S_RECOVER, S_ACK, S_GAP);
     signal state : state_t := S_RESET;
 
     signal cmd      : std_logic_vector(3 downto 0) := CMD_NOP;
@@ -228,14 +228,23 @@ begin
                         else delay <= delay - 1; end if;
 
                     when S_ACK =>
-                        -- hold ack until the master ends the cycle, so a still-
-                        -- asserted stb from the just-finished request cannot
-                        -- re-trigger a second transaction (one xfer per stb).
-                        if wb_cyc = '1' and wb_stb = '1' then
-                            wb_ack <= '1';
-                        else
-                            state <= S_IDLE;
-                        end if;
+                        -- Ack for EXACTLY ONE cycle, then a mandatory ack-low
+                        -- gap (S_GAP) before returning to IDLE. The data cache
+                        -- issues back-to-back Wishbone cycles with stb HELD (a
+                        -- dirty instruction-fetch miss FLUSHes the old line then
+                        -- READs the refill without ever dropping stb). The old
+                        -- "hold ack until stb drops" made the refill READ
+                        -- complete against the FLUSH write's stale ack/data ->
+                        -- the code word read back as 0 and the OS boot derailed
+                        -- in memory_top. The S_GAP cycle gives the master time
+                        -- to either drop stb (single request done) or present
+                        -- the next request's address, so IDLE never re-runs a
+                        -- still-asserted request.
+                        wb_ack <= '1';
+                        state  <= S_GAP;
+
+                    when S_GAP =>
+                        state <= S_IDLE;
 
                     when others =>
                         state <= S_RESET;

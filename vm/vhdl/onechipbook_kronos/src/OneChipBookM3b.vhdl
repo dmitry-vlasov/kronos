@@ -35,6 +35,7 @@ entity OneChipBookM3b is
         clk      : in    std_logic;
         rst_n    : in    std_logic;
         led      : out   std_logic_vector(8 downto 0);
+        sw       : in    std_logic_vector(7 downto 0);  -- DIP: debug readout select
         -- microSD (SPI)
         sd_sclk  : out   std_logic;
         sd_mosi  : out   std_logic;
@@ -84,6 +85,18 @@ architecture Behaviour of OneChipBookM3b is
     signal io_rdata   : std_logic_vector(31 downto 0);
     signal cpu_stb_sdram : std_logic;
 
+    -- Top of physical RAM the OS may use (first word that reads 0 / drops writes).
+    -- 0x20000 = 131072 words = 512 KB, below the 0x7F000 I/O page. The data cache
+    -- treats [RAM_TOP, I/O page) as NON-CACHEABLE (see DataCacheFM), so the
+    -- booter's memory_top() out-of-range probe read reaches this logic and reads
+    -- 0 -> its NEQ mismatches and memory_top stops there. Must match the cache's
+    -- RAM boundary (a power of two) and be a >=64K multiple. On real hardware the
+    -- SDRAM backs the whole 2MB, so WITHOUT this the out-of-range read would
+    -- return real SDRAM data and memory_top would never terminate.
+    constant RAM_TOP  : std_logic_vector(18 downto 0) := "0100000000000000000"; -- 0x20000 = 512 KB
+    signal sel_oor    : std_logic;                 -- CPU access at/above RAM_TOP
+    signal oor_ack    : std_logic := '0';
+
     -- SDRAM controller bus (arbitrated CPU / disk DMA)
     signal sdc_adr    : std_logic_vector(18 downto 0);
     signal sdc_dat_i, sdc_dat_o : std_logic_vector(31 downto 0);
@@ -104,12 +117,52 @@ architecture Behaviour of OneChipBookM3b is
     signal dl11_rx_irq, dl11_tx_irq : std_logic;
     signal con_byte   : std_logic_vector(7 downto 0);
     signal con_strobe : std_logic;
+
+    -- "Loaded OK" console matcher: definitive proof the OS booted, since there is
+    -- no serial console to read on the board. Watches the DL11 TX byte stream.
+    type byte_arr is array(natural range <>) of std_logic_vector(7 downto 0);
+    constant LOK : byte_arr(0 to 8) :=      -- 'L','o','a','d','e','d',' ','O','K'
+        (x"4C", x"6F", x"61", x"64", x"65", x"64", x"20", x"4F", x"4B");
+    signal lok_pos  : integer range 0 to 8 := 0;
+    signal lok_seen : std_logic := '0';
+    -- diagnostic: count io2 DATA words drained in the CURRENT op (reset each CMD),
+    -- freeze on the LEDs at the panic -> tells us where in op#2 the CPU derails.
+    signal io2_drain   : std_logic_vector(10 downto 0) := (others => '0');  -- 0..1024
+    signal panic_drain : std_logic_vector(10 downto 0) := (others => '0');
+    signal io2_ops     : std_logic_vector(6 downto 0) := (others => '0');   -- io2 ops issued
+    signal panic_ops   : std_logic_vector(6 downto 0) := (others => '0');
+
+    -- ---------------------------------------------------------------- panic capture
+    -- There is no serial console on this board (the DB9 is a dead end), so the
+    -- only way to read the panic printer's register dump -- "G xxxxxxxx F
+    -- xxxxxxxx PC xxxxxxxx -> xxxxxxxx", which it writes as ASCII bytes to
+    -- 0x7F000 -- is to capture it in the FPGA and clock it out through the LEDs.
+    -- The 8 DIP switches pick WHAT to show, so one flash yields the whole dump
+    -- instead of one value per flash/power-cycle round trip.
+    constant PBUF_N   : integer := 64;
+    type pbuf_t is array(0 to PBUF_N - 1) of std_logic_vector(7 downto 0);
+    signal pbuf       : pbuf_t := (others => (others => '0'));
+    signal pbuf_wp    : integer range 0 to PBUF_N := 0;      -- PBUF_N = full/frozen
+    signal pcount     : std_logic_vector(15 downto 0) := (others => '0');
+    signal legacy_wr  : std_logic;                           -- 1-cycle strobe per 0x7F000 write
+    signal dbg_view   : std_logic_vector(1 downto 0);
+    signal dbg_idx    : integer range 0 to 63;
+    signal dbg_byte   : std_logic_vector(7 downto 0);
+    signal readout    : std_logic;                           -- show dump instead of status
+    signal is_status  : std_logic;
     signal con_stb    : std_logic;
     signal con_reg    : std_logic_vector(1 downto 0);
 
     -- diag
     signal tx_blink   : std_logic_vector(20 downto 0) := (others => '0');
     signal diag_wrote : std_logic := '0';
+    signal con_seen   : std_logic := '0';   -- latched: DL11 console emitted a byte
+    signal io2_seen   : std_logic := '0';   -- latched: an io2 disk read was issued
+    signal rd_lat_sel : std_logic_vector(3 downto 0);  -- SDRAM read_lat (auto-tuned)
+    signal rl         : std_logic_vector(3 downto 0) := "0011";      -- current read_lat (3)
+    signal tune_cnt   : std_logic_vector(24 downto 0) := (others => '0');  -- ~1.5 s / attempt
+    signal tuned      : std_logic := '0';   -- latched: boot reached the console -> lock rl
+    signal cpu_boot_rst : std_logic;        -- hold CPU in reset at the start of each attempt
 begin
     sd_clk <= clk;   -- no-PLL: SDRAM clock straight from the oscillator
 
@@ -123,7 +176,22 @@ begin
         end if;
     end process;
 
-    cpu_reset <= reset or not boot_done;
+    -- SDRAM read-capture latency FIXED at 3 -- the value the working M2 stub
+    -- proved on this exact board. (The auto-tune sweep showed the derail is NOT
+    -- read-latency dependent: every value 2..9 still panicked to 0x7F000, because
+    -- the real cause was the dual-port BlockRam read-during-write corruption, now
+    -- bypassed in DataCacheFM. Holding read_lat fixed removes the periodic CPU
+    -- reset so the bypass boot -- which is slower, every access hits SDRAM -- runs
+    -- uninterrupted.) rl/tune_cnt/tuned/cpu_boot_rst kept declared for easy
+    -- restore of the sweep if 3 turns out wrong with the bypass in place.
+    -- ...but drive it from the GENERIC, not a hardwired constant. Hardwiring
+    -- "0011" here silently overrode both the tb's `SD_READ_LAT => 4` and its
+    -- `sw => "00000100"`, so every M3b sim after that ran with the HARDWARE
+    -- latency of 3. In sim the correct capture latency is 4, so every SDRAM read
+    -- returned 0: the CPU read mem[0] as 0 instead of 144, executed zeros and
+    -- died ~28 accesses after release. Hardware keeps 3 via the generic default.
+    rd_lat_sel <= conv_std_logic_vector(SD_READ_LAT, 4);
+    cpu_reset  <= reset or not boot_done;
 
     cpu : entity work.Kronos
         generic map (address_size => 19)
@@ -139,16 +207,22 @@ begin
     sel_dl11   <= '1' when sel_iopage = '1' and cpu_adr(11 downto 2) = "1111101110" else '0';
     sel_legacy <= '1' when sel_iopage = '1' and cpu_adr(11 downto 0) = X"000" else '0';
 
-    cpu_stb_sdram <= cpu_cyc and cpu_stb and not sel_iopage;
+    -- Out-of-range (>= RAM_TOP, not I/O): not a real SDRAM access; reads 0,
+    -- writes dropped, one-cycle ack -- like unmapped memory. This is what lets
+    -- memory_top() find the top of RAM on hardware (real SDRAM backs the full 2MB).
+    sel_oor <= '1' when cpu_cyc = '1' and cpu_stb = '1' and sel_iopage = '0'
+                        and cpu_adr >= RAM_TOP else '0';
+    cpu_stb_sdram <= cpu_cyc and cpu_stb and not sel_iopage and not sel_oor;
 
     -- one ack (and one register strobe) per I/O-page transaction
     process (clk)
     begin
         if rising_edge(clk) then
             if reset = '1' then
-                io_ack <= '0'; diag_wrote <= '0';
+                io_ack <= '0'; oor_ack <= '0'; diag_wrote <= '0';
             else
-                io_ack <= sel_iopage and cpu_cyc and cpu_stb and not io_ack;
+                io_ack  <= sel_iopage and cpu_cyc and cpu_stb and not io_ack;
+                oor_ack <= sel_oor    and cpu_cyc and cpu_stb and not oor_ack;
                 if sel_legacy = '1' and cpu_stb = '1' and cpu_we = '1' then
                     diag_wrote <= '1';
                 end if;
@@ -161,9 +235,19 @@ begin
                 X"00000001" when sel_legacy = '1' else
                 (others => '0');
 
-    cpu_dat_i <= io_rdata when sel_iopage = '1' else sdc_dat_o;
-    cpu_ack   <= io_ack   when sel_iopage = '1' else (sdc_ack and not granted_dma);
-    cpu_err   <= '0';
+    cpu_dat_i <= (others => '0') when sel_oor = '1' else
+                 io_rdata        when sel_iopage = '1' else
+                 sdc_dat_o;
+    cpu_ack   <= oor_ack when sel_oor = '1' else
+                 io_ack  when sel_iopage = '1' else
+                 (sdc_ack and not granted_dma);
+    -- No bus error: memory_top detects the top of RAM via the non-cacheable
+    -- out-of-range READ returning 0 (above), whose NEQ mismatch stops the fill --
+    -- the reference VM's primary mechanism. Driving err instead raises a HARDWARE
+    -- memory-fault trap, but during early boot interrupt 3 is masked and its
+    -- handler is not set up, so the trap derails the CPU rather than letting
+    -- memory_top return.
+    cpu_err <= '0';
 
     -- ------------------------------------------------ SDRAM arbiter
     -- Disk DMA gets the bus only between CPU transactions; one word per grant.
@@ -192,7 +276,7 @@ begin
         port map (clk => clk, reset => reset,
             wb_adr => sdc_adr, wb_dat_i => sdc_dat_i, wb_dat_o => sdc_dat_o,
             wb_we => sdc_we, wb_stb => sdc_stb, wb_cyc => sdc_cyc, wb_ack => sdc_ack, ready => sdc_ready,
-            read_lat => conv_std_logic_vector(SD_READ_LAT, 4),
+            read_lat => rd_lat_sel,
             sd_a => sd_a, sd_ba => sd_ba, sd_dq => sd_dq, sd_cke => sd_cke,
             sd_cs_n => sd_cs_n, sd_ras_n => sd_ras_n, sd_cas_n => sd_cas_n, sd_we_n => sd_we_n,
             sd_dqml => sd_dqml, sd_dqmh => sd_dqmh);
@@ -202,6 +286,9 @@ begin
     disk_reset <= reset or not sdc_ready;
     disk_stb   <= sel_disk and cpu_cyc and cpu_stb and not io_ack;
     dl11_stb   <= sel_dl11 and cpu_cyc and cpu_stb and not io_ack;
+    -- one strobe per 0x7F000 write (io_ack rises the cycle after the request,
+    -- so the "and not io_ack" term makes this exactly one cycle wide)
+    legacy_wr  <= sel_legacy and cpu_cyc and cpu_stb and cpu_we and not io_ack;
 
     -- BOOT_SECTORS = 8: the VM's ReadBooter reads 4096 bytes = 8 sectors = 1024
     -- words of boot code (vm/int/src/Kronos3vm.cpp), and zero-inits memory. The
@@ -235,24 +322,128 @@ begin
             uart_txd => uart_txd, uart_rxd => uart_rxd,
             tx_byte => con_byte, tx_strobe => con_strobe);
 
-    -- stretch UART TX activity so it is visible on a LED
+    -- stretch UART TX activity so it is visible on a LED; and LATCH the two
+    -- "the OS actually ran" milestones (they only ever happen on a correct boot,
+    -- never on the old word-308 derail, which panics to 0x7F000 instead):
+    --   con_seen -- the DL11 console emitted at least one byte ("512KB memory"..)
+    --   io2_seen -- the booter issued at least one io2 disk read (loading the OS)
     process (clk)
     begin
         if rising_edge(clk) then
             if con_strobe = '1' then tx_blink <= (others => '1');
             elsif tx_blink /= 0 then tx_blink <= tx_blink - 1; end if;
+            if reset = '1' then
+                con_seen <= '0'; io2_seen <= '0';
+            else
+                if con_strobe = '1' then con_seen <= '1'; end if;
+                if sel_disk = '1' and cpu_stb = '1' and cpu_we = '1' then io2_seen <= '1'; end if;
+            end if;
         end if;
     end process;
 
-    led(0) <= prescaler(23);      -- heartbeat
-    led(1) <= sdc_ready;          -- SDRAM ready
-    led(2) <= boot_done;          -- boot code loaded from SD, CPU released
-    led(3) <= disk_busy;          -- io2 disk operation in flight
-    led(4) <= tx_blink(20);       -- console output activity
-    led(5) <= diag_wrote;         -- legacy console write (stub image on card?)
-    led(6) <= cpu_idle;           -- CPU idle/halted
-    led(7) <= boot_fail;          -- SD boot failed
-    led(8) <= reset;
+    -- match "Loaded OK" in the console byte stream -> latch lok_seen (LED9).
+    -- Naive restart-on-mismatch FSM; the string has no self-overlap so it's exact.
+    process (clk)
+    begin
+        if rising_edge(clk) then
+            if reset = '1' then
+                lok_pos <= 0; lok_seen <= '0';
+            elsif con_strobe = '1' then
+                if con_byte = LOK(lok_pos) then
+                    if lok_pos = 8 then lok_seen <= '1'; lok_pos <= 0;
+                    else lok_pos <= lok_pos + 1; end if;
+                elsif con_byte = LOK(0) then
+                    lok_pos <= 1;
+                else
+                    lok_pos <= 0;
+                end if;
+            end if;
+        end if;
+    end process;
+
+    -- io2 DATA-word drain counter for the CURRENT op: reset on each CMD write
+    -- (offset 3), +1 per DATA read (offset 7). Frozen at the panic so the LEDs
+    -- report how many of op#2's ~1024 words had transferred when the CPU derailed
+    -- (near 1024 = it finished the transfer and died in PROCESSING; well under =
+    -- it died mid-transfer).
+    process (clk)
+    begin
+        if rising_edge(clk) then
+            if reset = '1' then
+                io2_drain <= (others => '0'); panic_drain <= (others => '0');
+                io2_ops   <= (others => '0'); panic_ops   <= (others => '0');
+            else
+                if disk_stb = '1' and cpu_we = '1' and cpu_adr(2 downto 0) = "011" then
+                    io2_drain <= (others => '0');                       -- new op -> reset
+                    if io2_ops /= 127 then io2_ops <= io2_ops + 1; end if;
+                elsif disk_stb = '1' and cpu_we = '0' and cpu_adr(2 downto 0) = "111" then
+                    io2_drain <= io2_drain + 1;                         -- one DATA word drained
+                end if;
+                if diag_wrote = '0' then                               -- freeze at panic
+                    panic_drain <= io2_drain;
+                    panic_ops   <= io2_ops;
+                end if;
+            end if;
+        end if;
+    end process;
+
+    -- capture the first PBUF_N bytes the panic printer writes to 0x7F000, then
+    -- FREEZE (it loops forever, so freezing keeps the first, cleanest dump).
+    -- pcount keeps counting: 1 means a lone write, not a printed dump at all.
+    process (clk)
+    begin
+        if rising_edge(clk) then
+            if reset = '1' then
+                pbuf_wp <= 0; pcount <= (others => '0');
+            elsif legacy_wr = '1' then
+                if pbuf_wp /= PBUF_N then
+                    pbuf(pbuf_wp) <= cpu_dat_o(7 downto 0);
+                    pbuf_wp <= pbuf_wp + 1;
+                end if;
+                if pcount /= X"FFFF" then pcount <= pcount + 1; end if;
+            end if;
+        end if;
+    end process;
+
+    -- ------------------------------------------------ DIP-selected LED readout
+    -- sw(7:6) = view, sw(5:0) = index. led(7:0) = the selected byte.
+    --   00  live status      (default -- the normal at-a-glance boot state)
+    --   01  panic dump       byte sw(5:0) of the 0x7F000 ASCII capture
+    --   10  counters         0/1 = 0x7F000 write count lo/hi, 2 = io2 op count
+    --                        at panic, 3/4 = io2 drain count at panic lo/hi
+    --   11  switch echo      led(5:0) = sw(5:0) -- confirms the DIPs read as
+    --                        expected (polarity/wiring sanity check)
+    -- If the switches turn out to be inverted, sweeping all four view codes
+    -- still finds the echo view, which then tells you the polarity.
+    dbg_view <= sw(7 downto 6);
+    dbg_idx  <= conv_integer(sw(5 downto 0));
+
+    dbg_byte <= pbuf(dbg_idx)                       when dbg_view = "01" else
+                pcount(7 downto 0)                  when dbg_view = "10" and dbg_idx = 0 else
+                pcount(15 downto 8)                 when dbg_view = "10" and dbg_idx = 1 else
+                "0" & panic_ops                     when dbg_view = "10" and dbg_idx = 2 else
+                panic_drain(7 downto 0)             when dbg_view = "10" and dbg_idx = 3 else
+                "00000" & panic_drain(10 downto 8)  when dbg_view = "10" and dbg_idx = 4 else
+                "00" & sw(5 downto 0)               when dbg_view = "11" else
+                (others => '0');
+
+    -- The DIP readout is ENABLED ONLY ONCE THE CPU HAS PANICKED. Until then the
+    -- LEDs always show live status whatever the switches happen to be set to --
+    -- so a good boot can never be misread as a broken one just because a DIP was
+    -- left in some position, and the switches only start mattering when there is
+    -- actually a dump to read out. led(8) = the panic flag in every view.
+    readout <= diag_wrote and not is_status;
+    is_status <= '1' when dbg_view = "00" else '0';
+
+    led(0) <= dbg_byte(0) when readout = '1' else prescaler(23);   -- heartbeat
+    led(1) <= dbg_byte(1) when readout = '1' else sdc_ready;
+    led(2) <= dbg_byte(2) when readout = '1' else boot_done;
+    led(3) <= dbg_byte(3) when readout = '1' else io2_seen;
+    led(4) <= dbg_byte(4) when readout = '1' else con_seen;
+    led(5) <= dbg_byte(5) when readout = '1' else cpu_idle;
+    led(6) <= dbg_byte(6) when readout = '1' else boot_fail;
+    led(7) <= dbg_byte(7) when readout = '1' else lok_seen;        -- *** Loaded OK ***
+    led(8) <= diag_wrote;                                          -- panic
 
     dbg_adr  <= cpu_adr;
     dbg_stb  <= cpu_cyc and cpu_stb;

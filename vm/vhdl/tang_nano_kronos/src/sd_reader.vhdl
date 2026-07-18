@@ -16,7 +16,9 @@ use ieee.numeric_std.all;
 
 entity sd_reader is
     generic (
-        CLK_DIV  : integer := 64;
+        CLK_DIV      : integer := 64;
+        CLK_DIV_FAST : integer := 8;    -- faster SPI divider used AFTER init (data reads);
+                                        -- init MUST stay slow (<=400kHz) but reads may go fast
         POLL_MAX : integer := 1000000;  -- response poll timeout (SPI bytes) before error
         ACMD_MAX : integer := 5000      -- ACMD41 init retries before error (~5 s @ 168 kHz)
     );
@@ -48,6 +50,7 @@ architecture rtl of sd_reader is
 
     -- SPI half-period tick
     signal clkdiv_cnt : integer range 0 to CLK_DIV-1 := 0;
+    signal div_lim    : integer range 0 to CLK_DIV-1 := CLK_DIV-1;  -- slow for init, fast for reads
     signal spi_tick   : std_logic := '0';
     signal sclk_r     : std_logic := '0';
 
@@ -114,13 +117,17 @@ begin
     dbg_acmd_r1 <= acmd_r1_r;
     dbg_cmd1_r1 <= cmd1_r1_r;
 
+    -- SPI speed: slow (CLK_DIV) through init, fast (CLK_DIV_FAST) once init completes
+    -- (init_ph reaches 5). A card re-init resets init_ph to 0 -> reverts to slow.
+    div_lim <= CLK_DIV_FAST - 1 when init_ph = 5 else CLK_DIV - 1;
+
     -- SPI half-period tick
     process (clk)
     begin
         if rising_edge(clk) then
             if reset = '1' then
                 clkdiv_cnt <= 0; spi_tick <= '0';
-            elsif clkdiv_cnt = CLK_DIV-1 then
+            elsif clkdiv_cnt >= div_lim then
                 clkdiv_cnt <= 0; spi_tick <= '1';
             else
                 clkdiv_cnt <= clkdiv_cnt + 1; spi_tick <= '0';
