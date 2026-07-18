@@ -258,10 +258,31 @@ begin
                 elsif code = x"E0" then
                     is_ext <= '1';
                 else
-                    -- extended keys (arrows, right ctrl, ...) are consumed but
-                    -- not translated yet
+                    -- E0-prefixed keys. These were consumed and discarded,
+                    -- which is why the file manager could not be navigated:
+                    -- every arrow key is E0-prefixed. The OS expects its own
+                    -- high-range codes (sys/lib/Keyboard.d), NOT ASCII:
+                    --   up 200c dw 201c right 202c left 203c
+                    --   pgup 204c pgdw 205c home 206c end 207c del 210c ins 211c
+                    -- A release arrives as E0 F0 xx and must emit nothing.
                     if is_ext = '1' then
                         is_ext <= '0'; is_break <= '0';
+                        if is_break = '0' then
+                            case code is
+                                when x"75" => ascii <= x"80"; stb <= '1';  -- up
+                                when x"72" => ascii <= x"81"; stb <= '1';  -- down
+                                when x"74" => ascii <= x"82"; stb <= '1';  -- right
+                                when x"6B" => ascii <= x"83"; stb <= '1';  -- left
+                                when x"7D" => ascii <= x"84"; stb <= '1';  -- pgup
+                                when x"7A" => ascii <= x"85"; stb <= '1';  -- pgdn
+                                when x"6C" => ascii <= x"86"; stb <= '1';  -- home
+                                when x"69" => ascii <= x"87"; stb <= '1';  -- end
+                                when x"71" => ascii <= x"88"; stb <= '1';  -- delete
+                                when x"70" => ascii <= x"89"; stb <= '1';  -- insert
+                                when x"5A" => ascii <= x"0D"; stb <= '1';  -- keypad Enter
+                                when others => null;
+                            end case;
+                        end if;
                     elsif is_break = '1' then
                         is_break <= '0';
                         case code is
@@ -280,6 +301,18 @@ begin
                             when x"66" => ascii <= x"08"; stb <= '1';  -- Backspace
                             when x"0D" => ascii <= x"09"; stb <= '1';  -- Tab
                             when x"76" => ascii <= x"1B"; stb <= '1';  -- Esc
+                            -- F1..F10 -> the OS's 220c.. codes; the file
+                            -- manager labels its menu with them
+                            when x"05" => ascii <= x"90"; stb <= '1';  -- F1
+                            when x"06" => ascii <= x"91"; stb <= '1';  -- F2
+                            when x"04" => ascii <= x"92"; stb <= '1';  -- F3
+                            when x"0C" => ascii <= x"93"; stb <= '1';  -- F4
+                            when x"03" => ascii <= x"94"; stb <= '1';  -- F5
+                            when x"0B" => ascii <= x"95"; stb <= '1';  -- F6
+                            when x"83" => ascii <= x"96"; stb <= '1';  -- F7
+                            when x"0A" => ascii <= x"97"; stb <= '1';  -- F8
+                            when x"01" => ascii <= x"98"; stb <= '1';  -- F9
+                            when x"09" => ascii <= x"99"; stb <= '1';  -- F10
                             when x"29" => ascii <= x"20"; stb <= '1';  -- Space
                             when others =>
                                 -- Caps Lock applies to letters only, and XORs

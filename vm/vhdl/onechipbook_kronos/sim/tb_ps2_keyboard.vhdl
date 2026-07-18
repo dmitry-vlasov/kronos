@@ -123,8 +123,16 @@ begin
         n := got_n;
         send(x"F0"); send(x"1C");           expect_none("key release");
 
-        -- extended (arrow) keys are consumed, not translated
-        send(x"E0"); send(x"75");           expect_none("E0-prefixed key");
+        -- ARROWS: E0-prefixed, and the OS wants its own codes, not ASCII
+        send(x"E0"); send(x"75");           expect(x"80", "Up arrow");
+        send(x"E0"); send(x"72");           expect(x"81", "Down arrow");
+        send(x"E0"); send(x"74");           expect(x"82", "Right arrow");
+        send(x"E0"); send(x"6B");           expect(x"83", "Left arrow");
+        send(x"E0"); send(x"7D");           expect(x"84", "PgUp");
+        -- a released arrow (E0 F0 75) must emit nothing
+        n := got_n;
+        send(x"E0"); send(x"F0"); send(x"75"); expect_none("arrow release");
+        send(x"05");                        expect(x"90", "F1");
 
         -- a corrupted frame must be dropped, not delivered as a keystroke
         frame(x"1C", true);                 expect_none("bad-parity frame");
