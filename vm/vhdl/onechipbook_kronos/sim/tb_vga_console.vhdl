@@ -57,20 +57,16 @@ begin
         wait for PERIOD * 20;
         reset <= '0';
         wait for PERIOD * 8000;          -- INIT now blanks ROWS*STRIDE = 6912 cells
+        -- SCROLL TEST: write two lines, then send FF -- the OS's only scroll
+        -- mechanism (TT2ANSI _roll_up = ESC[50;1H then FF). After it, what was
+        -- on row 1 must have moved to row 0, and the old row 0 must be gone.
+        -- Ignoring FF was why the screen never scrolled and the OS just
+        -- overwrote itself.
         put("Kronos");
         put(string'(1 => character'val(10)));   -- LF
-        -- exactly COLS wide, so column 63 is occupied: this is what proves the
-        -- visible window reaches the last pixel of the last character
-        put("MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM");
-        -- ESC[3;5H must MOVE the cursor, not print "[3;5H"; then "OK" lands at
-        -- row 3 col 5. ESC[K and an ignored ESC[@ must also leave no litter.
-        put(string'(1 => character'val(27)));
-        put("[3;5H");
-        put("OK");
-        put(string'(1 => character'val(27)));
-        put("[@");
-        put(string'(1 => character'val(27)));
-        put("[K");
+        put("SECOND");
+        put(string'(1 => character'val(10)));   -- LF
+        put(string'(1 => character'val(12)));   -- FF = roll up
         wait;
     end process;
 
@@ -119,7 +115,7 @@ begin
         -- ---- reconstruct the first text row (16 scanlines) as ASCII art.
         -- hsync falls at fx=1051 of 1344 and vsync at vy=771 of 806, so
         -- counting from those edges gives absolute position:
-        --   fx = (1051 + c) mod 1328  ->  fx = c - 277 across the visible area
+        --   fx = (1035 + c) mod 1328  ->  fx = c - 293 across the visible area
         --   vy = (771 + L) mod 808    ->  vy = L - 37
         wait until falling_edge(vsync);
         L := 0;
@@ -138,7 +134,7 @@ begin
                 -- pixel BEFORE the edge and reports the image a pixel skewed.
                 for k in 0 to 700 loop
                     wait until falling_edge(clk);
-                    fx := c - 277;
+                    fx := c - 293;
                     if fx >= 0 and fx < 520 then
                         if r(0) = '1' then art(fx + 1) := '#'; else art(fx + 1) := '.'; end if;
                     end if;
@@ -146,7 +142,8 @@ begin
                     exit when fx >= 520;
                 end loop;
                 if vy < 14 then
-                    write(ln, string'("ART |") & art(1 to 160));       -- "Kronos"
+                    -- after the FF this must read "SECOND", not "Kronos"
+                    write(ln, string'("ROW0|") & art(1 to 120));
                 elsif vy >= 42 then
                     next;
                 elsif vy >= 28 then

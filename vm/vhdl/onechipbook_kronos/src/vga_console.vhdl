@@ -9,9 +9,10 @@ use ieee.std_logic_unsigned.all;
 --
 -- WHY 1024x768: the OS's terminal driver hardcodes an 80x50 terminal
 -- (sys/drvvm/TT2ANSI.m: lines:=50, columns:=80) and cannot be told otherwise
--- without rebuilding it. 8x14 cells here give 128x54, which covers 80x50 with
--- margin, so nothing wraps and the prompt/status line on row 50 has a real row
--- to live on. (An earlier 512x480 mode driven straight from the 21.5 MHz system
+-- without rebuilding it. 8x14 cells give 128 columns (80 fit with room to
+-- spare) and the row count is set to exactly 50 so the OS's bottom line IS our
+-- bottom line: it scrolls by addressing row 50 and sending FF, which only lines
+-- up if both agree where the bottom is. 50*14 = 700 of the 768 lines are used. (An earlier 512x480 mode driven straight from the 21.5 MHz system
 -- clock gave only 64x30: every padded line wrapped and the prompt was clamped
 -- onto the bottom line, effectively invisible.)
 --
@@ -28,8 +29,13 @@ use ieee.std_logic_unsigned.all;
 --
 -- Timing (1024x768@60 at the 64.43 MHz the Cyclone I PLL can actually make --
 -- see video_pll.vhdl; blanking is trimmed to keep the scan rates on spec):
---   H: 1024 visible + 24 front + 136 sync + 144 back = 1328  -> 48.52 kHz
+--   H: 1024 visible +  8 front + 136 sync + 160 back = 1328  -> 48.52 kHz
 --                                                              (spec 48.36)
+-- The BACK porch is held at the spec 160 and the front porch shortened
+-- instead: a monitor starts drawing a fixed time after the sync edge, so a
+-- short back porch slides the whole image left and the first columns fall off
+-- the panel. Blanking totals 304 rather than the spec's 320 because H_TOT is
+-- set by the refresh arithmetic at 64.43 MHz.
 --   V:  756 visible + 15 front +   6 sync +  31 back =  808  -> 60.05 Hz
 -- Both syncs are NEGATIVE. The horizontal counter starts 3 pixels before the
 -- visible area so the fetch pipeline (text RAM -> font ROM, one registered
@@ -39,7 +45,7 @@ use ieee.std_logic_unsigned.all;
 entity vga_console is
     generic (
         COLS : integer := 128;      -- 128*8 = 1024
-        ROWS : integer := 54);      -- 54*14 = 756 of the 768 lines
+        ROWS : integer := 50);      -- match the OS's 50 lines exactly
     port (
         pclk   : in  std_logic;                     -- 65 MHz pixel clock
         reset  : in  std_logic;
@@ -59,8 +65,8 @@ architecture Behaviour of vga_console is
 
     constant H_VIS_S : integer := 3;
     constant H_VIS_E : integer := 3 + 1024;         -- 1027
-    constant H_SYN_S : integer := 1051;
-    constant H_SYN_E : integer := 1187;
+    constant H_SYN_S : integer := 1035;
+    constant H_SYN_E : integer := 1171;
     constant H_TOT   : integer := 1328;
     constant V_VIS_E : integer := ROWS * CELL_H;    -- 756
     constant V_SYN_S : integer := 771;
@@ -353,6 +359,20 @@ begin
                                 nl := true;
                             elsif ch_in = x"08" then               -- BS
                                 if cur_col > 0 then cur_col <= cur_col - 1; end if;
+                            elsif ch_in = x"0C" then               -- FF = roll up
+                                -- The OS scrolls ONLY like this: TT2ANSI's
+                                -- _roll_up emits ESC[50;1H then FF. Ignoring FF
+                                -- meant nothing ever scrolled and the OS simply
+                                -- overwrote the same lines. Advancing the
+                                -- circular window rotates the old top row to the
+                                -- bottom, so blank it and land the cursor there.
+                                if top_row = ROWS - 1 then top_row <= 0;
+                                else top_row <= top_row + 1; end if;
+                                cur_row <= top_row;
+                                cur_col <= 0;
+                                clr_row <= top_row;
+                                clr_col <= 0;
+                                wstate  <= CLEAR;
                             elsif ch_in >= x"20" and ch_in <= x"7E" then
                                 wr_en   <= '1';
                                 wr_addr <= cur_row * STRIDE + cur_col;
