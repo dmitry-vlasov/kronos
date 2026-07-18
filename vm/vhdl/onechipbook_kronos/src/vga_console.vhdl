@@ -106,6 +106,7 @@ architecture Behaviour of vga_console is
     signal pend      : std_logic_vector(7 downto 0) := (others => '0');
     signal pend_v    : std_logic := '0';
 
+    signal col_disp : std_logic_vector(9 downto 0);   -- pixel column being SHOWN
     signal h_active, v_active, active : std_logic;
     signal pix, cursor_on : std_logic;
     signal ch_in     : std_logic_vector(7 downto 0);
@@ -182,9 +183,16 @@ begin
         end if;
     end process;
 
-    -- blinking underline cursor on the cell the next character will occupy
+    -- blinking underline cursor on the cell the next character will occupy.
+    -- Compare against the DISPLAYED column, not fx(8 downto 3): fx runs to 681,
+    -- so fx(8 downto 3) drops bit 9 and matches again 512 pixels later -- which
+    -- put a second cursor at the right-hand edge of the screen (fx 512..514 are
+    -- still inside the visible window). Subtracting H_VIS_S first keeps the
+    -- comparison inside 0..511 for the whole visible line, so it is unique.
+    -- fx < H_VIS_S underflows here, but `active` masks those pixels anyway.
+    col_disp  <= fx - H_VIS_S;
     cursor_on <= '1' when frame(5) = '1' and phys_row = cur_row and
-                          fx(8 downto 3) = cur_col and vy(3 downto 0) >= 14
+                          col_disp(8 downto 3) = cur_col and vy(3 downto 0) >= 14
                  else '0';
 
     pix <= (shifter(7) or cursor_on) and active;
