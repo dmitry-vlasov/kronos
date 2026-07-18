@@ -29,7 +29,20 @@ entity OneChipBookM3b is
         SD_READ_LAT  : integer := 3;         -- measured on hardware (M2)
         SD_CLK_DIV   : integer := 64;        -- SPI = clk/(2*DIV); 64 => ~168 kHz
         BAUD_DIV     : integer := 373;       -- 21.47727 MHz / 57600
-        DISK_4KB     : integer := 197        -- xd0.dsk = 808960 bytes
+        DISK_4KB     : integer := 197;       -- xd0.dsk = 808960 bytes
+        -- Console RECEIVE off the DB9. Leave FALSE on this board.
+        -- uart_txd is PIN_3 and uart_rxd is PIN_2, right next to it, with
+        -- nothing attached to the connector. The console's own transmissions
+        -- capacitively couple into the floating RX pin (the same crosstalk the
+        -- uart_beacon work characterised), and the DL11 dutifully decodes the
+        -- occasional well-formed frame. That closes a FEEDBACK LOOP: the OS
+        -- prints -> TX toggles -> a phantom character arrives -> the OS reports
+        -- the receiver status -> which prints again. On hardware that showed up
+        -- as "0080h" (= RCSR with rx_avail set, no rx_ien) repeating forever
+        -- straight after "Loaded OK". Holding RX at its idle level makes the
+        -- board behave like the reference VM, which simply waits for input.
+        -- Real console input will come from the PS/2 keyboard (M5), not here.
+        UART_RX_EN   : boolean := false
     );
     port (
         clk      : in    std_logic;
@@ -123,6 +136,7 @@ architecture Behaviour of OneChipBookM3b is
     signal dl11_rx_irq, dl11_tx_irq : std_logic;
     signal con_byte   : std_logic_vector(7 downto 0);
     signal con_strobe : std_logic;
+    signal con_rxd    : std_logic;
 
     -- "Loaded OK" console matcher: definitive proof the OS booted, since there is
     -- no serial console to read on the board. Watches the DL11 TX byte stream.
@@ -325,8 +339,11 @@ begin
             reg_adr => con_reg, reg_dat_i => cpu_dat_o, reg_dat_o => dl11_rdata,
             reg_stb => con_stb, reg_we => cpu_we,
             rx_irq => dl11_rx_irq, tx_irq => dl11_tx_irq,
-            uart_txd => uart_txd, uart_rxd => uart_rxd,
+            uart_txd => uart_txd, uart_rxd => con_rxd,
             tx_byte => con_byte, tx_strobe => con_strobe);
+
+    -- '1' is the UART idle level, so the receiver never sees a start bit
+    con_rxd <= uart_rxd when UART_RX_EN else '1';
 
     -- ------------------------------------------------ VGA text console
     -- Renders the SAME console byte stream the DL11 sends to the (unusable)
