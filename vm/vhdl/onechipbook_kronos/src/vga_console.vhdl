@@ -79,12 +79,17 @@ architecture Behaviour of vga_console is
     signal row_s   : integer range 0 to 63 := 0;    -- screen row
     signal frame   : std_logic_vector(5 downto 0) := (others => '0');
 
-    type text_ram_t is array(0 to ROWS * STRIDE - 1) of std_logic_vector(7 downto 0);
+    -- 9 bits per cell: bit 8 is the REVERSE-VIDEO attribute, bits 7..0 the
+    -- character. An M4K has a native x9 mode, so the attribute costs no extra
+    -- memory blocks at all.
+    type text_ram_t is array(0 to ROWS * STRIDE - 1) of std_logic_vector(8 downto 0);
     signal tram    : text_ram_t;
-    signal char_q  : std_logic_vector(7 downto 0);
+    signal char_q  : std_logic_vector(8 downto 0);
     signal rd_addr : integer range 0 to ROWS * STRIDE - 1 := 0;
     signal wr_addr : integer range 0 to ROWS * STRIDE - 1 := 0;
-    signal wr_data : std_logic_vector(7 downto 0);
+    signal wr_data : std_logic_vector(8 downto 0);
+    signal rev     : std_logic := '0';   -- current attribute, set by ESC[1r
+    signal rev_d   : std_logic := '0';   -- attribute of the cell being shown
     signal wr_en   : std_logic;
 
     signal font_addr : std_logic_vector(11 downto 0);
@@ -187,8 +192,8 @@ begin
     -- 0xB3 and a 3x3 BARS array of corners and tees). Folding those to a space
     -- is what rendered the file manager's panels as blank space.
     -- Only 0x00..0x1F (control codes) fold to a space now.
-    font_addr <= (char_q - 32) & conv_std_logic_vector(cell_y, 4)
-                 when char_q >= x"20"
+    font_addr <= (char_q(7 downto 0) - 32) & conv_std_logic_vector(cell_y, 4)
+                 when char_q(7 downto 0) >= x"20"
                  else x"00" & conv_std_logic_vector(cell_y, 4);
 
     process (pclk)
@@ -211,6 +216,7 @@ begin
         if rising_edge(pclk) then
             if fx(2 downto 0) = "010" then
                 shifter <= font_q;
+                rev_d   <= char_q(8);
                 col_d   <= conv_integer(fx(9 downto 3));
             else
                 shifter <= shifter(6 downto 0) & '0';
@@ -222,7 +228,7 @@ begin
                           col_d = cur_col and cell_y >= CELL_H - 2
                  else '0';
 
-    pix <= (shifter(7) or cursor_on) and active;
+    pix <= ((shifter(7) xor rev_d) or cursor_on) and active;
 
     r <= (others => pix);
     g <= (others => pix);
@@ -252,7 +258,7 @@ begin
     begin
         if rising_edge(pclk) then
             if reset = '1' then
-                wstate <= INIT; clr_addr <= 0;
+                wstate <= INIT; clr_addr <= 0; rev <= '0';
                 top_row <= 0; cur_row <= 0; cur_col <= 0;
                 pend_v <= '0'; wr_en <= '0'; estate <= E_NONE;
             else
@@ -263,7 +269,7 @@ begin
 
                 case wstate is
                     when INIT =>
-                        wr_en <= '1'; wr_addr <= clr_addr; wr_data <= x"20";
+                        wr_en <= '1'; wr_addr <= clr_addr; wr_data <= '0' & x"20";
                         if clr_addr = ROWS * STRIDE - 1 then
                             wstate <= IDLE;
                         else
@@ -273,7 +279,7 @@ begin
                     when CLEAR =>
                         wr_en <= '1';
                         wr_addr <= clr_row * STRIDE + clr_col;
-                        wr_data <= x"20";
+                        wr_data <= '0' & x"20";
                         if clr_col = COLS - 1 then
                             wstate <= IDLE;
                         else
@@ -283,7 +289,7 @@ begin
                     when ERASE =>
                         wr_en <= '1';
                         wr_addr <= cur_row * STRIDE + clr_col;
-                        wr_data <= x"20";
+                        wr_data <= '0' & x"20";
                         if clr_col + 1 >= erase_end or clr_col = COLS - 1 then
                             wstate <= IDLE;
                         else
@@ -352,8 +358,15 @@ begin
                                             if p0 = 0 then erase_end <= cur_col + 1;
                                             else erase_end <= cur_col + p0; end if;
                                             wstate <= ERASE;
+                                        when x"72" =>              -- 'r' reverse video
+                                            -- ESC[1r on, ESC[0r off. The file
+                                            -- manager marks its selected line
+                                            -- this way; ignoring it left the
+                                            -- cursor position invisible.
+                                            if p0 = 0 then rev <= '0';
+                                            else rev <= '1'; end if;
                                         when others =>
-                                            null;                  -- @ P L M T r u
+                                            null;                  -- @ P L M T u
                                     end case;
                                 end if;
                             elsif ch_in = x"1B" then               -- ESC
@@ -381,7 +394,7 @@ begin
                             elsif ch_in >= x"20" then   -- printable + pseudographics
                                 wr_en   <= '1';
                                 wr_addr <= cur_row * STRIDE + cur_col;
-                                wr_data <= ch_in;
+                                wr_data <= rev & ch_in;
                                 if cur_col = COLS - 1 then
                                     cur_col <= 0; nl := true;
                                 else

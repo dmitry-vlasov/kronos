@@ -64,7 +64,12 @@ begin
         -- overwrote itself.
         put("Kronos");
         put(string'(1 => character'val(10)));   -- LF
-        put("SECOND");
+        -- ESC[1r ... ESC[0r must render as an INVERTED bar (background lit,
+        -- glyph dark) -- that is how the file manager marks the selected line.
+        put(string'(1 => character'val(27))); put("[1r");
+        put("SEC");
+        put(string'(1 => character'val(27))); put("[0r");
+        put("OND");
         -- pseudographics must RENDER, not blank out: cross, top-left, HBAR.
         -- On the same line as SECOND so the post-scroll capture of row 0 shows
         -- them; the OS draws its window frames entirely from these codes.
