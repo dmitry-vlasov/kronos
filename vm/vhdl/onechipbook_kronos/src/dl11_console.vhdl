@@ -44,11 +44,19 @@ entity dl11_console is
         rx_inj_stb : in std_logic := '0';
         -- debug taps
         tx_byte   : out std_logic_vector(7 downto 0);
-        tx_strobe : out std_logic
+        tx_strobe : out std_logic;
+        -- diagnostics for the console-input question:
+        --   dbg_rx_ien  = the OS has ENABLED the receive interrupt, i.e. it
+        --                 wants interrupt-driven input rather than polling
+        --   dbg_rbuf_rd = the OS has READ the receive buffer, i.e. it actually
+        --                 consumed a character we injected
+        dbg_rx_ien  : out std_logic;
+        dbg_rbuf_rd : out std_logic
     );
 end dl11_console;
 
 architecture rtl of dl11_console is
+    signal dbg_rbuf_rd_i : std_logic := '0';
     -- receive side
     signal rx_avail : std_logic := '0';
     signal rx_data  : std_logic_vector(7 downto 0) := (others => '0');
@@ -72,6 +80,8 @@ architecture rtl of dl11_console is
 begin
     uart_txd <= txd_r;
     rx_irq <= rx_avail and rx_ien;
+    dbg_rx_ien  <= rx_ien;
+    dbg_rbuf_rd <= dbg_rbuf_rd_i;
     tx_irq <= tx_ready and tx_ien;
 
     reg_dat_o <=
@@ -110,6 +120,7 @@ begin
                     else
                         if reg_adr = "01" then           -- reading RBUF consumes
                             rx_avail <= '0';
+                            dbg_rbuf_rd_i <= '1';
                         end if;
                     end if;
                 end if;

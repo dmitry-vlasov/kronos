@@ -162,6 +162,9 @@ architecture Behaviour of OneChipBookM3b is
     signal kbd_frame  : std_logic;                     -- valid PS/2 frame arrived
     signal kbd_seen   : std_logic := '0';              -- latched: a key DECODED
     signal frame_seen : std_logic := '0';              -- latched: a frame ARRIVED
+    signal rx_ien_now : std_logic;                     -- OS enabled rx interrupt
+    signal rbuf_rd    : std_logic;                     -- OS read the rx buffer
+    signal rbuf_seen  : std_logic := '0';              -- latched
     signal vga_ch     : std_logic_vector(7 downto 0);
     signal vga_stb    : std_logic;
 
@@ -404,7 +407,8 @@ begin
             rx_irq => dl11_rx_irq, tx_irq => dl11_tx_irq,
             uart_txd => uart_txd, uart_rxd => con_rxd,
             rx_inj => kbd_ascii, rx_inj_stb => kbd_stb,
-            tx_byte => con_byte, tx_strobe => con_strobe);
+            tx_byte => con_byte, tx_strobe => con_strobe,
+            dbg_rx_ien => rx_ien_now, dbg_rbuf_rd => rbuf_rd);
 
     -- ------------------------------------------------ PS/2 keyboard (M5)
     -- Console INPUT. After "Loaded OK" the OS waits on the console, so this is
@@ -429,6 +433,7 @@ begin
             else
                 if kbd_stb   = '1' then kbd_seen   <= '1'; end if;
                 if kbd_frame = '1' then frame_seen <= '1'; end if;
+                if rbuf_rd   = '1' then rbuf_seen  <= '1'; end if;
             end if;
         end if;
     end process;
@@ -572,10 +577,10 @@ begin
     led(0) <= dbg_byte(0) when readout = '1' else prescaler(23);   -- heartbeat
     led(1) <= dbg_byte(1) when readout = '1' else sdc_ready;
     led(2) <= dbg_byte(2) when readout = '1' else boot_done;
-    led(3) <= dbg_byte(3) when readout = '1' else io2_seen;
+    led(3) <= dbg_byte(3) when readout = '1' else rbuf_seen;   -- OS CONSUMED a key
     led(4) <= dbg_byte(4) when readout = '1' else con_seen;
     led(5) <= dbg_byte(5) when readout = '1' else kbd_seen;    -- a key DECODED
-    led(6) <= dbg_byte(6) when readout = '1' else frame_seen;  -- a frame ARRIVED
+    led(6) <= dbg_byte(6) when readout = '1' else rx_ien_now;  -- OS wants IRQ input
     led(7) <= dbg_byte(7) when readout = '1' else lok_seen;        -- *** Loaded OK ***
     led(8) <= diag_wrote;                                          -- panic
 
