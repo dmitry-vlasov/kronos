@@ -69,6 +69,9 @@ entity OneChipBookM3b is
         sd_dqml  : out   std_logic;
         sd_dqmh  : out   std_logic;
         sd_clk   : out   std_logic;
+        -- PS/2 keyboard (shared with the board's built-in keyboard MCU)
+        ps2_clk   : in   std_logic;
+        ps2_data  : in   std_logic;
         -- VGA text console (18-bit resistor DAC; we drive white-on-black)
         vga_hsync : out  std_logic;
         vga_vsync : out  std_logic;
@@ -137,6 +140,8 @@ architecture Behaviour of OneChipBookM3b is
     signal con_byte   : std_logic_vector(7 downto 0);
     signal con_strobe : std_logic;
     signal con_rxd    : std_logic;
+    signal kbd_ascii  : std_logic_vector(7 downto 0);
+    signal kbd_stb    : std_logic;
 
     -- "Loaded OK" console matcher: definitive proof the OS booted, since there is
     -- no serial console to read on the board. Watches the DL11 TX byte stream.
@@ -340,7 +345,17 @@ begin
             reg_stb => con_stb, reg_we => cpu_we,
             rx_irq => dl11_rx_irq, tx_irq => dl11_tx_irq,
             uart_txd => uart_txd, uart_rxd => con_rxd,
+            rx_inj => kbd_ascii, rx_inj_stb => kbd_stb,
             tx_byte => con_byte, tx_strobe => con_strobe);
+
+    -- ------------------------------------------------ PS/2 keyboard (M5)
+    -- Console INPUT. After "Loaded OK" the OS waits on the console, so this is
+    -- what makes the machine interactive: decoded keys are injected into the
+    -- DL11 receiver, which is exactly where the OS already looks for them.
+    kbd : entity work.ps2_keyboard
+        port map (clk => clk, reset => reset,
+                  ps2_clk => ps2_clk, ps2_data => ps2_data,
+                  ascii => kbd_ascii, stb => kbd_stb);
 
     -- '1' is the UART idle level, so the receiver never sees a start bit
     con_rxd <= uart_rxd when UART_RX_EN else '1';

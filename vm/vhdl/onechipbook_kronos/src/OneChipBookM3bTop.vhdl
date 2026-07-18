@@ -47,6 +47,9 @@ entity OneChipBookM3bTop is
         sd_dqml  : out   std_logic;
         sd_dqmh  : out   std_logic;
         sd_clk   : out   std_logic;
+        -- PS/2 keyboard
+        ps2_clk   : in   std_logic;
+        ps2_data  : in   std_logic;
         -- VGA text console
         vga_hsync : out  std_logic;
         vga_vsync : out  std_logic;
@@ -68,6 +71,7 @@ begin
             sd_a => sd_a, sd_ba => sd_ba, sd_dq => sd_dq, sd_cke => sd_cke,
             sd_cs_n => sd_cs_n, sd_ras_n => sd_ras_n, sd_cas_n => sd_cas_n,
             sd_we_n => sd_we_n, sd_dqml => sd_dqml, sd_dqmh => sd_dqmh, sd_clk => sd_clk,
+            ps2_clk => ps2_clk, ps2_data => ps2_data,
             vga_hsync => vga_hsync, vga_vsync => vga_vsync,
             vga_r => vga_r, vga_g => vga_g, vga_b => vga_b,
             -- testbench-only taps: left open so the fitter prunes them

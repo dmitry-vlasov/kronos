@@ -37,6 +37,11 @@ entity dl11_console is
         -- serial pins
         uart_txd  : out std_logic;
         uart_rxd  : in  std_logic;
+        -- local keyboard injection (PS/2, M5): delivers a byte straight into
+        -- the receiver as if it had arrived on the wire. Defaulted so the
+        -- serial-only instantiations need no change.
+        rx_inj    : in  std_logic_vector(7 downto 0) := (others => '0');
+        rx_inj_stb : in std_logic := '0';
         -- debug taps
         tx_byte   : out std_logic_vector(7 downto 0);
         tx_strobe : out std_logic
@@ -150,6 +155,15 @@ begin
                     else
                         rx_baud <= rx_baud + 1;
                     end if;
+                end if;
+
+                -- LAST, so it takes priority over the RBUF-read clear above:
+                -- a keystroke landing in the same cycle the OS reads RBUF must
+                -- not be swallowed. (An unread character is still overwritten,
+                -- exactly as a real DL11 overruns.)
+                if rx_inj_stb = '1' then
+                    rx_data  <= rx_inj;
+                    rx_avail <= '1';
                 end if;
             end if;
         end if;

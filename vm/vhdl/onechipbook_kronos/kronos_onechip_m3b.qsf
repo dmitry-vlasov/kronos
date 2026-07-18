@@ -17,6 +17,7 @@ set_global_assignment -name VHDL_FILE src/dl11_console.vhdl
 set_global_assignment -name VHDL_FILE src/OneChipBookM3b.vhdl
 set_global_assignment -name VHDL_FILE src/font_rom.vhdl
 set_global_assignment -name VHDL_FILE src/vga_console.vhdl
+set_global_assignment -name VHDL_FILE src/ps2_keyboard.vhdl
 set_global_assignment -name VHDL_FILE src/OneChipBookM3bTop.vhdl
 set_global_assignment -name VHDL_FILE ../5.0/cpu/uCmdBits.vhdl
 set_global_assignment -name VHDL_FILE src/Microcode.vhdl
@@ -120,3 +121,9 @@ set_location_assignment PIN_82 -to vga_b[3]
 set_location_assignment PIN_79 -to vga_b[2]
 set_location_assignment PIN_78 -to vga_b[1]
 set_location_assignment PIN_77 -to vga_b[0]
+
+# PS/2 keyboard -- open-collector bus, so both lines need a pull-up
+set_location_assignment PIN_68 -to ps2_clk
+set_location_assignment PIN_67 -to ps2_data
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to ps2_clk
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to ps2_data
