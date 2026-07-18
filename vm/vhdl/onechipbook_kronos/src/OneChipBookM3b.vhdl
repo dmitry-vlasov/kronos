@@ -108,14 +108,26 @@ architecture Behaviour of OneChipBookM3b is
     signal cpu_stb_sdram : std_logic;
 
     -- Top of physical RAM the OS may use (first word that reads 0 / drops writes).
-    -- 0x20000 = 131072 words = 512 KB, below the 0x7F000 I/O page. The data cache
-    -- treats [RAM_TOP, I/O page) as NON-CACHEABLE (see DataCacheFM), so the
-    -- booter's memory_top() out-of-range probe read reaches this logic and reads
-    -- 0 -> its NEQ mismatches and memory_top stops there. Must match the cache's
-    -- RAM boundary (a power of two) and be a >=64K multiple. On real hardware the
-    -- SDRAM backs the whole 2MB, so WITHOUT this the out-of-range read would
-    -- return real SDRAM data and memory_top would never terminate.
-    constant RAM_TOP  : std_logic_vector(18 downto 0) := "0100000000000000000"; -- 0x20000 = 512 KB
+    --
+    -- 0x70000 = 458752 words = 1792 KB. This is the largest 64K-word multiple
+    -- that still sits below the 0x7F000 I/O page, and memory_top() fills a 64K
+    -- block before probing its top, so the boundary must be such a multiple.
+    --
+    -- It used to be 512 KB, and that was NOT enough for the OS: past "Loaded OK"
+    -- it printed "0080h" forever. The reference VM reproduces that EXACTLY when
+    -- built with MemorySize = 128*K (512 KB) and clears completely at 1 MB and
+    -- above -- so the board was faithful and merely starved of RAM. 1024 KB,
+    -- 1536 KB, 1792 KB and 2048 KB were all verified clean in the VM.
+    --
+    -- How termination works: memory_top() sizes RAM by storing a value at a
+    -- block top and reading it back, so the read above RAM_TOP must return
+    -- something different. The out-of-range logic below returns 0 and drops the
+    -- write, which is what stops the fill -- REQUIRED on hardware, where the
+    -- SDRAM physically backs far more than this. (With the cache fully bypassed
+    -- every read reaches that logic; DataCacheFM's mem_cacheable0 no longer
+    -- matters, though it is kept in step with this constant in case the cache is
+    -- ever restored.)
+    constant RAM_TOP  : std_logic_vector(18 downto 0) := "1110000000000000000"; -- 0x70000 = 1792 KB
     signal sel_oor    : std_logic;                 -- CPU access at/above RAM_TOP
     signal oor_ack    : std_logic := '0';
 

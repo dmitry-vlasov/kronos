@@ -255,7 +255,11 @@ begin
     -- power of two (single high bit) and a >=64K multiple, as memory_top fills a
     -- 64K block before probing its top; 2^17 = 512 KB is the minimum that boots.
     cache_en0 <= ((tlb_off and not a0_bus1(31)) or (tlb_hit0 and tlb_data0(tlb_tag_ce))) and mem_cacheable0;
-    mem_cacheable0 <= '1' when a0_bus1(18 downto 17) = "00" else '0';
+    -- Must track RAM_TOP in OneChipBookM3b (0x70000 = 1792 KB): cacheable is
+    -- everything below it, i.e. NOT the top eighth of the 19-bit space. Dead
+    -- logic while the cache is bypassed (cache_en0 only feeds we0/cache_hit0,
+    -- both forced to 0), but kept correct so restoring the cache is safe.
+    mem_cacheable0 <= '0' when a0_bus1(18 downto 16) = "111" else '1';
     cache_en1 <= tlb_off or (tlb_hit1 and tlb_data1(tlb_tag_ce));
 
     -- CACHE BYPASS (mirrors src/DataCacheFM.vhdl for hardware): force every access

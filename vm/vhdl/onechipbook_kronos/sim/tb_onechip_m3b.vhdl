@@ -16,7 +16,9 @@ use std.textio.all;
 entity tb_onechip_m3b is
     generic (
         SIM_BAUD_DIV : integer := 32;      -- fast UART for sim
-        RUN_FOR      : time    := 400 ms   -- hard stop
+        -- memory_top now fills 1792 KB, not 512 KB, so the first console line
+        -- alone lands near 540 ms; allow room for the OS load after it
+        RUN_FOR      : time    := 1100 ms  -- hard stop
     );
 end tb_onechip_m3b;
 

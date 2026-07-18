@@ -157,7 +157,7 @@ architecture Variant1 of DataCache is
     signal base        : std_logic_vector(address_size - 1 downto va_page'low);
     signal tlb_en      : std_logic;
     signal tlb_off     : std_logic;
-    signal mem_cacheable0 : std_logic;  -- OneChipBook: RAM = [0, 2^17) = 512 KB
+    signal mem_cacheable0 : std_logic;  -- OneChipBook: RAM = [0, 0x70000) = 1792 KB
     signal tlb_hit0    : std_logic;
     signal tlb_hit1    : std_logic;
 
@@ -372,7 +372,11 @@ begin
     -- the read-back matches, so memory_top never terminates. (Spartan-3 uses the
     -- unmodified 5.0 cache; this copy is OneChipBook-specific -- see M3b qsf.)
     cache_en0 <= ((tlb_off and not a0_bus1(31)) or (tlb_hit0 and tlb_data0(tlb_tag_ce))) and mem_cacheable0;
-    mem_cacheable0 <= '1' when a0_bus1(18 downto 17) = "00" else '0';
+    -- Must track RAM_TOP in OneChipBookM3b (0x70000 = 1792 KB): cacheable is
+    -- everything below it, i.e. NOT the top eighth of the 19-bit space. Dead
+    -- logic while the cache is bypassed (cache_en0 only feeds we0/cache_hit0,
+    -- both forced to 0), but kept correct so restoring the cache is safe.
+    mem_cacheable0 <= '0' when a0_bus1(18 downto 16) = "111" else '1';
     cache_en1 <= tlb_off or (tlb_hit1 and tlb_data1(tlb_tag_ce));
 
     -- CACHE BYPASS (Cyclone M4K, same fix Tang Nano/Gowin needed): force every
