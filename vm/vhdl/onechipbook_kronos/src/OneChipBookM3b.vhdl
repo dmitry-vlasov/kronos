@@ -96,6 +96,11 @@ architecture Behaviour of OneChipBookM3b is
     -- CPU
     signal cpu_halted, cpu_idle : std_logic;
     signal cpu_ireq   : std_logic_vector(3 downto 0) := (others => '0');
+    -- 20 ms (50 Hz) timer tick -- the reference VM calls its source a "20 msec
+    -- interrupt source" (VM.h) and raises Ipt=1 from it.
+    constant TICK_DIV : integer := 429545;      -- 21.47727 MHz / 50 Hz
+    signal tick_cnt   : integer range 0 to TICK_DIV - 1 := 0;
+    signal tick       : std_logic := '0';
     signal cpu_adr    : std_logic_vector(18 downto 0);
     signal cpu_dat_i, cpu_dat_o : std_logic_vector(31 downto 0);
     signal cpu_we, cpu_cyc, cpu_stb, cpu_ack, cpu_err, cpu_lock : std_logic;
@@ -154,6 +159,11 @@ architecture Behaviour of OneChipBookM3b is
     signal con_rxd    : std_logic;
     signal kbd_ascii  : std_logic_vector(7 downto 0);
     signal kbd_stb    : std_logic;
+    signal kbd_frame  : std_logic;                     -- valid PS/2 frame arrived
+    signal kbd_seen   : std_logic := '0';              -- latched: a key DECODED
+    signal frame_seen : std_logic := '0';              -- latched: a frame ARRIVED
+    signal vga_ch     : std_logic_vector(7 downto 0);
+    signal vga_stb    : std_logic;
 
     -- "Loaded OK" console matcher: definitive proof the OS booted, since there is
     -- no serial console to read on the board. Watches the DL11 TX byte stream.
@@ -237,6 +247,42 @@ begin
             adr_o => cpu_adr, dat_i => cpu_dat_i, dat_o => cpu_dat_o,
             we_o => cpu_we, stb_o => cpu_stb, cyc_o => cpu_cyc,
             ack_i => cpu_ack, err_i => cpu_err, lock_o => cpu_lock);
+
+    -- ------------------------------------------------ interrupts
+    -- Console input is INTERRUPT-driven in this OS, which is why the login
+    -- prompt ignored the keyboard: cpu_ireq was tied to zero, so a decoded
+    -- keystroke set rx_avail and nothing ever told the CPU.
+    --
+    -- ireq is a 4-bit mask of interrupt LINES (not a vector), each gated by
+    -- int_en, which DataStorage drives from the CPU's own mask register -- the
+    -- same role the VM's M register plays (M bit 0 = SIO, bit 1 = timer). So a
+    -- line can only ever fire once the OS has asked for it, which is what makes
+    -- enabling these safe. Decode maps line -> microcode entry 0x6E0 + 2*line:
+    --   line 0 -> trap 0x0C  console input   (retargeted from the 5.0 "RS232"
+    --                                         0x10 to the Kronos-3 number this
+    --                                         OS expects -- see src/Kronos.mkas)
+    --   line 1 -> trap 0x01  timer           (already the right number)
+    -- Line 1 is LATCHED in Decode and cleared on service, so it wants a pulse;
+    -- line 0 is level and clears itself when the OS reads RBUF.
+    -- Console OUTPUT (VM trap 0x0D) is deliberately not wired: transmit already
+    -- works without it, and it would need a second line the OS does not enable.
+    cpu_ireq(0) <= dl11_rx_irq;
+    cpu_ireq(1) <= tick;
+    cpu_ireq(2) <= '0';
+    cpu_ireq(3) <= '0';
+
+    process (clk)
+    begin
+        if rising_edge(clk) then
+            if reset = '1' then
+                tick_cnt <= 0; tick <= '0';
+            elsif tick_cnt = TICK_DIV - 1 then
+                tick_cnt <= 0; tick <= '1';
+            else
+                tick_cnt <= tick_cnt + 1; tick <= '0';
+            end if;
+        end if;
+    end process;
 
     -- ------------------------------------------------ I/O page decode
     sel_iopage <= '1' when cpu_adr(18 downto 12) = "1111111" else '0';
@@ -367,7 +413,33 @@ begin
     kbd : entity work.ps2_keyboard
         port map (clk => clk, reset => reset,
                   ps2_clk => ps2_clk, ps2_data => ps2_data,
-                  ascii => kbd_ascii, stb => kbd_stb);
+                  ascii => kbd_ascii, stb => kbd_stb, frame_stb => kbd_frame);
+
+    -- Keyboard diagnostics. These answer the one question the screen cannot:
+    -- is the keyboard talking to us at all? frame_seen lights if ANY well-formed
+    -- PS/2 frame arrives (even a key release or an unmapped key), kbd_seen only
+    -- if one decoded to ASCII. Dark frame_seen => nothing is reaching the pins
+    -- (wrong port / FN+4 / wiring); frame_seen lit but no echo => the keyboard
+    -- works and the problem is downstream, in the OS-facing path.
+    process (clk)
+    begin
+        if rising_edge(clk) then
+            if reset = '1' then
+                kbd_seen <= '0'; frame_seen <= '0';
+            else
+                if kbd_stb   = '1' then kbd_seen   <= '1'; end if;
+                if kbd_frame = '1' then frame_seen <= '1'; end if;
+            end if;
+        end if;
+    end process;
+
+    -- sw(0) = LOCAL ECHO: mirror decoded keys straight to the VGA console,
+    -- bypassing the CPU entirely. If characters appear with this on, the whole
+    -- PS/2 -> ASCII chain is proven good in hardware and the fault is purely in
+    -- getting them to the OS. Additive, so OS output still shows either way;
+    -- OS output wins a same-cycle tie (the keyboard will simply repeat).
+    vga_stb <= con_strobe or (kbd_stb and sw(0));
+    vga_ch  <= con_byte when con_strobe = '1' else kbd_ascii;
 
     -- '1' is the UART idle level, so the receiver never sees a start bit
     con_rxd <= uart_rxd when UART_RX_EN else '1';
@@ -380,7 +452,7 @@ begin
     -- pixel clock -- no PLL, so the tuned SDRAM timing is left alone.
     vga : entity work.vga_console
         port map (clk => clk, reset => reset,
-                  ch => con_byte, ch_stb => con_strobe,
+                  ch => vga_ch, ch_stb => vga_stb,
                   hsync => vga_hsync, vsync => vga_vsync,
                   r => vga_r, g => vga_g, b => vga_b);
 
@@ -502,8 +574,8 @@ begin
     led(2) <= dbg_byte(2) when readout = '1' else boot_done;
     led(3) <= dbg_byte(3) when readout = '1' else io2_seen;
     led(4) <= dbg_byte(4) when readout = '1' else con_seen;
-    led(5) <= dbg_byte(5) when readout = '1' else cpu_idle;
-    led(6) <= dbg_byte(6) when readout = '1' else boot_fail;
+    led(5) <= dbg_byte(5) when readout = '1' else kbd_seen;    -- a key DECODED
+    led(6) <= dbg_byte(6) when readout = '1' else frame_seen;  -- a frame ARRIVED
     led(7) <= dbg_byte(7) when readout = '1' else lok_seen;        -- *** Loaded OK ***
     led(8) <= diag_wrote;                                          -- panic
 

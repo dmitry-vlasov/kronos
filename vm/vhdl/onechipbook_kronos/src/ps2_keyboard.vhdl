@@ -34,7 +34,11 @@ entity ps2_keyboard is
         ps2_clk  : in  std_logic;
         ps2_data : in  std_logic;
         ascii    : out std_logic_vector(7 downto 0);
-        stb      : out std_logic);      -- 1 cycle per translated key press
+        stb      : out std_logic;       -- 1 cycle per translated key press
+        -- diagnostic: a frame passed start/stop/parity, whatever it decoded to.
+        -- Splits "keyboard is silent / miswired" from "keys arrive but the OS
+        -- never sees them", which the LEDs alone cannot distinguish.
+        frame_stb : out std_logic);
 end ps2_keyboard;
 
 architecture rtl of ps2_keyboard is
@@ -176,6 +180,8 @@ architecture rtl of ps2_keyboard is
     end function;
 
 begin
+
+    frame_stb <= code_stb;
 
     -- ------------------------------------------------------ frame receiver
     process (clk)

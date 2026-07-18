@@ -1443,7 +1443,13 @@ rcmp0:  [ x=1 z=rg_stk ]
         [ x=1 z=rg_stk return ]
 
 0x6e0   // interrupt vectors
-int0:   [ x_const=0x10 z=1 ][ goto=trap-enabled ] // RS232 interrupt
+int0:   [ x_const=0x0C z=1 ][ goto=trap-enabled ] // console INPUT (DL11)
+        // Retargeted 0x10 -> 0x0C for the Kronos-3 convention this OS is
+        // built for: Kronos3vm.cpp does `Console con(0xFB8, 0x0C)` and
+        // VM.cpp raises Trap(s->ipt()) = 0x0C on console input (0x0D on
+        // output, not used -- our transmit path is never blocked). The
+        // 5.0 value 0x10 was the older RS232 convention, the same class of
+        // mismatch already fixed for the opcode dispatch.
 int1:   [ x_const=0x01 z=1 ][ goto=trap-enabled ] // timer interrupt, TODO change vector to 0x11
 int2:   [ x_const=0x12 z=1 ][ goto=trap-enabled ] // ATA interrupt
 int3:   [ x_const=0x13 z=1 ][ goto=trap-enabled ] // undef

@@ -30,6 +30,8 @@ architecture sim of tb_onechip_m3b is
     signal sd_sclk, sd_mosi, sd_cs, sd_miso : std_logic;
     signal uart_txd : std_logic;
     signal uart_rxd : std_logic := '1';
+    signal ps2_clk  : std_logic := '1';   -- idle high (open collector)
+    signal ps2_data : std_logic := '1';
 
     signal a  : std_logic_vector(12 downto 0);
     signal ba : std_logic_vector(1 downto 0);
@@ -59,7 +61,7 @@ begin
                   sd_a => a, sd_ba => ba, sd_dq => dq, sd_cke => cke,
                   sd_cs_n => csn, sd_ras_n => rasn, sd_cas_n => casn, sd_we_n => wen,
                   sd_dqml => dqml, sd_dqmh => dqmh, sd_clk => sclk,
-                  ps2_clk => '1', ps2_data => '1',   -- idle (no keyboard in this tb)
+                  ps2_clk => ps2_clk, ps2_data => ps2_data,
                   vga_hsync => open, vga_vsync => open,
                   vga_r => open, vga_g => open, vga_b => open,
                   dbg_adr => dbg_adr, dbg_stb => dbg_stb, dbg_we => dbg_we, dbg_dat => dbg_dat,
@@ -108,6 +110,45 @@ begin
             ch := character'val(to_integer(unsigned(byte)));
             write(l, ch);
         end if;
+    end process;
+
+    -- Once the OS is up, TYPE at it. This is the end-to-end check that console
+    -- input works: the keystroke has to be decoded from PS/2, injected into the
+    -- DL11, raise interrupt line 0, vector through the retargeted microcode to
+    -- trap 0x0C, and be read back out by the OS -- which then echoes it, so the
+    -- echo appearing on the console proves the whole chain.
+    typist : process
+        procedure key(b : std_logic_vector(7 downto 0)) is
+            variable par  : std_logic;
+            variable bits : std_logic_vector(0 to 10);
+        begin
+            par := not (b(0) xor b(1) xor b(2) xor b(3) xor
+                        b(4) xor b(5) xor b(6) xor b(7));
+            bits := '0' & b(0) & b(1) & b(2) & b(3) & b(4) & b(5) & b(6) & b(7)
+                    & par & '1';
+            for i in 0 to 10 loop
+                ps2_data <= bits(i);
+                wait for 20 us;
+                ps2_clk  <= '0';
+                wait for 30 us;
+                ps2_clk  <= '1';
+                wait for 16 us;
+            end loop;
+            ps2_data <= '1';
+            wait for 2 ms;             -- let the OS consume it
+        end procedure;
+    begin
+        wait until loaded_ok for 1100 ms;
+        if not loaded_ok then wait; end if;
+        wait for 20 ms;                -- let the login prompt be drawn
+        report "*** TYPING 'root' at the console ***" severity note;
+        key(x"2D");                    -- r
+        key(x"44");                    -- o
+        key(x"44");                    -- o
+        key(x"2C");                    -- t
+        key(x"5A");                    -- Enter
+        report "*** TYPING done ***" severity note;
+        wait;
     end process;
 
     -- periodic heartbeat: shows progress (or a stuck CPU) while the booter
