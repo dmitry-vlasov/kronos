@@ -25,7 +25,7 @@ set_global_assignment -name VHDL_FILE ../5.0/cpu/ALU.vhdl
 set_global_assignment -name VHDL_FILE ../5.0/cpu/Decode.vhdl
 set_global_assignment -name VHDL_FILE ../5.0/cpu/InstructionCache.vhdl
 set_global_assignment -name VHDL_FILE src/DataCacheFM.vhdl
-set_global_assignment -name VHDL_FILE ../5.0/cpu/DataStorage.vhdl
+set_global_assignment -name VHDL_FILE src/DataStorage.vhdl
 set_global_assignment -name VHDL_FILE ../5.0/cpu/Kronos.vhdl
 # microSD (SPI): SCLK=63, MOSI/CMD=64, MISO/DAT0=62, CS/DAT3=65
 set_location_assignment PIN_63 -to sd_sclk

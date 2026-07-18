@@ -29,7 +29,7 @@ ghdl -a $STD0 $W $CPU/uCmdBits.vhdl $CPU/KronosTypes.vhdl $SRC/Microcode.vhdl
 # UNFAITHFUL to the synthesized hardware. The other *_sim files are logic-
 # identical to the real ones (verified by diff); only DataCacheFM differed.
 ghdl -a $STD  $W $CPU/ALU.vhdl $SIM/Decode_sim.vhdl $SIM/InstructionCache_sim.vhdl \
-                DataCacheFM_realcache.vhdl $SIM/DataStorage_sim.vhdl $SIM/Kronos_sim.vhdl
+                DataCacheFM_realcache.vhdl DataStorage_ocb_sim.vhdl $SIM/Kronos_sim.vhdl
 echo "-- SD disk + DL11 + SDRAM + top + tb --"
 # TURBO=1 swaps in sd_reader_turbo (SIM-ONLY drop-in: serves sectors from
 # xd0.dec directly, no SPI bit-banging) -> a full boot to "Loaded OK" runs in
