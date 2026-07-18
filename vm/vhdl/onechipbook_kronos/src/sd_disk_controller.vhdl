@@ -49,7 +49,18 @@ entity sd_disk_controller is
     generic (
         CLK_DIV      : integer := 64;    -- sd_reader SPI divider
         BOOT_SECTORS : integer := 4;     -- sectors auto-loaded to word 0 at reset
-        DISK_4KB     : integer := 197;
+        -- MULTI-DISK LAYOUT on one card: unit N occupies its own region
+        -- starting at sector N * 2**DISK_SHIFT, so /dev/xd0 and /dev/xd1 are
+        -- genuinely different media. Before this, every unit was served the
+        -- SAME image, which is why fschk reported /dev/xd1 with xd0's size
+        -- (197 blocks) -- and system.cnf has "$ ROOT xd1", so the OS's root was
+        -- silently xd0's filesystem.
+        --   sector 0      : xd0.dsk   (1580 sectors)
+        --   sector 65536  : xd1.dsk  (41680 sectors)
+        DISK_SHIFT   : integer := 16;        -- 65536 sectors = 32 MB per unit
+        NDISKS       : integer := 2;         -- units beyond this fail, as the VM does
+        DISK_4KB     : integer := 197;       -- size of unit 0, in 4KB blocks
+        DISK1_4KB    : integer := 5210;      -- size of unit 1
         -- watchdog length; a testbench shortens it to prove the no-hang path
         WDOG_CYCLES  : integer := 10000000    -- getsize4kb answer (xd0.dsk = 808960 B)
     );
@@ -94,6 +105,8 @@ architecture rtl of sd_disk_controller is
     signal r_adr    : unsigned(18 downto 0) := (others => '0');
     signal r_len    : unsigned(31 downto 0) := (others => '0');
     signal r_dsk    : unsigned(31 downto 0) := (others => '0');
+    -- first sector of the selected unit; 0 during boot, when r_dsk is 0
+    signal disk_base : unsigned(31 downto 0) := (others => '0');
     signal r_result : std_logic := '0';
     signal r_busy   : std_logic := '0';
     signal op_done  : std_logic := '0';
@@ -288,14 +301,21 @@ begin
                         -- single SD card backs every disk unit the booter/OS
                         -- references (the VM boots with disk0=disk1=same image),
                         -- so serve any disk number rather than only unit 0.
-                        if false then
+                        if r_dsk >= NDISKS then
+                            -- no such unit: fail cleanly, exactly as the VM does
+                            -- for /dev/xd2 ("invalid operation")
                             r_result <= '0'; op_done <= '1'; r_busy <= '0'; st <= D_IDLE;
                         else
+                            disk_base <= shift_left(r_dsk, DISK_SHIFT);
                             case to_integer(cmd_op) is
                                 when 1 | 2 =>           -- mount / dismount
                                     r_result <= '1'; op_done <= '1'; r_busy <= '0'; st <= D_IDLE;
                                 when 3 =>               -- getsize4kb: one DATA word
-                                    dat_reg <= std_logic_vector(to_unsigned(DISK_4KB, 32));
+                                    if r_dsk = 0 then
+                                        dat_reg <= std_logic_vector(to_unsigned(DISK_4KB, 32));
+                                    else
+                                        dat_reg <= std_logic_vector(to_unsigned(DISK1_4KB, 32));
+                                    end if;
                                     dat_valid <= '1';
                                     st <= D_SIZE;
                                 when 4 =>               -- read LEN bytes from SEC
@@ -338,7 +358,7 @@ begin
                         if s_error = '1' then
                             st <= R_FINISH;
                         elsif s_ready = '1' then
-                            lba <= std_logic_vector(cur_sec);
+                            lba <= std_logic_vector(disk_base + cur_sec);
                             rd_req <= '1';
                             bcount <= 0; sbyte_cnt <= 0;
                             st <= R_DATA;
@@ -433,7 +453,7 @@ begin
                             r_result <= '0'; op_done <= '1'; r_busy <= '0';
                             wants <= '0'; st <= D_IDLE;
                         elsif wants = '0' and s_ready = '1' then
-                            lba <= std_logic_vector(cur_sec);
+                            lba <= std_logic_vector(disk_base + cur_sec);
                             wr_req <= '1';
                             wr_active <= '1';
                             bsel <= 0;

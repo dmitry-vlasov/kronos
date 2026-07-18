@@ -20,7 +20,10 @@ entity tb_sdwrite is
         -- FAILMODE=true: the card rejects CMD24. The write must then FAIL
         -- cleanly rather than hang -- the CPU waits on FLAGS.done inside the
         -- io2 loop, so a controller that never finishes freezes the machine.
-        FAILMODE : boolean := false);
+        FAILMODE : boolean := false;
+        -- which unit to write to: proves /dev/xd1 lands in its own region of
+        -- the card rather than on top of xd0
+        DISKNO   : integer := 0);
 end tb_sdwrite;
 
 architecture sim of tb_sdwrite is
@@ -108,11 +111,14 @@ begin
 
         wreg(0, std_logic_vector(to_unsigned(SEC_UNDER_TEST, 32)));   -- SEC
         wreg(2, std_logic_vector(to_unsigned(NWORDS * 4, 32)));       -- LEN bytes
-        wreg(6, (others => '0'));                                     -- DSK
+        wreg(6, std_logic_vector(to_unsigned(DISKNO, 32)));           -- DSK
         wreg(3, std_logic_vector(to_unsigned(5, 32)));                -- CMD = write
 
-        if FAILMODE then
-            -- do not feed anything: the point is that the operation must end
+        if FAILMODE or DISKNO >= 2 then
+            -- Two no-data cases that must still COMPLETE rather than hang:
+            -- a card refusing CMD24, and a unit that does not exist. The OS
+            -- mounts /dev/xd2 at boot, so a non-completing unit check would
+            -- freeze the machine during startup.
             guard := 0;
             loop
                 wait until rising_edge(clk);
@@ -125,8 +131,10 @@ begin
                     report "FAIL: stuck write never completed -- this would HANG the machine"
                     severity failure;
             end loop;
-            report "*** PASS: a card that refuses CMD24 fails cleanly instead of hanging ***"
-                   severity note;
+            assert reg_dat_o(1) = '1' severity failure;
+            report "*** PASS: no-data case (FAILMODE=" & boolean'image(FAILMODE)
+                   & " unit=" & integer'image(DISKNO)
+                   & ") completed cleanly instead of hanging ***" severity note;
             done <= true;
             wait;
         end if;
@@ -172,10 +180,10 @@ begin
         assert reg_dat_o(0) = '1'
             report "FAIL: controller reported write failure" severity failure;
 
-        assert unsigned(wsec) = SEC_UNDER_TEST + NSECS - 1
+        assert unsigned(wsec) = DISKNO * 65536 + SEC_UNDER_TEST + NSECS - 1
             report "FAIL: card was written at sector "
                    & integer'image(to_integer(unsigned(wsec)))
-                   & ", expected " & integer'image(SEC_UNDER_TEST + NSECS - 1)
+                   & ", expected " & integer'image(DISKNO * 65536 + SEC_UNDER_TEST + NSECS - 1)
             severity failure;
         assert unsigned(wxor) = expect_xor
             report "FAIL: card received different bytes (xor "
@@ -184,7 +192,8 @@ begin
             severity failure;
 
         report "*** PASS: io2 write of " & integer'image(NSECS)
-               & " sectors, last at " & integer'image(SEC_UNDER_TEST + NSECS - 1)
+               & " sectors to unit " & integer'image(DISKNO)
+               & ", last card sector " & integer'image(DISKNO * 65536 + SEC_UNDER_TEST + NSECS - 1)
                & " with the right bytes (xor "
                & integer'image(to_integer(expect_xor)) & ") ***" severity note;
         done <= true;
