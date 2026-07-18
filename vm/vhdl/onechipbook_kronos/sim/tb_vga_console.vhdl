@@ -60,6 +60,15 @@ begin
         -- exactly COLS wide, so column 63 is occupied: this is what proves the
         -- visible window reaches the last pixel of the last character
         put("MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM");
+        -- ESC[3;5H must MOVE the cursor, not print "[3;5H"; then "OK" lands at
+        -- row 3 col 5. ESC[K and an ignored ESC[@ must also leave no litter.
+        put(string'(1 => character'val(27)));
+        put("[3;5H");
+        put("OK");
+        put(string'(1 => character'val(27)));
+        put("[@");
+        put(string'(1 => character'val(27)));
+        put("[K");
         wait;
     end process;
 
@@ -113,7 +122,7 @@ begin
             wait until falling_edge(hsync);
             L := L + 1;
             vy := L - 35;
-            exit when vy >= 32;
+            exit when vy >= 64;
             if vy >= 0 then
                 art := (others => ' ');
                 c := 0;
@@ -133,6 +142,12 @@ begin
                 end loop;
                 if vy < 16 then
                     write(ln, string'("ART |") & art(1 to 160));       -- "Kronos"
+                elsif vy >= 48 then
+                    next;
+                elsif vy >= 32 then
+                    -- ESC[3;5H is 1-BASED, so it targets screen row 2 (vy 32..47)
+                    -- and column 4; "OK" must appear there, with no litter
+                    write(ln, string'("ROW2|") & art(1 to 120));
                 else
                     -- right edge: columns 60..63 sit at fx 483..514, so anything
                     -- lit at 515+ would mean the window runs past its 512 pixels

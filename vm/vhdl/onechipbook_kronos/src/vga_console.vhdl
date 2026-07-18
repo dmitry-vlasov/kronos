@@ -95,7 +95,16 @@ architecture Behaviour of vga_console is
     signal phys_row  : std_logic_vector(4 downto 0);
     signal scr_row   : std_logic_vector(4 downto 0);
 
-    type wstate_t is (INIT, IDLE, CLEAR);
+    -- ANSI/CSI parser. The OS's terminal driver (sys/drvvm/TT2ANSI.m) drives
+    -- the console with escape sequences; without a parser they printed as
+    -- literal "[50H" litter all over the screen.
+    type estate_t is (E_NONE, E_ESC, E_CSI);
+    signal estate    : estate_t := E_NONE;
+    signal p0, p1    : integer range 0 to 255 := 0;
+    signal pn        : integer range 0 to 1 := 0;   -- which parameter
+    signal erase_end : std_logic_vector(6 downto 0) := (others => '0');
+
+    type wstate_t is (INIT, IDLE, CLEAR, ERASE);
     signal wstate    : wstate_t := INIT;
     signal clr_addr  : std_logic_vector(10 downto 0) := (others => '0');
     signal clr_col   : std_logic_vector(6 downto 0) := (others => '0');
@@ -109,7 +118,17 @@ architecture Behaviour of vga_console is
     signal col_disp : std_logic_vector(9 downto 0);   -- pixel column being SHOWN
     signal h_active, v_active, active : std_logic;
     signal pix, cursor_on : std_logic;
+    signal cur_scr   : integer range 0 to 63;
     signal ch_in     : std_logic_vector(7 downto 0);
+
+    -- screen row -> physical row through the scroll window
+    function scr_to_phys_f(s_row, t_row : integer) return integer is
+        variable r : integer;
+    begin
+        r := s_row + t_row;
+        if r >= ROWS then r := r - ROWS; end if;
+        return r;
+    end function;
     signal ch_go     : std_logic;
 
 begin
@@ -206,9 +225,16 @@ begin
     ch_in <= pend when pend_v = '1' else ch;
     ch_go <= '1' when (wstate = IDLE and (ch_stb = '1' or pend_v = '1')) else '0';
 
+    -- cursor's SCREEN row (escape sequences address the screen, while cur_row
+    -- is a PHYSICAL row inside the circular scroll window)
+    cur_scr <= conv_integer(cur_row) - conv_integer(top_row) when cur_row >= top_row
+               else conv_integer(cur_row) - conv_integer(top_row) + ROWS;
+
     process (clk)
         variable nrow : std_logic_vector(4 downto 0);
         variable nl   : boolean;
+        variable scr  : integer range 0 to 63;
+        variable col  : integer range 0 to 63;
     begin
         if rising_edge(clk) then
             if reset = '1' then
@@ -244,15 +270,90 @@ begin
                             clr_col <= clr_col + 1;
                         end if;
 
+                    when ERASE =>
+                        -- blank cur_col..erase_end on the cursor's row (ESC[K,
+                        -- ESC[nX). One column per cycle, like CLEAR.
+                        wr_en <= '1';
+                        wr_addr <= cur_row & clr_col(5 downto 0);
+                        wr_data <= x"20";
+                        if clr_col + 1 >= erase_end or clr_col = COLS - 1 then
+                            wstate <= IDLE;
+                        else
+                            clr_col <= clr_col + 1;
+                        end if;
+
                     when IDLE =>
                         if ch_go = '1' then
                             pend_v <= '0';
                             nl := false;
-                            if ch_in = x"0D" then           -- CR
+                            -- ---------- escape sequence parsing ----------
+                            if estate = E_ESC then
+                                if ch_in = x"5B" then          -- '['
+                                    estate <= E_CSI; p0 <= 0; p1 <= 0; pn <= 0;
+                                elsif ch_in = x"4A" then       -- ESC J = erase
+                                    estate <= E_NONE;
+                                    clr_addr <= (others => '0');
+                                    cur_col <= (others => '0');
+                                    wstate <= INIT;            -- blank everything
+                                else
+                                    estate <= E_NONE;          -- ESC=, etc: ignore
+                                end if;
+                            elsif estate = E_CSI then
+                                if ch_in >= x"30" and ch_in <= x"39" then
+                                    if pn = 0 then
+                                        p0 <= (p0 * 10 + conv_integer(ch_in(3 downto 0))) mod 256;
+                                    else
+                                        p1 <= (p1 * 10 + conv_integer(ch_in(3 downto 0))) mod 256;
+                                    end if;
+                                elsif ch_in = x"3B" then       -- ';'
+                                    pn <= 1;
+                                else
+                                    estate <= E_NONE;          -- final byte
+                                    case ch_in is
+                                        when x"48" =>          -- 'H' set position (1-based)
+                                            scr := 0;
+                                            if p0 > 0 then scr := p0 - 1; end if;
+                                            if scr > ROWS - 1 then scr := ROWS - 1; end if;
+                                            col := 0;
+                                            if p1 > 0 then col := p1 - 1; end if;
+                                            if col > COLS - 1 then col := COLS - 1; end if;
+                                            cur_row <= conv_std_logic_vector(scr_to_phys_f(scr, conv_integer(top_row)), 5);
+                                            cur_col <= conv_std_logic_vector(col, 6);
+                                        when x"41" =>          -- 'A' up
+                                            scr := cur_scr;
+                                            if scr > 0 then scr := scr - 1; end if;
+                                            cur_row <= conv_std_logic_vector(scr_to_phys_f(scr, conv_integer(top_row)), 5);
+                                        when x"42" =>          -- 'B' down
+                                            scr := cur_scr;
+                                            if scr < ROWS - 1 then scr := scr + 1; end if;
+                                            cur_row <= conv_std_logic_vector(scr_to_phys_f(scr, conv_integer(top_row)), 5);
+                                        when x"43" =>          -- 'C' right
+                                            if cur_col < COLS - 1 then cur_col <= cur_col + 1; end if;
+                                        when x"44" =>          -- 'D' left
+                                            if cur_col /= 0 then cur_col <= cur_col - 1; end if;
+                                        when x"4B" =>          -- 'K' erase to end of line
+                                            clr_col <= '0' & cur_col;
+                                            erase_end <= conv_std_logic_vector(COLS, 7);
+                                            wstate <= ERASE;
+                                        when x"58" =>          -- 'X' erase n chars
+                                            clr_col <= '0' & cur_col;
+                                            if p0 = 0 then
+                                                erase_end <= ('0' & cur_col) + 1;
+                                            else
+                                                erase_end <= ('0' & cur_col) + conv_std_logic_vector(p0, 7);
+                                            end if;
+                                            wstate <= ERASE;
+                                        when others =>
+                                            null;              -- @ P L M T r u: ignored
+                                    end case;
+                                end if;
+                            elsif ch_in = x"1B" then           -- ESC
+                                estate <= E_ESC;
+                            elsif ch_in = x"0D" then           -- CR
                                 cur_col <= (others => '0');
-                            elsif ch_in = x"0A" then        -- LF
+                            elsif ch_in = x"0A" then           -- LF
                                 nl := true;
-                            elsif ch_in = x"08" then        -- BS
+                            elsif ch_in = x"08" then           -- BS
                                 if cur_col /= 0 then cur_col <= cur_col - 1; end if;
                             elsif ch_in >= x"20" and ch_in <= x"7E" then
                                 wr_en   <= '1';
