@@ -111,6 +111,11 @@ begin
             indata_reg_b                       => "CLOCK1",
             wrcontrol_wraddress_reg_b          => "CLOCK1",
             read_during_write_mode_mixed_ports => "DONT_CARE",
+            -- NOTE: same-port RDW is NEW_DATA_NO_NBE_READ and CANNOT be changed
+            -- -- Quartus rejects OLD_DATA for the Cyclone family outright. The
+            -- behavioural model in sim/ is read-first (OLD data), so hardware
+            -- and simulation DISAGREE on same-port read-during-write, and no
+            -- simulation of this cache can be trusted on that point.
             power_up_uninitialized             => "FALSE",
             intended_device_family             => "Cyclone",
             lpm_type                           => "altsyncram"
