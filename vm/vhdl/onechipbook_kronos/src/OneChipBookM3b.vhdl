@@ -45,7 +45,16 @@ entity OneChipBookM3b is
         -- straight after "Loaded OK". Holding RX at its idle level makes the
         -- board behave like the reference VM, which simply waits for input.
         -- Real console input will come from the PS/2 keyboard (M5), not here.
-        UART_RX_EN   : boolean := false
+        --
+        -- ENABLED 2026-07-19, now that the serial console actually works (GND
+        -- on DB9 pin 9, board TX on pin 2 -- the vendor pin table was wrong,
+        -- see ONECHIPBOOK_PINOUT.md). The crosstalk above was a FLOATING-pin
+        -- artifact: with a real adapter driving the line the pin is held at a
+        -- defined level and the phantom frames cannot form. To keep that true
+        -- when NO adapter is plugged in, uart_rxd now carries a WEAK PULL-UP
+        -- (see the .qsf), which parks it at the UART idle/mark level so no
+        -- start bit can ever be manufactured out of noise.
+        UART_RX_EN   : boolean := true
     );
     port (
         clk      : in    std_logic;

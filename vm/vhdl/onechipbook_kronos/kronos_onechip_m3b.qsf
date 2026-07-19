@@ -37,6 +37,12 @@ set_location_assignment PIN_65 -to sd_cs
 set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to sd_miso
 set_location_assignment PIN_3   -to uart_txd
 set_location_assignment PIN_2   -to uart_rxd
+# Park uart_rxd at the UART idle (mark) level when nothing is plugged in.
+# A floating RX pin sitting next to the transmitting TX pin is what produced
+# the phantom characters and the "0080h" feedback loop that got console RECEIVE
+# disabled in the first place. The pull-up makes RX safe with or without an
+# adapter attached, so UART_RX_EN can stay on permanently.
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to uart_rxd
 set_location_assignment PIN_28  -to clk
 set_location_assignment PIN_153 -to rst_n
 set_location_assignment PIN_43  -to led[0]
