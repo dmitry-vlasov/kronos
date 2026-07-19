@@ -18,6 +18,14 @@ use ieee.std_logic_arith.all;
 --   ESCJ='0'  scroll WITHOUT the ESC J  (ESC[50;1H, LF, write bottom line)
 --   ESCJ='1'  scroll WITH    the ESC J  (what ex actually sends)
 --
+-- Expected picture, verified in tb_selftest for BOTH variants (they render
+-- identically -- 49 of 50 rows lit -- which is what makes any DIFFERENCE
+-- between the two switch positions on hardware meaningful):
+--
+--   rows  0..44   ROW 05 =============== .. ROW 49 ===============
+--   rows 45..48   SCROLL-1 * .. SCROLL-4 *      (the four rolled-in lines)
+--   row  49       blank (ex's status line; the self-test never redraws it)
+--
 -- Read the result like this:
 --   both variants scroll correctly      -> the console is fine on silicon, and
 --                                          the OS must be sending something
