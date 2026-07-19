@@ -39,6 +39,26 @@ SIG = bytes.fromhex("1034702610a47126058802c2020002d4261032722610b373"
                     "260588018802c2030002d426")
 COLS_OFF = len(SIG) + 1          # the byte after the trailing "10"
 
+# kc's own layout width. Widening the TERMINAL is not enough: kc.m does
+#
+#     LINES:=scn.state^.lines;  L:=78;  HALF:=L DIV 2;
+#
+# LINES is read from the terminal but L -- kc's total width -- is a hardcoded
+# 78, which is why the panels stop at ~61% of a 128-column screen and why the
+# right border cannot be dragged any further. Compiled:
+#
+#     10 4e   lib 78     push 78
+#     b5      copt       duplicate
+#     5f      sgw15      store L
+#     01 8d   li1, shr   L DIV 2
+#     31 10   sgw16      store HALF
+#
+# HALF is computed from the DUPLICATED value and w/x reload L, so patching the
+# single immediate updates L, HALF, w and x together and the layout stays
+# self-consistent. The signature is unique in the image.
+KC_SIG = bytes.fromhex("104eb55f018d")
+KC_OFF = 1                       # the byte after the leading "10"
+
 
 def sites(d):
     out, i = [], 0
@@ -57,11 +77,16 @@ def main():
     ap.add_argument("-o", "--out", help="write here instead of in place")
     ap.add_argument("-c", "--columns", type=int, default=128,
                     help="new column count, 1..255 (default 128)")
+    ap.add_argument("-k", "--kc-width", type=int, default=None,
+                    help="also widen kc's hardcoded layout width L (try 128); "
+                         "widening the terminal alone leaves kc at 78")
     ap.add_argument("-n", "--dry-run", action="store_true")
     a = ap.parse_args()
 
     if not 1 <= a.columns <= 255:
         sys.exit("columns must be 1..255 (it is a single lib immediate)")
+    if a.kc_width is not None and not 1 <= a.kc_width <= 255:
+        sys.exit("kc width must be 1..255 (it is a single lib immediate)")
 
     d = bytearray(open(a.image, "rb").read())
     found = []
@@ -82,18 +107,37 @@ def main():
     old = set(d[p] for p in found)
     print("found %d copies of tt_reset; current columns: %s"
           % (len(found), ", ".join(str(v) for v in sorted(old))))
+
+    kc = []
+    if a.kc_width is not None:
+        i = -1
+        while True:
+            i = d.find(KC_SIG, i + 1)
+            if i < 0:
+                break
+            kc.append(i + KC_OFF)
+        if not kc:
+            sys.exit("kc width signature not found -- is kc on this image?")
+        print("found %d kc layout site(s); current kc width: %s"
+              % (len(kc), ", ".join(str(d[p]) for p in kc)))
+
     if a.dry_run:
         print("dry run, nothing written")
         return
 
     for p in found:
         d[p] = a.columns
+    for p in kc:
+        d[p] = a.kc_width
 
     dst = a.out or a.image
     if a.out:
         shutil.copyfile(a.image, a.out)
     open(dst, "wb").write(bytes(d))
-    print("patched %d sites -> columns = %d\nwrote %s" % (len(found), a.columns, dst))
+    print("patched %d sites -> columns = %d" % (len(found), a.columns))
+    if kc:
+        print("patched %d kc site(s) -> kc width = %d" % (len(kc), a.kc_width))
+    print("wrote %s" % dst)
 
 
 if __name__ == "__main__":
