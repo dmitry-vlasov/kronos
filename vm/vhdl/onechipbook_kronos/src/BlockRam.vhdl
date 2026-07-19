@@ -58,34 +58,46 @@ architecture altera of BlockRam is
     -- register the collision flag and the write data alongside it.
     signal do0_ram, do1_ram : std_logic_vector(31 downto 0);
     signal fwd_to_0, fwd_to_1 : std_logic := '0';
-    signal di0_r, di1_r : std_logic_vector(31 downto 0) := (others => '0');
+    signal di_for0, di_for1 : std_logic_vector(31 downto 0) := (others => '0');
 
 begin
 
+    -- CRITICAL: gate each direction by the READING port's clock enable.
+    -- With clocken low, altsyncram FREEZES that port -- its address register
+    -- holds and its output stays put. The forwarding state must freeze with
+    -- it, or a stale flag fires against a held output and injects wrong data.
+    -- The cache RAMs run with en0=en1='1', but tlb0/tlb1 gate on tlb_en and
+    -- a1_stb, so an ungated version corrupts TLB reads -- which is a fetch
+    -- derail, and is what the first attempt at this did on hardware.
     fwd : process (clock)
     begin
         if rising_edge(clock) then
-            di0_r <= di0;
-            di1_r <= di1;
-            -- port 1 reads what port 0 is writing (port 0 wins if both write:
-            -- simultaneous writes to one address are a design error anyway, and
-            -- a fixed priority at least keeps the two outputs self-consistent)
-            if a0 = a1 and we0 = '1' and en0 = '1' and en1 = '1' then
-                fwd_to_1 <= '1';
-            else
-                fwd_to_1 <= '0';
+            -- port 1's output advances only when port 1 is enabled
+            if en1 = '1' then
+                di_for1 <= di0;
+                -- port 0 wins if both write: simultaneous writes to one address
+                -- are a design error anyway, and fixed priority at least keeps
+                -- the two outputs self-consistent
+                if a0 = a1 and we0 = '1' and en0 = '1' then
+                    fwd_to_1 <= '1';
+                else
+                    fwd_to_1 <= '0';
+                end if;
             end if;
-            -- port 0 reads what port 1 is writing
-            if a0 = a1 and we1 = '1' and we0 = '0' and en0 = '1' and en1 = '1' then
-                fwd_to_0 <= '1';
-            else
-                fwd_to_0 <= '0';
+            -- port 0's output advances only when port 0 is enabled
+            if en0 = '1' then
+                di_for0 <= di1;
+                if a0 = a1 and we1 = '1' and we0 = '0' and en1 = '1' then
+                    fwd_to_0 <= '1';
+                else
+                    fwd_to_0 <= '0';
+                end if;
             end if;
         end if;
     end process;
 
-    do0 <= di1_r when fwd_to_0 = '1' else do0_ram;
-    do1 <= di0_r when fwd_to_1 = '1' else do1_ram;
+    do0 <= di_for0 when fwd_to_0 = '1' else do0_ram;
+    do1 <= di_for1 when fwd_to_1 = '1' else do1_ram;
 
     ram : altsyncram
         generic map (
