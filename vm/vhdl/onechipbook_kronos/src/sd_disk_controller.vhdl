@@ -62,7 +62,20 @@ entity sd_disk_controller is
         DISK_4KB     : integer := 197;       -- size of unit 0, in 4KB blocks
         DISK1_4KB    : integer := 5210;      -- size of unit 1
         -- watchdog length; a testbench shortens it to prove the no-hang path
-        WDOG_CYCLES  : integer := 10000000    -- getsize4kb answer (xd0.dsk = 808960 B)
+        WDOG_CYCLES  : integer := 10000000;   -- getsize4kb answer (xd0.dsk = 808960 B)
+        -- ---- io2 gettime (op 6): this board IS the system clock ----
+        -- XD.m calls gettime on EVERY disk operation and does
+        --     time := tim.pack(y,m,d,hr,mn,sc);  tim.set_time(time)
+        -- so whatever comes back here becomes the OS's clock, over and over.
+        -- The date is fixed (no battery), but the time of day runs, so the
+        -- clock advances during a session instead of standing still.
+        -- YEAR MUST BE <= 2017: the shipped Time.pack rejects anything later
+        -- (measured -- 2017 is accepted, 2020 and 2026 are refused), and a
+        -- rejected date returns -1, which is precisely the bug this fixes.
+        CLK_HZ       : integer := 21477270;
+        RTC_YEAR     : integer := 2017;
+        RTC_MONTH    : integer := 7;
+        RTC_DAY      : integer := 19
     );
     port (
         clk       : in  std_logic;
@@ -166,11 +179,46 @@ architecture rtl of sd_disk_controller is
     signal wr_active : std_logic := '0';
     signal tsel      : integer range 0 to 5 := 0;   -- gettime word index
 
+    -- free-running time of day for gettime (the date stays fixed)
+    signal tick_cnt  : integer range 0 to CLK_HZ - 1 := 0;
+    signal t_sec     : integer range 0 to 59 := 0;
+    signal t_min     : integer range 0 to 59 := 0;
+    signal t_hour    : integer range 0 to 23 := 0;
+
     -- re-init the card after a failed read, so the caller's retry loop
     -- (the booter does REPEAT read UNTIL ok) gets a fresh attempt
     signal rdr_clear : std_logic := '0';
     signal rdr_reset : std_logic;
 begin
+    -- Time of day for io2 gettime. The board has no battery, so the DATE is a
+    -- fixed generic, but the clock has to RUN: XD.m re-reads gettime on every
+    -- disk operation and overwrites the OS clock with it, so a frozen value
+    -- here would freeze the whole machine's sense of time.
+    process (clk)
+    begin
+        if rising_edge(clk) then
+            if reset = '1' then
+                tick_cnt <= 0; t_sec <= 0; t_min <= 0; t_hour <= 0;
+            elsif tick_cnt = CLK_HZ - 1 then
+                tick_cnt <= 0;
+                if t_sec /= 59 then
+                    t_sec <= t_sec + 1;
+                else
+                    t_sec <= 0;
+                    if t_min /= 59 then
+                        t_min <= t_min + 1;
+                    else
+                        t_min <= 0;
+                        if t_hour /= 23 then t_hour <= t_hour + 1;
+                        else t_hour <= 0; end if;
+                    end if;
+                end if;
+            else
+                tick_cnt <= tick_cnt + 1;
+            end if;
+        end if;
+    end process;
+
     rdr_reset <= reset or rdr_clear;
 
     sd : entity work.sd_reader
@@ -340,7 +388,11 @@ begin
                                     end if;
                                 when 6 =>               -- gettime: 6 words via DATA
                                     tsel <= 0;
-                                    dat_reg <= std_logic_vector(to_unsigned(126, 32)); -- 2026-1900
+                                    -- FULL year. Handing back year-1900 (126)
+                                    -- made Time.pack reject it and return -1,
+                                    -- so every disk access reset the OS clock
+                                    -- to the 1986 epoch.
+                                    dat_reg <= std_logic_vector(to_unsigned(RTC_YEAR, 32));
                                     dat_valid <= '1';
                                     st <= D_TIME;
                                 when others =>          -- unknown op
@@ -502,10 +554,17 @@ begin
                         end if;
 
                     -- ---------------- gettime (op 6) ----------------
-                    -- No RTC on this board, so a fixed plausible stamp: the OS
-                    -- only needs something monotonic-ish for file dates, and
-                    -- failing the call produced an I/O error instead.
-                    -- Word order follows the VM: year-1900, month, wday, h, m, s.
+                    -- The word order is the one XD.m actually reads into
+                    --     RECORD y,m,d,hr,mn,sc END
+                    -- and it matches the reference VM, which fills the buffer
+                    -- with wYear / wMonth / wDay / wHour / wMinute / wSecond.
+                    -- The previous code sent year-1900 and a WEEKDAY in the
+                    -- day-of-month slot; Time.pack rejected the year outright
+                    -- and returned -1, so XD.doio -- which runs this on EVERY
+                    -- disk operation -- reset the system clock to the epoch
+                    -- every time anything touched the disk. That is why the
+                    -- clock kept falling back to 1-Jan-1986 with no reboot,
+                    -- and why kc could never save a usable KC.SETUP.
                     when D_TIME =>
                         if dat_valid = '0' then
                             if tsel = 5 then
@@ -514,11 +573,11 @@ begin
                             else
                                 tsel <= tsel + 1;
                                 case tsel is
-                                    when 0 => dat_reg <= std_logic_vector(to_unsigned(6, 32));  -- July
-                                    when 1 => dat_reg <= std_logic_vector(to_unsigned(6, 32));  -- wday
-                                    when 2 => dat_reg <= std_logic_vector(to_unsigned(12, 32)); -- hour
-                                    when 3 => dat_reg <= std_logic_vector(to_unsigned(0, 32));
-                                    when others => dat_reg <= std_logic_vector(to_unsigned(0, 32));
+                                    when 0 => dat_reg <= std_logic_vector(to_unsigned(RTC_MONTH, 32));
+                                    when 1 => dat_reg <= std_logic_vector(to_unsigned(RTC_DAY, 32));
+                                    when 2 => dat_reg <= std_logic_vector(to_unsigned(t_hour, 32));
+                                    when 3 => dat_reg <= std_logic_vector(to_unsigned(t_min, 32));
+                                    when others => dat_reg <= std_logic_vector(to_unsigned(t_sec, 32));
                                 end case;
                                 dat_valid <= '1';
                             end if;
