@@ -56,10 +56,37 @@ Source: *OneChipBook Series-12 Technical Reference, Rev 1.0* (8086YES!). All num
 ## SD card slot  (SPI-mode mapping in parentheses)
 - CLK 63 (SCLK), CMD 64 (MOSI), DAT0 62 (MISO), DAT3 65 (CS), DAT1 61, DAT2 66
 
-## Serial — two DB9 ports (RS-232 levels off-board)
-- DB9 #1: conn pins 1-7 → FPGA 1,2,3,4,5,6,7 (pin8 GND, pin9 VCC)
-- DB9 #2: conn pins 1-7 → FPGA 8,11,12,13,14,15,16 (pin8 GND, pin9 VCC)
-- (RS-232 convention: DB9 pin2 = RXD, pin3 = TXD → e.g. DB9#1 RXD=FPGA2, TXD=FPGA3)
+## Serial — two DB9 ports.  **MEASURED, 2026-07-19.  3.3 V TTL, NOT RS-232.**
+
+The vendor Technical Reference's DB9 table is WRONG for this hardware. It says
+`conn pin N → FPGA pin N, pin8 GND, pin9 VCC`; the board does not do that, and
+following it cost a long debugging detour. These numbers were measured on the
+real machine with a meter (black lead on the VGA connector shell) and then
+confirmed by receiving actual console text:
+
+  1# DB9 = the LEFT of the two (external rear view; the console port)
+    - **pin 9 = GND**
+    - **pin 2 = board TX**  (this is FPGA pin 3 = uart_txd, 57600 8N1)
+    - pin 5 = +5 V VCC — KEEP A TTL ADAPTER OFF THIS PIN
+    - the remaining pins read +3.3 V (unused FPGA pins are reserved
+      AS INPUT TRI-STATED, so weak pull-ups hold them high, and an idle
+      uart_txd sits at 3.3 V too — which is why voltage alone cannot pick
+      TX out of the group; find it by connecting and power-cycling)
+
+TX on pin 2 is **DCE** convention (the board transmits on 2, receives on 3), so
+a straight-through cable to a PC is correct and a null-modem is not.
+
+**LEVELS: the DB9 pins go straight to FPGA I/O through 100 Ω series resistors
+(R9–R22 in the schematic). There is no MAX232 or any transceiver on this path.**
+Use a 3.3 V USB-TTL adapter. Connecting a real ±12 V RS-232 port would destroy
+the FPGA.
+
+To receive INTO the board, set `UART_RX_EN => true` in OneChipBookM3b and
+rebuild; uart_rxd is FPGA pin 2, whose DB9 position is untested (likely pin 1 or
+3 — probe it the same way).
+
+FPGA-side pin groups, for reference: 1#DB9 uses FPGA 1..7,
+2#DB9 uses FPGA 8,11,12,13,14,15,16.
 
 ## Audio — 6-bit R/L resistor DACs
 - R[5:0] = 120,119,118,117,116,115 ; L[5:0] = 114,113,108,107,106,105
