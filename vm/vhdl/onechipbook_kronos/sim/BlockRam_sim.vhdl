@@ -32,13 +32,27 @@ begin
     process (clock)
     begin
         if rising_edge(clock) then
+            -- MIXED-PORT read-during-write now FORWARDS, matching the synthesis
+            -- BlockRam. On real Cyclone M4K that case is undefined, which is
+            -- why the cache was bypassed; the hardware model adds a comparator
+            -- and mux so the reader sees the data being written. This model has
+            -- to do the same or simulation stops predicting the board.
+            -- Port 0 wins if both write the same address.
             if en0 = '1' then
                 if we0 = '1' then ram(conv_integer(unsigned(a0))) <= di0; end if;
-                do0 <= ram(conv_integer(unsigned(a0)));      -- read-first (old data)
+                if a0 = a1 and we1 = '1' and we0 = '0' then
+                    do0 <= di1;                              -- forwarded from port 1
+                else
+                    do0 <= ram(conv_integer(unsigned(a0)));  -- read-first (old data)
+                end if;
             end if;
             if en1 = '1' then
                 if we1 = '1' then ram(conv_integer(unsigned(a1))) <= di1; end if;
-                do1 <= ram(conv_integer(unsigned(a1)));
+                if a0 = a1 and we0 = '1' then
+                    do1 <= di0;                              -- forwarded from port 0
+                else
+                    do1 <= ram(conv_integer(unsigned(a1)));
+                end if;
             end if;
         end if;
     end process;

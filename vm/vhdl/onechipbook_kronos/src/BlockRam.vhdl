@@ -39,7 +39,54 @@ entity BlockRam is
 end BlockRam;
 
 architecture altera of BlockRam is
+
+    -- ---- mixed-port read-during-write FORWARDING ----
+    -- Cyclone M4K true dual-port offers only DONT_CARE for mixed-port RDW: if
+    -- one port writes address X while the other reads X, the reader's output is
+    -- UNDEFINED BY THE SILICON. There is no altsyncram setting that fixes it.
+    -- That is the defect that forced the cache bypass here and on Tang Nano:
+    -- the data port and the instruction-fetch port collide on the cache hash
+    -- constantly, and the garbage went into a fetch (and, via FLUSH, into SDRAM).
+    --
+    -- The standard fix is to detect the collision and supply the written data
+    -- from fabric instead of trusting the RAM output. Costs a 9-bit comparator
+    -- and a 32-bit mux per direction -- no extra M4K, which matters because
+    -- 51 of 52 blocks are already used.
+    --
+    -- Read latency is one cycle (address-registered, output unregistered), so
+    -- the decision belongs to the address presented in the PREVIOUS cycle:
+    -- register the collision flag and the write data alongside it.
+    signal do0_ram, do1_ram : std_logic_vector(31 downto 0);
+    signal fwd_to_0, fwd_to_1 : std_logic := '0';
+    signal di0_r, di1_r : std_logic_vector(31 downto 0) := (others => '0');
+
 begin
+
+    fwd : process (clock)
+    begin
+        if rising_edge(clock) then
+            di0_r <= di0;
+            di1_r <= di1;
+            -- port 1 reads what port 0 is writing (port 0 wins if both write:
+            -- simultaneous writes to one address are a design error anyway, and
+            -- a fixed priority at least keeps the two outputs self-consistent)
+            if a0 = a1 and we0 = '1' and en0 = '1' and en1 = '1' then
+                fwd_to_1 <= '1';
+            else
+                fwd_to_1 <= '0';
+            end if;
+            -- port 0 reads what port 1 is writing
+            if a0 = a1 and we1 = '1' and we0 = '0' and en0 = '1' and en1 = '1' then
+                fwd_to_0 <= '1';
+            else
+                fwd_to_0 <= '0';
+            end if;
+        end if;
+    end process;
+
+    do0 <= di1_r when fwd_to_0 = '1' else do0_ram;
+    do1 <= di0_r when fwd_to_1 = '1' else do1_ram;
+
     ram : altsyncram
         generic map (
             operation_mode                     => "BIDIR_DUAL_PORT",
@@ -62,6 +109,6 @@ begin
             address_a => a0,      address_b => a1,
             data_a    => di0,     data_b    => di1,
             wren_a    => we0,     wren_b    => we1,
-            q_a       => do0,     q_b       => do1
+            q_a       => do0_ram, q_b       => do1_ram
         );
 end architecture altera;
