@@ -207,6 +207,8 @@ architecture Behaviour of OneChipBookM3b is
     signal readout    : std_logic;                           -- show dump instead of status
     signal is_status  : std_logic;
     signal con_stb    : std_logic;
+    signal st_byte    : std_logic_vector(7 downto 0);   -- console self-test
+    signal st_stb     : std_logic;
     signal con_reg    : std_logic_vector(1 downto 0);
 
     -- diag
@@ -449,8 +451,21 @@ begin
     -- PS/2 -> ASCII chain is proven good in hardware and the fault is purely in
     -- getting them to the OS. Additive, so OS output still shows either way;
     -- OS output wins a same-cycle tie (the keyboard will simply repeat).
-    vga_stb <= con_strobe or (kbd_stb and sw(0));
-    vga_ch  <= con_byte when con_strobe = '1' else kbd_ascii;
+    -- sw(1) = CONSOLE SELF-TEST, sw(2) = its ESC J variant.
+    -- The editor blanks the screen on the first scroll on hardware, but the
+    -- console fed the REAL captured OS stream renders every row correctly in
+    -- simulation. This drives the console from a canned sequence instead of
+    -- the OS so the board can say which of the two is lying. See
+    -- src/console_selftest.vhdl for how to read the result.
+    selftest : entity work.console_selftest
+        port map (clk => clk, reset => reset,
+                  enable => sw(1), escj => sw(2),
+                  byte => st_byte, stb => st_stb);
+
+    vga_stb <= st_stb when sw(1) = '1'
+               else con_strobe or (kbd_stb and sw(0));
+    vga_ch  <= st_byte  when sw(1) = '1' else
+               con_byte when con_strobe = '1' else kbd_ascii;
 
     -- '1' is the UART idle level, so the receiver never sees a start bit
     con_rxd <= uart_rxd when UART_RX_EN else '1';
