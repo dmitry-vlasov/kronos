@@ -55,7 +55,7 @@ begin
                      USE_PLL => false,     -- GHDL cannot elaborate altpll
                      SD_READ_LAT => 4, SD_CLK_DIV => 16,
                      BAUD_DIV => SIM_BAUD_DIV, DISK_4KB => 197)
-        port map (clk => clk, rst_n => rst_n, led => led,
+        port map (clk => clk, clk_ref => clk, rst_n => rst_n, led => led,
                   sw => "00000000",     -- debug readout: view 00 = live status
                   sd_sclk => sd_sclk, sd_mosi => sd_mosi, sd_cs => sd_cs, sd_miso => sd_miso,
                   uart_txd => uart_txd, uart_rxd => uart_rxd,

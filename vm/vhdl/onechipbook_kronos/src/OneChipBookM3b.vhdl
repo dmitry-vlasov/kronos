@@ -28,7 +28,13 @@ entity OneChipBookM3b is
         SD_T_REFI    : integer := 150;
         SD_READ_LAT  : integer := 3;         -- measured on hardware (M2)
         SD_CLK_DIV   : integer := 64;        -- SPI = clk/(2*DIV); 64 => ~168 kHz
-        BAUD_DIV     : integer := 373;       -- 21.47727 MHz / 57600
+        -- System clock in Hz. EVERY time-derived constant below is computed
+        -- from this, so raising the clock cannot silently leave the UART or the
+        -- OS's 50Hz tick calibrated for the old frequency -- which would show up
+        -- as console garbage and a fast system clock, neither obviously a
+        -- clock-bump symptom.
+        CLK_HZ       : integer := 21477270;
+        BAUD_DIV     : integer := 373;       -- CLK_HZ / 57600
         DISK_4KB     : integer := 197;       -- xd0.dsk = 808960 bytes
         -- GHDL cannot elaborate altpll, so simulation substitutes the system
         -- clock for the pixel clock (video timing wrong, everything else fine).
@@ -58,6 +64,13 @@ entity OneChipBookM3b is
     );
     port (
         clk      : in    std_logic;
+        -- RAW oscillator, for the video PLL only. Cyclone I cannot drive one
+        -- PLL from another's output ("inclk0 port of PLL must be driven by a
+        -- non-inverted input pin"), and once clk became the SYSTEM PLL's output
+        -- the video PLL had to keep a direct path to the pin. Defaults to clk so
+        -- the testbench -- which drives the core straight from the oscillator --
+        -- needs no change.
+        clk_ref  : in    std_logic := '0';
         rst_n    : in    std_logic;
         led      : out   std_logic_vector(8 downto 0);
         sw       : in    std_logic_vector(7 downto 0);  -- DIP: debug readout select
@@ -110,7 +123,7 @@ architecture Behaviour of OneChipBookM3b is
     signal cpu_ireq   : std_logic_vector(3 downto 0) := (others => '0');
     -- 20 ms (50 Hz) timer tick -- the reference VM calls its source a "20 msec
     -- interrupt source" (VM.h) and raises Ipt=1 from it.
-    constant TICK_DIV : integer := 429545;      -- 21.47727 MHz / 50 Hz
+    constant TICK_DIV : integer := CLK_HZ / 50; -- OS 50 Hz tick, clock-derived
     signal tick_cnt   : integer range 0 to TICK_DIV - 1 := 0;
     signal tick       : std_logic := '0';
     signal cpu_adr    : std_logic_vector(18 downto 0);
@@ -550,7 +563,7 @@ begin
     -- it the SDRAM interface) is untouched.
     vpll : entity work.video_pll
         generic map (USE_PLL => USE_PLL)
-        port map (inclk => clk, pclk => pclk, locked => open);
+        port map (inclk => clk_ref, pclk => pclk, locked => open);
 
     -- Cross the console byte stream into the pixel domain: flip a toggle once
     -- per byte and let the console synchronise it. The data is stable for

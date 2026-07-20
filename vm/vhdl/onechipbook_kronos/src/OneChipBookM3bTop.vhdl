@@ -60,12 +60,40 @@ entity OneChipBookM3bTop is
 end OneChipBookM3bTop;
 
 architecture Behaviour of OneChipBookM3bTop is
+    -- x5/4 of the 21.47727 MHz oscillator
+    constant PLL_MULT   : integer := 5;
+    constant PLL_DIV    : integer := 4;
+    constant CLK_HZ_NEW : integer := 21477270 * PLL_MULT / PLL_DIV;  -- 26846587
+    signal   clk_sys    : std_logic;
+    signal   pll_locked : std_logic;
 begin
     -- generics left at their defaults: they are already the hardware values
     -- (SD_READ_LAT=3, SD_CLK_DIV=64, BAUD_DIV=373, DISK_4KB=197).
+    -- ---------------------------------------------- system clock PLL
+    -- The PLL lives HERE rather than inside OneChipBookM3b so the core simply
+    -- runs faster with no internal change, and the testbench -- which
+    -- instantiates OneChipBookM3b directly -- is unaffected. The .sdc already
+    -- has derive_pll_clocks, so timing analysis picks this up automatically.
+    --
+    -- x5/4: 21.47727 -> 26.847 MHz. Chosen over x4/3 (28.6 MHz) for margin:
+    -- measured slack was +13.622ns on a 46.560ns period, i.e. a ~33.0ns
+    -- critical path (fmax ~30.3 MHz). x5/4 leaves about +4.2ns, x4/3 only
+    -- ~+1.9ns -- and the SDRAM read-capture window shrinks with the period on
+    -- top of that. One step at a time from a known-good build.
+    syspll : entity work.system_pll
+        generic map (MULT => PLL_MULT, DIV => PLL_DIV)
+        port map (inclk => clk, outclk => clk_sys, locked => pll_locked);
+
     m3b : entity work.OneChipBookM3b
+        generic map (
+            -- Every frequency-derived constant follows CLK_HZ. Getting these
+            -- wrong does not look like a clock problem: a stale BAUD_DIV gives
+            -- console garbage and a stale tick divisor makes the OS clock run
+            -- fast, neither of which points at the PLL.
+            CLK_HZ   => CLK_HZ_NEW,
+            BAUD_DIV => CLK_HZ_NEW / 57600)
         port map (
-            clk => clk, rst_n => rst_n, led => led, sw => sw,
+            clk => clk_sys, clk_ref => clk, rst_n => rst_n, led => led, sw => sw,
             sd_sclk => sd_sclk, sd_mosi => sd_mosi, sd_cs => sd_cs, sd_miso => sd_miso,
             uart_txd => uart_txd, uart_rxd => uart_rxd,
             sd_a => sd_a, sd_ba => sd_ba, sd_dq => sd_dq, sd_cke => sd_cke,
