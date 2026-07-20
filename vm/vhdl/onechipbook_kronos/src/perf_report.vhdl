@@ -109,7 +109,14 @@ begin
                 idx <= LAST + 1; tick <= 0;
             else
                 if idx > LAST then                    -- idle: wait for the period
-                    if tick = PERIOD - 1 and enable = '1' then
+                    if enable = '0' then
+                        -- Disabled: hold the counter reset and never start a
+                        -- line. This is a clean gate, not just a suppressed
+                        -- fire -- letting tick free-run would step past its
+                        -- `0 to PERIOD-1` range (a harmless wrap on silicon, but
+                        -- a range error the instant a strict sim runs disabled).
+                        tick <= 0;
+                    elsif tick = PERIOD - 1 then
                         tick  <= 0;
                         s_sr  <= samerow;             -- snapshot
                         s_cy  <= avgcyc;

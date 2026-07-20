@@ -499,12 +499,17 @@ begin
     -- are a blur -- and the DIP indices collided with SW1/SW2, which belong to
     -- the board's VGA line-scan generator. As text they land in a host UART
     -- capture and can be diffed between builds.
-    -- ~4s between reports (was ~1.6s at this clock, which is intrusive on a
-    -- console you are trying to use), and SW8 silences it entirely: switches are
-    -- active-low, so SW8 ON = quiet, SW8 OFF = reporting.
+    -- OFF BY DEFAULT. The report is a debug aid, so the resting console must be
+    -- clean: with active-low switches (OFF = logic 1) the natural "all DIPs off"
+    -- state has to be the quiet one. `enable => not sw(7)` gives exactly that --
+    --   SW8 OFF (rest) -> sw(7)='1' -> enable='0' -> QUIET  (the default)
+    --   SW8 ON         -> sw(7)='0' -> enable='1' -> reporting (opt-in profiling)
+    -- The previous wiring (enable => sw(7)) reported by default and had to be
+    -- switched OFF, which is backwards for scaffolding and is what polluted an
+    -- ordinary session. ~4s between reports keeps it unobtrusive when it is on.
     perf_rep : entity work.perf_report
         generic map (PERIOD => CLK_HZ * 4)
-        port map (clk => clk, reset => reset, enable => sw(7),
+        port map (clk => clk, reset => reset, enable => not sw(7),
                   samerow => m_samerow, avgcyc => m_avgcyc, txnrate => m_txnrate,
                   tx_ready => con_tx_idle, tx_ack => perf_ack, cpu_busy => con_stb,
                   tx_byte => perf_ch, tx_stb => perf_stb);
