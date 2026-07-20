@@ -38,8 +38,14 @@ echo "-- SD disk + DL11 + SDRAM + top + tb --"
 READER=${TURBO:+sd_reader_turbo.vhdl}
 READER=${READER:-$TSRC/sd_reader.vhdl}
 echo "   reader: $READER"
+# Console/keyboard/PLL were added to OneChipBookM3b after this script was
+# written, so the M3b sim had silently stopped building. video_pll is fine to
+# ANALYSE (its altpll sits inside a generate that USE_PLL=false switches off).
 ghdl -a $STD  $W $READER $SRC/sd_disk_controller.vhdl $SRC/dl11_console.vhdl \
                 sd_model_xd0.vhdl $SRC/sdram_controller.vhdl sdram_model.vhdl \
+                $SRC/font_rom.vhdl $SRC/vga_console.vhdl \
+                $SRC/ps2_keyboard.vhdl $SRC/console_selftest.vhdl \
+                $SRC/video_pll.vhdl \
                 $SRC/OneChipBookM3b.vhdl tb_onechip_m3b.vhdl
 ghdl -e $STD  $W tb_onechip_m3b
 echo "-- run ($STOP) --"

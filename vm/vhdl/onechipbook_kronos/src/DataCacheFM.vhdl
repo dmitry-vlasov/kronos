@@ -387,10 +387,12 @@ begin
     -- returns garbage on that collision, corrupting a fetch and derailing the CPU
     -- to 0x7F000. Bypassing routes reads around the BlockRam entirely. Normal
     -- hit logic kept in comments for easy restore:
-    --   cache_hit0 <= cache_en0 and do0_keys(cache_valid) when do0_keys(cache_key) = di0_keys(cache_key) else '0';
-    --   cache_hit1 <= cache_en1 and do1_keys(cache_valid) and not collision when do1_keys(cache_key) = di1_keys(cache_key) else '0';
-    cache_hit0 <= '0';
-    cache_hit1 <= '0';
+    -- RESTORED 2026-07-19: BlockRam now FORWARDS on a mixed-port
+    -- read-during-write collision, so the reader gets the data being written
+    -- instead of the M4K's undefined output. That was the whole reason for the
+    -- bypass. Baseline to beat: 2157 dhrystones/s with the cache off.
+    cache_hit0 <= cache_en0 and do0_keys(cache_valid) when do0_keys(cache_key) = di0_keys(cache_key) else '0';
+    cache_hit1 <= cache_en1 and do1_keys(cache_valid) and not collision when do1_keys(cache_key) = di1_keys(cache_key) else '0';
 
     -- ...but forcing the HITS to 0 is only HALF a bypass, and the half that was
     -- left was still corrupting memory (the io2 op#2 derail). With hits off:
@@ -411,13 +413,18 @@ begin
     -- unreachable, so do0_data/do1_data are never read. The BlockRams go inert.
     -- To restore the real cache: put the two hit equations above back and
     -- revert these six to their commented-out originals.
-    we0 <= '0';                                 -- was: ack_any and cache_en0 when rd0_state = READ else '0'
-    we1 <= '0';                                 -- was: ack_any and cache_en1 when rd1_state = READ else '0'
-    we0dat <= '0';                              -- was: we0 or (a0_write and not stall)
-    we0key <= '0';                              -- was: not d0_ready_i when rd0_state = CACHE else we0
-    cache_dirty0 <= '0';                        -- was: do0_keys(cache_dirty)
-    cache_dirty1 <= '0';                        -- was: do1_keys(cache_dirty)
-    tag_ce0      <= '0';                        -- was: tlb_data0(tlb_tag_ce)
+    -- RESTORED with the hit equations above: the cache RAMs are written again,
+    -- lines can be dirty, and pages are cacheable, so the FSM's CACHE and FLUSH
+    -- states are live once more. Safe now only because BlockRam forwards on a
+    -- read-during-write collision -- FLUSH reads do0_data while port 1 refills,
+    -- which is exactly the case that used to put garbage into SDRAM.
+    we0 <= ack_any and cache_en0 when rd0_state = READ else '0';
+    we1 <= ack_any and cache_en1 when rd1_state = READ else '0';
+    we0dat <= we0 or (a0_write and not stall);
+    we0key <= not d0_ready_i when rd0_state = CACHE else we0;
+    cache_dirty0 <= do0_keys(cache_dirty);
+    cache_dirty1 <= do1_keys(cache_dirty);
+    tag_ce0      <= tlb_data0(tlb_tag_ce);
 
     tlb_en <= a0_stb or a0_wtlb;
     tlb_in(tlb_tag_re) <= d0_in(0);
