@@ -116,7 +116,18 @@ architecture Behaviour of vga_console is
     signal p0, p1    : integer range 0 to 255 := 0;
     signal pn        : integer range 0 to 1 := 0;
 
-    type wstate_t is (INIT, IDLE, CLEAR, ERASE, ESCR);
+    -- SHIFT implements ESC[P (delete char) and ESC[@ (insert char), which the
+    -- OS uses for ALL in-place line editing -- backspace at any prompt is
+    -- ESC[D followed by ESC[P. Without them the OS erased its own buffer while
+    -- the screen kept the characters, so a mistyped username stayed on screen
+    -- and could not be corrected.
+    --
+    -- Both need a read-modify-write across a row, and tram has ONE read port,
+    -- busy with video scanout every pixel clock. A second port would infer a
+    -- duplicated RAM and M4K is at 52/52, so the read port is TIME-SHARED: the
+    -- shift steals it for two cycles per column. 128 columns is ~4us at
+    -- 64.43MHz -- a fraction of one frame, invisible.
+    type wstate_t is (INIT, IDLE, CLEAR, ERASE, ESCR, SHIFT);
     signal wstate    : wstate_t := INIT;
     signal clr_addr  : integer range 0 to ROWS * STRIDE - 1 := 0;
     signal clr_col   : integer range 0 to 255 := 0;
@@ -124,6 +135,20 @@ architecture Behaviour of vga_console is
     signal erase_end : integer range 0 to 255 := 0;
     -- ESC J walks LOGICAL rows, so it must map through the scroll window too
     signal escr_phys : integer range 0 to ROWS - 1;
+
+    -- character shift engine (ESC[P / ESC[@)
+    signal sh_col    : integer range 0 to 255 := 0;   -- destination column
+    signal sh_n      : integer range 1 to 255 := 1;   -- how many to shift by
+    signal sh_left   : std_logic := '0';              -- '1' = delete, '0' = insert
+    signal sh_phase  : std_logic := '0';              -- 0 = address, 1 = write
+    signal shifting  : std_logic;
+    -- UNRANGED on purpose. This is a concurrent assignment, so it is evaluated
+    -- every cycle whether or not a shift is running, and with the idle values
+    -- (sh_col=0, sh_n=1, insert direction) it computes -1. Constrained to
+    -- 0..ROWS*STRIDE-1 that is a bound-check failure in simulation and, far
+    -- worse, a SILENT WRAP in synthesis -- an out-of-range address quietly
+    -- corrupting a cell. The guard on rd_addr below is what keeps it legal.
+    signal sh_src    : integer := 0;
 
     -- byte-stream CDC + a 1-deep holding slot for a byte that lands while a row
     -- is being blanked (that takes COLS cycles, versus ~174 us between bytes)
@@ -189,7 +214,14 @@ begin
     -- separately at load time, so the cursor never re-derives it from fx --
     -- doing that previously dropped a high bit and drew a second cursor at the
     -- opposite edge of the screen.
-    rd_addr <= phys_row * STRIDE + conv_integer(fx(9 downto 3));
+    -- The shift borrows the read port. Video shows one stale cell for the few
+    -- microseconds this runs, which is well under a frame and never visible.
+    shifting <= '1' when wstate = SHIFT else '0';
+    sh_src   <= cur_row * STRIDE + sh_col + sh_n when sh_left = '1'
+                else cur_row * STRIDE + sh_col - sh_n;
+    rd_addr  <= sh_src when shifting = '1' and sh_src >= 0
+                                          and sh_src < ROWS * STRIDE
+                else phys_row * STRIDE + conv_integer(fx(9 downto 3));
 
     -- fold anything outside 0x20..0x7E to a space so the ROM is never indexed
     -- outside its 95 glyphs
@@ -316,6 +348,40 @@ begin
                             clr_col <= clr_col + 1;
                         end if;
 
+                    when SHIFT =>
+                        -- phase 0 presents sh_src (combinational, above) and
+                        -- waits one cycle for tram's registered output; phase 1
+                        -- writes what came back to the destination column.
+                        if sh_phase = '0' then
+                            sh_phase <= '1';
+                        else
+                            sh_phase <= '0';
+                            wr_en   <= '1';
+                            wr_addr <= cur_row * STRIDE + sh_col;
+                            wr_data <= char_q;
+                            if sh_left = '1' then
+                                -- delete: pull left, then blank the tail
+                                if sh_col + sh_n >= COLS - 1 then
+                                    clr_col   <= COLS - sh_n;
+                                    erase_end <= COLS;
+                                    wstate    <= ERASE;
+                                else
+                                    sh_col <= sh_col + 1;
+                                end if;
+                            else
+                                -- insert: push right (must run right-to-left,
+                                -- or each cell would overwrite its own source),
+                                -- then blank the gap at the cursor
+                                if sh_col <= cur_col + sh_n then
+                                    clr_col   <= cur_col;
+                                    erase_end <= cur_col + sh_n;
+                                    wstate    <= ERASE;
+                                else
+                                    sh_col <= sh_col - 1;
+                                end if;
+                            end if;
+                        end if;
+
                     when ERASE =>
                         wr_en <= '1';
                         wr_addr <= cur_row * STRIDE + clr_col;
@@ -389,6 +455,27 @@ begin
                                             if cur_col < COLS - 1 then cur_col <= cur_col + 1; end if;
                                         when x"44" =>              -- 'D' left
                                             if cur_col > 0 then cur_col <= cur_col - 1; end if;
+                                        when x"50" =>              -- 'P' delete n chars
+                                            -- ESC[D ESC[P is how the OS does a
+                                            -- BACKSPACE. Ignoring it was why
+                                            -- deleted characters stayed on
+                                            -- screen while the OS believed its
+                                            -- buffer was clear.
+                                            if p0 = 0 then sh_n <= 1;
+                                            else sh_n <= p0; end if;
+                                            sh_left  <= '1';
+                                            sh_col   <= cur_col;
+                                            sh_phase <= '0';
+                                            wstate   <= SHIFT;
+                                        when x"40" =>              -- '@' insert n chars
+                                            -- right-to-left, so start at the
+                                            -- last column and walk back
+                                            if p0 = 0 then sh_n <= 1;
+                                            else sh_n <= p0; end if;
+                                            sh_left  <= '0';
+                                            sh_col   <= COLS - 1;
+                                            sh_phase <= '0';
+                                            wstate   <= SHIFT;
                                         when x"4B" =>              -- 'K' erase to EOL
                                             clr_col <= cur_col;
                                             erase_end <= COLS;
