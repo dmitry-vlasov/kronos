@@ -22,14 +22,13 @@ echo "-- CPU core (microcode real; logic via *_sim) --"
 # NOTE: the VM-convention Microcode (assembled from $SRC/Kronos.mkas by mkas.py),
 # NOT the 5.0 one -- xd0.dsk needs io0/io1/io2/wmv/rcmp at the Kronos-3 numbers
 ghdl -a $STD0 $W $CPU/uCmdBits.vhdl $CPU/KronosTypes.vhdl $SRC/Microcode.vhdl
-# IMPORTANT: use the REAL data cache (DataCacheFM_realcache = the synthesis
-# DataCacheFM with only its trace blocks stripped for GHDL). DataCacheFM_sim
-# BYPASSES the cache (cache_hit forced to 0 -- a leftover Tang Nano/Gowin
-# workaround) which corrupts the booter's memory_top() probe and makes the sim
-# UNFAITHFUL to the synthesized hardware. The other *_sim files are logic-
-# identical to the real ones (verified by diff); only DataCacheFM differed.
+# ONE cache source. src/DataCacheFM.vhdl is now the only copy -- its debug
+# trace process (the sole thing GHDL could not compile) was removed, so the
+# duplicate sim/DataCacheFM_realcache.vhdl is gone. Those two copies had
+# drifted, and toggling the bypass in one while simulating the other made a
+# whole evening of cache experiments compare a build against itself.
 ghdl -a $STD  $W $CPU/ALU.vhdl $SIM/Decode_sim.vhdl $SIM/InstructionCache_sim.vhdl \
-                DataCacheFM_realcache.vhdl DataStorage_ocb_sim.vhdl $SIM/Kronos_sim.vhdl
+                $SRC/DataCacheFM.vhdl DataStorage_ocb_sim.vhdl $SIM/Kronos_sim.vhdl
 echo "-- SD disk + DL11 + SDRAM + top + tb --"
 # TURBO=1 swaps in sd_reader_turbo (SIM-ONLY drop-in: serves sectors from
 # xd0.dec directly, no SPI bit-banging) -> a full boot to "Loaded OK" runs in

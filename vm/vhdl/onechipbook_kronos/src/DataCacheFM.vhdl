@@ -154,7 +154,7 @@ architecture Variant1 of DataCache is
     signal tlb_tags_ok1: std_logic;
     signal tlb_frame0  : std_logic_vector(tlb_frame);
     signal tlb_frame1  : std_logic_vector(tlb_frame);
-    signal base        : std_logic_vector(address_size - 1 downto va_page'low);
+    signal base        : std_logic_vector(address_size - 1 downto va_page'low) := (others => '0');  -- init 0 (matches Altera power-up; sim needs it explicit)
     signal tlb_en      : std_logic;
     signal tlb_off     : std_logic;
     signal mem_cacheable0 : std_logic;  -- OneChipBook: RAM = [0, 0x70000) = 1792 KB
@@ -163,127 +163,14 @@ architecture Variant1 of DataCache is
 
 begin
 
-    -- synthesis translate_off
-    print_trace : process (clock)
-	variable ln : line;
-    begin
-       	if trace and clock'event and clock = '1' then
-            if stall = '0' and (a0_read = '1' or a0_write = '1' or a1_read = '1') then
-                write(ln, "DataCache:");
-                write(ln, " a0_bus ");
-                write_hex(ln, a0_bus);
-                write(ln, ", a1_bus ");
-                write_hex(ln, a1_bus);
-                write(ln, ", d0_in ");
-                write_hex(ln, d0_in);
-                write(ln, ", a0_rd ");
-                write(ln, a0_read);
-                write(ln, ", a0_wr ");
-                write(ln, a0_write);
-                write(ln, ", a1_rd ");
-                write(ln, a1_read);
-                writeline(std.textio.output, ln);
-            end if;
-            if rd0_state = CACHE then
-                write(ln, "DataCache:");
-                write(ln, " rd0_state = CACHE");
-                write(ln, ", hit ");
-                write(ln, cache_hit0);
-                write(ln, ", valid ");
-                write(ln, do0_keys(cache_valid));
-                write(ln, ", dirty ");
-                write(ln, do0_keys(cache_dirty));
-                write(ln, ", cache en ");
-                write(ln, tlb_data0(tlb_tag_ce));
-                write(ln, ", ready ");
-                write(ln, d0_ready);
-                writeline(std.textio.output, ln);
-            end if;
-            if rd0_state = FLUSH then
-                write(ln, "DataCache:");
-                write(ln, " rd0_state = FLUSH");
-                write(ln, ", ready ");
-                write(ln, d0_ready);
-                writeline(std.textio.output, ln);
-            end if;
-            if rd0_state = WRITE then
-                write(ln, "DataCache:");
-                write(ln, " rd0_state = WRITE");
-                write(ln, ", ready ");
-                write(ln, d0_ready);
-                writeline(std.textio.output, ln);
-            end if;
-            if rd0_state = READ then
-                write(ln, "DataCache:");
-                write(ln, " rd0_state = READ");
-                write(ln, ", ready ");
-                write(ln, d0_ready);
-                writeline(std.textio.output, ln);
-            end if;
-            if rd1_state = CACHE then
-                write(ln, "DataCache:");
-                write(ln, " rd1_state = CACHE");
-                write(ln, ", hit ");
-                write(ln, cache_hit1);
-                write(ln, ", valid ");
-                write(ln, do1_keys(cache_valid));
-                write(ln, ", dirty ");
-                write(ln, do1_keys(cache_dirty));
-                write(ln, ", cache en ");
-                write(ln, tlb_data1(tlb_tag_ce));
-                write(ln, ", ready ");
-                write(ln, d1_ready);
-                writeline(std.textio.output, ln);
-            end if;
-            if rd1_state = FLUSH then
-                write(ln, "DataCache:");
-                write(ln, " rd1_state = FLUSH");
-                write(ln, ", ready ");
-                write(ln, d1_ready);
-                writeline(std.textio.output, ln);
-            end if;
-            if rd1_state = READ then
-                write(ln, "DataCache:");
-                write(ln, " rd1_state = READ");
-                write(ln, ", ready ");
-                write(ln, d1_ready);
-                writeline(std.textio.output, ln);
-            end if;
-            if we0key = '1' then
-                write(ln, "DataCache:");
-                write(ln, " wr cache port 0 key, index ");
-                write_hex(ln, cache_hash0);
-                write(ln, ", key ");
-                write_hex(ln, di0_keys(cache_key));
-                write(ln, ", valid ");
-                write(ln, di0_keys(cache_valid));
-                write(ln, ", dirty ");
-                write(ln, di0_keys(cache_dirty));
-                writeline(std.textio.output, ln);
-            end if;
-            if we0dat = '1' then
-                write(ln, "DataCache:");
-                write(ln, " wr cache port 0 data, index ");
-                write_hex(ln, cache_hash0);
-                write(ln, ", data ");
-                write_hex(ln, di0_data);
-                writeline(std.textio.output, ln);
-            end if;
-            if we1 = '1' then
-                write(ln, "DataCache:");
-                write(ln, " wr cache port 1, index ");
-                write_hex(ln, cache_hash1);
-                write(ln, ", tag ");
-                write_hex(ln, di1_keys(cache_key));
-                write(ln, ", data ");
-                write_hex(ln, di1_data);
-                write(ln, ", valid ");
-                write(ln, di1_keys(cache_valid));
-                writeline(std.textio.output, ln);
-            end if;
-	end if;
-    end process print_trace;
-    -- synthesis translate_on
+    -- The debug trace process that used to live here has been REMOVED.
+    -- It was the ONLY thing GHDL could not compile in this file (a
+    -- std_logic_textio write() overload ambiguity), which is why a near-
+    -- duplicate existed as sim/DataCacheFM_realcache.vhdl. Those two copies
+    -- drifted, and toggling the cache in one while simulating the other made
+    -- a whole evening of experiments compare a build against itself. One file
+    -- now serves both Quartus and GHDL. Trace was dead code anyway: this
+    -- board's KronosTypes sets `trace := false`.
 
     cache_keys : entity work.BlockRam
 	port map (
