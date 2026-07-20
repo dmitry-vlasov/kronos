@@ -21,7 +21,14 @@ use altera_mf.altera_mf_components.all;
 -- GHDL can't elaborate altsyncram; the simulation build uses the behavioural
 -- BlockRam in sim/ instead (see compile_onechip.sh).
 
+-- Depth and width are generics so the 2-way cache can build narrower, shallower
+-- arrays without a second copy of this file. Defaults are the original 512x32,
+-- so every pre-existing instantiation is untouched.
 entity BlockRam is
+    generic (
+        ADDR_W : integer := 9;          -- depth = 2**ADDR_W
+        DATA_W : integer := 32
+    );
     port (
         clock  : in std_logic;
         reset  : in std_logic := '0';   -- unused (kept for interface compatibility)
@@ -29,12 +36,12 @@ entity BlockRam is
         en1    : in std_logic;
         we0    : in std_logic;
         we1    : in std_logic;
-        a0     : in std_logic_vector(8 downto 0);
-        a1     : in std_logic_vector(8 downto 0);
-        di0    : in std_logic_vector(31 downto 0);
-        di1    : in std_logic_vector(31 downto 0);
-        do0    : out std_logic_vector(31 downto 0);
-        do1    : out std_logic_vector(31 downto 0)
+        a0     : in std_logic_vector(ADDR_W-1 downto 0);
+        a1     : in std_logic_vector(ADDR_W-1 downto 0);
+        di0    : in std_logic_vector(DATA_W-1 downto 0);
+        di1    : in std_logic_vector(DATA_W-1 downto 0);
+        do0    : out std_logic_vector(DATA_W-1 downto 0);
+        do1    : out std_logic_vector(DATA_W-1 downto 0)
     );
 end BlockRam;
 
@@ -56,9 +63,9 @@ architecture altera of BlockRam is
     -- Read latency is one cycle (address-registered, output unregistered), so
     -- the decision belongs to the address presented in the PREVIOUS cycle:
     -- register the collision flag and the write data alongside it.
-    signal do0_ram, do1_ram : std_logic_vector(31 downto 0);
+    signal do0_ram, do1_ram : std_logic_vector(DATA_W-1 downto 0);
     signal fwd_to_0, fwd_to_1 : std_logic := '0';
-    signal di_for0, di_for1 : std_logic_vector(31 downto 0) := (others => '0');
+    signal di_for0, di_for1 : std_logic_vector(DATA_W-1 downto 0) := (others => '0');
 
 begin
 
@@ -102,8 +109,8 @@ begin
     ram : altsyncram
         generic map (
             operation_mode                     => "BIDIR_DUAL_PORT",
-            width_a       => 32, widthad_a => 9, numwords_a => 512,
-            width_b       => 32, widthad_b => 9, numwords_b => 512,
+            width_a       => DATA_W, widthad_a => ADDR_W, numwords_a => 2**ADDR_W,
+            width_b       => DATA_W, widthad_b => ADDR_W, numwords_b => 2**ADDR_W,
             width_byteena_a => 1, width_byteena_b => 1,
             outdata_reg_a                      => "UNREGISTERED",
             outdata_reg_b                      => "UNREGISTERED",

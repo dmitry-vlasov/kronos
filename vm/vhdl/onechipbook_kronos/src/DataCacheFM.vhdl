@@ -75,7 +75,7 @@ use work.Kronos_Types.all;
 -- Both ports share ONE cache, so I/D coherence is automatic: a store that hits
 -- updates the line the fetch port reads.
 --
--- The cache is virtually indexed, physically tagged, and the index (9 bits)
+-- The cache is virtually indexed, physically tagged, and the index (8 bits)
 -- lies entirely inside the 12-bit page offset, so no aliasing and no flush on
 -- context switch.
 --
@@ -131,7 +131,7 @@ end DataCache;
 
 architecture Variant1 of DataCache is
 
-    -- Directly mapped two port cache
+    -- TWO-WAY SET ASSOCIATIVE, two port cache
     -- Write-back
 
     -- MARK is the state that makes write-back safe on Cyclone. A store that
@@ -141,7 +141,9 @@ architecture Variant1 of DataCache is
     type STATE_TYPE is (IDLE, CACHE, MARK, FLUSH, WRITE, READ);
 
     constant page_offs_bits  : integer := 12;
-    constant cache_hash_bits : integer := 9;
+    -- 8, not 9: TWO WAYS of 256 sets rather than one way of 512 lines. Total
+    -- capacity is UNCHANGED at 512 words -- this buys associativity, not size.
+    constant cache_hash_bits : integer := 8;
     constant tlb_hash_bits   : integer := 9;
 
     -- Offset inside a page:
@@ -167,6 +169,15 @@ architecture Variant1 of DataCache is
     -- 52/52 M4K, so a dirty array in block RAM was not available, and 512
     -- dirty bits in fabric would have cost two 512:1 muxes.
     constant cache_dirty : integer := cache_valid + 1;
+    -- 13 bits: 11 tag + valid + dirty. The tag word is now sized to what it
+    -- actually holds rather than padded to 32, because each way needs its own
+    -- tag RAM and two 256x16 arrays are 2 M4Ks -- exactly what the single
+    -- 512x32 array cost. Verified by synthesising the shape before writing this.
+    constant key_bits    : integer := cache_dirty + 1;
+
+    -- indexed by way (0/1)
+    type way_data_t is array (0 to 1) of std_logic_vector(31 downto 0);
+    type way_keys_t is array (0 to 1) of std_logic_vector(key_bits - 1 downto 0);
 
     -- TLB entry fields:
     constant tlb_tag_re : integer := 0; -- read enable
@@ -189,12 +200,55 @@ architecture Variant1 of DataCache is
     signal a1_bus1     : std_logic_vector(31 downto 0);
     signal di0_data    : std_logic_vector(31 downto 0);
     signal di1_data    : std_logic_vector(31 downto 0);
+    signal di0_keys    : std_logic_vector(key_bits - 1 downto 0);
+    signal di1_keys    : std_logic_vector(key_bits - 1 downto 0);
+
+    -- ---------------------------------------------------------------- ways
+    -- Per-way RAM outputs. Both ways are read EVERY cycle at the set index, so
+    -- hit detection and way select are combinational off one RAM read and the
+    -- 1-cycle hit is preserved -- an associative cache that cost a second cycle
+    -- on every hit would lose more than the conflict misses it saves.
+    signal do0_data_w  : way_data_t;
+    signal do1_data_w  : way_data_t;
+    signal do0_keys_w  : way_keys_t;
+    signal do1_keys_w  : way_keys_t;
+
+    signal hit0_w      : std_logic_vector(1 downto 0);   -- per-way hit, port 0
+    signal hit1_w      : std_logic_vector(1 downto 0);   -- per-way hit, port 1
+    signal hit_way0    : std_logic;                      -- WHICH way hit, port 0
+    signal hit_way1    : std_logic;
+    -- the selected way's tag/data: the HIT way on a hit, used for the store-hit
+    -- dirty test and for the data actually returned
+    signal hit_keys0   : std_logic_vector(key_bits - 1 downto 0);
+    signal hit_keys1   : std_logic_vector(key_bits - 1 downto 0);
     signal do0_data    : std_logic_vector(31 downto 0);
     signal do1_data    : std_logic_vector(31 downto 0);
-    signal di0_keys    : std_logic_vector(31 downto 0);
-    signal di1_keys    : std_logic_vector(31 downto 0);
-    signal do0_keys    : std_logic_vector(31 downto 0);
-    signal do1_keys    : std_logic_vector(31 downto 0);
+    -- the VICTIM way's tag/data: what an allocation is about to displace, and
+    -- therefore what a write-back must flush. Distinct from the hit way, and
+    -- confusing the two is the silent-corruption mode (right data, wrong place).
+    signal vic_keys0   : std_logic_vector(key_bits - 1 downto 0);
+    signal vic_keys1   : std_logic_vector(key_bits - 1 downto 0);
+    signal vic_data0   : std_logic_vector(31 downto 0);
+    signal vic_data1   : std_logic_vector(31 downto 0);
+
+    -- REPLACEMENT: one global round-robin bit, deliberately NOT LRU.
+    --
+    -- LRU would have to write a tag on every HIT, which breaks the invariant
+    -- this whole write-back design rests on -- tags are written ONLY in READ
+    -- and MARK, and read ONLY in CACHE -- and would re-open the same-port
+    -- read-during-write hazard that made this cache unusable on Cyclone twice.
+    -- A toggle needs no storage and no tag write at all.
+    --
+    -- It is also better than it looks for the case that matters. The toggle
+    -- flips only on ALLOCATION, never on a hit, so a two-address conflict
+    -- A,B,A,B settles: A takes way 0, B takes way 1, and both then hit forever.
+    -- Three-way conflicts still thrash, but so would LRU with two ways.
+    signal victim      : std_logic := '0';
+    signal vic_way0    : std_logic := '0';   -- victim latched at the miss decision
+    signal vic_way1    : std_logic := '0';
+    -- which way each port writes this cycle
+    signal tgt_way0    : std_logic;
+    signal tgt_way1    : std_logic;
     signal cache_hash0 : std_logic_vector(va_cache_hash);
     signal cache_hash1 : std_logic_vector(va_cache_hash);
     signal cache_en0   : std_logic;
@@ -219,6 +273,11 @@ architecture Variant1 of DataCache is
     signal we0upd      : std_logic;   -- store hit: refresh cache_data in place
     signal marking     : std_logic;   -- in MARK: set the resident line dirty
     signal we1         : std_logic;
+    -- the same enables, steered to ONE way. Exactly one way is ever written in a
+    -- cycle, so a stray enable cannot corrupt the other way's line.
+    signal we0key_w    : std_logic_vector(1 downto 0);
+    signal we0dat_w    : std_logic_vector(1 downto 0);
+    signal we1_w       : std_logic_vector(1 downto 0);
     signal ack_any     : std_logic;
     signal collision   : std_logic;
     signal d0_ready1   : std_logic;
@@ -249,33 +308,47 @@ begin
     -- now serves both Quartus and GHDL. Trace was dead code anyway: this
     -- board's KronosTypes sets `trace := false`.
 
-    cache_keys : entity work.BlockRam
-	port map (
-	    clock => clock,
-	    en0   => '1',
-	    en1   => '1',
-	    we0   => we0key,
-	    we1   => we1,
-	    a0    => cache_hash0,
-	    a1    => cache_hash1,
-            di0   => di0_keys,
-            di1   => di1_keys,
-            do0   => do0_keys,
-            do1   => do1_keys);
+    -- One tag RAM and one data RAM PER WAY. Separate tag arrays (rather than one
+    -- wide array holding both ways' tags) is the load-bearing choice: allocating
+    -- into a way then writes ONLY that way's array, with no read-modify-write to
+    -- preserve the other way's tag. A merged array would have to re-write a tag
+    -- it had read in an earlier cycle, which is precisely the "install one tag
+    -- while inspecting another" shape that Cyclone's forced NEW_DATA turns into
+    -- silent corruption.
+    --
+    -- Costs nothing: 2 x 256x16 tags = 2 M4Ks and 2 x 256x32 data = 4 M4Ks, the
+    -- same 6 the direct-mapped 512x32 pair used.
+    ways : for w in 0 to 1 generate
+        cache_keys : entity work.BlockRam
+            generic map (ADDR_W => cache_hash_bits, DATA_W => key_bits)
+            port map (
+                clock => clock,
+                en0   => '1',
+                en1   => '1',
+                we0   => we0key_w(w),
+                we1   => we1_w(w),
+                a0    => cache_hash0,
+                a1    => cache_hash1,
+                di0   => di0_keys,
+                di1   => di1_keys,
+                do0   => do0_keys_w(w),
+                do1   => do1_keys_w(w));
 
-    cache_data : entity work.BlockRam
-	port map (
-	    clock => clock,
-	    en0   => '1',
-	    en1   => '1',
-	    we0   => we0dat,
-	    we1   => we1,
-	    a0    => cache_hash0,
-	    a1    => cache_hash1,
-	    di0   => di0_data,
-	    di1   => di1_data,
-	    do0   => do0_data,
-	    do1   => do1_data);
+        cache_data : entity work.BlockRam
+            generic map (ADDR_W => cache_hash_bits, DATA_W => 32)
+            port map (
+                clock => clock,
+                en0   => '1',
+                en1   => '1',
+                we0   => we0dat_w(w),
+                we1   => we1_w(w),
+                a0    => cache_hash0,
+                a1    => cache_hash1,
+                di0   => di0_data,
+                di1   => di1_data,
+                do0   => do0_data_w(w),
+                do1   => do1_data_w(w));
+    end generate;
 
     tlb0 : entity work.BlockRam
 	port map (
@@ -352,10 +425,52 @@ begin
     cache_en1 <= tlb_off or (tlb_hit1 and tlb_data1(tlb_tag_ce));
 
     -- Hit = the line is valid AND its physical tag matches the address being
-    -- presented. Port 1 additionally drops its hit on `collision`, which keeps
-    -- an instruction fetch from trusting a line port 0 is working on this cycle.
-    cache_hit0 <= cache_en0 and do0_keys(cache_valid) when do0_keys(cache_key) = di0_keys(cache_key) else '0';
-    cache_hit1 <= cache_en1 and do1_keys(cache_valid) and not collision when do1_keys(cache_key) = di1_keys(cache_key) else '0';
+    -- presented -- now tested against BOTH ways in parallel. Port 1 additionally
+    -- drops its hit on `collision`, which keeps an instruction fetch from
+    -- trusting a line port 0 is working on this cycle.
+    --
+    -- A line can never be resident in both ways at once, because allocation only
+    -- ever happens on a MISS -- which by definition means neither way matched --
+    -- so the two hit bits are mutually exclusive and `hit_way` is unambiguous.
+    hits : for w in 0 to 1 generate
+        hit0_w(w) <= cache_en0 and do0_keys_w(w)(cache_valid)
+                     when do0_keys_w(w)(cache_key) = di0_keys(cache_key) else '0';
+        hit1_w(w) <= cache_en1 and do1_keys_w(w)(cache_valid) and not collision
+                     when do1_keys_w(w)(cache_key) = di1_keys(cache_key) else '0';
+    end generate;
+
+    cache_hit0 <= hit0_w(0) or hit0_w(1);
+    cache_hit1 <= hit1_w(0) or hit1_w(1);
+    hit_way0   <= hit0_w(1);          -- 1 = way 1 hit, 0 = way 0 (or no hit)
+    hit_way1   <= hit1_w(1);
+
+    -- The HIT way's tag and data: what a load returns and what the store-hit
+    -- dirty test inspects.
+    hit_keys0 <= do0_keys_w(1) when hit_way0 = '1' else do0_keys_w(0);
+    hit_keys1 <= do1_keys_w(1) when hit_way1 = '1' else do1_keys_w(0);
+    do0_data  <= do0_data_w(1) when hit_way0 = '1' else do0_data_w(0);
+    do1_data  <= do1_data_w(1) when hit_way1 = '1' else do1_data_w(0);
+
+    -- The VICTIM way's tag and data: what an allocation is about to displace.
+    -- Selected by the live toggle in CACHE (where the miss is decided) and
+    -- latched into vic_way0/1 at that edge, so FLUSH and READ act on the same
+    -- way the decision was made about even though the toggle keeps moving.
+    vic_keys0 <= do0_keys_w(1) when victim = '1' else do0_keys_w(0);
+    vic_keys1 <= do1_keys_w(1) when victim = '1' else do1_keys_w(0);
+    vic_data0 <= do0_data_w(1) when victim = '1' else do0_data_w(0);
+    vic_data1 <= do1_data_w(1) when victim = '1' else do1_data_w(0);
+
+    -- Which way each port writes. MARK refreshes the line that HIT; an
+    -- allocation in READ installs into the way chosen when the miss was decided.
+    tgt_way0 <= hit_way0 when rd0_state = CACHE or rd0_state = MARK else vic_way0;
+    tgt_way1 <= hit_way1 when rd1_state = CACHE else vic_way1;
+
+    we0key_w(0) <= we0key and not tgt_way0;
+    we0key_w(1) <= we0key and     tgt_way0;
+    we0dat_w(0) <= we0dat and not tgt_way0;
+    we0dat_w(1) <= we0dat and     tgt_way0;
+    we1_w(0)    <= we1    and not tgt_way1;
+    we1_w(1)    <= we1    and     tgt_way1;
 
     -- ---------------------------------------------------------------- refill
     -- Allocation happens ONLY at READ-ack, and it writes the tag and the data
@@ -401,8 +516,13 @@ begin
     tlb_in(tlb_key)    <= a0_bus(va_tlb_key);
     tlb_in(tlb_base)   <= base;
 
-    tlb_match0 <= '1' when tlb_data0(tlb_base) & tlb_data0(tlb_key) = base & a0_bus1(va_tlb_key) else '0';
-    tlb_match1 <= '1' when tlb_data1(tlb_base) & tlb_data1(tlb_key) = base & a1_bus1(va_tlb_key) else '0';
+    -- Qualified: declaring the per-way array types made a bare `slv & slv`
+    -- ambiguous, since concatenating two std_logic_vectors can also build an
+    -- array-OF-std_logic_vector. The qualification pins it to the flat vector.
+    tlb_match0 <= '1' when std_logic_vector'(tlb_data0(tlb_base) & tlb_data0(tlb_key))
+                         = std_logic_vector'(base & a0_bus1(va_tlb_key)) else '0';
+    tlb_match1 <= '1' when std_logic_vector'(tlb_data1(tlb_base) & tlb_data1(tlb_key))
+                         = std_logic_vector'(base & a1_bus1(va_tlb_key)) else '0';
 
     tlb_tags_ok0 <= tlb_data0(tlb_tag_re) when a0_write1 = '0' else tlb_data0(tlb_tag_we);
     tlb_tags_ok1 <= tlb_data1(tlb_tag_re);
@@ -482,6 +602,7 @@ begin
             if reset = '1' then
                 rd0_state <= IDLE;
                 do0_rg_error <= '1';
+                victim <= '0'; vic_way0 <= '0'; vic_way1 <= '0';
             elsif rd0_state = IDLE then
                 if a0_stb = '1' then
                     rd0_state <= CACHE;
@@ -503,7 +624,7 @@ begin
                 -- already dirty needs nothing, so the common case of repeated
                 -- stores to one line costs a single cycle.
                 elsif a0_write1 = '1' and cache_hit0 = '1' then
-                    if do0_keys(cache_dirty) = '1' then
+                    if hit_keys0(cache_dirty) = '1' then
                         rd0_state <= IDLE;
                     else
                         rd0_state <= MARK;
@@ -522,14 +643,16 @@ begin
                 -- FLUSH itself. Port 1 cannot be writing these RAMs on this edge
                 -- (see the stall invariant asserted below), so this read is not
                 -- a mixed-port hazard.
-                elsif do0_keys(cache_valid) = '1' and do0_keys(cache_dirty) = '1'
+                elsif vic_keys0(cache_valid) = '1' and vic_keys0(cache_dirty) = '1'
                       and cache_en0 = '1' then
                     rd0_state <= FLUSH;
+                    vic_way0 <= victim;
                     ae_o0 := true;
                     de_o0 := true;
                     wr := true;
                 else
                     rd0_state <= READ;
+                    vic_way0 <= victim;
                     ae_a0 := true;
                     rd := true;
                 end if;
@@ -598,14 +721,16 @@ begin
                 -- could read dirty='0' for a line about to become dirty. But
                 -- port 0 being in CACHE forces collision at the same index, and
                 -- collision parks port 1 -- it re-evaluates after MARK lands.
-                elsif do1_keys(cache_valid) = '1' and do1_keys(cache_dirty) = '1'
+                elsif vic_keys1(cache_valid) = '1' and vic_keys1(cache_dirty) = '1'
                       and cache_en1 = '1' then
                     rd1_state <= FLUSH;
+                    vic_way1 <= victim;
                     ae_o1 := true;
                     de_o1 := true;
                     wr := true;
                 else
                     rd1_state <= READ;
+                    vic_way1 <= victim;
                     ae_a1 := true;
                     rd := true;
                 end if;
@@ -665,6 +790,18 @@ begin
             --   CACHE is the only state that reads a tag; MARK and READ are the
             --   only states that write one.
             assert not (we0key = '1' and rd0_state = CACHE) severity failure;
+            -- TWO-WAY: a line must NEVER be resident in both ways at once.
+            --
+            -- If it were, a store absorbed into one copy would leave the other
+            -- stale, and which one a later load saw would depend on the hit
+            -- priority -- silent, data-dependent corruption. The design argument
+            -- is that allocation happens only on a MISS, which by definition
+            -- means neither way matched, so a duplicate cannot be created. That
+            -- is exactly the kind of reasoning that deserves a check rather than
+            -- trust, because it depends on the hit test and the allocate path
+            -- agreeing about what "the same line" means.
+            assert not (hit0_w(0) = '1' and hit0_w(1) = '1') severity failure;
+            assert not (hit1_w(0) = '1' and hit1_w(1) = '1') severity failure;
             --   an eviction reads do0_data/do0_keys at the CACHE->FLUSH edge.
             --   Port 1 must not be writing those RAMs on that edge, or the
             --   flushed data is an undefined mixed-port read -- garbage sent to
@@ -684,20 +821,28 @@ begin
             -- silent-corruption mode (right data, wrong place), which is why the
             -- unit test asserts the address and not merely the write count.
             if ae_o0 then
-                adr_o <= do0_keys(cache_key) & a0_bus1(va_cache_hash);
+                adr_o <= vic_keys0(cache_key) & a0_bus1(va_cache_hash);
             end if;
             if ae_o1 then
-                adr_o <= do1_keys(cache_key) & a1_bus1(va_cache_hash);
+                adr_o <= vic_keys1(cache_key) & a1_bus1(va_cache_hash);
+            end if;
+
+            -- ROUND-ROBIN advance. Only an ALLOCATION moves it -- never a hit,
+            -- and never a store that merely marks a line dirty. That is what
+            -- lets a two-address conflict settle into one way each and then hit
+            -- forever, instead of ping-ponging.
+            if we0 = '1' or we1 = '1' then
+                victim <= not victim;
             end if;
 
             if de_in then
                 dat_o <= d0_in1;
             end if;
             if de_o0 then
-                dat_o <= do0_data;
+                dat_o <= vic_data0;
             end if;
             if de_o1 then
-                dat_o <= do1_data;
+                dat_o <= vic_data1;
             end if;
 
             if rd then

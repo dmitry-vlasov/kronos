@@ -81,9 +81,12 @@ architecture test of tb_datacache_wb is
 
     signal errors : integer := 0;
 
-    -- Same cache index (bits 8:0), different tag (bits 11:9), so B evicts A.
+    -- Same cache SET (bits 7:0), different tag (bits 11:8). Under the 2-way
+    -- cache two of these coexist, so THREE are needed to force an eviction --
+    -- which is itself the property test 4 checks.
     constant ADDR_A : std_logic_vector(31 downto 0) := x"00000100";
     constant ADDR_B : std_logic_vector(31 downto 0) := x"00000300";
+    constant ADDR_C : std_logic_vector(31 downto 0) := x"00000500";
     -- bits 18:16 = "111" -> above RAM_TOP, mem_cacheable0 forces a miss
     constant ADDR_NC : std_logic_vector(31 downto 0) := x"00070004";
 
@@ -253,12 +256,31 @@ begin
         load0(ADDR_A, v);
         check(v = x"BBBB0002", "the absorbed store is visible to a later load");
 
-        -- 4 ------------------------------------------- DIRTY eviction writes back
-        -- ADDR_B shares the index, so this evicts the dirty A line. The flush
-        -- must go to A's address with A's data -- a flush to the wrong address
-        -- is the silent corruption mode that killed this design before.
+        -- 4 ------------------------------ ASSOCIATIVITY IS ACTUALLY ENGAGED
+        -- THE test that a direct-mapped cache cannot pass, and the reason this
+        -- design exists: A and B collide in the same set, and under 2-way they
+        -- must BOTH stay resident. A cache that quietly used one way would sail
+        -- through every correctness check above while delivering nothing.
+        --
+        -- Two independent symptoms are checked, because either alone is weak:
+        -- no write-back (A was not evicted) and a subsequent HIT on A (A is
+        -- genuinely still there, not merely un-flushed because it was clean).
         w0 := bus_writes;
-        load0(ADDR_B, v);
+        load0(ADDR_B, v);              -- second line into the SAME set
+        check(bus_writes = w0,
+              "2-WAY: a second line in the set evicts NOTHING (dirty A survives)");
+        r0 := bus_reads;
+        load0(ADDR_A, v);
+        check(bus_reads = r0 and v = x"BBBB0002",
+              "2-WAY: the first line still HITS after the second was allocated");
+
+        -- 5 ------------------------------------------- DIRTY eviction writes back
+        -- Now a THIRD line into the same set, which must displace one of them.
+        -- Round-robin has A as the victim here, and A is the dirty one: the
+        -- flush must go to A's address with A's data. A flush to the wrong
+        -- address is the silent corruption mode that killed this design before.
+        w0 := bus_writes;
+        load0(ADDR_C, v);
         check(bus_writes = w0 + 1,
               "dirty eviction writes back EXACTLY ONCE");
         check(last_wr_adr = ADDR_A,
@@ -268,16 +290,37 @@ begin
         check(mem(idx(ADDR_A)) = x"BBBB0002",
               "memory now holds the absorbed store -- nothing was lost");
 
-        -- 5 ------------------------------------------- CLEAN eviction is silent
-        -- B is resident and clean (just refilled). Evicting it must write nothing;
-        -- a spurious flush corrupts memory just as surely as a missing one.
-        load0(ADDR_A, v);              -- allocates A clean, evicting clean B
-        check(v = x"BBBB0002", "refill after eviction returns memory's value");
+        -- 6 ------------------------------------------- CLEAN eviction is silent
+        -- The set now holds C and B, both clean. Displacing one must write
+        -- nothing; a spurious flush corrupts memory just as surely as a missing
+        -- one.
         w0 := bus_writes;
-        load0(ADDR_B, v);              -- evicts clean A
+        load0(ADDR_A, v);              -- evicts a CLEAN line
+        check(v = x"BBBB0002", "refill after eviction returns memory's value");
         check(bus_writes = w0, "CLEAN eviction writes back NOTHING");
 
-        -- 6 ------------------------------------ non-cacheable is never absorbed
+        -- 7 --------------------------- DIRTY eviction from the OTHER way
+        -- Everything above evicts way 0, where the hit-way and victim-way tags
+        -- happen to be the SAME register -- so a flush that wrongly used the hit
+        -- way instead of the victim passed the whole suite unnoticed (caught by
+        -- run_cache_checks.sh, not by inspection). Way 1 is where those two
+        -- differ, and it was completely untested.
+        --
+        -- The set currently holds C in way 0 and A in way 1, with round-robin
+        -- pointing at way 0. Dirty A, push the pointer past way 0, then force
+        -- the eviction of way 1.
+        store0(ADDR_A, x"CCCC0007");     -- hit in way 1 -> absorbed, way 1 dirty
+        load0(ADDR_B, v);                -- evicts way 0 (C, clean): pointer -> way 1
+        w0 := bus_writes;
+        load0(ADDR_C, v);                -- evicts way 1 (A, DIRTY)
+        check(bus_writes = w0 + 1,
+              "dirty eviction from way 1 writes back EXACTLY ONCE");
+        check(last_wr_adr = ADDR_A,
+              "way-1 write-back went to the ORIGINAL address");
+        check(last_wr_dat = x"CCCC0007",
+              "way-1 write-back carried the ORIGINAL data");
+
+        -- 8 ------------------------------------ non-cacheable is never absorbed
         -- Mandatory under write-back: the booter's memory_top() probe stores
         -- past the top of RAM and reads back. If the store were absorbed and the
         -- read answered from cache, the probe would match and memory_top would
@@ -291,7 +334,7 @@ begin
         load0(ADDR_NC, v);
         check(bus_reads > r0, "non-cacheable region is never cached");
 
-        -- 7 ------------------- concurrent port-1 fetches on the SAME index
+        -- 9 ------------------- concurrent port-1 fetches on the SAME index
         -- Port 1 hammers the index port 0 is dirtying and flushing, so evictions
         -- collide with refills. The 'X' watchdog is the real assertion here.
         a1_bus  <= ADDR_A;
@@ -301,7 +344,9 @@ begin
             load0(ADDR_A, v);
             check(v = (x"D0D0" & conv_std_logic_vector(i, 16)),
                   "concurrent fetch + dirty store/load stays coherent");
-            load0(ADDR_B, v);          -- force an eviction each round
+            -- THREE lines in one 2-way set, so every round really does evict
+            load0(ADDR_B, v);
+            load0(ADDR_C, v);
             if (i mod 2) = 0 then
                 a1_bus <= ADDR_B;
             else
@@ -311,7 +356,7 @@ begin
         a1_read <= '0';
         tick;
 
-        -- 8 ------------------------------- everything dirty eventually lands
+        -- 10 ------------------------------ everything dirty eventually lands
         load0(ADDR_A, v);
         check(v = (x"D0D0" & conv_std_logic_vector(15, 16)),
               "after 16 dirty rounds memory and cache still agree");

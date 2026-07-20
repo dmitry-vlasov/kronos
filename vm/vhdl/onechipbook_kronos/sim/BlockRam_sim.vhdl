@@ -28,7 +28,13 @@ use ieee.std_logic_unsigned.all;
 -- and synthesis agree: the mixed-port hazard is repaired identically in both,
 -- and only the UNREPAIRED cases show up as 'X'.
 
+-- Depth/width generics mirror src/BlockRam.vhdl so the 2-way cache can build
+-- narrower, shallower arrays. Defaults are the original 512x32.
 entity BlockRam is
+    generic (
+        ADDR_W : integer := 9;          -- depth = 2**ADDR_W
+        DATA_W : integer := 32
+    );
     port (
         clock  : in std_logic;
         reset  : in std_logic := '0';
@@ -36,25 +42,25 @@ entity BlockRam is
         en1    : in std_logic;
         we0    : in std_logic;
         we1    : in std_logic;
-        a0     : in std_logic_vector(8 downto 0);
-        a1     : in std_logic_vector(8 downto 0);
-        di0    : in std_logic_vector(31 downto 0);
-        di1    : in std_logic_vector(31 downto 0);
-        do0    : out std_logic_vector(31 downto 0);
-        do1    : out std_logic_vector(31 downto 0)
+        a0     : in std_logic_vector(ADDR_W-1 downto 0);
+        a1     : in std_logic_vector(ADDR_W-1 downto 0);
+        di0    : in std_logic_vector(DATA_W-1 downto 0);
+        di1    : in std_logic_vector(DATA_W-1 downto 0);
+        do0    : out std_logic_vector(DATA_W-1 downto 0);
+        do1    : out std_logic_vector(DATA_W-1 downto 0)
     );
 end BlockRam;
 
 architecture behavioural of BlockRam is
-    type ram_type is array (0 to 511) of std_logic_vector(31 downto 0);
+    type ram_type is array (0 to 2**ADDR_W - 1) of std_logic_vector(DATA_W-1 downto 0);
     signal ram : ram_type := (others => (others => '0'));
 
     -- raw M4K outputs, before the fabric repair
-    signal do0_ram, do1_ram : std_logic_vector(31 downto 0) := (others => '0');
+    signal do0_ram, do1_ram : std_logic_vector(DATA_W-1 downto 0) := (others => '0');
 
     -- forwarding, mirroring src/BlockRam.vhdl
     signal fwd_to_0, fwd_to_1 : std_logic := '0';
-    signal di_for0, di_for1   : std_logic_vector(31 downto 0) := (others => '0');
+    signal di_for0, di_for1   : std_logic_vector(DATA_W-1 downto 0) := (others => '0');
 begin
 
     -- ---------------------------------------------------------------- raw M4K
