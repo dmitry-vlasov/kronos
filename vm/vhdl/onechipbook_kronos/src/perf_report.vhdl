@@ -42,6 +42,7 @@ entity perf_report is
         avgcyc   : in  std_logic_vector(7 downto 0);
         txnrate  : in  std_logic_vector(7 downto 0);
         tx_ready : in  std_logic;    -- transmitter idle
+        tx_ack   : in  std_logic;    -- OUR byte was loaded (not the CPU's)
         cpu_busy : in  std_logic;    -- CPU is writing the console this cycle
         tx_byte  : out std_logic_vector(7 downto 0);
         tx_stb   : out std_logic);
@@ -54,14 +55,33 @@ architecture rtl of perf_report is
     -- snapshot at the start of a line, so one report is internally consistent
     -- even though the counters keep updating while it is being sent
     signal s_sr, s_cy, s_rt : std_logic_vector(7 downto 0) := (others => '0');
-    -- HANDSHAKE INTERLOCK. tx_stb is registered, so tx_ready is still high the
-    -- cycle after a byte is offered -- the transmitter has not yet seen the
-    -- strobe. Without this flag the next byte is issued against that stale
-    -- tx_ready, arrives at a busy transmitter and is silently dropped, so
-    -- EVERY SECOND CHARACTER disappears ("PERF SR=41" prints as "PR R4").
-    -- pending clears only once tx_ready has actually gone low, which proves the
-    -- transmitter took the byte.
-    signal pending : std_logic := '0';
+    -- HANDSHAKE. Two failure modes were hit on hardware getting this right, and
+    -- they are opposites:
+    --
+    --   1. Advancing on tx_ready alone DROPPED EVERY SECOND CHARACTER. tx_stb is
+    --      registered, so tx_ready is still high the cycle after a byte is
+    --      offered -- the transmitter has not seen the strobe yet -- and the
+    --      next byte was issued against that stale value, hit a busy
+    --      transmitter and vanished. "PERF SR=41" printed as "PR R4".
+    --
+    --   2. Adding a `pending` flag cleared only by tx_ready going low DEADLOCKED
+    --      the reporter completely (zero output). dl11 accepts injection in an
+    --      ELSIF *after* the CPU register access, so if con_stb is high in the
+    --      cycle the strobe lands -- one cycle after cpu_busy was sampled -- the
+    --      byte is REFUSED. tx_ready then never falls, pending never clears, and
+    --      it waits forever. The OS writes the console constantly at boot, so
+    --      this happened within milliseconds.
+    --
+    -- And a third trap, which the hardware showed by only producing output WHILE
+    -- KEYS WERE BEING TYPED: tx_ready falling is NOT proof our byte was taken --
+    -- it also falls when the CPU transmits. Inferring acceptance from it makes a
+    -- refused byte look accepted, so it is silently lost, and the reporter only
+    -- limps forward on the OS's console traffic.
+    --
+    -- So: OFFER the current byte every cycle the transmitter looks free, and
+    -- advance only on tx_ack, which dl11 pulses when it loads an INJECTED byte
+    -- specifically. Unambiguous: a refusal just retries next cycle, nothing is
+    -- dropped, and nothing can hang.
 
     function hex(v : std_logic_vector(3 downto 0)) return std_logic_vector is
     begin
@@ -85,7 +105,7 @@ begin
             tx_stb <= '0';
 
             if reset = '1' then
-                idx <= LAST + 1; tick <= 0; pending <= '0';
+                idx <= LAST + 1; tick <= 0;
             else
                 if idx > LAST then                    -- idle: wait for the period
                     if tick = PERIOD - 1 then
@@ -97,10 +117,12 @@ begin
                     else
                         tick <= tick + 1;
                     end if;
-                elsif pending = '1' then
-                    -- wait for proof the transmitter consumed the last byte
-                    if tx_ready = '0' then pending <= '0'; end if;
-                elsif tx_ready = '1' and cpu_busy = '0' then
+                else
+                    -- advance only on PROOF that OUR byte was loaded
+                    if tx_ack = '1' then
+                        idx <= idx + 1;
+                    end if;
+
                     case idx is
                         when  0 => b := ch(CR);
                         when  1 => b := ch(LF);
@@ -129,10 +151,11 @@ begin
                         when 24 => b := ch(CR);
                         when others => b := ch(LF);
                     end case;
+                    -- offer it; a refusal just means we try again next cycle
                     tx_byte <= b;
-                    tx_stb  <= '1';
-                    pending <= '1';
-                    idx     <= idx + 1;
+                    if tx_ready = '1' and cpu_busy = '0' then
+                        tx_stb <= '1';
+                    end if;
                 end if;
             end if;
         end if;

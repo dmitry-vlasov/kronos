@@ -50,6 +50,11 @@ entity dl11_console is
         tx_inj    : in  std_logic_vector(7 downto 0) := (others => '0');
         tx_inj_stb : in std_logic := '0';
         tx_idle   : out std_logic;
+        -- Pulses for exactly one cycle when an INJECTED byte was actually
+        -- loaded. The injector must not infer this from tx_idle falling: that
+        -- also falls when the CPU transmits, so a refused byte would look
+        -- accepted and be silently lost.
+        tx_inj_ack : out std_logic;
         -- debug taps
         tx_byte   : out std_logic_vector(7 downto 0);
         tx_strobe : out std_logic;
@@ -98,6 +103,7 @@ architecture rtl of dl11_console is
     -- ("a metre of keyboard cable picks up ringing"); the UART input never got
     -- the same treatment. A bit is BAUD_DIV = 373 clocks, so 8 samples costs
     -- 2% of a bit and rejects anything shorter than ~370ns.
+    signal tx_inj_ack_i : std_logic := '0';
     signal rxd_s1, rxd_s2 : std_logic := '1';
     signal rxd_hist  : std_logic_vector(7 downto 0) := (others => '1');
     signal rxd_f     : std_logic := '1';   -- filtered line level
@@ -112,6 +118,7 @@ begin
     dbg_rbuf_rd <= dbg_rbuf_rd_i;
     tx_irq <= tx_ready and tx_ien;
     tx_idle <= tx_ready;
+    tx_inj_ack <= tx_inj_ack_i;
 
     reg_dat_o <=
         (7 => rx_avail, 6 => rx_ien, others => '0') when reg_adr = "00" else
@@ -123,6 +130,7 @@ begin
     begin
         if rising_edge(clk) then
             tx_strobe <= '0';
+            tx_inj_ack_i <= '0';
             rxd_s1 <= uart_rxd; rxd_s2 <= rxd_s1;   -- 2FF synchronizer
             -- ...then require 8 stable samples before believing a level change
             rxd_hist <= rxd_hist(6 downto 0) & rxd_s2;
@@ -168,6 +176,7 @@ begin
                     tx_ready <= '0';
                     tx_byte   <= tx_inj;
                     tx_strobe <= '1';
+                    tx_inj_ack_i <= '1';                 -- THIS byte was taken
                 end if;
 
                 -- ------------- UART TX

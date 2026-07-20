@@ -246,6 +246,7 @@ architecture Behaviour of OneChipBookM3b is
     signal perf_ch     : std_logic_vector(7 downto 0);
     signal perf_stb    : std_logic;
     signal con_tx_idle : std_logic;
+    signal perf_ack    : std_logic;
     signal con_stb    : std_logic;
     signal st_byte    : std_logic_vector(7 downto 0);   -- console self-test
     signal st_stb     : std_logic;
@@ -456,6 +457,7 @@ begin
             uart_txd => uart_txd, uart_rxd => con_rxd,
             rx_inj => kbd_ascii, rx_inj_stb => kbd_stb,
             tx_inj => perf_ch, tx_inj_stb => perf_stb, tx_idle => con_tx_idle,
+            tx_inj_ack => perf_ack,
             tx_byte => con_byte, tx_strobe => con_strobe,
             dbg_rx_ien => rx_ien_now, dbg_rbuf_rd => rbuf_rd);
 
@@ -467,7 +469,7 @@ begin
     perf_rep : entity work.perf_report
         port map (clk => clk, reset => reset,
                   samerow => m_samerow, avgcyc => m_avgcyc, txnrate => m_txnrate,
-                  tx_ready => con_tx_idle, cpu_busy => con_stb,
+                  tx_ready => con_tx_idle, tx_ack => perf_ack, cpu_busy => con_stb,
                   tx_byte => perf_ch, tx_stb => perf_stb);
 
     -- ------------------------------------------------ PS/2 keyboard (M5)
