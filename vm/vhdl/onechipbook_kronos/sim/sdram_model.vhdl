@@ -31,8 +31,21 @@ entity sdram_model is
 end sdram_model;
 
 architecture sim of sdram_model is
+    -- The array is a PROCESS VARIABLE (below), not a signal, and that is not a
+    -- style preference -- it is the difference between a 17 MB simulation and a
+    -- 31 GB one.
+    --
+    -- As `signal mem : mem_t` with the tb's MEM_HW = 1048576, this is 16.7M
+    -- std_logic SIGNAL elements, and GHDL carries per-element driver, event and
+    -- waveform machinery for every one of them. Measured: ghdl-mcode at 30.8 GB
+    -- RSS and still climbing ~1.2 GB/min on a 1100ms run -- enough to exhaust
+    -- swap and get unrelated desktop applications OOM-killed. As a variable the
+    -- same array is plain memory, ~17 MB, and it runs far faster besides,
+    -- because signal assignment was dominating the event loop.
+    --
+    -- Only this one process touches the array, so a process variable is
+    -- sufficient; no shared variable is needed.
     type mem_t is array (0 to MEM_HW-1) of std_logic_vector(15 downto 0);
-    signal mem : mem_t := (others => (others => '0'));
 
     type row_t is array (0 to 3) of std_logic_vector(12 downto 0);
     signal open_row : row_t := (others => (others => '0'));
@@ -58,15 +71,26 @@ begin
 
     process (clk)
         variable cmd : std_logic_vector(3 downto 0);
+        variable mem : mem_t := (others => (others => '0'));
+        variable rd_val : std_logic_vector(15 downto 0);
     begin
         if rising_edge(clk) then
             cmd := cs_n & ras_n & cas_n & we_n;
             dq_oe <= '0';
 
+            -- Capture the read BEFORE any write below, because that is what the
+            -- signal version did. A signal read returns the value from the
+            -- previous delta, so a write earlier in this same process body was
+            -- NOT visible to the read that followed it; a variable write would
+            -- be. Sampling here preserves the old semantics exactly, so the
+            -- storage-class change is behaviour-neutral rather than a subtle
+            -- read-during-write change to the memory model.
+            rd_val := mem(rd_addr);
+
             -- ---- write data capture (BL words from the WRITE cycle onward) ----
             if wr_left > 0 then
-                if dqml = '0' then mem(wr_addr)(7 downto 0)  <= dq(7 downto 0);  end if;
-                if dqmh = '0' then mem(wr_addr)(15 downto 8) <= dq(15 downto 8); end if;
+                if dqml = '0' then mem(wr_addr)(7 downto 0)  := dq(7 downto 0);  end if;
+                if dqmh = '0' then mem(wr_addr)(15 downto 8) := dq(15 downto 8); end if;
                 wr_addr <= (wr_addr + 1) mod MEM_HW;
                 wr_left <= wr_left - 1;
             end if;
@@ -76,11 +100,11 @@ begin
                 rd_delay <= rd_delay - 1;
             elsif rd_delay = 1 then
                 rd_delay <= 0;
-                dq_drive <= mem(rd_addr); dq_oe <= '1';
+                dq_drive <= rd_val; dq_oe <= '1';
                 rd_addr  <= (rd_addr + 1) mod MEM_HW;
                 rd_left  <= BL - 1;
             elsif rd_left > 0 then
-                dq_drive <= mem(rd_addr); dq_oe <= '1';
+                dq_drive <= rd_val; dq_oe <= '1';
                 rd_addr  <= (rd_addr + 1) mod MEM_HW;
                 rd_left  <= rd_left - 1;
             end if;
@@ -96,8 +120,8 @@ begin
                     when "0100" =>                       -- WRITE (data present this cycle)
                         wr_addr <= (lin(ba, open_row(to_integer(unsigned(ba))), a(8 downto 0)) + 1) mod MEM_HW;
                         wr_left <= BL - 1;
-                        if dqml = '0' then mem(lin(ba, open_row(to_integer(unsigned(ba))), a(8 downto 0)))(7 downto 0)  <= dq(7 downto 0);  end if;
-                        if dqmh = '0' then mem(lin(ba, open_row(to_integer(unsigned(ba))), a(8 downto 0)))(15 downto 8) <= dq(15 downto 8); end if;
+                        if dqml = '0' then mem(lin(ba, open_row(to_integer(unsigned(ba))), a(8 downto 0)))(7 downto 0)  := dq(7 downto 0);  end if;
+                        if dqmh = '0' then mem(lin(ba, open_row(to_integer(unsigned(ba))), a(8 downto 0)))(15 downto 8) := dq(15 downto 8); end if;
                     when others => null;                 -- NOP/PRE/REF/MRS: no storage effect
                 end case;
             end if;
