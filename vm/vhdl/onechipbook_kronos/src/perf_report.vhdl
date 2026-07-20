@@ -54,6 +54,14 @@ architecture rtl of perf_report is
     -- snapshot at the start of a line, so one report is internally consistent
     -- even though the counters keep updating while it is being sent
     signal s_sr, s_cy, s_rt : std_logic_vector(7 downto 0) := (others => '0');
+    -- HANDSHAKE INTERLOCK. tx_stb is registered, so tx_ready is still high the
+    -- cycle after a byte is offered -- the transmitter has not yet seen the
+    -- strobe. Without this flag the next byte is issued against that stale
+    -- tx_ready, arrives at a busy transmitter and is silently dropped, so
+    -- EVERY SECOND CHARACTER disappears ("PERF SR=41" prints as "PR R4").
+    -- pending clears only once tx_ready has actually gone low, which proves the
+    -- transmitter took the byte.
+    signal pending : std_logic := '0';
 
     function hex(v : std_logic_vector(3 downto 0)) return std_logic_vector is
     begin
@@ -77,7 +85,7 @@ begin
             tx_stb <= '0';
 
             if reset = '1' then
-                idx <= LAST + 1; tick <= 0;
+                idx <= LAST + 1; tick <= 0; pending <= '0';
             else
                 if idx > LAST then                    -- idle: wait for the period
                     if tick = PERIOD - 1 then
@@ -89,6 +97,9 @@ begin
                     else
                         tick <= tick + 1;
                     end if;
+                elsif pending = '1' then
+                    -- wait for proof the transmitter consumed the last byte
+                    if tx_ready = '0' then pending <= '0'; end if;
                 elsif tx_ready = '1' and cpu_busy = '0' then
                     case idx is
                         when  0 => b := ch(CR);
@@ -120,6 +131,7 @@ begin
                     end case;
                     tx_byte <= b;
                     tx_stb  <= '1';
+                    pending <= '1';
                     idx     <= idx + 1;
                 end if;
             end if;
