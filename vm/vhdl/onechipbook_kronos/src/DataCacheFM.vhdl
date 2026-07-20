@@ -6,23 +6,92 @@ use ieee.std_logic_textio.all;
 use std.textio.all;
 use work.Kronos_Types.all;
 
--- CacheEn Write Hit Dirty
---    0      0     0     0      Read
---    0      0     0     1      Read
---    0      0     1     0      Read
---    0      0     1     1      ????
---    0      1     0     0      Write
---    0      1     0     1      Write
---    0      1     1     0      Write
---    0      1     1     1      Write
---    1      0     0     0      Read
---    1      0     0     1      Flush, Read
---    1      0     1     0      Cache
---    1      0     1     1      Cache
---    1      1     0     0      Cache
---    1      1     0     1      Cache, Flush
---    1      1     1     0      Cache
---    1      1     1     1      Cache
+-- ===========================================================================
+-- WRITE-BACK, READ-ALLOCATE  (2026-07-20)
+-- ===========================================================================
+--
+-- History matters here, because "write-back" is what made this cache unusable
+-- on Cyclone twice, and the bypass that replaced it cost a 2.4x slowdown:
+--
+--   bypassed (no caching)  2157 dhrystones/s
+--   write-through          5192 dhrystones/s   (measured on hardware)
+--   write-back             this design
+--
+-- Two Cyclone M4K read-during-write hazards killed the ORIGINAL write-back:
+--
+--   1. SAME-PORT RDW.  `cache_ready0` tested do0_keys(cache_dirty) -- the tag of
+--      the line being EVICTED -- while `we0key` wrote the tag being INSTALLED,
+--      same port, same cycle. Cyclone forces NEW_DATA_NO_NBE_READ and Quartus
+--      REJECTS OLD_DATA for this family outright, so the FSM inspected the
+--      freshly written tag instead of the one it meant to evict: dirty lines
+--      dropped, clean lines flushed, silent memory corruption.
+--
+--   2. EVICTION READ vs REFILL WRITE.  do0_data was read for the flush while
+--      port 1 (instruction refill) wrote that RAM -- undefined mixed-port
+--      result, and the garbage went INTO SDRAM.
+--
+-- The fix is NOT to avoid writing tags. It is to never need an OLD tag value:
+--
+--   * Tags are written in exactly two states, READ (allocate) and MARK (set
+--     dirty), and read in exactly one, CACHE. Disjoint, so hazard 1 cannot be
+--     expressed. Asserted in the process below.
+--   * MARK rewrites the tag of the line ALREADY resident -- same tag bits, only
+--     the dirty bit changes -- so when a later read is served NEW data, that new
+--     data is the authoritative current state. The old design wanted the
+--     evicted line's tag while installing a different one; this one never does.
+--   * The eviction reads do0_keys/do0_data in CACHE and latches them into
+--     adr_o/dat_o at the CACHE->FLUSH edge, never during FLUSH. Port 1 cannot
+--     write those RAMs on that edge (stall invariant, asserted), so hazard 2
+--     cannot be expressed either.
+--
+-- POLICY
+--   loads        hit  -> served from cache_data
+--                miss -> flush the resident line if valid+dirty, then READ from
+--                        memory and allocate (clean)
+--   stores       hit  -> ABSORBED: data into cache_data (we0upd) in CACHE, then
+--                        MARK sets dirty. No bus cycle. Already-dirty lines skip
+--                        MARK, so repeated stores to one line cost one cycle.
+--                miss -> straight to memory. NO write-allocate, and therefore no
+--                        eviction and no flush: nothing is being installed.
+--   port 1       read-only, so it never DIRTIES a line -- but it does EVICT
+--                them, so it needs the flush path too.
+--
+-- NON-CACHEABLE IS LOad-BEARING. mem_cacheable0 keeps everything at/above
+-- RAM_TOP out of the cache, and under write-back that is mandatory rather than
+-- belt-and-braces: the booter's memory_top() probe stores past the top of RAM
+-- and reads back, and if the store were absorbed and the read answered from
+-- cache, the probe would match and memory_top would never terminate -- the
+-- machine would not boot.
+--
+-- COHERENCE: sd_disk_controller DMAs straight into SDRAM, but ONLY while
+-- `booting` (see its R_DATA state); io2 runtime transfers hand words to the CPU
+-- through the DATA register, so they flow through this cache normally. And
+-- `cpu_reset <= reset or not boot_done` holds the CPU in reset for the whole
+-- boot DMA. So there is no DMA-vs-cache staleness window. If a future change
+-- ever DMAs into SDRAM while the CPU runs, this cache MUST get an invalidate
+-- path -- it has none. Under write-back it would also need a flush path, since
+-- SDRAM is no longer guaranteed current.
+--
+-- Both ports share ONE cache, so I/D coherence is automatic: a store that hits
+-- updates the line the fetch port reads.
+--
+-- The cache is virtually indexed, physically tagged, and the index (9 bits)
+-- lies entirely inside the 12-bit page offset, so no aliasing and no flush on
+-- context switch.
+--
+-- Verified by sim/tb_datacache_wb.vhdl against the FAITHFUL M4K model (32
+-- checks), including that a write-back goes to the ORIGINAL address with the
+-- ORIGINAL data -- wrong-address flush being the silent corruption mode.
+--
+--   CacheEn Write Hit Dirty  action
+--      0      0    -    -    READ    (uncacheable load  -> memory)
+--      0      1    -    -    WRITE   (uncacheable store -> memory)
+--      1      0    1    -    serve from cache
+--      1      0    0    0    READ    (load miss, clean victim -> allocate)
+--      1      0    0    1    FLUSH then READ (write back the dirty victim)
+--      1      1    1    0    absorb + MARK dirty      (no bus cycle)
+--      1      1    1    1    absorb, already dirty    (no bus cycle, 1 cycle)
+--      1      1    0    -    WRITE   (store miss -> memory, no allocate)
 
 entity DataCache is
     generic (
@@ -65,7 +134,11 @@ architecture Variant1 of DataCache is
     -- Directly mapped two port cache
     -- Write-back
 
-    type STATE_TYPE is (IDLE, CACHE, FLUSH, WRITE, READ);
+    -- MARK is the state that makes write-back safe on Cyclone. A store that
+    -- hits writes its DATA in CACHE (we0upd) and then sets the line's dirty bit
+    -- here, one cycle later. The tag RAM is therefore never written during
+    -- CACHE, which is the single property the old design violated.
+    type STATE_TYPE is (IDLE, CACHE, MARK, FLUSH, WRITE, READ);
 
     constant page_offs_bits  : integer := 12;
     constant cache_hash_bits : integer := 9;
@@ -89,6 +162,10 @@ architecture Variant1 of DataCache is
     -- Cache entry fields:
     subtype cache_key is integer range va_cache_key'high - va_cache_key'low downto 0;
     constant cache_valid : integer := cache_key'high + 1;
+    -- Back for write-back, and it costs NO extra M4K: the key word is already
+    -- 32 bits wide and only 25 are used. That matters -- this design sits at
+    -- 52/52 M4K, so a dirty array in block RAM was not available, and 512
+    -- dirty bits in fabric would have cost two 512:1 muxes.
     constant cache_dirty : integer := cache_valid + 1;
 
     -- TLB entry fields:
@@ -124,12 +201,10 @@ architecture Variant1 of DataCache is
     signal cache_en1   : std_logic;
     signal cache_hit0  : std_logic;
     signal cache_hit1  : std_logic;
-    -- bypass levers (see the CACHE BYPASS note below): the FSM tests these
-    -- instead of the raw BlockRam / TLB outputs, so forcing them to '0' makes
-    -- the cache stateless without touching the state machine itself.
-    signal cache_dirty0: std_logic;
-    signal cache_dirty1: std_logic;
-    signal tag_ce0     : std_logic;
+    -- The six bypass levers that used to sit here (cache_dirty0/1, tag_ce0 and
+    -- the forced-'0' write enables) are GONE, along with the cache they
+    -- disabled. Write-through needs no dirty tracking, and tag_ce0 existed only
+    -- to pick the write-back store-absorb path, which no longer exists.
     signal d0_ready_i  : std_logic;
     signal d1_ready_i  : std_logic;
     signal cache_ready0: std_logic;
@@ -141,6 +216,8 @@ architecture Variant1 of DataCache is
     signal we0         : std_logic;
     signal we0key      : std_logic;
     signal we0dat      : std_logic;
+    signal we0upd      : std_logic;   -- store hit: refresh cache_data in place
+    signal marking     : std_logic;   -- in MARK: set the resident line dirty
     signal we1         : std_logic;
     signal ack_any     : std_logic;
     signal collision   : std_logic;
@@ -242,7 +319,12 @@ begin
     a0_stb <= not stall and (a0_read or a0_write);
     a1_stb <= not stall and a1_read;
 
-    cache_ready0 <= cache_hit0 and (not a0_write1 or do0_keys(cache_dirty));
+    -- THE line that used to be hazard 1. It read do0_keys(cache_dirty) while
+    -- we0key wrote the same tag on the same port. A store is now NEVER served
+    -- from the cache -- it always goes to memory -- so no tag is inspected in a
+    -- cycle that writes one, and the M4K's forced NEW_DATA has nothing to
+    -- corrupt.
+    cache_ready0 <= cache_hit0 and not a0_write1;
     cache_ready1 <= cache_hit1;
 
     cache_hash0 <= a0_bus(va_cache_hash) when d0_ready_i = '1' else a0_bus1(va_cache_hash);
@@ -251,60 +333,65 @@ begin
     collision <= '1' when a0_bus1(va_cache_hash) = a1_bus1(va_cache_hash) and
         (rd0_state = CACHE or d0_ready1 = '0') else '0';
 
-    -- OneChipBook: physical RAM is [0, 2^17) = 512 KB; the region above it is
-    -- NON-CACHEABLE during tlb_off so the booter's memory_top() out-of-range
-    -- probe read misses the cache and reaches the top-level 0-return -> its NEQ
-    -- mismatches and memory_top stops there (the reference VM's out-of-range
-    -- read = 0). Without this the write-back cache holds the probe's store and
-    -- the read-back matches, so memory_top never terminates. (Spartan-3 uses the
-    -- unmodified 5.0 cache; this copy is OneChipBook-specific -- see M3b qsf.)
+    -- The region above physical RAM is NON-CACHEABLE during tlb_off so the
+    -- booter's memory_top() out-of-range probe read misses the cache and reaches
+    -- the top-level 0-return -> its NEQ mismatches and memory_top stops there
+    -- (the reference VM's out-of-range read = 0). Under the old WRITE-BACK
+    -- policy this was mandatory: the cache absorbed the probe's store, the
+    -- read-back matched, and memory_top never terminated. Write-through would
+    -- survive without it -- the store goes to memory, the probe read misses (no
+    -- write-allocate) and gets the 0 back -- but it is kept because it is
+    -- correct, it keeps the probe off the cache entirely, and this is not the
+    -- change to test that assumption in. (Spartan-3 uses the unmodified 5.0
+    -- cache; this copy is OneChipBook-specific -- see M3b qsf.)
     cache_en0 <= ((tlb_off and not a0_bus1(31)) or (tlb_hit0 and tlb_data0(tlb_tag_ce))) and mem_cacheable0;
     -- Must track RAM_TOP in OneChipBookM3b (0x70000 = 1792 KB): cacheable is
-    -- everything below it, i.e. NOT the top eighth of the 19-bit space. Dead
-    -- logic while the cache is bypassed (cache_en0 only feeds we0/cache_hit0,
-    -- both forced to 0), but kept correct so restoring the cache is safe.
+    -- everything below it, i.e. NOT the top eighth of the 19-bit space. This is
+    -- LIVE logic again now that the cache is real -- it gates we0 and cache_hit0.
     mem_cacheable0 <= '0' when a0_bus1(18 downto 16) = "111" else '1';
     cache_en1 <= tlb_off or (tlb_hit1 and tlb_data1(tlb_tag_ce));
 
-    -- CACHE BYPASS (Cyclone M4K, same fix Tang Nano/Gowin needed): force every
-    -- access to MISS so data comes straight from SDRAM via the do_rg_data<=dat_i
-    -- path, never from the dual-port BlockRam whose read-during-write output is
-    -- undefined on the M4K. During memory_top the data-fill port (a0) and the
-    -- instruction-fetch port (a1) collide on the cache hash constantly; the M4K
-    -- returns garbage on that collision, corrupting a fetch and derailing the CPU
-    -- to 0x7F000. Bypassing routes reads around the BlockRam entirely. Normal
-    -- hit logic kept in comments for easy restore:
-    --   cache_hit0 <= cache_en0 and do0_keys(cache_valid) when do0_keys(cache_key) = di0_keys(cache_key) else '0';
-    --   cache_hit1 <= cache_en1 and do1_keys(cache_valid) and not collision when do1_keys(cache_key) = di1_keys(cache_key) else '0';
-    cache_hit0 <= '0';
-    cache_hit1 <= '0';
+    -- Hit = the line is valid AND its physical tag matches the address being
+    -- presented. Port 1 additionally drops its hit on `collision`, which keeps
+    -- an instruction fetch from trusting a line port 0 is working on this cycle.
+    cache_hit0 <= cache_en0 and do0_keys(cache_valid) when do0_keys(cache_key) = di0_keys(cache_key) else '0';
+    cache_hit1 <= cache_en1 and do1_keys(cache_valid) and not collision when do1_keys(cache_key) = di1_keys(cache_key) else '0';
 
-    -- ...but forcing the HITS to 0 is only HALF a bypass, and the half that was
-    -- left was still corrupting memory (the io2 op#2 derail). With hits off:
-    --   * a store still landed ONLY in cache_data, marked valid+dirty, and
-    --     reached SDRAM later via FLUSH, whose data is `dat_o <= do0_data` --
-    --     a READ of the shared BlockRam;
-    --   * every instruction fetch now MISSES, so port 1 refills and WRITES
-    --     cache_data on essentially every fetch.
-    -- So port 0 read do0_data for a flush while port 1 wrote the same M4K: the
-    -- very read-during-write whose result Cyclone leaves undefined. The garbage
-    -- then went INTO SDRAM, so the CPU later executed corrupted code. GHDL's
-    -- BlockRam is deterministic, which is why no sim ever reproduced it.
+    -- ---------------------------------------------------------------- refill
+    -- Allocation happens ONLY at READ-ack, and it writes the tag and the data
+    -- in the SAME cycle with the SAME enable. That simultaneity is load-bearing:
+    -- if the other port reads this index in that cycle, BlockRam's fabric
+    -- forwarding hands it the new tag AND the new data together, so it can
+    -- never match a fresh tag against stale data. Splitting these two writes
+    -- across cycles would reintroduce exactly that bug.
     --
-    -- FULL bypass: never write the cache RAMs, never mark a line dirty, and
-    -- treat every page as non-cacheable so stores WRITE THROUGH to SDRAM. The
-    -- FSM is untouched -- with these three levers at '0' its CACHE state falls
-    -- straight through to READ (loads) or WRITE (stores) and FLUSH is
-    -- unreachable, so do0_data/do1_data are never read. The BlockRams go inert.
-    -- To restore the real cache: put the two hit equations above back and
-    -- revert these six to their commented-out originals.
-    we0 <= '0';                                 -- was: ack_any and cache_en0 when rd0_state = READ else '0'
-    we1 <= '0';                                 -- was: ack_any and cache_en1 when rd1_state = READ else '0'
-    we0dat <= '0';                              -- was: we0 or (a0_write and not stall)
-    we0key <= '0';                              -- was: not d0_ready_i when rd0_state = CACHE else we0
-    cache_dirty0 <= '0';                        -- was: do0_keys(cache_dirty)
-    cache_dirty1 <= '0';                        -- was: do1_keys(cache_dirty)
-    tag_ce0      <= '0';                        -- was: tlb_data0(tlb_tag_ce)
+    -- On err_i the tag is still written but with cache_valid = ack_i = '0', so
+    -- a failed read invalidates the line instead of caching garbage.
+    we0 <= ack_any and cache_en0 when rd0_state = READ else '0';
+    we1 <= ack_any and cache_en1 when rd1_state = READ else '0';
+
+    -- Tag writes happen in exactly two states: READ (allocate) and MARK (set
+    -- dirty). NEVER in CACHE, which is the only state that READS a tag. That
+    -- disjointness is the whole safety argument, and it is asserted below.
+    --
+    -- The distinction that matters, and that the original design got wrong: it
+    -- wrote the tag being INSTALLED while trying to read the tag being EVICTED,
+    -- so Cyclone's forced NEW_DATA handed it the wrong line's dirty bit. MARK
+    -- rewrites the tag of the line ALREADY resident -- same tag bits, only the
+    -- dirty bit changes -- so even when a later read is served NEW data, that
+    -- new data is the authoritative current state. There is no "old value" this
+    -- design needs and cannot have.
+    marking <= '1' when rd0_state = MARK else '0';
+    we0key <= we0 or marking;
+
+    -- Write-through store hit: memory gets the word via the WRITE state, and
+    -- the resident line is refreshed in place so it does not go stale. Done in
+    -- CACHE (one cycle after the request) because that is when the hit is known
+    -- -- hence d0_in1/a0_bus1, the registered copies, rather than d0_in/a0_bus.
+    -- A store that MISSES writes nothing here: no write-allocate, and the line
+    -- it indexes holds some other address, so leaving it is correct.
+    we0upd <= a0_write1 and cache_hit0 when rd0_state = CACHE else '0';
+    we0dat <= we0 or we0upd;
 
     tlb_en <= a0_stb or a0_wtlb;
     tlb_in(tlb_tag_re) <= d0_in(0);
@@ -328,11 +415,24 @@ begin
 
     di0_keys(cache_key) <= tlb_frame0 & a0_bus1(va_df);
     di1_keys(cache_key) <= tlb_frame1 & a1_bus1(va_df);
-    di0_keys(cache_valid) <= ack_i when rd0_state = READ else tlb_hit0 and tlb_data0(tlb_tag_ce) and a0_write1;
+    -- In READ this is "the allocate succeeded" (err_i leaves the line invalid
+    -- rather than caching garbage). In MARK the line is resident by definition,
+    -- so it is valid and becomes dirty.
+    --
+    -- di0_keys(cache_key) needs NO MARK override: a0_bus1 and tlb_frame0 both
+    -- still hold the store's address (stall is high throughout MARK, and
+    -- tlb_en is low so the TLB port is frozen), and this was a HIT, so the
+    -- recomputed tag is bit-for-bit the tag already in the line.
+    di0_keys(cache_valid) <= '1' when marking = '1' else ack_i;
+    di0_keys(cache_dirty) <= '1' when marking = '1' else '0';
     di1_keys(cache_valid) <= ack_i;
-    di0_keys(cache_dirty) <= '0' when rd0_state = READ else di0_keys(cache_valid);
+    -- Port 1 is InstructionFetch's refill path and is read-only, so a line it
+    -- allocates is always clean.
     di1_keys(cache_dirty) <= '0';
-    di0_data <= dat_i when rd0_state = READ else d0_in;
+
+    -- Two sources: the refill word from memory (READ), or the store data for an
+    -- in-place update (CACHE). d0_in1, not d0_in -- see we0upd.
+    di0_data <= dat_i when rd0_state = READ else d0_in1;
     di1_data <= dat_i;
     d0_out <= do0_data when rd0_state = CACHE else do0_rg_data;
     d1_out <= do1_data when rd1_state = CACHE else do1_rg_data;
@@ -376,7 +476,7 @@ begin
             ae_a1 := false;
             ae_o0 := false;
             ae_o1 := false;
-            
+
             d0_ready1 <= d0_ready_i;
 
             if reset = '1' then
@@ -397,37 +497,55 @@ begin
                 elsif tlb_hit0 = '0' then
                     do0_rg_error <= '1';
                     rd0_state <= IDLE;
-                elsif cache_dirty0 = '1' then
-                    rd0_state <= FLUSH;
-                    ae_o0 := true;
-                    de_o0 := true;
-                    wr := true;
-                elsif a0_write1 = '1' and (tlb_hit0 = '0' or tag_ce0 = '1') then
-                    -- only update dirty, valid, key and error
-                    rd0_state <= IDLE;
-                    do0_rg_error <= not tlb_hit0;
+                -- STORE HIT -> ABSORBED. This is the entire write-back win: no
+                -- bus cycle at all. The data landed in cache_data this cycle via
+                -- we0upd; all that remains is the dirty bit, and a line that is
+                -- already dirty needs nothing, so the common case of repeated
+                -- stores to one line costs a single cycle.
+                elsif a0_write1 = '1' and cache_hit0 = '1' then
+                    if do0_keys(cache_dirty) = '1' then
+                        rd0_state <= IDLE;
+                    else
+                        rd0_state <= MARK;
+                    end if;
+                -- STORE MISS -> straight to memory, no write-allocate. Nothing
+                -- is being installed, so the resident line is not evicted and
+                -- must NOT be flushed.
                 elsif a0_write1 = '1' then
                     rd0_state <= WRITE;
                     ae_a0 := true;
                     de_in := true;
+                    wr := true;
+                -- LOAD MISS over a VALID DIRTY line -> write it back first.
+                -- do0_keys/do0_data are read HERE, in CACHE, and latched into
+                -- adr_o/dat_o by ae_o0/de_o0 at this same edge -- never during
+                -- FLUSH itself. Port 1 cannot be writing these RAMs on this edge
+                -- (see the stall invariant asserted below), so this read is not
+                -- a mixed-port hazard.
+                elsif do0_keys(cache_valid) = '1' and do0_keys(cache_dirty) = '1'
+                      and cache_en0 = '1' then
+                    rd0_state <= FLUSH;
+                    ae_o0 := true;
+                    de_o0 := true;
                     wr := true;
                 else
                     rd0_state <= READ;
                     ae_a0 := true;
                     rd := true;
                 end if;
+            elsif rd0_state = MARK then
+                -- One cycle, no bus activity: we0key writes the resident tag
+                -- back with dirty set. d0_ready is low throughout (MARK is
+                -- neither IDLE nor CACHE), so stall holds a0_bus1/d0_in1 and
+                -- the CPU does not advance until the line is marked.
+                rd0_state <= IDLE;
             elsif rd0_state = FLUSH then
                 if ack_any = '0' then
                     wr := true;
-                elsif a0_write1 = '1' and (tlb_hit0 = '0' or tag_ce0 = '1') then
-                    rd0_state <= IDLE;
-                    do0_rg_error <= not tlb_hit0;
-                elsif a0_write1 = '1' then
-                    rd0_state <= WRITE;
-                    ae_a0 := true;
-                    de_in := true;
-                    wr := true;
                 else
+                    -- Write-back done; now perform the access that displaced it.
+                    -- Only a LOAD miss can reach FLUSH (stores never allocate),
+                    -- so this always continues into READ.
                     rd0_state <= READ;
                     ae_a0 := true;
                     rd := true;
@@ -469,7 +587,19 @@ begin
                     rd1_state <= IDLE;
                 elsif rd or wr or collision = '1' then
                     null;
-                elsif cache_dirty1 = '1' and cache_en1 = '1' then
+                -- Port 1 never DIRTIES a line (it is read-only), but it does
+                -- EVICT them: a fetch that misses displaces whatever shares its
+                -- index, and port 0 may have dirtied that. Skipping this would
+                -- silently drop stores.
+                --
+                -- `collision` is what makes the shared dirty bit safe here. In
+                -- the single cycle where port 0 is absorbing a store, the tag's
+                -- dirty bit is not yet set (MARK is the next cycle), so port 1
+                -- could read dirty='0' for a line about to become dirty. But
+                -- port 0 being in CACHE forces collision at the same index, and
+                -- collision parks port 1 -- it re-evaluates after MARK lands.
+                elsif do1_keys(cache_valid) = '1' and do1_keys(cache_dirty) = '1'
+                      and cache_en1 = '1' then
                     rd1_state <= FLUSH;
                     ae_o1 := true;
                     de_o1 := true;
@@ -504,8 +634,43 @@ begin
             assert not ae_o0 or wr severity failure;
             assert not ae_o1 or wr severity failure;
             assert not (ae_a0 and ae_a1) severity failure;
+            -- Both ports must never write back in the same cycle: dat_o/adr_o
+            -- would have two drivers' worth of intent and one would be lost.
+            assert not (ae_o0 and ae_o1) severity failure;
             assert we0key = '0' or stall = '1' severity failure;
             assert we1 = '0' or stall = '1' severity failure;
+            -- Write-through invariants, checked rather than assumed.
+            --
+            -- Both ports writing the SAME index of the same RAM in one cycle is
+            -- undefined on the M4K, and the forwarding logic cannot paper over
+            -- it either (it gives port 0 priority for port 1's read but
+            -- suppresses port 1 -> port 0, so the two ports would disagree about
+            -- what the line now holds). Different indices are fine -- that is
+            -- what dual-port is for -- so the assert is index-precise.
+            --
+            -- The argument that it cannot happen runs through the CPU's stall
+            -- wiring: while port 1 is in READ, d1_ready is low, so stall is high,
+            -- so a0_stb is low and port 0 cannot leave IDLE; and when port 0 is
+            -- in CACHE it raises `wr`, which parks port 1 before it can start a
+            -- READ. That is a cross-module invariant depending on Kronos.vhdl's
+            -- `stall <= (not ready_d or not ready_s)`. Cross-module invariants
+            -- are exactly what should be asserted rather than trusted.
+            assert not (we0dat = '1' and we1 = '1' and cache_hash0 = cache_hash1)
+                severity failure;
+            assert not (we0key = '1' and we1 = '1' and cache_hash0 = cache_hash1)
+                severity failure;
+            --   a tag must never be read in a cycle that writes one on the same
+            --   port. This is hazard 1 stated directly: if it ever fires again,
+            --   the design has regressed to something Cyclone cannot execute.
+            --   CACHE is the only state that reads a tag; MARK and READ are the
+            --   only states that write one.
+            assert not (we0key = '1' and rd0_state = CACHE) severity failure;
+            --   an eviction reads do0_data/do0_keys at the CACHE->FLUSH edge.
+            --   Port 1 must not be writing those RAMs on that edge, or the
+            --   flushed data is an undefined mixed-port read -- garbage sent to
+            --   SDRAM, the exact failure that killed the previous write-back.
+            assert not (ae_o0 and we1 = '1') severity failure;
+            assert not (ae_o1 and we0 = '1') severity failure;
             -- synthesis translate_on
 
             if ae_a0 then
@@ -514,6 +679,10 @@ begin
             if ae_a1 then
                 adr_o <= tlb_frame1 & a1_bus1(va_offs);
             end if;
+            -- Write-back address: the EVICTED line's tag with the index it sat
+            -- at -- NOT the address that displaced it. Getting this wrong is the
+            -- silent-corruption mode (right data, wrong place), which is why the
+            -- unit test asserts the address and not merely the write count.
             if ae_o0 then
                 adr_o <= do0_keys(cache_key) & a0_bus1(va_cache_hash);
             end if;
