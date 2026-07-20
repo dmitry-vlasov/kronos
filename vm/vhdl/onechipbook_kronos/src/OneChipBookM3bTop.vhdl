@@ -81,9 +81,17 @@ architecture Behaviour of OneChipBookM3bTop is
     -- That is functionally survivable and would look EXACTLY like this: right
     -- answers, far more misses. Proving it needs a hit/miss counter inside the
     -- cache, i.e. debug ports down through Kronos/DataStorage.
-    constant SYS_PLL_ON : boolean := false;
-    constant PLL_MULT   : integer := 5;
-    constant PLL_DIV    : integer := 4;
+    -- EXPERIMENT 2026-07-20 (2-way cache build): x6/5 = 25.77 MHz.
+    -- Chosen deliberately: the 2-way cache dropped fabric Fmax to 25.87 MHz
+    -- (the way-select mux is the new critical path), so x5/4 = 26.85 MHz -- the
+    -- ratio the earlier experiment used -- would now EXCEED Fmax and fail to
+    -- close. x6/5 = 21.477 * 6/5 = 25.77 MHz is the highest clean PLL ratio that
+    -- stays under the ceiling, with a sliver of slack. read_lat stays 3 (the
+    -- only value that boots), and 25.77 < the 26.85 that booted before, so SDRAM
+    -- capture should hold. If this too is a net loss, revert to false.
+    constant SYS_PLL_ON : boolean := true;
+    constant PLL_MULT   : integer := 6;
+    constant PLL_DIV    : integer := 5;
     constant OSC_HZ     : integer := 21477270;
     -- a function, because VHDL-93 has no conditional expression in a constant
     function sys_hz return integer is
