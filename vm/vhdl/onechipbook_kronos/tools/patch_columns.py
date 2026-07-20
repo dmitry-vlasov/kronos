@@ -77,16 +77,47 @@ def main():
     ap.add_argument("-o", "--out", help="write here instead of in place")
     ap.add_argument("-c", "--columns", type=int, default=128,
                     help="new column count, 1..255 (default 128)")
-    ap.add_argument("-k", "--kc-width", type=int, default=None,
-                    help="also widen kc's hardcoded layout width L (try 128); "
-                         "widening the terminal alone leaves kc at 78")
+    ap.add_argument("-k", "--kc-width", type=int, nargs="?", const=-1, default=None,
+                    help="also widen kc's hardcoded layout width L. Bare -k uses "
+                         "COLUMNS-2, which is what you want; a value is accepted "
+                         "but MUST be <= COLUMNS-2 (see below). Widening the "
+                         "terminal alone leaves kc at 78")
     ap.add_argument("-n", "--dry-run", action="store_true")
     a = ap.parse_args()
 
     if not 1 <= a.columns <= 255:
         sys.exit("columns must be 1..255 (it is a single lib immediate)")
-    if a.kc_width is not None and not 1 <= a.kc_width <= 255:
-        sys.exit("kc width must be 1..255 (it is a single lib immediate)")
+
+    if a.kc_width == -1:                 # bare -k: the only correct default
+        a.kc_width = a.columns - 2
+
+    if a.kc_width is not None:
+        if not 1 <= a.kc_width <= 255:
+            sys.exit("kc width must be 1..255 (it is a single lib immediate)")
+        # THE BUG THIS GUARD EXISTS FOR. This script used to suggest "-k 128"
+        # alongside "-c 128", and that combination BRICKS kc's command line.
+        # strEditor.edit_str begins with
+        #
+        #     IF (HIGH(string)<0) OR (col1>col2) OR
+        #        (col1<0) OR (col2>=tty.state^.columns) THEN
+        #         desc^.last:=0c; RETURN            -- returns WITHOUT reading
+        #     END;
+        #
+        # and kc passes L straight in as col2. With L=128 and columns=128 the
+        # last term is TRUE, so edit_str returns instantly having consumed no
+        # input, and kc's command loop -- which exits only on ESC (033c) -- spins
+        # forever reprinting its prompt. The console floods and only a reboot
+        # clears it; ESC cannot help, because nothing is ever read.
+        #
+        # Stock kc ships L=78 against columns=80, i.e. columns-2, which is
+        # exactly what the shell itself computes (shell.m: tty.state^.columns-2).
+        # Confirmed on hardware: L=128 livelocks, L=78 and L=126 both work.
+        if a.kc_width > a.columns - 2:
+            sys.exit("kc width %d is too wide for %d columns: kc passes L as "
+                     "col2 to strEditor.edit_str, which bails out (without "
+                     "reading input) when col2 >= columns, and kc then spins "
+                     "forever reprinting its prompt. Use at most %d."
+                     % (a.kc_width, a.columns, a.columns - 2))
 
     d = bytearray(open(a.image, "rb").read())
     found = []
