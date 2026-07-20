@@ -38,6 +38,7 @@ entity perf_report is
     port (
         clk      : in  std_logic;
         reset    : in  std_logic;
+        enable   : in  std_logic := '1';
         samerow  : in  std_logic_vector(7 downto 0);
         avgcyc   : in  std_logic_vector(7 downto 0);
         txnrate  : in  std_logic_vector(7 downto 0);
@@ -108,7 +109,7 @@ begin
                 idx <= LAST + 1; tick <= 0;
             else
                 if idx > LAST then                    -- idle: wait for the period
-                    if tick = PERIOD - 1 then
+                    if tick = PERIOD - 1 and enable = '1' then
                         tick  <= 0;
                         s_sr  <= samerow;             -- snapshot
                         s_cy  <= avgcyc;

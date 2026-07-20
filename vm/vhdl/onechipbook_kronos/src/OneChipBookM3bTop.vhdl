@@ -60,10 +60,38 @@ entity OneChipBookM3bTop is
 end OneChipBookM3bTop;
 
 architecture Behaviour of OneChipBookM3bTop is
-    -- x5/4 of the 21.47727 MHz oscillator
+    -- SYSTEM CLOCK MULTIPLIER -- currently BYPASSED (x1). Set SYS_PLL_ON true
+    -- and pick MULT/DIV to re-run the experiment.
+    --
+    -- x5/4 (26.85 MHz) was tried and is a NET LOSS on this board: 12224 -> 10845
+    -- drystones. Timing was clean (0 violations, +6.139ns, fmax 32.15 MHz), and
+    -- the cost per miss did NOT rise -- 12.3 -> 12.7 cycles -- so it is not the
+    -- ns-bound SDRAM effect that was predicted. What rose was the NUMBER of
+    -- misses: 31.8 -> 82.7 per Dhrystone pass, 2.6x, for a byte-identical
+    -- program and an unchanged cache.
+    --
+    -- SDRAM read_lat is NOT the explanation: 3 is the only value that boots at
+    -- all (4,5,6,7 all fail), because the burst is 2 halfwords so the capture
+    -- window is exactly two cycles -- there is nothing to tune.
+    --
+    -- Best remaining hypothesis, unproven: the cache's M4K read-during-write.
+    -- The write-back design depends on mixed-port forwarding and RDW semantics
+    -- that STA models as ordinary paths; at a 25% shorter period they may
+    -- resolve marginally, yielding a wrong tag -> spurious miss -> refetch.
+    -- That is functionally survivable and would look EXACTLY like this: right
+    -- answers, far more misses. Proving it needs a hit/miss counter inside the
+    -- cache, i.e. debug ports down through Kronos/DataStorage.
+    constant SYS_PLL_ON : boolean := false;
     constant PLL_MULT   : integer := 5;
     constant PLL_DIV    : integer := 4;
-    constant CLK_HZ_NEW : integer := 21477270 * PLL_MULT / PLL_DIV;  -- 26846587
+    constant OSC_HZ     : integer := 21477270;
+    -- a function, because VHDL-93 has no conditional expression in a constant
+    function sys_hz return integer is
+    begin
+        if SYS_PLL_ON then return OSC_HZ * PLL_MULT / PLL_DIV;
+        else return OSC_HZ; end if;
+    end function;
+    constant CLK_HZ_NEW : integer := sys_hz;
     signal   clk_sys    : std_logic;
     signal   pll_locked : std_logic;
 begin
@@ -81,7 +109,7 @@ begin
     -- ~+1.9ns -- and the SDRAM read-capture window shrinks with the period on
     -- top of that. One step at a time from a known-good build.
     syspll : entity work.system_pll
-        generic map (MULT => PLL_MULT, DIV => PLL_DIV)
+        generic map (MULT => PLL_MULT, DIV => PLL_DIV, USE_PLL => SYS_PLL_ON)
         port map (inclk => clk, outclk => clk_sys, locked => pll_locked);
 
     m3b : entity work.OneChipBookM3b

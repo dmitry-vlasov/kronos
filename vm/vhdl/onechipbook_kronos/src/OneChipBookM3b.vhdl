@@ -302,6 +302,26 @@ begin
     -- latency of 3. In sim the correct capture latency is 4, so every SDRAM read
     -- returned 0: the CPU read mem[0] as 0 instead of 144, executed zeros and
     -- died ~28 accesses after release. Hardware keeps 3 via the generic default.
+    -- SDRAM read latency, LIVE on the DIP switches so it can be swept without
+    -- a reflash. This is the one parameter Quartus cannot check: it models the
+    -- FPGA's internal paths, not the round trip out to the SDRAM, through the
+    -- 33R series resistor and back. read_lat=3 was tuned at a 46.6ns period;
+    -- at 37.2ns (26.85 MHz) that round trip is a much bigger fraction of a
+    -- cycle, and marginal capture returns wrong data -- which lands wrong TAGS
+    -- in the cache, so lookups spuriously miss and refetch. That is survivable
+    -- (the refetch corrects it) but slow, and it matches the measured symptom
+    -- exactly: cycles/miss unchanged at ~12.7, but 2.6x MORE misses per pass.
+    --
+    -- Switches are ACTIVE-LOW (OFF = 1), SW4 = LSB .. SW7 = MSB. All four ON
+    -- reads as 0, which is not a legal latency, so that position falls back to
+    -- the SD_READ_LAT default -- i.e. the rest position is the known-good value
+    -- and any sweep is a deliberate act.
+    -- FIXED, not switch-driven. Driving this from the DIP pins made the machine
+    -- SLOWER (10845 -> 7400 drystones at the same nominal latency): `sw` is an
+    -- unsynchronised asynchronous input with no input-delay constraint, so those
+    -- paths were never timing-checked, and they fed the SDRAM controller's
+    -- read-capture logic directly. The sweep it enabled did answer the question
+    -- -- only 3 boots at all -- but it must not stay in a timing-critical path.
     rd_lat_sel <= conv_std_logic_vector(SD_READ_LAT, 4);
     cpu_reset  <= reset or not boot_done;
 
@@ -479,8 +499,12 @@ begin
     -- are a blur -- and the DIP indices collided with SW1/SW2, which belong to
     -- the board's VGA line-scan generator. As text they land in a host UART
     -- capture and can be diffed between builds.
+    -- ~4s between reports (was ~1.6s at this clock, which is intrusive on a
+    -- console you are trying to use), and SW8 silences it entirely: switches are
+    -- active-low, so SW8 ON = quiet, SW8 OFF = reporting.
     perf_rep : entity work.perf_report
-        port map (clk => clk, reset => reset,
+        generic map (PERIOD => CLK_HZ * 4)
+        port map (clk => clk, reset => reset, enable => sw(7),
                   samerow => m_samerow, avgcyc => m_avgcyc, txnrate => m_txnrate,
                   tx_ready => con_tx_idle, tx_ack => perf_ack, cpu_busy => con_stb,
                   tx_byte => perf_ch, tx_stb => perf_stb);
