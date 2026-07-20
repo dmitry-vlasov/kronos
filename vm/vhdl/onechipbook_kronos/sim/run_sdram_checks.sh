@@ -15,12 +15,16 @@
 # these mutations pass again, the model has regressed to useless.
 #
 #   0  baseline      the real controller               must PASS
-#   1  refresh open  refresh without precharging first must FAIL (REFRESH)
-#   2  miss as hit   row miss treated as a row hit     must FAIL (wrong row)
-#   3  no tRCD       READ issued right after ACTIVE    must FAIL (tRCD)
+#   1  no auto-prech A10=0 on READ/WRITE, nothing else must FAIL (row left open)
+#   2  no tRCD       READ issued right after ACTIVE    must FAIL (tRCD)
+#   3  refresh open  refresh without precharging       must FAIL (REFRESH)
 #
-# Mutations 1 and 2 are the two ways the open-row policy specifically goes
-# wrong, and both are silent-corruption modes rather than obvious breakage.
+# NOTE ON POLICY. These mutations target the AUTO-PRECHARGE controller, which is
+# what this tree currently ships. An open-row version was built and reverted
+# (see git history); if it is restored, mutation 1 becomes meaningless -- A10 is
+# already 0 -- and the two mutations that matter instead are "refresh without
+# precharging first" and "treat a row miss as a row hit". The verify-it-applied
+# guard below is what makes that switchover safe rather than silent.
 #
 # KEEP THESE IN STEP WITH THE CONTROLLER. Each mutation verifies that it
 # actually applied and reports "MUTATION DID NOT APPLY" if the source has moved
@@ -87,23 +91,31 @@ mutate () {   # name, expected outcome, expected message, sed script...
     run_case "$name" "$TMP/$name.vhdl" "$expect" "$want"
 }
 
-# 1 -- refresh without closing the open row first. THE open-row bug: a real
-#      device requires every bank idle for AUTO REFRESH. Note the anchor -- the
-#      guard being removed is the `if row_open` in the ref_due branch, not the
-#      `elsif row_open` of the row-miss branch on a later line.
-mutate refresh-no-precharge FAIL "REFRESH with bank" \
-    "s|^\( *\)if row_open = '1' then|\1if false then|"
+# 1 -- drop auto-precharge only (A10 1 -> 0). The row is then left open, so the
+#      next ACTIVE to a different row is illegal. This is THE mutation the
+#      unhardened model missed completely.
+mutate no-autoprecharge FAIL "PROTOCOL" \
+    "s|sd_a <= \"00\" & '1' & '0' & col;|sd_a <= \"00\" \& '0' \& '0' \& col;|"
 
-# 2 -- treat every access as a row hit, so a row MISS reads the column out of
-#      whatever row happens to be open. Protocol-legal, hence no assertion --
-#      it surfaces as wrong data, which is why tb_sdram checks contents and not
-#      merely that the transfer completed.
-mutate rowmiss-as-hit FAIL "MISMATCH" \
-    "s|if row_open = '1' and row = cur_row and bnk = cur_bnk then|if row_open = '1' then|"
-
-# 3 -- issue READ/WRITE immediately after ACTIVE instead of waiting tRCD.
+# 2 -- issue READ/WRITE immediately after ACTIVE instead of waiting tRCD.
 mutate no-trcd FAIL "tRCD" \
     "s|delay <= T_RCD; state <= S_ACTIVE;|delay <= 0; state <= S_ACTIVE;|"
+
+# 3 -- refresh while a row is still open: mutation 1 (which leaves rows open)
+#      PLUS a shortened refresh interval, so a refresh falls BETWEEN two
+#      accesses rather than after them.
+#
+#      The interval is load-bearing and was tuned by sweep, not guessed. At the
+#      tb's own T_REFI=40 mutation 1 trips the ACTIVE check first, so this case
+#      would silently duplicate case 1 -- which is exactly what it did when
+#      first written. Too SHORT (<=4) is equally useless: refresh then starves
+#      the request path, no row is ever opened, and nothing fires at all,
+#      because refreshing an idle bank is perfectly legal. 12 lands a refresh on
+#      an open row. If this case ever reports the ACTIVE or tRCD message
+#      instead, it has stopped testing REFRESH -- re-sweep it.
+mutate refresh-row-open FAIL "REFRESH with bank" \
+    "s|sd_a <= \"00\" & '1' & '0' & col;|sd_a <= \"00\" \& '0' \& '0' \& col;|" \
+    "s|elsif ref_cnt >= T_REFI then|elsif ref_cnt >= 12 then|"
 
 echo
 if [ "$fails" -eq 0 ]; then
