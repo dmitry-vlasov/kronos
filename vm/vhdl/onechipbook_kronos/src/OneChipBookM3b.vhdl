@@ -215,6 +215,37 @@ architecture Behaviour of OneChipBookM3b is
     signal dbg_byte   : std_logic_vector(7 downto 0);
     signal readout    : std_logic;                           -- show dump instead of status
     signal is_status  : std_logic;
+
+    -- ---------------------------------------------- performance counters
+    -- Measured at the SDRAM bus, deliberately: a cache HIT never reaches this
+    -- bus, so every transaction here IS a miss. That makes the interesting
+    -- numbers observable without threading dbg_* ports down through
+    -- Kronos/DataStorage/DataCache -- and 86 stray unplaced dbg_* pins have
+    -- already cost this port one debugging session.
+    --
+    -- The controller splits the HALFWORD address as col=(8:0), row=(21:9),
+    -- so with our word address that is row = adr(18:8) and a row holds 256
+    -- WORDS. Sequential code or arrays therefore stay in one row for a long
+    -- run, which is exactly what the current auto-precharge policy throws away
+    -- by closing the row after every single word.
+    --
+    -- perf_same answers the question that decides the whole optimisation plan:
+    -- what fraction of misses go to the row we just closed? Everything is
+    -- windowed over 4096 transactions so the "rate" is a shift, never a divide.
+    signal perf_row    : std_logic_vector(10 downto 0) := (others => '1');
+    signal perf_txn    : std_logic_vector(11 downto 0) := (others => '0');
+    signal perf_same   : std_logic_vector(11 downto 0) := (others => '0');
+    signal perf_busy   : std_logic_vector(19 downto 0) := (others => '0');
+    signal perf_clk    : std_logic_vector(19 downto 0) := (others => '0');
+    signal perf_txn_w  : std_logic_vector(15 downto 0) := (others => '0');
+    -- latched results, each already scaled to one byte
+    signal m_samerow   : std_logic_vector(7 downto 0) := (others => '0');
+    signal m_avgcyc    : std_logic_vector(7 downto 0) := (others => '0');
+    signal m_txnrate   : std_logic_vector(7 downto 0) := (others => '0');
+    signal perf_sel    : std_logic;
+    signal perf_ch     : std_logic_vector(7 downto 0);
+    signal perf_stb    : std_logic;
+    signal con_tx_idle : std_logic;
     signal con_stb    : std_logic;
     signal st_byte    : std_logic_vector(7 downto 0);   -- console self-test
     signal st_stb     : std_logic;
@@ -424,8 +455,20 @@ begin
             rx_irq => dl11_rx_irq, tx_irq => dl11_tx_irq,
             uart_txd => uart_txd, uart_rxd => con_rxd,
             rx_inj => kbd_ascii, rx_inj_stb => kbd_stb,
+            tx_inj => perf_ch, tx_inj_stb => perf_stb, tx_idle => con_tx_idle,
             tx_byte => con_byte, tx_strobe => con_strobe,
             dbg_rx_ien => rx_ien_now, dbg_rbuf_rd => rbuf_rd);
+
+    -- Prints "PERF SR=xx CYC=xx RT=xx" to the console every ~2s. The counters
+    -- are unreadable on the LEDs -- they re-latch every ~2ms, so the low bits
+    -- are a blur -- and the DIP indices collided with SW1/SW2, which belong to
+    -- the board's VGA line-scan generator. As text they land in a host UART
+    -- capture and can be diffed between builds.
+    perf_rep : entity work.perf_report
+        port map (clk => clk, reset => reset,
+                  samerow => m_samerow, avgcyc => m_avgcyc, txnrate => m_txnrate,
+                  tx_ready => con_tx_idle, cpu_busy => con_stb,
+                  tx_byte => perf_ch, tx_stb => perf_stb);
 
     -- ------------------------------------------------ PS/2 keyboard (M5)
     -- Console INPUT. After "Loaded OK" the OS waits on the console, so this is
@@ -466,15 +509,30 @@ begin
     -- simulation. This drives the console from a canned sequence instead of
     -- the OS so the board can say which of the two is lying. See
     -- src/console_selftest.vhdl for how to read the result.
+    -- Held disabled: its enable used to sit on sw(1) = SW2, which belongs to the
+    -- board's VGA line-scan generator, so an innocent switch position replaced
+    -- the live console with a test pattern. Kept instantiated (not deleted) so
+    -- the self-test is one edit away if the VGA path ever needs proving again.
     selftest : entity work.console_selftest
         port map (clk => clk, reset => reset,
-                  enable => sw(1), escj => sw(2),
+                  enable => '0', escj => '0',
                   byte => st_byte, stb => st_stb);
 
-    vga_stb <= st_stb when sw(1) = '1'
-               else con_strobe or (kbd_stb and sw(0));
-    vga_ch  <= st_byte  when sw(1) = '1' else
-               con_byte when con_strobe = '1' else kbd_ascii;
+    -- SW1 and SW2 ARE NOT OURS TO USE. The board wires them to its own VGA
+    -- line-scan generator (see ONECHIPBOOK_PINOUT.md), so SW1 must stay OFF or
+    -- the font renders with half the pixels dark. The switches are ACTIVE-LOW --
+    -- OFF = logic 1 -- which meant the mandatory SW1=OFF forced sw(0)='1' and
+    -- turned LOCAL ECHO permanently on, so every keypress appeared TWICE on
+    -- screen: once from us, once from the OS's own echo.
+    --
+    -- Both features hanging off these switches were console bring-up aids and
+    -- are long obsolete: local echo proved the PS/2 chain on silicon, and the
+    -- self-test proved the VGA path before the OS could drive it. The console
+    -- has been driving a real interactive session for days. Removing them frees
+    -- SW1/SW2 completely and makes the duplication impossible rather than
+    -- switch-dependent.
+    vga_stb <= con_strobe;
+    vga_ch  <= con_byte;
 
     -- '1' is the UART idle level, so the receiver never sees a start bit
     con_rxd <= uart_rxd when UART_RX_EN else '1';
@@ -597,6 +655,67 @@ begin
         end if;
     end process;
 
+    -- ------------------------------------------------ performance counters
+    -- CPU traffic only: DMA grants are excluded, so this measures the cache's
+    -- miss stream and not the disk's.
+    perf : process (clk)
+        variable txn  : boolean;
+        variable same : boolean;
+    begin
+        if rising_edge(clk) then
+            if reset = '1' then
+                perf_txn <= (others => '0'); perf_same <= (others => '0');
+                perf_busy <= (others => '0'); perf_clk <= (others => '0');
+                perf_txn_w <= (others => '0'); perf_row <= (others => '1');
+            else
+                -- one transaction = one accepted CPU word on the SDRAM bus
+                txn  := (cpu_stb_sdram = '1' and sdc_ack = '1' and granted_dma = '0');
+                same := (cpu_adr(18 downto 8) = perf_row);
+
+                -- busy = cycles the CPU spends waiting on SDRAM. Divided by the
+                -- transaction count this is the average miss cost in cycles.
+                if cpu_stb_sdram = '1' and granted_dma = '0' then
+                    perf_busy <= perf_busy + 1;
+                end if;
+
+                if txn then
+                    perf_row <= cpu_adr(18 downto 8);
+                    if same then perf_same <= perf_same + 1; end if;
+
+                    if perf_txn = X"FFF" then          -- window of 4096 closes
+                        -- same-row fraction, scaled to 0..255: same*256/4096
+                        m_samerow <= perf_same(11 downto 4);
+                        -- average cycles per miss in 1/16ths: busy*16/4096.
+                        -- SATURATE rather than wrap: an average of 20 cycles
+                        -- would otherwise read as 64 and look BETTER than 12.
+                        if perf_busy(19 downto 16) /= "0000" then
+                            m_avgcyc <= X"FF";
+                        else
+                            m_avgcyc <= perf_busy(15 downto 8);
+                        end if;
+                        perf_txn  <= (others => '0');
+                        perf_same <= (others => '0');
+                        perf_busy <= (others => '0');
+                    else
+                        perf_txn <= perf_txn + 1;
+                    end if;
+                end if;
+
+                -- how OFTEN we miss: transactions per 2^20 clocks (~49ms here)
+                if perf_clk = X"FFFFF" then
+                    m_txnrate  <= perf_txn_w(15 downto 8);   -- txns/1M clk, /256
+                    perf_clk   <= (others => '0');
+                    perf_txn_w <= (others => '0');
+                else
+                    perf_clk <= perf_clk + 1;
+                    if txn and perf_txn_w /= X"FFFF" then
+                        perf_txn_w <= perf_txn_w + 1;
+                    end if;
+                end if;
+            end if;
+        end if;
+    end process;
+
     -- ------------------------------------------------ DIP-selected LED readout
     -- sw(7:6) = view, sw(5:0) = index. led(7:0) = the selected byte.
     --   00  live status      (default -- the normal at-a-glance boot state)
@@ -616,6 +735,15 @@ begin
                 "0" & panic_ops                     when dbg_view = "10" and dbg_idx = 2 else
                 panic_drain(7 downto 0)             when dbg_view = "10" and dbg_idx = 3 else
                 "00000" & panic_drain(10 downto 8)  when dbg_view = "10" and dbg_idx = 4 else
+                -- Performance counters, live (no panic required).
+                -- Indices 32/40/48 use ONLY sw(5:3) = SW6/SW5/SW4, deliberately:
+                -- sw(0)=SW1 is local echo and sw(1)=SW2 is the console
+                -- SELF-TEST, which replaces the console with a test pattern.
+                -- The obvious indices 33 and 34 would have required exactly
+                -- those two switches and wrecked the display being measured.
+                m_samerow                           when dbg_view = "10" and dbg_idx = 32 else
+                m_avgcyc                            when dbg_view = "10" and dbg_idx = 40 else
+                m_txnrate                           when dbg_view = "10" and dbg_idx = 48 else
                 "00" & sw(5 downto 0)               when dbg_view = "11" else
                 (others => '0');
 
@@ -624,7 +752,12 @@ begin
     -- so a good boot can never be misread as a broken one just because a DIP was
     -- left in some position, and the switches only start mattering when there is
     -- actually a dump to read out. led(8) = the panic flag in every view.
-    readout <= diag_wrote and not is_status;
+    -- ...EXCEPT the performance counters, which are only interesting while the
+    -- machine is running normally, so view 10 / index >= 32 reads out without a
+    -- panic. Everything else keeps the original rule, so a good boot still
+    -- cannot be misread as a broken one because a DIP was left somewhere.
+    perf_sel <= '1' when dbg_view = "10" and dbg_idx >= 32 else '0';
+    readout <= (diag_wrote or perf_sel) and not is_status;
     is_status <= '1' when dbg_view = "00" else '0';
 
     led(0) <= dbg_byte(0) when readout = '1' else prescaler(23);   -- heartbeat

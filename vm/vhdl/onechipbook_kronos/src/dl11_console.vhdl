@@ -42,6 +42,14 @@ entity dl11_console is
         -- serial-only instantiations need no change.
         rx_inj    : in  std_logic_vector(7 downto 0) := (others => '0');
         rx_inj_stb : in std_logic := '0';
+        -- HARDWARE transmit injection, mirroring rx_inj on the receive side:
+        -- lets on-chip logic (perf_report) print to the console without the CPU
+        -- or the OS being involved. Accepted only when the transmitter is idle,
+        -- and a CPU write always takes priority, so the OS can never lose a
+        -- character to it. Defaulted off for the serial-only instantiations.
+        tx_inj    : in  std_logic_vector(7 downto 0) := (others => '0');
+        tx_inj_stb : in std_logic := '0';
+        tx_idle   : out std_logic;
         -- debug taps
         tx_byte   : out std_logic_vector(7 downto 0);
         tx_strobe : out std_logic;
@@ -103,6 +111,7 @@ begin
     dbg_rx_ien  <= rx_ien;
     dbg_rbuf_rd <= dbg_rbuf_rd_i;
     tx_irq <= tx_ready and tx_ien;
+    tx_idle <= tx_ready;
 
     reg_dat_o <=
         (7 => rx_avail, 6 => rx_ien, others => '0') when reg_adr = "00" else
@@ -150,6 +159,15 @@ begin
                             dbg_rbuf_rd_i <= '1';
                         end if;
                     end if;
+                elsif tx_inj_stb = '1' and tx_ready = '1' then
+                    -- Hardware-injected byte. Deliberately in the ELSIF: a CPU
+                    -- register access this cycle wins outright, so on-chip
+                    -- diagnostics can never displace an OS character.
+                    tx_shift <= '1' & tx_inj & '0';      -- stop, data, start
+                    tx_bits  <= 10; tx_baud <= 0;
+                    tx_ready <= '0';
+                    tx_byte   <= tx_inj;
+                    tx_strobe <= '1';
                 end if;
 
                 -- ------------- UART TX
