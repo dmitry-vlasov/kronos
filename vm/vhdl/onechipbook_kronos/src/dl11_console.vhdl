@@ -72,7 +72,27 @@ architecture rtl of dl11_console is
     signal tx_baud   : integer range 0 to BAUD_DIV-1 := 0;
 
     -- UART RX engine (mid-bit sampling)
+    --
+    -- GLITCH FILTER -- this is not belt-and-braces, it fixes a real failure.
+    -- uart_txd is PIN_3 and uart_rxd is PIN_2: physically adjacent on the DB9.
+    -- With nothing plugged in, the ~25k weak pull-up is no match for capacitive
+    -- coupling from TX switching right next to it, and the receiver used to
+    -- start a frame on a SINGLE low sample of rxd_s2 -- a 46ns glitch. Enough of
+    -- those form a well-formed frame that the console feeds itself phantom
+    -- characters, and since each one makes the OS print, printing makes more:
+    --   OS prints -> TX toggles -> phantom char -> OS prints -> louder.
+    -- On hardware that appears as an endless stream of shell prompts that no
+    -- keystroke can stop, and it VANISHES the moment a USB-TTL is plugged in,
+    -- because the adapter drives the line from a low impedance. That is exactly
+    -- why it never reproduced while the capture cable was attached.
+    --
+    -- The PS/2 receiver has required 8 stable samples for this same reason
+    -- ("a metre of keyboard cable picks up ringing"); the UART input never got
+    -- the same treatment. A bit is BAUD_DIV = 373 clocks, so 8 samples costs
+    -- 2% of a bit and rejects anything shorter than ~370ns.
     signal rxd_s1, rxd_s2 : std_logic := '1';
+    signal rxd_hist  : std_logic_vector(7 downto 0) := (others => '1');
+    signal rxd_f     : std_logic := '1';   -- filtered line level
     signal rx_bits   : integer range 0 to 9 := 0;
     signal rx_baud   : integer range 0 to BAUD_DIV+BAUD_DIV/2 := 0;
     signal rx_shift  : std_logic_vector(7 downto 0) := (others => '0');
@@ -95,6 +115,13 @@ begin
         if rising_edge(clk) then
             tx_strobe <= '0';
             rxd_s1 <= uart_rxd; rxd_s2 <= rxd_s1;   -- 2FF synchronizer
+            -- ...then require 8 stable samples before believing a level change
+            rxd_hist <= rxd_hist(6 downto 0) & rxd_s2;
+            if rxd_hist = x"FF" then
+                rxd_f <= '1';
+            elsif rxd_hist = x"00" then
+                rxd_f <= '0';
+            end if;
 
             if reset = '1' then
                 rx_avail <= '0'; rx_ien <= '0'; tx_ien <= '0';
@@ -140,27 +167,35 @@ begin
                     end if;
                 end if;
 
-                -- ------------- UART RX
+                -- ------------- UART RX  (all decisions use the FILTERED level)
                 if rx_active = '0' then
-                    if rxd_s2 = '0' then                 -- start bit edge
+                    if rxd_f = '0' then                  -- start bit edge
                         rx_active <= '1';
                         rx_bits <= 0;
                         rx_baud <= 0;
                     end if;
                 else
+                    -- FALSE-START REJECTION. A real start bit is low for a whole
+                    -- bit time, so re-check at the half-bit point and abandon the
+                    -- frame if the line has already gone back high. Without this
+                    -- the start bit is never validated at all: the first sample
+                    -- lands at 1.5 bit times, which is the middle of DATA bit 0.
+                    if rx_bits = 0 and rx_baud = BAUD_DIV/2 - 1 and rxd_f = '1' then
+                        rx_active <= '0';
+                        rx_baud   <= 0;
                     -- first sample point: 1.5 bit times after the start edge,
                     -- then one bit time between samples
-                    if (rx_bits = 0 and rx_baud = BAUD_DIV+BAUD_DIV/2-1)
+                    elsif (rx_bits = 0 and rx_baud = BAUD_DIV+BAUD_DIV/2-1)
                        or (rx_bits /= 0 and rx_baud = BAUD_DIV-1) then
                         rx_baud <= 0;
                         if rx_bits = 8 then              -- stop bit position
                             rx_active <= '0';
-                            if rxd_s2 = '1' then         -- valid frame
+                            if rxd_f = '1' then          -- valid frame
                                 rx_data  <= rx_shift;
                                 rx_avail <= '1';
                             end if;
                         else
-                            rx_shift <= rxd_s2 & rx_shift(7 downto 1);  -- LSB first
+                            rx_shift <= rxd_f & rx_shift(7 downto 1);  -- LSB first
                             rx_bits  <= rx_bits + 1;
                         end if;
                     else
