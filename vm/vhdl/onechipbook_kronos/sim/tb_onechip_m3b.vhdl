@@ -38,7 +38,7 @@ architecture sim of tb_onechip_m3b is
     signal dq : std_logic_vector(15 downto 0);
     signal cke, csn, rasn, casn, wen, dqml, dqmh, sclk : std_logic;
 
-    signal dbg_adr : std_logic_vector(18 downto 0);
+    signal dbg_adr : std_logic_vector(22 downto 0);
     signal dbg_stb, dbg_we, dbg_ack : std_logic;
     signal dbg_dat, dbg_dati : std_logic_vector(31 downto 0);
 

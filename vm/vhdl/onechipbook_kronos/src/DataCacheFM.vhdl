@@ -418,10 +418,11 @@ begin
     -- change to test that assumption in. (Spartan-3 uses the unmodified 5.0
     -- cache; this copy is OneChipBook-specific -- see M3b qsf.)
     cache_en0 <= ((tlb_off and not a0_bus1(31)) or (tlb_hit0 and tlb_data0(tlb_tag_ce))) and mem_cacheable0;
-    -- Must track RAM_TOP in OneChipBookM3b (0x70000 = 1792 KB): cacheable is
-    -- everything below it, i.e. NOT the top eighth of the 19-bit space. This is
-    -- LIVE logic again now that the cache is real -- it gates we0 and cache_hit0.
-    mem_cacheable0 <= '0' when a0_bus1(18 downto 16) = "111" else '1';
+    -- Must track RAM_TOP in OneChipBookM3b (0x7F0000 = 31.75 MB on the 23-bit
+    -- bus): cacheable is everything below it, i.e. NOT the top 64K-word block of
+    -- the 23-bit space (0x7F0000..0x7FFFFF = the RAM_TOP gap + the 0x7FF000 I/O
+    -- page). LIVE logic now that the cache is real -- it gates we0 and cache_hit0.
+    mem_cacheable0 <= '0' when a0_bus1(22 downto 16) = "1111111" else '1';
     cache_en1 <= tlb_off or (tlb_hit1 and tlb_data1(tlb_tag_ce));
 
     -- Hit = the line is valid AND its physical tag matches the address being
