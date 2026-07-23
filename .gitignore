@@ -29,3 +29,22 @@ vm/vhdl/tang_nano_kronos/boot_rom_aggregate.txt
 # --- Stray editor / scratch output ---
 /out.txt
 /out (copy 1).txt
+
+# --- scratch: disk images, deployed Kronos binaries, console dumps (regenerable) ---
+/*.dsk
+/card.img
+vm/vhdl/onechipbook_kronos/card.img
+/*.cod
+/*.@
+/kmm
+/kmm.c
+/mmverify.c
+/sercmd_last.bin
+**/__pycache__/
+
+# --- pcc C toolchain: transient compiler logs + cpp intermediates (regen via build.sh) ---
+vm/pcc-host/**/*.err
+vm/pcc-host/**/*.pccerr
+vm/pcc-host/**/*.asmerr
+vm/pcc-host/**/*.cpperr
+vm/pcc-host/**/*.i
