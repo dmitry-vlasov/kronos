@@ -1,0 +1,5550 @@
+	.mod	"p_cgram.c"
+	.var	yylval
+	.alb
+	li	1
+	alloc
+	sw	yylval
+	.ale
+	.var	yyval
+	.alb
+	li	1
+	alloc
+	sw	yyval
+	.ale
+	.var	wloop_level
+	.inb
+ li 1
+	sw	wloop_level
+	.ine
+	.var	floop_level
+	.inb
+ li 1
+	sw	floop_level
+	.ine
+	.svr	fake
+	.inb
+	.ine
+	.svr	fakename
+	.alb
+	li	6
+	alloc
+	shl2
+	sw	fakename
+	.ale
+	.fun	mkty
+	entr	M161
+	entr	5
+	llw	7
+	llw	6
+	llw	5
+ li 0
+ li 0
+ li 33
+	store		;$args
+	li	12
+	decs
+ cx block
+	rtn
+M161	.equ	4
+	.end	mkty
+	.fun	bdty
+	entr	M164
+	entr	5
+ li 4
+ li 0
+ li 4
+ li 0
+	llw	6
+	llw	5
+	store		;$args
+	li	12
+	decs
+ cx block
+	slw 8
+	llw	5
+	jump	M166
+M167:
+M168:
+	jump	M165
+M169:
+	llw	8
+	store
+	entr	5
+	llw	7
+ stot
+	li	6
+	decs
+ cx bcon
+	lodfv
+	ssw 7
+	jump	M165
+M170:
+	llw	8
+	llw	7
+	ssw 7
+	jump	M165
+M171:
+	entr	5
+ li 247
+ stot
+	li	6
+	decs
+ cx cerror
+ drop
+	jump	M165
+M166:
+	copt
+	li	2
+	equ
+	jcnd	M173
+	drop
+	jump	M170
+M173:
+	copt
+	li	13
+	equ
+	jcnd	M174
+	drop
+	jump	M167
+M174:
+	copt
+	li	54
+	equ
+	jcnd	M175
+	drop
+	jump	M169
+M175:
+	copt
+	li	72
+	equ
+	jcnd	M176
+	drop
+	jump	M168
+M176:
+	drop
+	jump	M171
+M165:
+	llw	8
+	rtn
+M164	.equ	5
+	.end	bdty
+	.fun	dstash
+	entr	M180
+	lw curdim
+ li 999
+	geq
+	jcnd	M181
+	entr	5
+ li 248
+ stot
+	li	6
+	decs
+ cx cerror
+ drop
+M181:
+	lw curdim
+	lw  dimtab
+	add
+	llw	5
+	ssw 0
+	la	curdim
+	inc1
+	li	0
+	rtn
+M180	.equ	2
+	.end	dstash
+	.fun	savebc
+	entr	M185
+	lw psavbc
+	lw  asavbc
+	lsa 96
+	gtr
+	jcnd	M186
+	entr	5
+ li 249
+ stot
+	li	6
+	decs
+ cx cerror
+ drop
+M186:
+	lw psavbc
+	lw brklab
+	ssw 0
+	la	psavbc
+	inc1
+	lw psavbc
+	lw contlab
+	ssw 0
+	la	psavbc
+	inc1
+	lw psavbc
+	lw flostat
+	ssw 0
+	la	psavbc
+	inc1
+	lw psavbc
+	lw swx
+	ssw 0
+	la	psavbc
+	inc1
+ li 0
+	sw flostat
+	li	0
+	rtn
+M185	.equ	1
+	.end	savebc
+	.fun	resetbc
+	entr	M190
+	la	psavbc
+	copt
+	dec1
+	lsw	0
+	lsw 0
+	sw swx
+	la	psavbc
+	copt
+	dec1
+	lsw	0
+	lsw 0
+	lw flostat
+	llw	5
+	and
+	or
+	sw flostat
+	la	psavbc
+	copt
+	dec1
+	lsw	0
+	lsw 0
+	sw contlab
+	la	psavbc
+	copt
+	dec1
+	lsw	0
+	lsw 0
+	sw brklab
+	li	0
+	rtn
+M190	.equ	2
+	.end	resetbc
+	.fun	addcase
+	entr	M194
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+ cx optim
+	slw 5
+	llw	5
+	lsw 0
+ li 4
+	neq
+	jcnd	M195
+	entr	5
+ li 113
+ stot
+	li	6
+	decs
+ cx uerror
+ drop
+	li	0
+	rtn
+M195:
+	lw swp
+	lw  swtab
+	equ
+	jcnd	M197
+	entr	5
+ li 114
+ stot
+	li	6
+	decs
+ cx uerror
+ drop
+	li	0
+	rtn
+M197:
+	lw swp
+	lw  swtab
+	li 600
+ add
+	geq
+	jcnd	M198
+	entr	5
+ li 250
+ stot
+	li	6
+	decs
+ cx cerror
+ drop
+M198:
+	lw swp
+	llw	5
+	lsw 6
+	ssw 0
+	entr	5
+	lw swp
+	lsa 1
+	copt
+	store
+ cx getlab
+	lodfv
+	ssw	0
+	lsw	0
+ stot
+	li	6
+	decs
+ cx deflab
+ drop
+	la	swp
+ li 2
+	inc
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+ cx tfree
+ drop
+	li	0
+	rtn
+M194	.equ	2
+	.end	addcase
+	.fun	adddef
+	entr	M205
+	lw swx
+ li 1
+	shl
+	lw  swtab
+	lsa 1
+	add
+	lsw 0
+ li 0
+	geq
+	jcnd	M206
+	entr	5
+ li 115
+ stot
+	li	6
+	decs
+ cx uerror
+ drop
+	li	0
+	rtn
+M206:
+	lw swp
+	lw  swtab
+	equ
+	jcnd	M207
+	entr	5
+ li 116
+ stot
+	li	6
+	decs
+ cx uerror
+ drop
+	li	0
+	rtn
+M207:
+	entr	5
+	lw swx
+ li 1
+	shl
+	lw  swtab
+	lsa 1
+	add
+	copt
+	store
+ cx getlab
+	lodfv
+	ssw	0
+	lsw	0
+ stot
+	li	6
+	decs
+ cx deflab
+ drop
+	li	0
+	rtn
+M205	.equ	1
+	.end	adddef
+	.fun	swstart
+	entr	M211
+	lw swp
+	lw  swtab
+	li 600
+ add
+	geq
+	jcnd	M212
+	entr	5
+ li 250
+ stot
+	li	6
+	decs
+ cx cerror
+ drop
+M212:
+	lw swp
+	lw  swtab
+	sub
+ li 2
+	div
+	sw swx
+	lw swp
+ li 4294967295
+	ssw 1
+	la	swp
+ li 2
+	inc
+	li	0
+	rtn
+M211	.equ	1
+	.end	swstart
+	.fun	swend
+	entr	M216
+	lw swx
+	lsa 1
+ li 1
+	shl
+	lw  swtab
+	add
+	slw 5
+	llw	5
+	slw 9
+	lw swp
+ li 2
+	sub
+	slw 8
+	jump	M218
+M219:
+	llw	5
+	slw 7
+	jump	M222
+M223:
+	llw	7
+	lsw 0
+	llw	7
+	lsw 2
+	gtr
+	jcnd	M224
+	llw	7
+	lsa 2
+	slw 9
+	llw	7
+	lsw 0
+	slw 10
+	llw	7
+	llw	9
+	lsw 0
+	ssw 0
+	llw	9
+	llw	10
+	ssw 0
+	llw	7
+	lsw 1
+	slw 11
+	llw	7
+	llw	9
+	lsw 1
+	ssw 1
+	llw	9
+	llw	11
+	ssw 1
+M224:
+	lla	7
+ li 2
+	inc
+M222:
+	llw	7
+	llw	8
+	geq
+	jcnd	M223
+M221:
+	llw	9
+	slw 8
+	llw	5
+	slw 9
+M218:
+	llw	5
+	llw	8
+	geq
+	jcnd	M219
+M217:
+	llw	5
+	lsa 2
+	slw 6
+	jump	M227
+M228:
+	llw	6
+	lsw 0
+	llw	6
+ li 2
+	sub
+	lsw 0
+	equ
+	jcnd	M229
+	entr	5
+	llw	6
+	lsw 0
+	copt
+	slw 11
+ li 117
+	store		;$args
+	li	8
+	decs
+ cx uerror
+ drop
+	li	0
+	rtn
+M229:
+	lla	6
+ li 2
+	inc
+M227:
+	llw	6
+	lw swp
+	geq
+	jcnd	M228
+M226:
+	entr	5
+	lw swp
+	llw	5
+	sub
+ li 2
+	div
+	llw	5
+ li 2
+	sub
+	store		;$args
+	li	8
+	decs
+ cx genswitch
+ drop
+	llw	5
+ li 2
+	sub
+	sw swp
+	li	0
+	rtn
+M216	.equ	8
+	.end	swend
+	.fun	ftnend
+	entr	M234
+	lw retlab
+ li 4294967295
+	neq
+	jcnd	M235
+ cx efcode
+ drop
+M235:
+ li 0
+	sw retstat
+ cx tcheck
+ drop
+ li 0
+	sw curclass
+ li 4294967295
+	copt
+	sw retlab
+	copt
+	sw contlab
+	sw brklab
+ li 0
+	sw flostat
+	lw nerrors
+	not
+	jcnd	M238
+	lw psavbc
+	lw  asavbc
+	neq
+	jcnd	M239
+	entr	5
+ li 216
+ stot
+	li	6
+	decs
+ cx cerror
+ drop
+M239:
+	lw paramno
+	jcnd	M240
+	entr	5
+ li 217
+ stot
+	li	6
+	decs
+ cx cerror
+ drop
+M240:
+	lw swx
+	jcnd	M241
+	entr	5
+ li 218
+ stot
+	li	6
+	decs
+ cx cerror
+ drop
+M241:
+M238:
+	lw  asavbc
+	sw psavbc
+ li 0
+	sw paramno
+ li 128
+	sw autooff
+ li 11
+	sw regvar
+ li 1
+	sw reached
+ li 0
+	sw swx
+	lw  swtab
+	sw swp
+	li	0
+	rtn
+M234	.equ	1
+	.end	ftnend
+	.fun	yyaccpt
+	entr	M245
+ cx ftnend
+ drop
+	li	0
+	rtn
+M245	.equ	1
+	.end	yyaccpt
+	.var	yyexca
+
+ .inb
+D11111 .int
+%
+-1, 1,
+ 0, -1,
+ 2, 21,
+ 11, 21,
+ 50, 21,
+ 57, 21,
+ -2, 0,
+-1, 19,
+ 56, 80,
+ 57, 80,
+ -2, 7,
+-1, 24,
+ 58, 77,
+ -2, 79,
+-1, 26,
+ 58, 78,
+ -2, 83,
+-1, 32,
+ 52, 44,
+ -2, 42,
+-1, 34,
+ 52, 36,
+ -2, 34,
+-1, 56,
+ 53, 48,
+ 57, 48,
+ -2, 0
+%
+ lsta D11111
+ sw yyexca
+ .ine 
+	.var	yyact
+
+ .inb
+D11222 .int
+%
+   230,   228,   282,    18,   248,    88,    86,    87,    27,    92,
+    79,    46,    97,    77,    27,   195,    78,    21,   129,    10,
+     9,    14,    27,    21,    76,   128,     6,    99,    95,   231,
+   144,    21,    81,    80,    50,    16,    91,    58,   240,   241,
+   245,   301,   247,   238,   239,   234,   246,   236,   250,   249,
+    82,    74,    83,   270,   107,   229,    22,   269,    55,   242,
+    45,   300,    22,   161,    10,     9,    14,   109,   292,   226,
+    22,   285,    93,    20,    36,   256,   130,    17,    19,   265,
+    16,    27,    27,   107,   145,   149,   153,   204,    24,   105,
+    21,    21,   102,   264,    41,    43,    36,    35,   162,    90,
+   188,    95,   137,   138,   139,   140,   141,   142,   153,    65,
+    40,    42,    98,   163,   164,   165,   167,   169,   171,   173,
+   175,   176,   178,   180,   182,   183,   184,   185,   186,    22,
+    22,   277,   130,   101,   100,   190,   157,   253,   199,   111,
+     8,   187,   160,   198,   145,    94,    69,   255,    28,   152,
+   220,    70,    38,    68,    38,   154,    39,   189,    39,    73,
+   108,   133,    72,   135,    48,    67,    64,   205,    49,   206,
+    52,   207,    56,   208,   192,   209,   220,   252,   210,   214,
+   211,   136,   212,    48,    48,   134,   202,    49,    49,   130,
+   197,   156,   151,    33,    94,    10,     9,    14,    31,   224,
+   304,   289,   216,   218,   274,   155,   227,   215,    27,   158,
+   225,    16,   222,   223,   251,   197,   193,    21,   219,    71,
+    10,    63,    14,   291,   146,   278,   273,   272,   262,   196,
+   221,    56,   150,   260,   258,   259,    16,   261,   150,   263,
+    51,   267,     4,   219,   281,     9,   271,   279,    53,    30,
+   275,   276,   118,   268,   196,   115,    22,   116,   243,   191,
+   118,   280,    96,   283,   201,    47,    59,   110,    26,   114,
+    34,    32,    66,   286,   287,   101,    26,   114,   117,   248,
+    88,    86,    87,   244,   146,    79,   302,   106,    77,    94,
+   295,    78,   296,   283,   115,   297,   116,   298,   104,   118,
+     7,   131,    25,   283,    60,   303,   305,    81,    80,    29,
+    44,   200,    89,   240,   241,   245,   114,   247,   238,   239,
+   234,   246,   236,   250,   249,    82,    54,    83,    57,   107,
+   254,   159,   203,   103,   242,    96,    26,   115,    62,   116,
+    61,   115,   118,   116,    37,   120,   118,     3,   121,   120,
+   122,     2,   125,   148,   123,   124,   126,   112,   119,   114,
+   117,   112,   119,   114,   117,    84,    11,    12,     5,    23,
+    13,    15,   237,   115,   235,   116,   232,   233,   118,     1,
+     0,   120,   299,     0,   121,     0,   122,   113,   125,   127,
+   123,   124,   126,   112,   119,   114,   117,     0,     0,     0,
+     0,     0,     0,     0,     0,     0,     0,     0,     0,   115,
+     0,   116,     0,     0,   118,     0,     0,   120,   294,     0,
+   121,     0,   122,   113,   125,   127,   123,   124,   126,   112,
+   119,   114,   117,     0,     0,     0,     0,     0,     0,     0,
+     0,     0,     0,     0,     0,   115,     0,   116,     0,     0,
+   118,     0,     0,   120,   293,     0,   121,     0,   122,   113,
+   125,   127,   123,   124,   126,   112,   119,   114,   117,     0,
+     0,     0,    85,    88,    86,    87,     0,     0,    79,     0,
+     0,    77,     0,     0,    78,     0,     0,     0,     0,     0,
+   290,   115,     0,   116,     0,   113,   118,   127,     0,   120,
+    81,    80,   121,     0,   122,     0,   125,   288,   123,   124,
+   126,   112,   119,   114,   117,     0,     0,   115,    82,   116,
+    83,     0,   118,     0,     0,   120,     0,   266,   121,     0,
+   122,     0,   125,   243,   123,   124,   126,   112,   119,   114,
+   117,   113,   115,   127,   116,     0,     0,   118,     0,     0,
+   120,     0,     0,   121,     0,   122,     0,   125,     0,   123,
+   124,   126,   112,   119,   114,   117,     0,   113,   284,   127,
+     0,     0,     0,     0,     0,     0,   115,     0,   116,     0,
+     0,   118,     0,     0,     0,     0,     0,     0,     0,     0,
+     0,     0,   113,   257,   127,   115,   112,   116,   114,   117,
+   118,     0,     0,   120,     0,     0,   121,     0,   122,     0,
+   125,     0,   123,   124,   126,   112,   119,   114,   117,   115,
+     0,   116,     0,     0,   118,     0,     0,   120,     0,     0,
+   121,     0,   122,     0,   125,   213,   123,   124,   126,   112,
+   119,   114,   117,     0,   217,   113,     0,   127,     0,     0,
+     0,     0,     0,     0,     0,   115,     0,   116,     0,   115,
+   118,   116,     0,   120,   118,     0,   121,     0,   122,   113,
+   125,   127,   123,   124,   126,   112,   119,   114,   117,   112,
+   119,   114,   117,     0,     0,     0,     0,     0,     0,     0,
+     0,   115,     0,   116,     0,     0,   118,     0,     0,   120,
+   194,     0,   121,     0,   122,   113,   125,   127,   123,   124,
+   126,   112,   119,   114,   117,   115,     0,   116,     0,     0,
+   118,     0,     0,   120,     0,     0,   121,     0,   122,     0,
+   125,     0,   123,   124,   126,   112,   119,   114,   117,     0,
+     0,   113,     0,   127,    85,    88,    86,    87,     0,     0,
+    79,     0,     0,    77,     0,     0,    78,    85,    88,    86,
+    87,     0,     0,    79,     0,     0,    77,   127,     0,    78,
+     0,     0,    81,    80,     0,     0,     0,     0,     0,     0,
+     0,     0,     0,     0,     0,    81,    80,     0,     0,     0,
+    82,     0,    83,     0,     0,    85,    88,    86,    87,     0,
+   181,    79,     0,    82,    77,    83,     0,    78,    85,    88,
+    86,    87,     0,   179,    79,     0,     0,    77,     0,     0,
+    78,     0,     0,    81,    80,     0,     0,     0,     0,     0,
+     0,     0,     0,     0,     0,     0,    81,    80,     0,     0,
+     0,    82,     0,    83,     0,     0,    85,    88,    86,    87,
+     0,   177,    79,     0,    82,    77,    83,     0,    78,    85,
+    88,    86,    87,     0,   174,    79,     0,     0,    77,     0,
+     0,    78,     0,     0,    81,    80,     0,     0,     0,     0,
+     0,     0,     0,     0,     0,     0,     0,    81,    80,     0,
+     0,     0,    82,     0,    83,     0,     0,    85,    88,    86,
+    87,     0,   172,    79,     0,    82,    77,    83,     0,    78,
+    85,    88,    86,    87,     0,   170,    79,     0,     0,    77,
+     0,     0,    78,     0,     0,    81,    80,     0,     0,     0,
+     0,     0,     0,     0,     0,     0,     0,     0,    81,    80,
+     0,     0,     0,    82,     0,    83,     0,     0,    85,    88,
+    86,    87,     0,   168,    79,     0,    82,    77,    83,     0,
+    78,     0,    85,    88,    86,    87,   166,     0,    79,     0,
+     0,    77,     0,     0,    78,     0,    81,    80,     0,     0,
+     0,     0,     0,     0,   115,     0,   116,     0,     0,   118,
+    81,    80,   120,    10,    82,    14,    83,   122,   132,     0,
+    85,    88,    86,    87,   112,   119,   114,   117,    82,    16,
+    83,    85,    88,    86,    87,     0,     0,    79,     0,     0,
+    77,     0,     0,    78,    85,    88,    86,    87,    81,    80,
+    79,     0,     0,    77,     0,     0,    78,     0,     0,    81,
+    80,     0,     0,     0,     0,     0,    82,     0,    83,     0,
+     0,     0,    81,    80,     0,     0,     0,    82,     0,    83,
+     0,    75,    85,    88,    86,    87,     0,     0,    79,     0,
+    82,    77,    83,   147,    78,    85,    88,    86,    87,     0,
+     0,    79,     0,     0,    77,     0,     0,    78,     0,     0,
+    81,    80,     0,     0,   115,     0,   116,     0,     0,   118,
+     0,     0,   120,    81,    80,   121,     0,   122,    82,   125,
+    83,   123,   124,     0,   112,   119,   114,   117,     0,     0,
+   115,    82,   116,   143,     0,   118,     0,     0,   120,     0,
+     0,   121,     0,   122,     0,     0,     0,   123,     0,     0,
+   112,   119,   114,   117,   115,     0,   116,     0,     0,   118,
+     0,     0,   120,     0,     0,   121,     0,   122,     0,     0,
+     0,     0,     0,     0,   112,   119,   114,   117
+%
+ lsta D11222
+ sw yyact
+ .ine 
+	.var	yypact
+
+ .inb
+D11333 .int
+%
+ -1000,   -14, -1000, -1000, -1000,    20, -1000,   187,   211, -1000,
+   216, -1000, -1000,   146,   269,   141,   268, -1000,    40,   104,
+ -1000,   206,   206,     9,   134,   -24, -1000,   190, -1000,   187,
+   215,   187, -1000,   264, -1000, -1000, -1000, -1000,   170,   111,
+   134,   104,   114,   102,    95, -1000, -1000, -1000,   168,   107,
+  1009, -1000, -1000, -1000,    42, -1000,    79,    56, -1000,   -31,
+    80, -1000,    31, -1000, -1000,   105,  1060, -1000, -1000, -1000,
+   265, -1000, -1000,    84,   709,   946,   131,  1060,  1060,  1060,
+  1060,  1060,  1073,   960,  1022,   188, -1000, -1000, -1000,   139,
+   187,    52, -1000,   104,   133, -1000, -1000,   138,   264, -1000,
+ -1000,   104, -1000, -1000, -1000,     6,    41, -1000, -1000,   709,
+ -1000, -1000,  1060,  1060,   908,   895,   857,   844,   806,  1060,
+   793,   755,   742,  1060,  1060,  1060,  1060,  1060,    44, -1000,
+   709,   946, -1000, -1000,  1060,   257, -1000,   131,   131,   131,
+   131,   131,   131,   960,   165,   649,   204, -1000,    87,   709,
+ -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000, -1000,   162,
+    30, -1000, -1000,   249,   709, -1000,  1060,   241,  1060,   241,
+  1060,   288,  1060, -1000,  1060,   570,   653,  1060,   978,  1060,
+   335,  1060,  1138,  1114,   613,   709,   709,   126,   946,    44,
+   589, -1000,   152,  1060, -1000,   122,   179,   204,  1060, -1000,
+    79, -1000,    12,     2, -1000,   709,   709,   709,   709,   709,
+   709,   709,   709,  1060, -1000, -1000,   124, -1000,   998,   131,
+    82, -1000,    96,   122,   709, -1000, -1000,    18, -1000, -1000,
+   536, -1000,   277,   277,   183,   277,   178,   277,    36,    22,
+   470,   251, -1000,     0,   277,   177, -1000,   176,   182,  1060,
+   229,  1088, -1000, -1000,    76,   175, -1000, -1000,   208, -1000,
+  1060,   201,  1060, -1000, -1000, -1000, -1000,   511,    14, -1000,
+ -1000, -1000,  1060,  1060, -1000,   485, -1000, -1000,   150, -1000,
+   439,   173,    11,   685, -1000, -1000,   403,   367, -1000, -1000,
+ -1000,  1060,  1060, -1000, -1000,   277,   331,     4, -1000,   -16,
+ -1000, -1000,  1060,   149,   277, -1000
+%
+ lsta D11333
+ sw yypact
+ .ine 
+	.var	yypgo
+
+ .inb
+D11444 .int
+%
+     0,   379,   109,   377,   376,   374,   372,   371,   370,   369,
+     0,     2,    24,    26,   368,   140,   367,   366,    30,    15,
+   365,     9,    72,    88,   353,   351,   347,     3,   344,   340,
+   338,    29,   333,   332,     1,   331,    36,   300,   328,    12,
+    37,   326,   312,    58,   311,   310,    73,   304,   302,    25,
+    18,   301,   298,   290,   286,   283,   272
+%
+ lsta D11444
+ sw yypgo
+ .ine 
+	.var	yyr1
+
+ .inb
+D11555 .int
+%
+     0,     1,     1,    25,    25,    26,    26,    28,    26,    29,
+    30,    30,    33,    33,    35,    35,    35,    32,    32,    32,
+    14,    14,    13,    13,    13,    13,    13,    37,    15,    15,
+    15,    15,    15,    16,    16,     7,     7,    38,    38,    40,
+    40,    17,    17,     8,     8,    41,    41,    43,    43,    36,
+    44,    36,    21,    21,    21,    21,    21,    23,    23,    23,
+    23,    23,    23,    22,    22,    22,    22,    22,    22,    22,
+     9,    45,    45,    45,    27,    47,    27,    48,    48,    46,
+    46,    46,    46,    46,    49,    49,    50,    50,    39,    39,
+    42,    42,    51,    31,    52,    34,    34,    34,    34,    53,
+    34,    34,    54,    34,    34,    34,    34,    34,    34,    34,
+    34,    34,    34,    34,    55,    55,    55,     5,     4,     3,
+     6,    56,     2,    11,    11,    24,    24,    10,    10,    10,
+    10,    10,    10,    10,    10,    10,    10,    10,    10,    10,
+    10,    10,    10,    10,    10,    10,    10,    10,    10,    10,
+    10,    10,    12,    12,    12,    12,    12,    12,    12,    12,
+    12,    12,    12,    12,    12,    12,    12,    12,    12,    12,
+    18,    19,    19,    19,    19,    19,    19,    19,    20,    20
+%
+ lsta D11555
+ sw yyr1
+ .ine 
+	.var	yyr2
+
+ .inb
+D11666 .int
+%
+     0,     4,     1,     3,     3,     5,     7,     1,     9,     4,
+     4,     1,     4,     1,     7,     9,     0,     7,     5,     5,
+     2,     1,     5,     4,     3,     3,     7,     3,     2,     5,
+     7,     2,     2,    11,     5,     3,     5,     2,     6,     3,
+     7,    11,     5,     3,     5,     2,     6,     5,     3,     3,
+     1,     9,     2,     2,     7,     5,     3,     5,     7,     7,
+     9,     3,     7,     5,     7,     7,     9,     7,     7,     5,
+     5,     3,     7,     2,     2,     1,     8,     3,     2,     3,
+     3,     7,    13,     2,     2,     6,     3,     9,     0,     2,
+     0,     2,     3,     9,     3,     5,     2,     5,     5,     1,
+    13,    15,     1,    21,     5,     5,     5,     5,     7,     7,
+     2,     4,     4,     4,     5,     7,     5,     3,     9,     7,
+     9,     1,     5,     2,     1,     2,     7,     7,     7,     7,
+     7,     7,     7,     7,     7,     7,     7,     7,     7,     7,
+     9,     9,     9,     9,     9,     9,     9,     9,    11,     7,
+     7,     2,     5,     5,     5,     5,     5,     5,     5,     9,
+     9,     9,     5,     7,     7,     3,     3,     3,     3,     7,
+     5,     1,     5,    11,     5,     7,     9,     7,     5,     4
+%
+ lsta D11666
+ sw yyr2
+ .ine 
+	.var	yychk
+
+ .inb
+D11777 .int
+%
+ -1000,    -1,   -25,   -26,   256,   -14,   -13,   -37,   -15,    34,
+    33,   -17,   -16,    -8,    35,    -7,    49,    57,   -27,   -22,
+   -46,    11,    50,    -9,   -23,   -48,   256,     2,   -15,   -37,
+    33,    52,     2,    52,     2,    57,    56,   -28,    50,    54,
+   -23,   -22,   -23,   -22,   -45,    51,     2,   256,    50,    54,
+    58,    50,   -15,    33,   -41,   -43,   -15,   -38,   -40,     2,
+   -47,   -29,   -30,    51,    55,    -2,   -56,    51,    51,    51,
+    56,    51,    55,    -2,   -10,    52,   -12,    11,    14,     8,
+    31,    30,    48,    50,   -20,     2,     4,     5,     3,   -42,
+    57,   -36,   -21,   -22,   -23,    22,   256,   -39,    56,    58,
+   -46,   -22,   -31,   -32,   -52,   -13,   256,    52,    55,   -10,
+     2,    55,    26,    56,    28,     6,     8,    29,    11,    27,
+    14,    17,    19,    23,    24,    21,    25,    58,   -49,   -50,
+   -10,   -51,    52,    30,    54,    32,    50,   -12,   -12,   -12,
+   -12,   -12,   -12,    50,   -18,   -10,   -15,    51,   -24,   -10,
+    50,    53,   -43,    56,    22,    -2,    53,   -40,    -2,   -35,
+   -36,    57,    57,   -10,   -10,   -10,    58,   -10,    58,   -10,
+    58,   -10,    58,   -10,    58,   -10,   -10,    58,   -10,    58,
+   -10,    58,   -10,   -10,   -10,   -10,   -10,   -39,    56,   -49,
+   -10,     2,   -18,    51,    51,   -19,    50,    11,    56,    51,
+   -44,    -2,   -13,   -33,    57,   -10,   -10,   -10,   -10,   -10,
+   -10,   -10,   -10,    22,    53,   -50,   -39,    55,    51,   -12,
+    54,    51,   -19,   -19,   -10,   -21,    57,   -27,   -34,    53,
+   -10,   -31,    -4,    -3,    43,    -5,    45,    -6,    41,    42,
+    36,    37,    57,   256,   -55,    38,    44,    40,     2,    47,
+    46,   -10,    53,    55,    -2,    51,    57,    57,   -34,   -34,
+    50,   -34,    50,   -34,    57,    57,    57,   -10,     2,    57,
+    53,   -34,    50,    50,    22,   -10,    22,    55,    50,    39,
+   -10,    43,   -11,   -10,    57,    57,   -10,   -10,    22,    51,
+    51,    50,    57,    51,    51,   -53,   -10,   -11,   -34,    51,
+    57,    57,   -54,   -11,    51,   -34
+%
+ lsta D11777
+ sw yychk
+ .ine 
+	.var	yydef
+
+ .inb
+D11888 .int
+%
+     2,    -2,     1,     3,     4,     0,    20,    24,    25,    27,
+    28,    31,    32,     0,    43,     0,    35,     5,     0,    -2,
+    74,     0,     0,     0,    -2,     0,    -2,    61,    22,    23,
+    29,     0,    -2,     0,    -2,     6,    75,    11,     0,   121,
+    57,    63,     0,     0,     0,    69,    71,    73,     0,   121,
+     0,    70,    26,    30,    90,    45,    -2,    88,    37,    39,
+     0,     8,     0,    64,    65,     0,     0,    62,    67,    68,
+     0,    58,    59,     0,    81,     0,   151,     0,     0,     0,
+     0,     0,     0,     0,     0,   165,   166,   167,   168,     0,
+    91,    47,    49,    52,    53,   121,    56,     0,    89,   121,
+    76,    80,     9,    10,    16,     0,     0,    94,    66,   122,
+    72,    60,     0,     0,     0,     0,     0,     0,     0,     0,
+     0,     0,     0,     0,     0,     0,     0,     0,    88,    84,
+    86,     0,    92,   152,     0,     0,   179,   153,   154,   155,
+   156,   157,   158,     0,     0,     0,   171,   162,     0,   125,
+   178,    41,    46,    50,   121,    55,    33,    38,    40,    13,
+     0,    18,    19,   127,   128,   129,     0,   130,     0,   131,
+     0,   132,     0,   133,     0,   134,   135,     0,   136,     0,
+   137,     0,   138,   139,     0,   149,   150,     0,    89,    88,
+     0,   164,     0,     0,   169,   170,   171,   171,     0,   163,
+     0,    54,     0,     0,    17,   141,   142,   143,   144,   140,
+   145,   146,   147,     0,    82,    85,     0,   161,   160,   159,
+   121,   172,     0,   174,   126,    51,    14,     0,    12,    93,
+     0,    96,     0,     0,     0,     0,     0,     0,     0,     0,
+     0,     0,   110,     0,     0,     0,   117,     0,   165,     0,
+     0,   148,    87,   175,     0,   177,    15,    95,    97,    98,
+     0,     0,   124,   104,   105,   106,   107,     0,     0,   111,
+   112,   113,     0,     0,   114,     0,   116,   176,     0,   119,
+     0,     0,     0,   123,   108,   109,     0,     0,   115,   173,
+    99,     0,   124,   118,   120,     0,     0,     0,   100,     0,
+   102,   101,   124,     0,     0,   103
+%
+ lsta D11888
+ sw yydef
+ .ine 
+	.var	yydebug
+	.var	yyv
+	.alb
+	li	150
+	alloc
+	sw	yyv
+	.ale
+	.var	yys
+	.alb
+	li	150
+	alloc
+	sw	yys
+	.ale
+	.var	yypv
+	.var	yyps
+	.var	yystate
+	.var	yytmp
+	.var	yynerrs
+	.var	yyerrflag
+	.var	yychar
+	.fun	yyparse
+	entr	M265
+	lw  yyv
+	li -1
+ add
+	sw yypv
+	lw  yys
+	li -1
+ add
+	sw yyps
+ li 0
+	sw yystate
+ li 0
+	sw yytmp
+ li 0
+	sw yynerrs
+ li 0
+	sw yyerrflag
+ li 4294967295
+	sw yychar
+	jump	M266
+M267:
+	lw yypv
+	slw 6
+	lw yyps
+	slw 7
+	lw yystate
+	slw 8
+	jump	M268
+M266:
+	lw yypv
+	slw 6
+	lw yyps
+	slw 7
+	lw yystate
+	slw 8
+M269:
+	lla	7
+	copt
+	inc1
+	lsw	0
+	lw  yys
+	lsa 150
+	geq
+	jcnd	M270
+	entr	5
+ li 129
+ stot
+	li	6
+	decs
+ cx uerror
+ drop
+ li 1
+	rtn
+M270:
+	llw	7
+	llw	8
+	ssw 0
+	lla	6
+	copt
+	inc1
+	lsw	0
+	lw  yyval
+	li	1
+	move
+M268:
+	llw	8
+	lw  yypact
+	add
+	lsw 0
+	copt
+	slw 9
+ li 4294966296
+	leq
+	jcnd	M271
+	jump	M272
+M271:
+	lw yychar
+ li 0
+	lss
+	jcnd	M274
+	store
+ cx yylex
+	lodfv
+	copt
+	sw yychar
+ li 0
+	lss
+	jcnd	M274
+ li 0
+	sw yychar
+M274:
+	lla	9
+	copt
+	lw yychar
+	inc
+	lsw	0
+ li 0
+	geq
+	jcnd	M9999
+	llw	9
+ li 1168
+	geq
+	jcnd	M275
+M9999:
+	jump	M272
+M275:
+	llw	9
+	lw  yyact
+	add
+	lsw 0
+	copt
+	slw 9
+	lw  yychk
+	add
+	lsw 0
+	lw yychar
+	equ
+	jcnd	M276
+ li 4294967295
+	sw yychar
+	lw  yyval
+	lw  yylval
+	li	1
+	move
+	llw	9
+	slw 8
+	lw yyerrflag
+ li 0
+	gtr
+	jcnd	M277
+	la	yyerrflag
+	dec1
+M277:
+	jump	M269
+M276:
+M272:
+	llw	8
+	lw  yydef
+	add
+	lsw 0
+	copt
+	slw 9
+ li 4294967294
+	equ
+	jcnd	M278
+	lw yychar
+ li 0
+	lss
+	jcnd	M279
+	store
+ cx yylex
+	lodfv
+	copt
+	sw yychar
+ li 0
+	lss
+	jcnd	M279
+ li 0
+	sw yychar
+M279:
+	lw  yyexca
+	slw 10
+	jump	M281
+M282:
+	lla	10
+ li 2
+	inc
+M281:
+	llw	10
+	lsw 0
+ li 4294967295
+	equ
+	jcnd	M282
+	llw	10
+	lsw 1
+	llw	8
+	equ
+	jcnd	M282
+M280:
+	jump	M284
+M285:
+M284:
+	lla	10
+	copt
+ li 2
+	inc
+	lsw	0
+	lsw 0
+ li 0
+	geq
+	jcnd	M9998
+	llw	10
+	lsw 0
+	lw yychar
+	equ
+	jcnd	M285
+M9998:
+M283:
+	llw	10
+	lsw 1
+	copt
+	slw 9
+ li 0
+	lss
+	jcnd	M286
+ li 0
+	rtn
+M286:
+M278:
+	llw	9
+	not
+	jcnd	M287
+	lw yyerrflag
+	jump	M289
+M290:
+	entr	5
+ li 130
+ stot
+	li	6
+	decs
+ cx uerror
+ drop
+	jump	M291
+M292:
+	lw yypv
+	slw 6
+	lw yyps
+	slw 7
+	lw yystate
+	slw 8
+	la	yynerrs
+	inc1
+M291:
+M293:
+M294:
+ li 3
+	sw yyerrflag
+	jump	M296
+M297:
+	llw	7
+	lsw 0
+	lw  yypact
+	add
+	lsw 0
+ li 256
+	add
+	slw 9
+	llw	9
+ li 0
+	geq
+	jcnd	M298
+	llw	9
+ li 1168
+	lss
+	jcnd	M298
+	llw	9
+	lw  yyact
+	add
+	lsw 0
+	lw  yychk
+	add
+	lsw 0
+ li 256
+	equ
+	jcnd	M298
+	llw	9
+	lw  yyact
+	add
+	lsw 0
+	slw 8
+	jump	M269
+M298:
+	lla	7
+	dec1
+	lla	6
+	dec1
+M296:
+	llw	7
+	lw  yys
+	lss
+	jcnd	M297
+M295:
+ li 1
+	rtn
+M299:
+	lw yychar
+	not
+	jcnd	M300
+ li 1
+	rtn
+M300:
+ li 4294967295
+	sw yychar
+	jump	M268
+M289:
+	copt
+	li	0
+	equ
+	jcnd	M301
+	drop
+	jump	M290
+M301:
+	copt
+	li	1
+	equ
+	jcnd	M302
+	drop
+	jump	M293
+M302:
+	copt
+	li	2
+	equ
+	jcnd	M303
+	drop
+	jump	M294
+M303:
+	copt
+	li	3
+	equ
+	jcnd	M304
+	drop
+	jump	M299
+M304:
+	drop
+M288:
+M287:
+	llw	9
+	sw yytmp
+	llw	6
+	slw 5
+	llw	9
+	lw  yyr2
+	add
+	lsw 0
+	slw 10
+	llw	10
+ li 1
+	and
+	not
+	jcnd	M305
+	llw	10
+ li 1
+	shr
+	slw 10
+	lw  yyval
+	lla	6
+	copt
+	llw	10
+	dec
+	lsw	0
+	lsa 1
+	li	1
+	move
+	llw	9
+	lw  yyr1
+	add
+	lsw 0
+	copt
+	slw 9
+	lw  yypgo
+	add
+	lsw 0
+	lla	7
+	copt
+	llw	10
+	dec
+	lsw	0
+	lsw 0
+	add
+	lsa 1
+	slw 8
+	llw	8
+ li 1168
+	lss
+	jcnd	M9997
+	llw	8
+	lw  yyact
+	add
+	lsw 0
+	copt
+	slw 8
+	lw  yychk
+	add
+	lsw 0
+	llw	9
+	neg
+	neq
+	jcnd	M306
+M9997:
+	llw	9
+	lw  yypgo
+	add
+	lsw 0
+	lw  yyact
+	add
+	lsw 0
+	slw 8
+M306:
+	jump	M269
+M305:
+	llw	10
+ li 1
+	shr
+	slw 10
+	lw  yyval
+	lla	6
+	copt
+	llw	10
+	dec
+	lsw	0
+	lsa 1
+	li	1
+	move
+	llw	9
+	lw  yyr1
+	add
+	lsw 0
+	copt
+	slw 9
+	lw  yypgo
+	add
+	lsw 0
+	lla	7
+	copt
+	llw	10
+	dec
+	lsw	0
+	lsw 0
+	add
+	lsa 1
+	slw 8
+	llw	8
+ li 1168
+	lss
+	jcnd	M9996
+	llw	8
+	lw  yyact
+	add
+	lsw 0
+	copt
+	slw 8
+	lw  yychk
+	add
+	lsw 0
+	llw	9
+	neg
+	neq
+	jcnd	M307
+M9996:
+	llw	9
+	lw  yypgo
+	add
+	lsw 0
+	lw  yyact
+	add
+	lsw 0
+	slw 8
+M307:
+	llw	8
+	sw yystate
+	llw	7
+	sw yyps
+	llw	6
+	sw yypv
+	lw yytmp
+	jump	M309
+M310:
+ cx ftnend
+ drop
+	jump	M308
+M311:
+ li 0
+	sw curclass
+ li 0
+	sw blevel
+	jump	M308
+M312:
+ li 0
+	sw curclass
+ li 0
+	sw blevel
+	jump	M308
+M313:
+	llw	5
+ li 1
+	sub
+	lsw 0
+ li 97
+	ssw 0
+	jump	M308
+M314:
+	llw	5
+ li 2
+	sub
+	lsw 0
+ li 97
+	ssw 0
+	jump	M308
+M315:
+	entr	5
+	entr	5
+	llw	5
+	lsw 0
+	llw	5
+ li 1
+	sub
+	lsw 0
+	store		;$args
+	li	8
+	decs
+ cx tymerge
+ stot
+	lw curclass
+ li 3
+	equ
+	jcnd	M9995
+ li 3
+	jump M9994
+M9995:
+ li 5
+M9994:
+ stot
+	li	7
+	decs
+ cx defid
+ drop
+	jump	M308
+M317:
+	lw blevel
+	jcnd	M318
+	entr	5
+ li 251
+ stot
+	li	6
+	decs
+ cx cerror
+ drop
+M318:
+	lw reached
+	jcnd	M319
+	lw retstat
+ li 2
+	or
+	sw retstat
+M319:
+	llw	5
+ li 3
+	sub
+	lsw 0
+ li 97
+	ssw 0
+ cx ftnend
+ drop
+	jump	M308
+M320:
+ li 1
+	sw blevel
+	jump	M308
+M321:
+ cx bccode
+ drop
+	jump	M308
+M323:
+	llw	5
+ li 1
+	sub
+	lsw 0
+ li 97
+	ssw 0
+	jump	M308
+M324:
+	llw	5
+ li 2
+	sub
+	lsw 0
+ li 97
+	ssw 0
+	jump	M308
+M325:
+ li 0
+	sw curclass
+	llw	5
+ li 2
+	sub
+	lsw 0
+ li 97
+	ssw 0
+	jump	M308
+M326:
+ li 0
+	sw curclass
+	llw	5
+ li 1
+	sub
+	lsw 0
+ li 97
+	ssw 0
+	jump	M308
+M327:
+ li 0
+	sw curclass
+	jump	M308
+M328:
+	lw  yyval
+	store
+	entr	5
+ li 4
+ li 0
+ li 4
+	store		;$args
+	li	9
+	decs
+ cx mkty
+	lodfv
+	ssw 0
+ li 0
+	sw curclass
+	jump	M308
+M329:
+	lw  yyval
+	llw	5
+	lsw 0
+	ssw 0
+	jump	M308
+M330:
+	lw  yyval
+	store
+	entr	5
+ li 4
+ li 0
+ li 4
+	store		;$args
+	li	9
+	decs
+ cx mkty
+	lodfv
+	ssw 0
+	jump	M308
+M331:
+ li 0
+	sw curclass
+	jump	M308
+M332:
+	llw	5
+ li 2
+	sub
+	lsw 0
+	store
+	entr	5
+ li 0
+	llw	5
+	lsw 0
+	lsw 2
+	llw	5
+ li 2
+	sub
+	lsw 0
+	lsw 2
+	store		;$args
+	li	9
+	decs
+ cx types
+	lodfv
+	ssw 2
+	llw	5
+	lsw 0
+ li 97
+	ssw 0
+	jump	M308
+M333:
+	llw	5
+	lsw 0
+	sw curclass
+	jump	M308
+M334:
+	llw	5
+ li 1
+	sub
+	lsw 0
+	store
+	entr	5
+ li 0
+	llw	5
+	lsw 0
+	lsw 2
+	llw	5
+ li 1
+	sub
+	lsw 0
+	lsw 2
+	store		;$args
+	li	9
+	decs
+ cx types
+	lodfv
+	ssw 2
+	llw	5
+	lsw 0
+ li 97
+	ssw 0
+	jump	M308
+M335:
+	llw	5
+ li 2
+	sub
+	lsw 0
+	store
+	entr	5
+	llw	5
+	lsw 0
+	lsw 2
+	llw	5
+ li 1
+	sub
+	lsw 0
+	lsw 2
+	llw	5
+ li 2
+	sub
+	lsw 0
+	lsw 2
+	store		;$args
+	li	9
+	decs
+ cx types
+	lodfv
+	ssw 2
+	llw	5
+ li 1
+	sub
+	lsw 0
+	llw	5
+	lsw 0
+	copt
+ li 97
+	ssw	0
+	lsw	0
+	ssw 0
+	jump	M308
+M336:
+	lw  yyval
+	store
+	entr	5
+	llw	5
+ li 4
+	sub
+	lsw 0
+ stot
+	li	6
+	decs
+ cx dclstruct
+	lodfv
+	ssw 0
+	jump	M308
+M337:
+	lw  yyval
+	store
+	entr	5
+ li 0
+	llw	5
+	lsw 0
+	store		;$args
+	li	8
+	decs
+ cx rstruct
+	lodfv
+	ssw 0
+	lw instruct
+	sw stwart
+	jump	M308
+M338:
+	lw  yyval
+	store
+	entr	5
+ li 0
+ li 4294967295
+	store		;$args
+	li	8
+	decs
+ cx bstruct
+	lodfv
+	ssw 0
+ li 1
+	sw stwart
+	jump	M308
+M340:
+	lw  yyval
+	store
+	entr	5
+ li 0
+	llw	5
+	lsw 0
+	store		;$args
+	li	8
+	decs
+ cx bstruct
+	lodfv
+	ssw 0
+ li 1
+	sw stwart
+	jump	M308
+M341:
+	entr	5
+	llw	5
+	lsw 0
+ stot
+	li	6
+	decs
+ cx moedef
+ drop
+	jump	M308
+M343:
+	llw	5
+	lsw 0
+	sw strucoff
+	entr	5
+	llw	5
+ li 2
+	sub
+	lsw 0
+ stot
+	li	6
+	decs
+ cx moedef
+ drop
+	jump	M308
+M344:
+	lw  yyval
+	store
+	entr	5
+	llw	5
+ li 4
+	sub
+	lsw 0
+ stot
+	li	6
+	decs
+ cx dclstruct
+	lodfv
+	ssw 0
+	jump	M308
+M345:
+	lw  yyval
+	store
+	entr	5
+	llw	5
+ li 1
+	sub
+	lsw 0
+	llw	5
+	lsw 0
+	store		;$args
+	li	8
+	decs
+ cx rstruct
+	lodfv
+	ssw 0
+	jump	M308
+M346:
+	lw  yyval
+	store
+	entr	5
+	llw	5
+	lsw 0
+ li 4294967295
+	store		;$args
+	li	8
+	decs
+ cx bstruct
+	lodfv
+	ssw 0
+ li 0
+	sw stwart
+	jump	M308
+M347:
+	lw  yyval
+	store
+	entr	5
+	llw	5
+ li 1
+	sub
+	lsw 0
+	llw	5
+	lsw 0
+	store		;$args
+	li	8
+	decs
+ cx bstruct
+	lodfv
+	ssw 0
+ li 0
+	sw stwart
+	jump	M308
+M348:
+ li 0
+	sw curclass
+ li 0
+	sw stwart
+	llw	5
+ li 1
+	sub
+	lsw 0
+ li 97
+	ssw 0
+	jump	M308
+M349:
+	lw curclass
+ li 11
+	neq
+	jcnd	M350
+ li 0
+	sw curclass
+	jump	M351
+M350:
+M353	.dat	"$%dFAKE"
+	entr	5
+	lw fake
+	la	fake
+	inc1
+ lsta M353
+ shl2
+	lw  fakename
+	store		;$args
+	li	9
+	decs
+ cx sprintf
+ drop
+	entr	5
+	entr	5
+	llw	5
+	lsw 0
+ stot
+	entr	5
+ li 2
+ stot
+ li 0
+ stot
+	entr	5
+ li 1
+	lw  fakename
+	store		;$args
+	li	8
+	decs
+ cx lookup
+ stot
+	li	8
+	decs
+ cx bdty
+ stot
+	li	7
+	decs
+ cx tymerge
+ stot
+	lw curclass
+ stot
+	li	7
+	decs
+ cx defid
+ drop
+	entr	5
+ li 19
+ stot
+	li	6
+	decs
+ cx werror
+ drop
+M351:
+ li 0
+	sw stwart
+	llw	5
+	lsw 0
+ li 97
+	ssw 0
+	jump	M308
+M356:
+	entr	5
+	entr	5
+	llw	5
+	lsw 0
+	llw	5
+ li 1
+	sub
+	lsw 0
+	store		;$args
+	li	8
+	decs
+ cx tymerge
+ stot
+	lw curclass
+ stot
+	li	7
+	decs
+ cx defid
+ drop
+	lw instruct
+	sw stwart
+	jump	M308
+M357:
+	lw  yyval
+	llw	5
+ li 2
+	sub
+	lsw 0
+	ssw 0
+	jump	M308
+M358:
+	entr	5
+	entr	5
+	llw	5
+	lsw 0
+	llw	5
+ li 4
+	sub
+	lsw 0
+	store		;$args
+	li	8
+	decs
+ cx tymerge
+ stot
+	lw curclass
+ stot
+	li	7
+	decs
+ cx defid
+ drop
+	lw instruct
+	sw stwart
+	jump	M308
+M359:
+	lw instruct
+ li 2
+	and
+	not
+	jcnd	M360
+	entr	5
+ li 118
+ stot
+	li	6
+	decs
+ cx uerror
+ drop
+M360:
+	llw	5
+	lsw 0
+ li 0
+	geq
+	jcnd	M9993
+	llw	5
+	lsw 0
+ li 64
+	geq
+	jcnd	M361
+M9993:
+	entr	5
+ li 119
+ stot
+	li	6
+	decs
+ cx uerror
+ drop
+	llw	5
+ li 1
+	ssw 0
+M361:
+	entr	5
+	entr	5
+	llw	5
+ li 2
+	sub
+	lsw 0
+	llw	5
+ li 3
+	sub
+	lsw 0
+	store		;$args
+	li	8
+	decs
+ cx tymerge
+ stot
+	llw	5
+	lsw 0
+ li 64
+	or
+ stot
+	li	7
+	decs
+ cx defid
+ drop
+	lw  yyval
+ li 0
+	ssw 0
+	jump	M308
+M362:
+	lw instruct
+ li 2
+	and
+	not
+	jcnd	M363
+	entr	5
+ li 118
+ stot
+	li	6
+	decs
+ cx uerror
+ drop
+M363:
+	entr	5
+	llw	5
+ li 2
+	sub
+	lsw 0
+ li 4294967295
+	llw	5
+	lsw 0
+	lw  stab
+	store		;$args
+	li	10
+	decs
+ cx falloc
+ drop
+	lw  yyval
+ li 0
+	ssw 0
+	jump	M308
+M365:
+	lw  yyval
+ li 0
+	ssw 0
+	jump	M308
+M366:
+M367:
+	lw  yyval
+	store
+	entr	5
+ li 0
+	llw	5
+	lsw 0
+ li 13
+	store		;$args
+	li	9
+	decs
+ cx bdty
+	lodfv
+	ssw 0
+	jump	M308
+M368:
+M369:
+	lw  yyval
+	store
+	entr	5
+ li 0
+	llw	5
+ li 2
+	sub
+	lsw 0
+ li 72
+	store		;$args
+	li	9
+	decs
+ cx bdty
+	lodfv
+	ssw 0
+	jump	M308
+M370:
+M371:
+	lw  yyval
+	store
+	entr	5
+ li 0
+	llw	5
+ li 2
+	sub
+	lsw 0
+ li 54
+	store		;$args
+	li	9
+	decs
+ cx bdty
+	lodfv
+	ssw 0
+	jump	M308
+M372:
+M373:
+	llw	5
+ li 1
+	sub
+	lsw 0
+ li 0
+	leq
+	jcnd	M374
+	entr	5
+ li 20
+ stot
+	li	6
+	decs
+ cx werror
+ drop
+M374:
+	lw  yyval
+	store
+	entr	5
+	llw	5
+ li 1
+	sub
+	lsw 0
+	llw	5
+ li 3
+	sub
+	lsw 0
+ li 54
+	store		;$args
+	li	9
+	decs
+ cx bdty
+	lodfv
+	ssw 0
+	jump	M308
+M375:
+	lw  yyval
+	store
+	entr	5
+	llw	5
+	lsw 0
+ li 0
+ li 2
+	store		;$args
+	li	9
+	decs
+ cx bdty
+	lodfv
+	ssw 0
+	jump	M308
+M376:
+	lw  yyval
+	llw	5
+ li 1
+	sub
+	lsw 0
+	ssw 0
+	jump	M308
+M377:
+	jump	M367
+M378:
+	jump	M369
+M379:
+	jump	M371
+M380:
+	jump	M373
+M381:
+	lw  yyval
+	llw	5
+ li 1
+	sub
+	lsw 0
+	ssw 0
+	jump	M308
+M382:
+	lw blevel
+	jcnd	M383
+	entr	5
+ li 120
+ stot
+	li	6
+	decs
+ cx uerror
+ drop
+M383:
+	lw  yyval
+	store
+	entr	5
+ li 72
+ stot
+	entr	5
+	llw	5
+ li 2
+	sub
+	lsw 0
+ li 0
+ li 2
+	store		;$args
+	li	9
+	decs
+ cx bdty
+ stot
+ li 0
+ stot
+	li	8
+	decs
+ cx bdty
+	lodfv
+	ssw 0
+ li 0
+	sw stwart
+	jump	M308
+M384:
+	lw  yyval
+	store
+	entr	5
+ li 72
+ stot
+	entr	5
+	llw	5
+ li 1
+	sub
+	lsw 0
+ li 0
+ li 2
+	store		;$args
+	li	9
+	decs
+ cx bdty
+ stot
+ li 0
+ stot
+	li	8
+	decs
+ cx bdty
+	lodfv
+	ssw 0
+ li 0
+	sw stwart
+	jump	M308
+M385:
+ li 1
+	sw stwart
+	llw	5
+ li 1
+	sub
+	lsw 0
+ li 9
+	mul
+	lw  stab
+	lsa 2
+	add
+	lsw 0
+	not
+	jcnd	M386
+	llw	5
+ li 1
+	sub
+	lsw 0
+ li 9
+	mul
+	lw  stab
+	lsa 1
+	add
+ li 32
+	ssw 0
+M386:
+	jump	M308
+M387:
+	entr	5
+	llw	5
+	lsw 0
+ stot
+	li	6
+	decs
+ cx ftnarg
+ drop
+ li 1
+	sw stwart
+	jump	M308
+M389:
+	entr	5
+	llw	5
+	lsw 0
+ stot
+	li	6
+	decs
+ cx ftnarg
+ drop
+ li 1
+	sw stwart
+	jump	M308
+M390:
+	lw  yyval
+	llw	5
+ li 2
+	sub
+	lsw 0
+	ssw 0
+	jump	M308
+M391:
+	entr	5
+	lw curclass
+	llw	5
+	copt
+	store
+	entr	5
+	llw	5
+	lsw 0
+	llw	5
+ li 1
+	sub
+	lsw 0
+	store		;$args
+	li	8
+	decs
+ cx tymerge
+	lodfv
+	ssw	0
+	lsw	0
+	store		;$args
+	li	8
+	decs
+ cx defid
+ drop
+	entr	5
+	llw	5
+	lsw 0
+	lsw 7
+ stot
+	li	6
+	decs
+ cx beginit
+ drop
+	jump	M308
+M393:
+	entr	5
+	entr	5
+	llw	5
+	lsw 0
+	llw	5
+ li 1
+	sub
+	lsw 0
+	store		;$args
+	li	8
+	decs
+ cx tymerge
+ stot
+	li	6
+	decs
+ cx nidcl
+ drop
+	jump	M308
+M395:
+	entr	5
+	entr	5
+	llw	5
+	lsw 0
+	llw	5
+ li 1
+	sub
+	lsw 0
+	store		;$args
+	li	8
+	decs
+ cx tymerge
+ stot
+	entr	5
+	lw curclass
+ stot
+	li	6
+	decs
+ cx uclass
+ stot
+	li	7
+	decs
+ cx defid
+ drop
+	jump	M308
+M397:
+	entr	5
+	llw	5
+	lsw 0
+ stot
+	li	6
+	decs
+ cx doinit
+ drop
+ cx endinit
+ drop
+	jump	M308
+M400:
+ cx endinit
+ drop
+	jump	M308
+M401:
+	entr	5
+	llw	5
+	lsw 0
+ stot
+	li	6
+	decs
+ cx doinit
+ drop
+	jump	M308
+M402:
+ cx irbrace
+ drop
+	jump	M308
+M404:
+ cx ilbrace
+ drop
+	jump	M308
+M406:
+	la	blevel
+	dec1
+	lw blevel
+ li 1
+	equ
+	jcnd	M407
+ li 0
+	sw blevel
+M407:
+	entr	5
+	lw blevel
+ stot
+	li	6
+	decs
+ cx clearst
+ drop
+	la	psavbc
+	copt
+	dec1
+	lsw	0
+	lsw 0
+	sw autooff
+	la	psavbc
+	copt
+	dec1
+	lsw	0
+	lsw 0
+	sw regvar
+	jump	M308
+M409:
+	lw blevel
+ li 1
+	equ
+	jcnd	M410
+ cx dclargs
+ drop
+M410:
+	la	blevel
+	inc1
+	lw psavbc
+	lw  asavbc
+	lsa 98
+	gtr
+	jcnd	M412
+	entr	5
+ li 252
+ stot
+	li	6
+	decs
+ cx cerror
+ drop
+M412:
+	lw psavbc
+	lw regvar
+	ssw 0
+	la	psavbc
+	inc1
+	lw psavbc
+	lw autooff
+	ssw 0
+	la	psavbc
+	inc1
+	jump	M308
+M413:
+	entr	5
+	llw	5
+ li 1
+	sub
+	lsw 0
+ stot
+	li	6
+	decs
+ cx ecomp
+ drop
+	jump	M308
+M415:
+	entr	5
+	llw	5
+ li 1
+	sub
+	lsw 0
+ stot
+	li	6
+	decs
+ cx deflab
+ drop
+ li 1
+	sw reached
+	jump	M308
+M416:
+	llw	5
+ li 1
+	sub
+	lsw 0
+ li 4294967295
+	neq
+	jcnd	M417
+	entr	5
+	llw	5
+ li 1
+	sub
+	lsw 0
+ stot
+	li	6
+	decs
+ cx deflab
+ drop
+ li 1
+	sw reached
+M417:
+	jump	M308
+M418:
+ cx savebc
+ drop
+	lw reached
+	not
+	jcnd	M419
+	entr	5
+ li 22
+ stot
+	li	6
+	decs
+ cx werror
+ drop
+M419:
+ li 1
+	sw reached
+ cx getlab
+	sw brklab
+ cx getlab
+	sw contlab
+	lw wloop_level
+ li 1
+	equ
+	jcnd	M420
+	llw	5
+ li 1
+	sub
+	lsw 0
+	lsw 0
+ li 4
+	equ
+	jcnd	M421
+	llw	5
+ li 1
+	sub
+	lsw 0
+	lsw 6
+	jcnd	M421
+ li 16
+	sw flostat
+	entr	5
+	llw	5
+ li 1
+	sub
+	lsw 0
+ stot
+	li	6
+	decs
+ cx tfree
+ drop
+	entr	5
+	lw contlab
+ stot
+	li	6
+	decs
+ cx deflab
+ drop
+	jump	M422
+M421:
+	entr	5
+	lw contlab
+ stot
+	li	6
+	decs
+ cx branch
+ drop
+	entr	5
+	lw  yyval
+	copt
+	store
+ cx getlab
+	lodfv
+	ssw	0
+	lsw	0
+ stot
+	li	6
+	decs
+ cx deflab
+ drop
+M422:
+	jump	M424
+M420:
+	entr	5
+ li 296
+ stot
+	li	6
+	decs
+ cx cerror
+ drop
+M424:
+	jump	M308
+M425:
+	lw wloop_level
+ li 1
+	equ
+	jcnd	M426
+	lw flostat
+ li 16
+	and
+	jcnd	M427
+	entr	5
+	lw contlab
+ stot
+	li	6
+	decs
+ cx branch
+ drop
+	jump	M428
+M427:
+ li 1
+	sw reached
+	entr	5
+	lw contlab
+ stot
+	li	6
+	decs
+ cx deflab
+ drop
+	entr	5
+	entr	5
+ li 109
+ stot
+	entr	5
+ li 0
+	llw	5
+ li 3
+	sub
+	lsw 0
+ li 76
+	store		;$args
+	li	9
+	decs
+ cx buildtree
+ stot
+	entr	5
+	llw	5
+ li 1
+	sub
+	lsw 0
+ stot
+	li	6
+	decs
+ cx bcon
+ stot
+	li	8
+	decs
+ cx buildtree
+ stot
+	li	6
+	decs
+ cx ecomp
+ drop
+M428:
+	jump	M429
+M426:
+	entr	5
+ li 296
+ stot
+	li	6
+	decs
+ cx cerror
+ drop
+M429:
+	lw flostat
+ li 2
+	and
+	not
+	jcnd	M9991
+	lw flostat
+ li 16
+	and
+	not
+	jcnd	M9992
+M9991:
+ li 1
+	jump M9990
+M9992:
+ li 0
+M9990:
+	sw reached
+	entr	5
+	lw brklab
+ stot
+	li	6
+	decs
+ cx deflab
+ drop
+	entr	5
+ li 0
+ stot
+	li	6
+	decs
+ cx resetbc
+ drop
+	jump	M308
+M430:
+	entr	5
+	lw contlab
+ stot
+	li	6
+	decs
+ cx deflab
+ drop
+	lw flostat
+ li 4
+	and
+	jcnd	M431
+ li 1
+	sw reached
+M431:
+	entr	5
+	entr	5
+ li 109
+ stot
+	entr	5
+ li 0
+	llw	5
+ li 2
+	sub
+	lsw 0
+ li 76
+	store		;$args
+	li	9
+	decs
+ cx buildtree
+ stot
+	entr	5
+	llw	5
+ li 6
+	sub
+	lsw 0
+ stot
+	li	6
+	decs
+ cx bcon
+ stot
+	li	8
+	decs
+ cx buildtree
+ stot
+	li	6
+	decs
+ cx ecomp
+ drop
+	entr	5
+	lw brklab
+ stot
+	li	6
+	decs
+ cx deflab
+ drop
+ li 1
+	sw reached
+	entr	5
+ li 0
+ stot
+	li	6
+	decs
+ cx resetbc
+ drop
+	jump	M308
+M432:
+	llw	5
+ li 3
+	sub
+	lsw 0
+	jcnd	M433
+	entr	5
+	llw	5
+ li 3
+	sub
+	lsw 0
+ stot
+	li	6
+	decs
+ cx ecomp
+ drop
+	jump	M434
+M433:
+	lw reached
+	not
+	jcnd	M435
+	entr	5
+ li 22
+ stot
+	li	6
+	decs
+ cx werror
+ drop
+M435:
+M434:
+ cx savebc
+ drop
+ cx getlab
+	sw contlab
+ cx getlab
+	sw brklab
+ li 1
+	sw reached
+	lw floop_level
+ li 1
+	equ
+	jcnd	M436
+	llw	5
+ li 1
+	sub
+	lsw 0
+	not
+	jcnd	M437
+	lw flostat
+ li 16
+	or
+	sw flostat
+	jump	M438
+M437:
+	llw	5
+ li 1
+	sub
+	lsw 0
+	lsw 0
+ li 4
+	equ
+	jcnd	M439
+	llw	5
+ li 1
+	sub
+	lsw 0
+	lsw 6
+	jcnd	M439
+	lw flostat
+ li 16
+	or
+	sw flostat
+	entr	5
+	llw	5
+ li 1
+	sub
+	lsw 0
+ stot
+	li	6
+	decs
+ cx tfree
+ drop
+	llw	5
+ li 1
+	sub
+ li 0
+	ssw 0
+	jump	M440
+M439:
+	entr	5
+	llw	5
+ li 5
+	sub
+	copt
+	store
+ cx getlab
+	lodfv
+	ssw	0
+	lsw	0
+ stot
+	li	6
+	decs
+ cx branch
+ drop
+M440:
+M438:
+	entr	5
+	lw  yyval
+	copt
+	store
+ cx getlab
+	lodfv
+	ssw	0
+	lsw	0
+ stot
+	li	6
+	decs
+ cx deflab
+ drop
+	jump	M441
+M436:
+	entr	5
+ li 296
+ stot
+	li	6
+	decs
+ cx cerror
+ drop
+M441:
+	jump	M308
+M442:
+	lw flostat
+ li 4
+	and
+	jcnd	M443
+	entr	5
+	lw contlab
+ stot
+	li	6
+	decs
+ cx deflab
+ drop
+ li 1
+	sw reached
+M443:
+	llw	5
+ li 2
+	sub
+	lsw 0
+	jcnd	M444
+	entr	5
+	llw	5
+ li 2
+	sub
+	lsw 0
+ stot
+	li	6
+	decs
+ cx ecomp
+ drop
+M444:
+	lw floop_level
+ li 1
+	equ
+	jcnd	M445
+	llw	5
+ li 5
+	sub
+	lsw 0
+	jcnd	M446
+	entr	5
+	llw	5
+ li 9
+	sub
+	lsw 0
+ stot
+	li	6
+	decs
+ cx deflab
+ drop
+M446:
+	llw	5
+ li 5
+	sub
+	lsw 0
+	jcnd	M447
+	entr	5
+	entr	5
+ li 109
+ stot
+	entr	5
+ li 0
+	llw	5
+ li 5
+	sub
+	lsw 0
+ li 76
+	store		;$args
+	li	9
+	decs
+ cx buildtree
+ stot
+	entr	5
+	llw	5
+ li 3
+	sub
+	lsw 0
+ stot
+	li	6
+	decs
+ cx bcon
+ stot
+	li	8
+	decs
+ cx buildtree
+ stot
+	li	6
+	decs
+ cx ecomp
+ drop
+	jump	M448
+M447:
+	entr	5
+	llw	5
+ li 3
+	sub
+	lsw 0
+ stot
+	li	6
+	decs
+ cx branch
+ drop
+M448:
+	jump	M449
+M445:
+	entr	5
+ li 296
+ stot
+	li	6
+	decs
+ cx cerror
+ drop
+M449:
+	entr	5
+	lw brklab
+ stot
+	li	6
+	decs
+ cx deflab
+ drop
+	lw flostat
+ li 2
+	and
+	not
+	jcnd	M9988
+	lw flostat
+ li 16
+	and
+	not
+	jcnd	M9989
+M9988:
+ li 1
+	jump M9987
+M9989:
+ li 0
+M9987:
+	sw reached
+	entr	5
+ li 0
+ stot
+	li	6
+	decs
+ cx resetbc
+ drop
+	jump	M308
+M450:
+	lw reached
+	jcnd	M451
+	entr	5
+	lw brklab
+ stot
+	li	6
+	decs
+ cx branch
+ drop
+M451:
+	entr	5
+	llw	5
+ li 1
+	sub
+	lsw 0
+ stot
+	li	6
+	decs
+ cx deflab
+ drop
+ cx swend
+ drop
+	entr	5
+	lw brklab
+ stot
+	li	6
+	decs
+ cx deflab
+ drop
+	lw flostat
+ li 2
+	and
+	not
+	jcnd	M9986
+	lw flostat
+ li 8
+	and
+	not
+	jcnd	M452
+M9986:
+ li 1
+	sw reached
+M452:
+	entr	5
+ li 4
+ stot
+	li	6
+	decs
+ cx resetbc
+ drop
+	jump	M308
+M453:
+	lw brklab
+ li 4294967295
+	equ
+	jcnd	M454
+	entr	5
+ li 121
+ stot
+	li	6
+	decs
+ cx uerror
+ drop
+	jump	M455
+M454:
+	lw reached
+	jcnd	M456
+	entr	5
+	lw brklab
+ stot
+	li	6
+	decs
+ cx branch
+ drop
+M456:
+M455:
+	lw flostat
+ li 2
+	or
+	sw flostat
+	lw brkflag
+	jcnd	M457
+	jump	M458
+M457:
+ li 0
+	sw reached
+	jump	M308
+M459:
+	lw contlab
+ li 4294967295
+	equ
+	jcnd	M460
+	entr	5
+ li 122
+ stot
+	li	6
+	decs
+ cx uerror
+ drop
+	jump	M461
+M460:
+	entr	5
+	lw contlab
+ stot
+	li	6
+	decs
+ cx branch
+ drop
+M461:
+	lw flostat
+ li 4
+	or
+	sw flostat
+	jump	M458
+M462:
+	lw retstat
+ li 2
+	or
+	sw retstat
+	lw curftn
+ li 9
+	mul
+	lw  stab
+	lsa 1
+	add
+	lsw 0
+ li 15
+	and
+	jcnd	M463
+M465	.dat	"\11li\11\
+0\12"
+	entr	5
+ lsta M465
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+M463:
+	entr	5
+	lw retlab
+ stot
+	li	6
+	decs
+ cx branch
+ drop
+M458:
+	lw reached
+	not
+	jcnd	M466
+	entr	5
+ li 18
+ stot
+	li	6
+	decs
+ cx werror
+ drop
+M466:
+ li 0
+	sw reached
+	jump	M308
+M467:
+	lw curftn
+	sw idname
+	entr	5
+ li 0
+ li 0
+ li 2
+	store		;$args
+	li	9
+	decs
+ cx buildtree
+	slw 6
+	llw	6
+	lsw 2
+ li 32
+	equ
+	jcnd	M468
+	entr	5
+	lw idname
+ li 9
+	mul
+	lw  stab
+	add
+	lsw 0
+ li 123
+	store		;$args
+	li	8
+	decs
+ cx uerror
+ drop
+M468:
+	llw	6
+	llw	6
+	lsw 2
+	li	-4
+	and
+	li	2
+	ror
+ li 4294967280
+	and
+	llw	6
+	lsw 2
+ li 15
+	and
+	or
+	ssw 2
+	entr	5
+	llw	5
+ li 1
+	sub
+	lsw 0
+	llw	6
+ li 36
+	store		;$args
+	li	9
+	decs
+ cx buildtree
+	slw 6
+	llw	6
+	lsw 6
+ li 97
+	ssw 0
+	llw	6
+ li 97
+	ssw 0
+	entr	5
+	entr	5
+ li 0
+	llw	6
+	lsw 7
+ li 108
+	store		;$args
+	li	9
+	decs
+ cx buildtree
+ stot
+	li	6
+	decs
+ cx ecomp
+ drop
+	lw retstat
+ li 1
+	or
+	sw retstat
+	entr	5
+	lw retlab
+ stot
+	li	6
+	decs
+ cx branch
+ drop
+ li 0
+	sw reached
+	jump	M308
+M469:
+	entr	5
+ li 4
+ li 0
+ li 52
+ li 0
+ li 0
+ li 97
+	store		;$args
+	li	12
+	decs
+ cx block
+	slw 6
+	llw	6
+	llw	5
+ li 1
+	sub
+	lsw 0
+	copt
+	sw idname
+	ssw 7
+	entr	5
+ li 7
+	llw	6
+	store		;$args
+	li	8
+	decs
+ cx defid
+ drop
+	lw idname
+ li 9
+	mul
+	lw  stab
+	lsa 8
+	add
+	lw lineno
+	neg
+	ssw 0
+	entr	5
+	lw idname
+ li 9
+	mul
+	lw  stab
+	lsa 5
+	add
+	lsw 0
+ stot
+	li	6
+	decs
+ cx branch
+ drop
+	jump	M458
+M470:
+	entr	5
+ li 6
+ li 0
+ li 52
+ li 0
+ li 0
+ li 97
+	store		;$args
+	li	12
+	decs
+ cx block
+	slw 6
+	llw	6
+	llw	5
+ li 1
+	sub
+	lsw 0
+	ssw 7
+	entr	5
+ li 6
+	llw	6
+	store		;$args
+	li	8
+	decs
+ cx defid
+ drop
+ li 1
+	sw reached
+	jump	M308
+M471:
+	entr	5
+	llw	5
+ li 1
+	sub
+	lsw 0
+ stot
+	li	6
+	decs
+ cx addcase
+ drop
+ li 1
+	sw reached
+	jump	M308
+M472:
+ li 1
+	sw reached
+ cx adddef
+ drop
+	lw flostat
+ li 8
+	or
+	sw flostat
+	jump	M308
+M473:
+ cx savebc
+ drop
+	lw reached
+	not
+	jcnd	M474
+	entr	5
+ li 22
+ stot
+	li	6
+	decs
+ cx werror
+ drop
+M474:
+ cx getlab
+	sw brklab
+ cx getlab
+	sw contlab
+	entr	5
+	lw  yyval
+	copt
+	store
+ cx getlab
+	lodfv
+	ssw	0
+	lsw	0
+ stot
+	li	6
+	decs
+ cx deflab
+ drop
+ li 1
+	sw reached
+	jump	M308
+M475:
+	entr	5
+	entr	5
+ li 109
+ stot
+	llw	5
+ li 1
+	sub
+	lsw 0
+ stot
+	entr	5
+	lw  yyval
+	copt
+	store
+ cx getlab
+	lodfv
+	ssw	0
+	lsw	0
+ stot
+	li	6
+	decs
+ cx bcon
+ stot
+	li	8
+	decs
+ cx buildtree
+ stot
+	li	6
+	decs
+ cx ecomp
+ drop
+ li 1
+	sw reached
+	jump	M308
+M476:
+	lw reached
+	jcnd	M477
+	entr	5
+	lw  yyval
+	copt
+	store
+ cx getlab
+	lodfv
+	ssw	0
+	lsw	0
+ stot
+	li	6
+	decs
+ cx branch
+ drop
+	jump	M478
+M477:
+	lw  yyval
+ li 4294967295
+	ssw 0
+M478:
+	entr	5
+	llw	5
+ li 2
+	sub
+	lsw 0
+ stot
+	li	6
+	decs
+ cx deflab
+ drop
+ li 1
+	sw reached
+	jump	M308
+M479:
+ cx savebc
+ drop
+ cx getlab
+	sw brklab
+	entr	5
+	entr	5
+ li 0
+	llw	5
+ li 1
+	sub
+	lsw 0
+ li 108
+	store		;$args
+	li	9
+	decs
+ cx buildtree
+ stot
+	li	6
+	decs
+ cx ecomp
+ drop
+	entr	5
+	lw  yyval
+	copt
+	store
+ cx getlab
+	lodfv
+	ssw	0
+	lsw	0
+ stot
+	li	6
+	decs
+ cx branch
+ drop
+ cx swstart
+ drop
+ li 0
+	sw reached
+	jump	M308
+M480:
+	lw  yyval
+	lw instruct
+	ssw 0
+ li 0
+	copt
+	sw instruct
+	sw stwart
+	jump	M308
+M481:
+	lw  yyval
+	store
+	entr	5
+	llw	5
+	lsw 0
+ stot
+	li	6
+	decs
+ cx icons
+	lodfv
+	ssw 0
+	llw	5
+ li 1
+	sub
+	lsw 0
+	sw instruct
+	jump	M308
+M483:
+	lw  yyval
+ li 0
+	ssw 0
+	jump	M308
+M484:
+	jump	M485
+M486:
+M487:
+	lw yychar
+ li 26
+	neq
+	jcnd	M9985
+	lw yychar
+ li 27
+	neq
+	jcnd	M9985
+	lw yychar
+ li 14
+	neq
+	jcnd	M9985
+	lw yychar
+ li 17
+	neq
+	jcnd	M9985
+	lw yychar
+ li 19
+	equ
+	jcnd	M488
+M9985:
+M489:
+	lw hflag
+	jcnd	M490
+	entr	5
+ li 23
+ stot
+	li	6
+	decs
+ cx werror
+ drop
+M490:
+M488:
+M485:
+	lw  yyval
+	store
+	entr	5
+	llw	5
+	lsw 0
+	llw	5
+ li 2
+	sub
+	lsw 0
+	llw	5
+ li 1
+	sub
+	lsw 0
+	store		;$args
+	li	9
+	decs
+ cx buildtree
+	lodfv
+	ssw 0
+	jump	M308
+M491:
+	llw	5
+ li 1
+	sub
+ li 59
+	ssw 0
+	jump	M485
+M492:
+	jump	M485
+M493:
+	lw yychar
+ li 29
+	equ
+	jcnd	M494
+	jump	M489
+M494:
+	jump	M485
+M495:
+	lw yychar
+ li 29
+	equ
+	jcnd	M496
+	jump	M489
+M496:
+	jump	M485
+M497:
+	lw yychar
+ li 6
+	neq
+	jcnd	M9984
+	lw yychar
+ li 8
+	equ
+	jcnd	M498
+M9984:
+	jump	M489
+M498:
+	jump	M485
+M499:
+	jump	M485
+M500:
+	jump	M487
+M501:
+	lw yychar
+ li 26
+	neq
+	jcnd	M9983
+	lw yychar
+ li 27
+	equ
+	jcnd	M502
+M9983:
+	jump	M487
+M502:
+	jump	M485
+M503:
+	lw yychar
+ li 26
+	neq
+	jcnd	M9982
+	lw yychar
+ li 27
+	equ
+	jcnd	M504
+M9982:
+	jump	M487
+M504:
+	jump	M485
+M505:
+	lw yychar
+ li 26
+	neq
+	jcnd	M9981
+	lw yychar
+ li 27
+	equ
+	jcnd	M506
+M9981:
+	jump	M487
+M506:
+	jump	M485
+M507:
+	jump	M485
+M508:
+	jump	M485
+M509:
+M510:
+	lw  yyval
+	store
+	entr	5
+	llw	5
+	lsw 0
+	llw	5
+ li 3
+	sub
+	lsw 0
+	llw	5
+ li 2
+	sub
+	lsw 0
+	lsa 1
+	store		;$args
+	li	9
+	decs
+ cx buildtree
+	lodfv
+	ssw 0
+	jump	M308
+M511:
+	jump	M510
+M512:
+	jump	M510
+M513:
+	jump	M510
+M514:
+	jump	M510
+M515:
+	jump	M510
+M516:
+	jump	M510
+M517:
+	jump	M510
+M518:
+	lw  yyval
+	store
+	entr	5
+ li 21
+ stot
+	llw	5
+ li 4
+	sub
+	lsw 0
+ stot
+	entr	5
+	llw	5
+	lsw 0
+	llw	5
+ li 2
+	sub
+	lsw 0
+ li 22
+	store		;$args
+	li	9
+	decs
+ cx buildtree
+ stot
+	li	8
+	decs
+ cx buildtree
+	lodfv
+	ssw 0
+	jump	M308
+M519:
+	entr	5
+ li 24
+ stot
+	li	6
+	decs
+ cx werror
+ drop
+	jump	M485
+M520:
+	jump	M485
+M521:
+	lw  yyval
+	store
+	entr	5
+	llw	5
+	lsw 0
+ stot
+	llw	5
+ li 1
+	sub
+	lsw 0
+ stot
+	entr	5
+ li 1
+ stot
+	li	6
+	decs
+ cx bcon
+ stot
+	li	8
+	decs
+ cx buildtree
+	lodfv
+	ssw 0
+	jump	M308
+M522:
+M523:
+	lw  yyval
+	store
+	entr	5
+ li 0
+	llw	5
+	lsw 0
+	llw	5
+ li 1
+	sub
+	lsw 0
+	lsa 2
+	store		;$args
+	li	9
+	decs
+ cx buildtree
+	lodfv
+	ssw 0
+	jump	M308
+M524:
+	llw	5
+	lsw 0
+	lsw 2
+ li 48
+	and
+ li 32
+	neq
+	jcnd	M9980
+	llw	5
+	lsw 0
+	lsw 2
+ li 48
+	and
+ li 48
+	equ
+	jcnd	M525
+M9980:
+	entr	5
+ li 25
+ stot
+	li	6
+	decs
+ cx werror
+ drop
+	lw  yyval
+	llw	5
+	lsw 0
+	ssw 0
+	jump	M526
+M525:
+	jump	M523
+M526:
+	jump	M308
+M527:
+	jump	M523
+M528:
+	lw  yyval
+	store
+	entr	5
+ li 0
+	llw	5
+	lsw 0
+	llw	5
+ li 1
+	sub
+	lsw 0
+	store		;$args
+	li	9
+	decs
+ cx buildtree
+	lodfv
+	ssw 0
+	jump	M308
+M529:
+	lw  yyval
+	store
+	entr	5
+	llw	5
+ li 1
+	sub
+	lsw 0
+ li 78
+	equ
+	jcnd	M9979
+ li 7
+	jump M9978
+M9979:
+ li 9
+M9978:
+ stot
+	llw	5
+	lsw 0
+ stot
+	entr	5
+ li 1
+ stot
+	li	6
+	decs
+ cx bcon
+ stot
+	li	8
+	decs
+ cx buildtree
+	lodfv
+	ssw 0
+	jump	M308
+M530:
+	lw  yyval
+	store
+	entr	5
+	llw	5
+	lsw 0
+ stot
+	li	6
+	decs
+ cx doszof
+	lodfv
+	ssw 0
+	jump	M308
+M531:
+	lw  yyval
+	store
+	entr	5
+	llw	5
+	lsw 0
+	llw	5
+ li 2
+	sub
+	lsw 0
+ li 111
+	store		;$args
+	li	9
+	decs
+ cx buildtree
+	lodfv
+	ssw 0
+	lw yyval
+	lsw 0
+	lsw 0
+ li 4
+	neq
+	jcnd	M532
+	lw yyval
+	lsw 0
+	lsw 6
+ li 97
+	ssw 0
+	lw yyval
+	lsw 0
+ li 97
+	ssw 0
+	lw  yyval
+	lw yyval
+	lsw 0
+	lsw 7
+	ssw 0
+M532:
+	jump	M308
+M533:
+	lw  yyval
+	store
+	entr	5
+	llw	5
+ li 1
+	sub
+	lsw 0
+ stot
+	li	6
+	decs
+ cx doszof
+	lodfv
+	ssw 0
+	jump	M308
+M534:
+	lw  yyval
+	store
+	entr	5
+ li 13
+ stot
+	entr	5
+	llw	5
+ li 1
+	sub
+	lsw 0
+	llw	5
+ li 3
+	sub
+	lsw 0
+ li 6
+	store		;$args
+	li	9
+	decs
+ cx buildtree
+ stot
+ li 0
+ stot
+	li	8
+	decs
+ cx buildtree
+	lodfv
+	ssw 0
+	jump	M308
+M535:
+	lw  yyval
+	store
+	entr	5
+ li 0
+	llw	5
+ li 1
+	sub
+	lsw 0
+ li 72
+	store		;$args
+	li	9
+	decs
+ cx buildtree
+	lodfv
+	ssw 0
+	jump	M308
+M536:
+	lw  yyval
+	store
+	entr	5
+	llw	5
+ li 1
+	sub
+	lsw 0
+	llw	5
+ li 2
+	sub
+	lsw 0
+ li 70
+	store		;$args
+	li	9
+	decs
+ cx buildtree
+	lodfv
+	ssw 0
+	jump	M308
+M537:
+	llw	5
+ li 1
+	sub
+	lsw 0
+ li 68
+	equ
+	jcnd	M538
+	entr	5
+	llw	5
+ li 2
+	sub
+	lsw 0
+ stot
+	li	6
+	decs
+ cx notlval
+	jcnd	M540
+	entr	5
+ li 124
+ stot
+	li	6
+	decs
+ cx uerror
+ drop
+M540:
+	llw	5
+ li 2
+	sub
+	store
+	entr	5
+ li 0
+	llw	5
+ li 2
+	sub
+	lsw 0
+ li 16
+	store		;$args
+	li	9
+	decs
+ cx buildtree
+	lodfv
+	ssw 0
+M538:
+	llw	5
+	lsw 0
+	sw idname
+	lw  yyval
+	store
+	entr	5
+ li 69
+ stot
+	llw	5
+ li 2
+	sub
+	lsw 0
+ stot
+	entr	5
+ li 0
+ li 0
+ li 2
+	store		;$args
+	li	9
+	decs
+ cx buildtree
+ stot
+	li	8
+	decs
+ cx buildtree
+	lodfv
+	ssw 0
+	jump	M308
+M541:
+	llw	5
+	lsw 0
+	sw idname
+	lw blevel
+	not
+	jcnd	M542
+	lw idname
+ li 9
+	mul
+	lw  stab
+	lsa 1
+	add
+	lsw 0
+	not
+	jcnd	M542
+	entr	5
+	lw idname
+ li 9
+	mul
+	lw  stab
+	add
+	lsw 0
+ li 26
+	store		;$args
+	li	8
+	decs
+ cx werror
+ drop
+	entr	5
+ li 4
+ li 0
+ li 4
+ li 0
+ li 0
+ li 97
+	store		;$args
+	li	12
+	decs
+ cx block
+	slw 6
+	llw	6
+	lw idname
+	ssw 7
+	entr	5
+ li 2
+	llw	6
+	store		;$args
+	li	8
+	decs
+ cx defid
+ drop
+M542:
+	lw  yyval
+	store
+	entr	5
+ li 0
+ li 0
+ li 2
+	store		;$args
+	li	9
+	decs
+ cx buildtree
+	lodfv
+	ssw 0
+	llw	5
+	lsw 0
+ li 9
+	mul
+	lw  stab
+	lsa 8
+	add
+	lw lineno
+	neg
+	ssw 0
+	jump	M308
+M543:
+	lw  yyval
+	store
+	entr	5
+ li 0
+ stot
+	li	6
+	decs
+ cx bcon
+	lodfv
+	ssw 0
+	lw yyval
+	lsw 0
+	lw lastcon
+	ssw 6
+	lw yyval
+	lsw 0
+ li 16384
+	ssw 7
+	llw	5
+	lsw 0
+	jcnd	M544
+	lw yyval
+	lsw 0
+	lw yyval
+	lsw 0
+	lsa 2
+	copt
+	store
+	entr	5
+ li 5
+ stot
+	li	6
+	decs
+ cx ctype
+	lodfv
+	ssw	0
+	lsw	0
+	ssw 3
+M544:
+	jump	M308
+M546:
+	lw  yyval
+	store
+	entr	5
+ li 0
+ li 0
+ li 5
+	store		;$args
+	li	9
+	decs
+ cx buildtree
+	lodfv
+	ssw 0
+	lw yyval
+	lsw 0
+	lw dcon
+	ssw 4
+	jump	M308
+M547:
+	lw  yyval
+	store
+ cx getstr
+	lodfv
+	ssw 0
+	jump	M308
+M548:
+	lw  yyval
+	llw	5
+ li 1
+	sub
+	lsw 0
+	ssw 0
+	jump	M308
+M549:
+	lw  yyval
+	store
+	entr	5
+	llw	5
+	lsw 0
+	llw	5
+ li 1
+	sub
+	lsw 0
+	store		;$args
+	li	8
+	decs
+ cx tymerge
+	lodfv
+	ssw 0
+	lw yyval
+	lsw 0
+ li 2
+	ssw 0
+	llw	5
+ li 1
+	sub
+	lsw 0
+ li 97
+	ssw 0
+	jump	M308
+M550:
+	lw  yyval
+	store
+	entr	5
+ li 4294967295
+ li 0
+ li 2
+	store		;$args
+	li	9
+	decs
+ cx bdty
+	lodfv
+	ssw 0
+	jump	M308
+M551:
+	lw  yyval
+	store
+	entr	5
+ li 72
+ stot
+	entr	5
+ li 4294967295
+ li 0
+ li 2
+	store		;$args
+	li	9
+	decs
+ cx bdty
+ stot
+ li 0
+ stot
+	li	8
+	decs
+ cx bdty
+	lodfv
+	ssw 0
+	jump	M308
+M552:
+	lw  yyval
+	store
+	entr	5
+ li 0
+	llw	5
+ li 3
+	sub
+	lsw 0
+ li 72
+	store		;$args
+	li	9
+	decs
+ cx bdty
+	lodfv
+	ssw 0
+	jump	M308
+M553:
+	jump	M367
+M554:
+	jump	M371
+M555:
+	jump	M373
+M556:
+	lw  yyval
+	llw	5
+ li 1
+	sub
+	lsw 0
+	ssw 0
+	jump	M308
+M557:
+	llw	5
+ li 1
+	sub
+	lsw 0
+ li 9
+	mul
+	lw  stab
+	lsa 1
+	add
+	lsw 0
+	not
+	jcnd	M558
+	entr	5
+ li 4
+ li 0
+ li 36
+ li 0
+ li 0
+ li 97
+	store		;$args
+	li	12
+	decs
+ cx block
+	slw 6
+	llw	6
+	llw	5
+ li 1
+	sub
+	lsw 0
+	ssw 7
+	entr	5
+ li 2
+	llw	6
+	store		;$args
+	li	8
+	decs
+ cx defid
+ drop
+M558:
+	llw	5
+ li 1
+	sub
+	lsw 0
+	sw idname
+	lw  yyval
+	store
+	entr	5
+ li 0
+ li 0
+ li 2
+	store		;$args
+	li	9
+	decs
+ cx buildtree
+	lodfv
+	ssw 0
+	lw idname
+ li 9
+	mul
+	lw  stab
+	lsa 8
+	add
+	lw lineno
+	neg
+	ssw 0
+	jump	M308
+M309:
+	copt
+	li	2
+	equ
+	jcnd	M559
+	drop
+	jump	M310
+M559:
+	copt
+	li	3
+	equ
+	jcnd	M560
+	drop
+	jump	M311
+M560:
+	copt
+	li	4
+	equ
+	jcnd	M561
+	drop
+	jump	M312
+M561:
+	copt
+	li	5
+	equ
+	jcnd	M562
+	drop
+	jump	M313
+M562:
+	copt
+	li	6
+	equ
+	jcnd	M563
+	drop
+	jump	M314
+M563:
+	copt
+	li	7
+	equ
+	jcnd	M564
+	drop
+	jump	M315
+M564:
+	copt
+	li	8
+	equ
+	jcnd	M565
+	drop
+	jump	M317
+M565:
+	copt
+	li	11
+	equ
+	jcnd	M566
+	drop
+	jump	M320
+M566:
+	copt
+	li	13
+	equ
+	jcnd	M567
+	drop
+	jump	M321
+M567:
+	copt
+	li	14
+	equ
+	jcnd	M568
+	drop
+	jump	M323
+M568:
+	copt
+	li	15
+	equ
+	jcnd	M569
+	drop
+	jump	M324
+M569:
+	copt
+	li	17
+	equ
+	jcnd	M570
+	drop
+	jump	M325
+M570:
+	copt
+	li	18
+	equ
+	jcnd	M571
+	drop
+	jump	M326
+M571:
+	copt
+	li	19
+	equ
+	jcnd	M572
+	drop
+	jump	M327
+M572:
+	copt
+	li	21
+	equ
+	jcnd	M573
+	drop
+	jump	M328
+M573:
+	copt
+	li	22
+	equ
+	jcnd	M574
+	drop
+	jump	M329
+M574:
+	copt
+	li	24
+	equ
+	jcnd	M575
+	drop
+	jump	M330
+M575:
+	copt
+	li	25
+	equ
+	jcnd	M576
+	drop
+	jump	M331
+M576:
+	copt
+	li	26
+	equ
+	jcnd	M577
+	drop
+	jump	M332
+M577:
+	copt
+	li	27
+	equ
+	jcnd	M578
+	drop
+	jump	M333
+M578:
+	copt
+	li	29
+	equ
+	jcnd	M579
+	drop
+	jump	M334
+M579:
+	copt
+	li	30
+	equ
+	jcnd	M580
+	drop
+	jump	M335
+M580:
+	copt
+	li	33
+	equ
+	jcnd	M581
+	drop
+	jump	M336
+M581:
+	copt
+	li	34
+	equ
+	jcnd	M582
+	drop
+	jump	M337
+M582:
+	copt
+	li	35
+	equ
+	jcnd	M583
+	drop
+	jump	M338
+M583:
+	copt
+	li	36
+	equ
+	jcnd	M584
+	drop
+	jump	M340
+M584:
+	copt
+	li	39
+	equ
+	jcnd	M585
+	drop
+	jump	M341
+M585:
+	copt
+	li	40
+	equ
+	jcnd	M586
+	drop
+	jump	M343
+M586:
+	copt
+	li	41
+	equ
+	jcnd	M587
+	drop
+	jump	M344
+M587:
+	copt
+	li	42
+	equ
+	jcnd	M588
+	drop
+	jump	M345
+M588:
+	copt
+	li	43
+	equ
+	jcnd	M589
+	drop
+	jump	M346
+M589:
+	copt
+	li	44
+	equ
+	jcnd	M590
+	drop
+	jump	M347
+M590:
+	copt
+	li	47
+	equ
+	jcnd	M591
+	drop
+	jump	M348
+M591:
+	copt
+	li	48
+	equ
+	jcnd	M592
+	drop
+	jump	M349
+M592:
+	copt
+	li	49
+	equ
+	jcnd	M593
+	drop
+	jump	M356
+M593:
+	copt
+	li	50
+	equ
+	jcnd	M594
+	drop
+	jump	M357
+M594:
+	copt
+	li	51
+	equ
+	jcnd	M595
+	drop
+	jump	M358
+M595:
+	copt
+	li	54
+	equ
+	jcnd	M596
+	drop
+	jump	M359
+M596:
+	copt
+	li	55
+	equ
+	jcnd	M597
+	drop
+	jump	M362
+M597:
+	copt
+	li	56
+	equ
+	jcnd	M598
+	drop
+	jump	M365
+M598:
+	copt
+	li	57
+	equ
+	jcnd	M599
+	drop
+	jump	M366
+M599:
+	copt
+	li	58
+	equ
+	jcnd	M600
+	drop
+	jump	M368
+M600:
+	copt
+	li	59
+	equ
+	jcnd	M601
+	drop
+	jump	M370
+M601:
+	copt
+	li	60
+	equ
+	jcnd	M602
+	drop
+	jump	M372
+M602:
+	copt
+	li	61
+	equ
+	jcnd	M603
+	drop
+	jump	M375
+M603:
+	copt
+	li	62
+	equ
+	jcnd	M604
+	drop
+	jump	M376
+M604:
+	copt
+	li	63
+	equ
+	jcnd	M605
+	drop
+	jump	M377
+M605:
+	copt
+	li	64
+	equ
+	jcnd	M606
+	drop
+	jump	M378
+M606:
+	copt
+	li	65
+	equ
+	jcnd	M607
+	drop
+	jump	M379
+M607:
+	copt
+	li	66
+	equ
+	jcnd	M608
+	drop
+	jump	M380
+M608:
+	copt
+	li	67
+	equ
+	jcnd	M609
+	drop
+	jump	M381
+M609:
+	copt
+	li	68
+	equ
+	jcnd	M610
+	drop
+	jump	M382
+M610:
+	copt
+	li	69
+	equ
+	jcnd	M611
+	drop
+	jump	M384
+M611:
+	copt
+	li	70
+	equ
+	jcnd	M612
+	drop
+	jump	M385
+M612:
+	copt
+	li	71
+	equ
+	jcnd	M613
+	drop
+	jump	M387
+M613:
+	copt
+	li	72
+	equ
+	jcnd	M614
+	drop
+	jump	M389
+M614:
+	copt
+	li	75
+	equ
+	jcnd	M615
+	drop
+	jump	M390
+M615:
+	copt
+	li	77
+	equ
+	jcnd	M616
+	drop
+	jump	M391
+M616:
+	copt
+	li	79
+	equ
+	jcnd	M617
+	drop
+	jump	M393
+M617:
+	copt
+	li	80
+	equ
+	jcnd	M618
+	drop
+	jump	M395
+M618:
+	copt
+	li	81
+	equ
+	jcnd	M619
+	drop
+	jump	M397
+M619:
+	copt
+	li	82
+	equ
+	jcnd	M620
+	drop
+	jump	M400
+M620:
+	copt
+	li	86
+	equ
+	jcnd	M621
+	drop
+	jump	M401
+M621:
+	copt
+	li	87
+	equ
+	jcnd	M622
+	drop
+	jump	M402
+M622:
+	copt
+	li	92
+	equ
+	jcnd	M623
+	drop
+	jump	M404
+M623:
+	copt
+	li	93
+	equ
+	jcnd	M624
+	drop
+	jump	M406
+M624:
+	copt
+	li	94
+	equ
+	jcnd	M625
+	drop
+	jump	M409
+M625:
+	copt
+	li	95
+	equ
+	jcnd	M626
+	drop
+	jump	M413
+M626:
+	copt
+	li	97
+	equ
+	jcnd	M627
+	drop
+	jump	M415
+M627:
+	copt
+	li	98
+	equ
+	jcnd	M628
+	drop
+	jump	M416
+M628:
+	copt
+	li	99
+	equ
+	jcnd	M629
+	drop
+	jump	M418
+M629:
+	copt
+	li	100
+	equ
+	jcnd	M630
+	drop
+	jump	M425
+M630:
+	copt
+	li	101
+	equ
+	jcnd	M631
+	drop
+	jump	M430
+M631:
+	copt
+	li	102
+	equ
+	jcnd	M632
+	drop
+	jump	M432
+M632:
+	copt
+	li	103
+	equ
+	jcnd	M633
+	drop
+	jump	M442
+M633:
+	copt
+	li	104
+	equ
+	jcnd	M634
+	drop
+	jump	M450
+M634:
+	copt
+	li	105
+	equ
+	jcnd	M635
+	drop
+	jump	M453
+M635:
+	copt
+	li	106
+	equ
+	jcnd	M636
+	drop
+	jump	M459
+M636:
+	copt
+	li	107
+	equ
+	jcnd	M637
+	drop
+	jump	M462
+M637:
+	copt
+	li	108
+	equ
+	jcnd	M638
+	drop
+	jump	M467
+M638:
+	copt
+	li	109
+	equ
+	jcnd	M639
+	drop
+	jump	M469
+M639:
+	copt
+	li	114
+	equ
+	jcnd	M640
+	drop
+	jump	M470
+M640:
+	copt
+	li	115
+	equ
+	jcnd	M641
+	drop
+	jump	M471
+M641:
+	copt
+	li	116
+	equ
+	jcnd	M642
+	drop
+	jump	M472
+M642:
+	copt
+	li	117
+	equ
+	jcnd	M643
+	drop
+	jump	M473
+M643:
+	copt
+	li	118
+	equ
+	jcnd	M644
+	drop
+	jump	M475
+M644:
+	copt
+	li	119
+	equ
+	jcnd	M645
+	drop
+	jump	M476
+M645:
+	copt
+	li	120
+	equ
+	jcnd	M646
+	drop
+	jump	M479
+M646:
+	copt
+	li	121
+	equ
+	jcnd	M647
+	drop
+	jump	M480
+M647:
+	copt
+	li	122
+	equ
+	jcnd	M648
+	drop
+	jump	M481
+M648:
+	copt
+	li	124
+	equ
+	jcnd	M649
+	drop
+	jump	M483
+M649:
+	copt
+	li	126
+	equ
+	jcnd	M650
+	drop
+	jump	M484
+M650:
+	copt
+	li	127
+	equ
+	jcnd	M651
+	drop
+	jump	M486
+M651:
+	copt
+	li	128
+	equ
+	jcnd	M652
+	drop
+	jump	M491
+M652:
+	copt
+	li	129
+	equ
+	jcnd	M653
+	drop
+	jump	M492
+M653:
+	copt
+	li	130
+	equ
+	jcnd	M654
+	drop
+	jump	M493
+M654:
+	copt
+	li	131
+	equ
+	jcnd	M655
+	drop
+	jump	M495
+M655:
+	copt
+	li	132
+	equ
+	jcnd	M656
+	drop
+	jump	M497
+M656:
+	copt
+	li	133
+	equ
+	jcnd	M657
+	drop
+	jump	M499
+M657:
+	copt
+	li	134
+	equ
+	jcnd	M658
+	drop
+	jump	M500
+M658:
+	copt
+	li	135
+	equ
+	jcnd	M659
+	drop
+	jump	M501
+M659:
+	copt
+	li	136
+	equ
+	jcnd	M660
+	drop
+	jump	M503
+M660:
+	copt
+	li	137
+	equ
+	jcnd	M661
+	drop
+	jump	M505
+M661:
+	copt
+	li	138
+	equ
+	jcnd	M662
+	drop
+	jump	M507
+M662:
+	copt
+	li	139
+	equ
+	jcnd	M663
+	drop
+	jump	M508
+M663:
+	copt
+	li	140
+	equ
+	jcnd	M664
+	drop
+	jump	M509
+M664:
+	copt
+	li	141
+	equ
+	jcnd	M665
+	drop
+	jump	M511
+M665:
+	copt
+	li	142
+	equ
+	jcnd	M666
+	drop
+	jump	M512
+M666:
+	copt
+	li	143
+	equ
+	jcnd	M667
+	drop
+	jump	M513
+M667:
+	copt
+	li	144
+	equ
+	jcnd	M668
+	drop
+	jump	M514
+M668:
+	copt
+	li	145
+	equ
+	jcnd	M669
+	drop
+	jump	M515
+M669:
+	copt
+	li	146
+	equ
+	jcnd	M670
+	drop
+	jump	M516
+M670:
+	copt
+	li	147
+	equ
+	jcnd	M671
+	drop
+	jump	M517
+M671:
+	copt
+	li	148
+	equ
+	jcnd	M672
+	drop
+	jump	M518
+M672:
+	copt
+	li	149
+	equ
+	jcnd	M673
+	drop
+	jump	M519
+M673:
+	copt
+	li	150
+	equ
+	jcnd	M674
+	drop
+	jump	M520
+M674:
+	copt
+	li	152
+	equ
+	jcnd	M675
+	drop
+	jump	M521
+M675:
+	copt
+	li	153
+	equ
+	jcnd	M676
+	drop
+	jump	M522
+M676:
+	copt
+	li	154
+	equ
+	jcnd	M677
+	drop
+	jump	M524
+M677:
+	copt
+	li	155
+	equ
+	jcnd	M678
+	drop
+	jump	M527
+M678:
+	copt
+	li	156
+	equ
+	jcnd	M679
+	drop
+	jump	M528
+M679:
+	copt
+	li	157
+	equ
+	jcnd	M680
+	drop
+	jump	M529
+M680:
+	copt
+	li	158
+	equ
+	jcnd	M681
+	drop
+	jump	M530
+M681:
+	copt
+	li	159
+	equ
+	jcnd	M682
+	drop
+	jump	M531
+M682:
+	copt
+	li	160
+	equ
+	jcnd	M683
+	drop
+	jump	M533
+M683:
+	copt
+	li	161
+	equ
+	jcnd	M684
+	drop
+	jump	M534
+M684:
+	copt
+	li	162
+	equ
+	jcnd	M685
+	drop
+	jump	M535
+M685:
+	copt
+	li	163
+	equ
+	jcnd	M686
+	drop
+	jump	M536
+M686:
+	copt
+	li	164
+	equ
+	jcnd	M687
+	drop
+	jump	M537
+M687:
+	copt
+	li	165
+	equ
+	jcnd	M688
+	drop
+	jump	M541
+M688:
+	copt
+	li	166
+	equ
+	jcnd	M689
+	drop
+	jump	M543
+M689:
+	copt
+	li	167
+	equ
+	jcnd	M690
+	drop
+	jump	M546
+M690:
+	copt
+	li	168
+	equ
+	jcnd	M691
+	drop
+	jump	M547
+M691:
+	copt
+	li	169
+	equ
+	jcnd	M692
+	drop
+	jump	M548
+M692:
+	copt
+	li	170
+	equ
+	jcnd	M693
+	drop
+	jump	M549
+M693:
+	copt
+	li	171
+	equ
+	jcnd	M694
+	drop
+	jump	M550
+M694:
+	copt
+	li	172
+	equ
+	jcnd	M695
+	drop
+	jump	M551
+M695:
+	copt
+	li	173
+	equ
+	jcnd	M696
+	drop
+	jump	M552
+M696:
+	copt
+	li	174
+	equ
+	jcnd	M697
+	drop
+	jump	M553
+M697:
+	copt
+	li	175
+	equ
+	jcnd	M698
+	drop
+	jump	M554
+M698:
+	copt
+	li	176
+	equ
+	jcnd	M699
+	drop
+	jump	M555
+M699:
+	copt
+	li	177
+	equ
+	jcnd	M700
+	drop
+	jump	M556
+M700:
+	copt
+	li	178
+	equ
+	jcnd	M701
+	drop
+	jump	M557
+M701:
+	drop
+M308:
+	jump	M266
+M265	.equ	7
+	.end	yyparse
+	.stk	308
+	.end	"cgram.y"

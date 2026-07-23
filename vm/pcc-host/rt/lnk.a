@@ -1,0 +1,3956 @@
+	.mod	"lnk.c"
+	.var	tab
+	.var	maxhash
+	.var	tabnr
+	.var	files
+	.alb
+	li	303
+	alloc
+	sw	files
+	.ale
+	.var	filenr
+	.var	nolink
+	.var	nolib
+	.var	libmsg
+	.var	libr
+	.var	kron2
+	.inb
+ li 4294967295
+	sw	kron2
+	.ine
+	.var	imptab
+	.alb
+	li	2000
+	alloc
+	sw	imptab
+	.ale
+	.var	imptno
+	.var	debug
+	.var	verbose
+	.var	pool_incr
+	.var	onefile
+	.var	quiet
+	.var	tempname
+	.alb
+	li	20
+	alloc
+	shl2
+	sw	tempname
+	.ale
+	.var	pool
+	.var	pool_end
+	.var	pool_blk
+	.var	bufnum
+	.var	heapsize
+	.var	modbyte
+	.var	mytime
+	.svr	release
+	.inb
+M99	.dat	"Kronos C Link Editor [2.5]  /23-Feb-88/"
+	lsta	M99
+	shl2
+	sw	release
+	.ine
+	.fun	main
+	entr	M103
+M105	.dat	"%s\12"
+	entr	5
+	lw release
+ lsta M105
+ shl2
+	lw  _iob
+	lsa 10
+	store		;$args
+	li	9
+	decs
+ cx fprintf
+ drop
+ li 2011
+	sw maxhash
+ li 1024
+	sw pool_blk
+ li 20
+	sw heapsize
+ li 4
+	sw bufnum
+	llw	5
+ li 2
+	lss
+	jcnd	M106
+M108	.dat	"\12Usage : link file [file].. [options]\12\12"
+	entr	5
+ lsta M108
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+M109	.dat	"-v  verbose\12"
+	entr	5
+ lsta M109
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+M110	.dat	"-f <file> input file (contains names of files)\12"
+	entr	5
+ lsta M110
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+M111	.dat	"-o <file> link only <file> ( => <file>.cod )\12"
+	entr	5
+ lsta M111
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+M112	.dat	"-h <num> set runtime heap to <num> Kb (default: %d Kb)\12"
+	entr	5
+ li 20
+ lsta M112
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+M113	.dat	"-b <num> set runtime no. of disk file buffers to <num>\12  (default: %d buffers)\12"
+	entr	5
+ li 4
+ lsta M113
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+M114	.dat	"-t <num> symbol table size (default %d, must be a prime numb\
+er)\12"
+	entr	5
+ li 2011
+ lsta M114
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+M115	.dat	"-l  do not use standard library clib.lib\12"
+	entr	5
+ lsta M115
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+M116	.dat	"-q  quiet mode (do not create code files)\12"
+	entr	5
+ lsta M116
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+M117	.dat	"-m  print messages about multiply defined library symbols\12"
+	entr	5
+ lsta M117
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+M118	.dat	"\12If -l option is not used, LINK will search for clib.lib first in the"
+	entr	5
+ lsta M118
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+M119	.dat	"\12current directory, then in the directory CDIR supplied by getenv().\12"
+	entr	5
+ lsta M119
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+M120	.dat	"\12Limits:\12"
+	entr	5
+ lsta M120
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+M121	.dat	"\11max. no of files - \
+100\12"
+	entr	5
+ lsta M121
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+M122	.dat	"\11max. no of external (undefined) symbols of one file - \
+1000\12"
+	entr	5
+ lsta M122
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+	entr	5
+ li 1
+ stot
+	li	6
+	decs
+	.void
+ cx exit
+M106:
+	entr	5
+ li 0
+ stot
+	li	6
+	decs
+ cx time
+	sw mytime
+ li 1
+	slw 7
+	jump	M125
+M126:
+	li	0
+	llw	6
+	llw	7
+	add
+	lsw 0
+	lxb
+ li 45
+	equ
+	jcnd	M127
+	li	0
+	llw	6
+	llw	7
+	add
+	lsw 0
+	lsa 1
+	lxb
+	jump	M129
+M130:
+M131	.dat	"No debugging\12"
+	entr	5
+ lsta M131
+ shl2
+	lw  _iob
+	lsa 10
+	store		;$args
+	li	8
+	decs
+ cx fprintf
+ drop
+	jump	M128
+M132:
+	la	verbose
+	inc1
+	jump	M128
+M133:
+	lla	7
+	copt
+	inc1
+	lsw	0
+	llw	5
+	equ
+	jcnd	M134
+M135	.dat	"No input file after -f \12"
+	entr	5
+ lsta M135
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx error
+M134:
+	entr	5
+	llw	6
+	llw	7
+	add
+	lsw 0
+ stot
+	li	6
+	decs
+ cx inpfile
+ drop
+	jump	M128
+M137:
+	lla	7
+	copt
+	inc1
+	lsw	0
+	llw	5
+	equ
+	jcnd	M138
+M139	.dat	"No file name after -o\12"
+	entr	5
+ lsta M139
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx error
+M138:
+	entr	5
+	llw	6
+	llw	7
+	add
+	lsw 0
+ stot
+	li	6
+	decs
+ cx addfile
+	sw onefile
+	lw onefile
+	not
+	jcnd	M141
+M142	.dat	"Can't link %s\12"
+	entr	5
+	llw	6
+	llw	7
+	add
+	lsw 0
+ lsta M142
+ shl2
+	store		;$args
+	li	8
+	decs
+	.void
+ cx error
+M141:
+	jump	M128
+M143:
+	lla	7
+	copt
+	inc1
+	lsw	0
+	llw	5
+	equ
+	jcnd	M144
+M145	.dat	"Syntax error: -h\12"
+	entr	5
+ lsta M145
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx error
+M144:
+M147	.dat	"%d"
+	store
+	entr	5
+	lla 8
+ lsta M147
+ shl2
+	llw	6
+	llw	7
+	add
+	lsw 0
+	store		;$args
+	li	9
+	decs
+ cx sscanf
+	lodfv
+ li 1
+	equ
+	jcnd	M9999
+	llw	8
+ li 1
+	geq
+	jcnd	M9999
+	llw	8
+ li 255
+	gtr
+	jcnd	M148
+M9999:
+M149	.dat	"Illegal heap size: %s\12"
+	entr	5
+	llw	6
+	llw	7
+	add
+	lsw 0
+ lsta M149
+ shl2
+	store		;$args
+	li	8
+	decs
+	.void
+ cx error
+M148:
+	llw	8
+	sw heapsize
+	jump	M128
+M150:
+	lla	7
+	copt
+	inc1
+	lsw	0
+	llw	5
+	equ
+	jcnd	M151
+M152	.dat	"Syntax error: -b\12"
+	entr	5
+ lsta M152
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx error
+M151:
+M153	.dat	"%d"
+	store
+	entr	5
+	lla 8
+ lsta M153
+ shl2
+	llw	6
+	llw	7
+	add
+	lsw 0
+	store		;$args
+	li	9
+	decs
+ cx sscanf
+	lodfv
+ li 1
+	equ
+	jcnd	M9998
+	llw	8
+ li 0
+	geq
+	jcnd	M9998
+	llw	8
+ li 15
+	gtr
+	jcnd	M154
+M9998:
+M155	.dat	"Illegal number of buffers: %s\12"
+	entr	5
+	llw	6
+	llw	7
+	add
+	lsw 0
+ lsta M155
+ shl2
+	store		;$args
+	li	8
+	decs
+	.void
+ cx error
+M154:
+	llw	8
+	sw bufnum
+	jump	M128
+M156:
+	lla	7
+	copt
+	inc1
+	lsw	0
+	llw	5
+	equ
+	jcnd	M157
+M158	.dat	"Syntax error: -t\12"
+	entr	5
+ lsta M158
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx error
+M157:
+M159	.dat	"%d"
+	store
+	entr	5
+	lla 8
+ lsta M159
+ shl2
+	llw	6
+	llw	7
+	add
+	lsw 0
+	store		;$args
+	li	9
+	decs
+ cx sscanf
+	lodfv
+ li 1
+	equ
+	jcnd	M9997
+	llw	8
+ li 128
+	lss
+	jcnd	M160
+M9997:
+M161	.dat	"Illegal table size: %s\12"
+	entr	5
+	llw	6
+	llw	7
+	add
+	lsw 0
+ lsta M161
+ shl2
+	store		;$args
+	li	8
+	decs
+	.void
+ cx error
+M160:
+	llw	8
+	sw maxhash
+	jump	M128
+M162:
+ li 1
+	sw nolib
+	jump	M128
+M163:
+ li 1
+	sw quiet
+	jump	M128
+M164:
+ li 1
+	sw libmsg
+	jump	M128
+M165:
+M166	.dat	"Unknown flag : %s\12"
+	entr	5
+	llw	6
+	llw	7
+	add
+	lsw 0
+ lsta M166
+ shl2
+	store		;$args
+	li	8
+	decs
+	.void
+ cx error
+	jump	M128
+M129:
+	copt
+	li	98
+	equ
+	jcnd	M167
+	drop
+	jump	M150
+M167:
+	copt
+	li	100
+	equ
+	jcnd	M168
+	drop
+	jump	M130
+M168:
+	copt
+	li	102
+	equ
+	jcnd	M169
+	drop
+	jump	M133
+M169:
+	copt
+	li	104
+	equ
+	jcnd	M170
+	drop
+	jump	M143
+M170:
+	copt
+	li	108
+	equ
+	jcnd	M171
+	drop
+	jump	M162
+M171:
+	copt
+	li	109
+	equ
+	jcnd	M172
+	drop
+	jump	M164
+M172:
+	copt
+	li	111
+	equ
+	jcnd	M173
+	drop
+	jump	M137
+M173:
+	copt
+	li	113
+	equ
+	jcnd	M174
+	drop
+	jump	M163
+M174:
+	copt
+	li	116
+	equ
+	jcnd	M175
+	drop
+	jump	M156
+M175:
+	copt
+	li	118
+	equ
+	jcnd	M176
+	drop
+	jump	M132
+M176:
+	drop
+	jump	M165
+M128:
+	jump	M123
+M127:
+	entr	5
+	llw	6
+	llw	7
+	add
+	lsw 0
+ stot
+	li	6
+	decs
+ cx addfile
+ drop
+M123:
+	lla	7
+	inc1
+M125:
+	llw	7
+	llw	5
+	geq
+	jcnd	M126
+M124:
+	lw filenr
+	jcnd	M9996
+	lw filenr
+	lw nolink
+	equ
+	jcnd	M177
+M9996:
+M178	.dat	"No files to link\12"
+	entr	5
+ lsta M178
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx error
+M177:
+	lw nolib
+	not
+	jcnd	M179
+	li	25
+	alloc
+	shl2
+	slw	9
+M181	.dat	"clib.lib"
+	entr	5
+ lsta M181
+ shl2
+ stot
+	li	6
+	decs
+ cx addlib
+	jcnd	M182
+M183	.dat	"CDIR"
+	store
+	entr	5
+ lsta M183
+ shl2
+ stot
+	li	6
+	decs
+ cx getenv
+	lodfv
+	copt
+	slw 10
+	jcnd	M184
+	entr	5
+	llw	10
+	llw  9
+	store		;$args
+	li	8
+	decs
+ cx strcpy
+ drop
+M185	.dat	"clib.lib"
+	entr	5
+ lsta M185
+ shl2
+	llw  9
+	store		;$args
+	li	8
+	decs
+ cx strcat
+ drop
+M184:
+	llw	10
+	jcnd	M9995
+	store
+	entr	5
+	llw  9
+ stot
+	li	6
+	decs
+ cx addlib
+	lodfv
+	jcnd	M186
+M9995:
+M187	.dat	"No standard library clib.lib\12"
+	entr	5
+ lsta M187
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx error
+M186:
+M182:
+M179:
+	store
+	entr	5
+ li 16
+	lw maxhash
+	lsa 1
+	store		;$args
+	li	8
+	decs
+ cx calloc
+	lodfv
+ shr2
+	copt
+	sw tab
+	not
+	jcnd	M188
+M189	.dat	"No memory for symbol table\12"
+	entr	5
+ lsta M189
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx error
+M188:
+	lw tab
+ li 100
+	ssw 1
+ li 0
+	sw libr
+	.void
+ cx getsymbols
+ li 1
+	sw libr
+ cx getlibraries
+ drop
+M191	.dat	"Symbol table usage : %d %%\12"
+	entr	5
+	lw tabnr
+ li 100
+	mul
+	lw maxhash
+	div
+ lsta M191
+ shl2
+	lw  _iob
+	lsa 10
+	store		;$args
+	li	9
+	decs
+ cx fprintf
+ drop
+	lw quiet
+	not
+	jcnd	M192
+	lw kron2
+ li 0
+	gtr
+	jcnd	M192
+M193	.dat	"\12WARNING: Kronos \
+2 code files !\12"
+	entr	5
+ lsta M193
+ shl2
+	lw  _iob
+	lsa 10
+	store		;$args
+	li	8
+	decs
+ cx fprintf
+ drop
+M192:
+	lw onefile
+	jcnd	M194
+	entr	5
+	lw onefile
+ li 1
+	sub
+ stot
+	li	6
+	decs
+ cx linkfile
+ drop
+	jump	M196
+M194:
+ li 0
+	slw 7
+	jump	M199
+M200:
+	llw	7
+ li 3
+	mul
+	lw  files
+	lsa 2
+	add
+	lsw 0
+	not
+	jcnd	M201
+	entr	5
+	llw	7
+ stot
+	li	6
+	decs
+ cx linkfile
+ drop
+M201:
+	lla	7
+	inc1
+M199:
+	llw	7
+	lw filenr
+	geq
+	jcnd	M200
+M198:
+M196:
+M202	.dat	"\12"
+	entr	5
+ lsta M202
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+ li 0
+	rtn
+M103	.equ	7
+	.end	main
+	.vfn	error
+	entr	M205
+	entr	5
+	llw	6
+	llw	5
+	lw  _iob
+	lsa 10
+	store		;$args
+	li	9
+	decs
+ cx fprintf
+ drop
+	entr	5
+ li 1
+ stot
+	li	6
+	decs
+	.void
+ cx exit
+	rtn
+M205	.equ	3
+	.end	error
+	.fun	alloc
+	entr	M208
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+ cx strlen
+	lsa 1
+	slw 7
+	lw pool
+	slw 6
+	la	pool
+	copt
+	llw	7
+	inc
+	lsw	0
+	lw pool_end
+	gtr
+	jcnd	M210
+	entr	5
+	lw pool_blk
+ stot
+	li	6
+	decs
+ cx malloc
+	copt
+	slw 6
+	not
+	jcnd	M211
+M212	.dat	"No memory for string pool\12"
+	entr	5
+ lsta M212
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx error
+M211:
+	llw	6
+	lw pool_blk
+	add
+	sw pool_end
+	llw	6
+	llw	7
+	add
+	sw pool
+	la	pool_incr
+	inc1
+M210:
+	entr	5
+	llw	5
+	llw	6
+	store		;$args
+	li	8
+	decs
+ cx strcpy
+ drop
+	llw	6
+	rtn
+M208	.equ	4
+	.end	alloc
+	.fun	addlib
+	entr	M215
+	li	3
+	alloc
+	slw	9
+ li 0
+	slw 7
+	jump	M218
+M219:
+	entr	5
+	llw	7
+ li 3
+	mul
+	lw  files
+	add
+	lsw 0
+	llw	5
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	not
+	jcnd	M221
+ li 0
+	rtn
+M221:
+	lla	7
+	inc1
+M218:
+	llw	7
+	lw filenr
+	geq
+	jcnd	M219
+M217:
+	entr	5
+ li 0
+	llw	5
+	store		;$args
+	li	8
+	decs
+ cx open
+	copt
+	slw 6
+ li 4294967295
+	equ
+	jcnd	M223
+ li 1
+	rtn
+M223:
+	entr	5
+ li 12
+	llw  9
+ li 0
+	add
+ shl2
+	llw	6
+	store		;$args
+	li	9
+	decs
+ cx read
+ drop
+	entr	5
+	llw	6
+ stot
+	li	6
+	decs
+ cx close
+ drop
+	llw  9
+	lsw 0
+ li 1052688
+	neq
+	jcnd	M226
+M227	.dat	"Not a Kronos C library file: %s\12"
+	entr	5
+	llw	5
+ lsta M227
+ shl2
+	store		;$args
+	li	8
+	decs
+	.void
+ cx error
+M226:
+	llw  9
+	lsw 2
+	slw 8
+	lw filenr
+	llw	8
+	add
+ li 100
+	geq
+	jcnd	M228
+M229	.dat	"Too many files: %s\12"
+	entr	5
+	llw	5
+ lsta M229
+ shl2
+	store		;$args
+	li	8
+	decs
+	.void
+ cx error
+M228:
+	lw filenr
+ li 3
+	mul
+	lw  files
+	add
+	store
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+ cx alloc
+	lodfv
+	ssw 0
+	lw filenr
+	slw 7
+	jump	M232
+M233:
+	llw	7
+ li 3
+	mul
+	lw  files
+	lsa 2
+	add
+	llw	8
+	ssw 0
+	lla	7
+	inc1
+M232:
+	llw	7
+	lw filenr
+	llw	8
+	add
+	geq
+	jcnd	M233
+M231:
+	la	filenr
+	llw	8
+	inc
+	la	nolink
+	llw	8
+	inc
+ li 0
+	rtn
+M215	.equ	6
+	.end	addlib
+	.fun	addfile
+	entr	M236
+	store
+	entr	5
+ li 46
+	llw	5
+	store		;$args
+	li	8
+	decs
+ cx strchr
+	lodfv
+	copt
+	slw 6
+	jcnd	M237
+M238	.dat	".lib"
+	entr	5
+ lsta M238
+ shl2
+	llw	6
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	not
+	jcnd	M239
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+ cx addlib
+	jcnd	M240
+M241	.dat	"No file: %s\12"
+	entr	5
+	llw	5
+ lsta M241
+ shl2
+	store		;$args
+	li	8
+	decs
+	.void
+ cx error
+M240:
+ li 0
+	rtn
+M239:
+M242	.dat	".o"
+	entr	5
+ lsta M242
+ shl2
+	llw	6
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	jcnd	M243
+M244	.dat	"Illegal file name : %s\12"
+	entr	5
+	llw	5
+ lsta M244
+ shl2
+	store		;$args
+	li	8
+	decs
+	.void
+ cx error
+M243:
+	li	0
+	llw	6
+ li 0
+	sxb
+M237:
+ li 0
+	slw 7
+	jump	M247
+M248:
+	entr	5
+	llw	7
+ li 3
+	mul
+	lw  files
+	add
+	lsw 0
+	llw	5
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	not
+	jcnd	M249
+	llw	7
+	lsa 1
+	rtn
+M249:
+	lla	7
+	inc1
+M247:
+	llw	7
+	lw filenr
+	geq
+	jcnd	M248
+M246:
+	la	filenr
+	copt
+	inc1
+	lsw	0
+ li 100
+	equ
+	jcnd	M250
+M251	.dat	"Too many files: %s\12"
+	entr	5
+	llw	5
+ lsta M251
+ shl2
+	store		;$args
+	li	8
+	decs
+	.void
+ cx error
+M250:
+	lw filenr
+ li 1
+	sub
+ li 3
+	mul
+	lw  files
+	add
+	store
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+ cx alloc
+	lodfv
+	ssw 0
+	lw filenr
+ li 1
+	sub
+ li 3
+	mul
+	lw  files
+	lsa 2
+	add
+ li 0
+	ssw 0
+	lw filenr
+	rtn
+M236	.equ	4
+	.end	addfile
+	.fun	inpfile
+	entr	M254
+M255	.dat	"r"
+	entr	5
+ lsta M255
+ shl2
+	llw	5
+	store		;$args
+	li	8
+	decs
+ cx fopen
+	copt
+	slw 6
+	not
+	jcnd	M256
+M257	.dat	"No file : %s\12"
+	entr	5
+	llw	5
+ lsta M257
+ shl2
+	store		;$args
+	li	8
+	decs
+	.void
+ cx error
+M256:
+	llw	6
+	copt
+	dec1
+	lsw	0
+ li 0
+	lss
+	jcnd	M9994
+	store
+	entr	5
+	llw	6
+ stot
+	li	6
+	decs
+ cx _filbuf
+	lodfv
+	jump M9993
+M9994:
+	li	0
+	llw	6
+	lsa 1
+	copt
+	inc1
+	lsw	0
+ li 1
+	sub
+	lxb
+M9993:
+	copt
+	slw 8
+ li 4294967295
+	equ
+	jcnd	M259
+M260	.dat	"Empty file : %s\12"
+	entr	5
+	llw	5
+ lsta M260
+ shl2
+	store		;$args
+	li	8
+	decs
+	.void
+ cx error
+M259:
+ li 0
+	slw 7
+	jump	M262
+M263:
+	li	0
+	llw	8
+	lw  _ctype
+	lsa 1
+	add
+	lxb
+ li 8
+	and
+	not
+	jcnd	M9992
+	llw	8
+ li 44
+	equ
+	jcnd	M264
+M9992:
+	llw	7
+	jcnd	M265
+	li	0
+	llw	7
+	lw  tempname
+	add
+ li 0
+	sxb
+	entr	5
+	lw  tempname
+ stot
+	li	6
+	decs
+ cx addfile
+ drop
+ li 0
+	slw 7
+M265:
+	jump	M266
+M264:
+	li	0
+	llw	7
+	lw  tempname
+	add
+	llw	8
+	sxb
+	lla	7
+	inc1
+M266:
+	llw	6
+	copt
+	dec1
+	lsw	0
+ li 0
+	lss
+	jcnd	M9991
+	entr	5
+	llw	6
+ stot
+	li	6
+	decs
+ cx _filbuf
+	jump M9990
+M9991:
+	li	0
+	llw	6
+	lsa 1
+	copt
+	inc1
+	lsw	0
+ li 1
+	sub
+	lxb
+M9990:
+	slw 8
+M262:
+	llw	8
+ li 4294967295
+	equ
+	jcnd	M263
+M261:
+	llw	7
+	jcnd	M267
+	li	0
+	llw	7
+	lw  tempname
+	add
+ li 0
+	sxb
+	entr	5
+	lw  tempname
+ stot
+	li	6
+	decs
+ cx addfile
+ drop
+M267:
+	entr	5
+	llw	6
+ stot
+	li	6
+	decs
+ cx fclose
+ drop
+	li	0
+	rtn
+M254	.equ	5
+	.end	inpfile
+	.svr	m_var
+	.inb
+M270	.dat	"\11(VAR)"
+	lsta	M270
+	shl2
+	sw	m_var
+	.ine
+	.svr	m_fun
+	.inb
+M272	.dat	"\11(FUN)"
+	lsta	M272
+	shl2
+	sw	m_fun
+	.ine
+	.sfn	err_muldef
+	entr	M276
+	.svr	msg0
+	.inb
+	.ine
+	lw libr
+	jcnd	M278
+	lw libmsg
+	not
+	jcnd	M278
+	rtn
+M278:
+	lw msg0
+	not
+	jcnd	M279
+ li 1
+	sw msg0
+M280	.dat	"*** Multiple definition :\12"
+	entr	5
+ lsta M280
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+M279:
+	llw	5
+ li 2
+	shl
+	lw tab
+	add
+	slw 8
+M281	.dat	"%s in files:\12"
+	entr	5
+	llw	8
+	lsw 0
+ lsta M281
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+M282	.dat	"\11%s :"
+	entr	5
+	llw	8
+	lsw 1
+ li 3
+	mul
+	lw  files
+	add
+	lsw 0
+ lsta M282
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+	entr	5
+	llw	8
+	lsw 3
+ li 8
+	and
+	jcnd	M9989
+	lw m_var
+	jump M9988
+M9989:
+	lw m_fun
+M9988:
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+M283	.dat	"\12\11%s :"
+	entr	5
+	llw	7
+ li 3
+	mul
+	lw  files
+	add
+	lsw 0
+ lsta M283
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+	entr	5
+	llw	6
+ li 8
+	and
+	jcnd	M9987
+	lw m_var
+	jump M9986
+M9987:
+	lw m_fun
+M9986:
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+M284	.dat	"\12"
+	entr	5
+ lsta M284
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+	rtn
+M276	.equ	5
+	.end	err_muldef
+	.svr	msgf
+	.inb
+	.ine
+	.sfn	err_conflict
+	entr	M289
+	lw msgf
+	not
+	jcnd	M290
+ li 1
+	sw msgf
+M291	.dat	"\12"
+	entr	5
+ lsta M291
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+M290:
+	llw	5
+ li 2
+	shl
+	lw tab
+	add
+	slw 6
+M292	.dat	"*** Conflict :  (FUN) %s defined in "
+	entr	5
+	llw	6
+	lsw 0
+ lsta M292
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+M293	.dat	"%s as %s\12"
+M294	.dat	"void"
+M295	.dat	"non-void"
+	entr	5
+	llw	6
+	lsw 3
+ li 32
+	and
+	jcnd	M9985
+ lsta M294
+ shl2
+	jump M9984
+M9985:
+ lsta M295
+ shl2
+M9984:
+	llw	6
+	lsw 1
+ li 3
+	mul
+	lw  files
+	add
+	lsw 0
+ lsta M293
+ shl2
+	store		;$args
+	li	9
+	decs
+ cx printf
+ drop
+	rtn
+M289	.equ	3
+	.end	err_conflict
+	.sfn	err_notfound
+	entr	M299
+	lw msgf
+	not
+	jcnd	M300
+ li 1
+	sw msgf
+M301	.dat	"\12"
+	entr	5
+ lsta M301
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+M300:
+M302	.dat	"*** Not found: %s %s\12"
+	entr	5
+	llw	5
+	llw	6
+ li 8
+	and
+	jcnd	M9983
+	lw m_var
+	jump M9982
+M9983:
+	lw m_fun
+M9982:
+ lsta M302
+ shl2
+	store		;$args
+	li	9
+	decs
+ cx printf
+ drop
+	rtn
+M299	.equ	3
+	.end	err_notfound
+	.fun	hash
+	entr	M306
+ li 0
+	slw 6
+	jump	M308
+M309:
+	lla	6
+	li	0
+	llw	5
+	lxb
+	inc
+	lla	5
+	inc1
+M308:
+	li	0
+	llw	5
+	lxb
+	not
+	jcnd	M309
+M307:
+	llw	6
+	lw maxhash
+ mod
+	lsa 1
+	rtn
+M306	.equ	3
+	.end	hash
+	.fun	hashname
+	entr	M313
+	li	0
+	llw	5
+	lxb
+	slw 11
+	store
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+ cx hash
+	lodfv
+	copt
+	slw 10
+	slw 9
+	llw	10
+ li 2
+	shl
+	lw tab
+	add
+	slw 8
+	jump	M315
+M316:
+	llw	11
+	li	0
+	llw	8
+	lsw 0
+	lxb
+	equ
+	jcnd	M317
+	store
+	entr	5
+	llw	8
+	lsw 0
+	llw	5
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	lodfv
+	not
+	jcnd	M317
+	llw	6
+ li 1
+	and
+	jcnd	M318
+	entr	5
+	llw	7
+	llw	6
+	llw	10
+	store		;$args
+	li	9
+	decs
+	.void
+ cx err_muldef
+ li 0
+	rtn
+M318:
+	llw	6
+ li 24
+	and
+	llw	8
+	lsw 3
+ li 24
+	and
+	neq
+	jcnd	M319
+	entr	5
+	llw	6
+	llw	5
+	store		;$args
+	li	8
+	decs
+	.void
+ cx err_notfound
+ li 0
+	rtn
+M319:
+	llw	6
+ li 32
+	and
+	llw	8
+	lsw 3
+ li 32
+	and
+	neq
+	jcnd	M320
+	entr	5
+	llw	10
+ stot
+	li	6
+	decs
+	.void
+ cx err_conflict
+M320:
+	llw	8
+	copt
+	lsw 3
+ li 64
+	or
+	ssw 3
+	llw	10
+	rtn
+M317:
+	lla	10
+	copt
+ li 4
+	inc
+	lsw	0
+	lw maxhash
+	gtr
+	jcnd	M321
+	lla	10
+	lw maxhash
+	dec
+M321:
+	llw	10
+	llw	9
+	equ
+	jcnd	M322
+	llw	6
+ li 1
+	and
+	jcnd	M323
+M324	.dat	"Symbol table overflow\12"
+	entr	5
+ lsta M324
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx error
+M323:
+ li 0
+	rtn
+M322:
+	llw	10
+ li 2
+	shl
+	lw tab
+	add
+	slw 8
+M315:
+	llw	8
+	lsw 0
+	not
+	jcnd	M316
+M314:
+	llw	6
+ li 1
+	and
+	jcnd	M325
+	la	tabnr
+	inc1
+	llw	8
+	store
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+ cx alloc
+	lodfv
+	ssw 0
+	llw	8
+	llw	7
+	ssw 1
+	llw	8
+	llw	6
+ li 4294967294
+	and
+	ssw 3
+	llw	10
+	rtn
+M325:
+	entr	5
+	llw	6
+	llw	5
+	store		;$args
+	li	8
+	decs
+	.void
+ cx err_notfound
+ li 0
+	rtn
+M313	.equ	8
+	.end	hashname
+	.fun	getlibraries
+	entr	M328
+	li	80
+	alloc
+	slw	12
+	li	5
+	alloc
+	slw	13
+	llw  13
+ shl2
+	slw 14
+ li 0
+	slw 6
+	jump	M331
+M332:
+	llw	6
+ li 3
+	mul
+	lw  files
+	lsa 2
+	add
+	lsw 0
+	copt
+	slw 5
+ li 0
+	gtr
+	jcnd	M333
+	entr	5
+ li 0
+	llw	6
+ li 3
+	mul
+	lw  files
+	add
+	lsw 0
+	store		;$args
+	li	8
+	decs
+ cx open
+	slw 9
+	entr	5
+ li 0
+ li 12
+	llw	9
+	store		;$args
+	li	9
+	decs
+ cx lseek
+ drop
+	entr	5
+	llw	5
+	li	-1
+ li 5
+	copt
+	stot
+	shl
+	lodt
+	copt
+	stot
+	ror
+	and
+	lodt
+	rol
+	llw  12
+ li 0
+	add
+ shl2
+	llw	9
+	store		;$args
+	li	9
+	decs
+ cx read
+ drop
+ li 0
+	slw 7
+	jump	M336
+M337:
+ li 0
+	slw 10
+ li 0
+	slw 8
+	jump	M340
+M341:
+	llw	8
+ li 3
+	mul
+	lw  files
+	add
+	lsw 0
+	jcnd	M342
+	store
+	entr	5
+	llw	7
+ li 3
+	shl
+	llw  12
+	add
+ shl2
+	llw	8
+ li 3
+	mul
+	lw  files
+	add
+	lsw 0
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	lodfv
+	not
+	jcnd	M342
+	llw	8
+ li 3
+	mul
+	lw  files
+	lsa 2
+	add
+	lsw 0
+	jcnd	M343
+M344	.dat	"Library module occurs twice: %s\12"
+	entr	5
+	llw	7
+ li 3
+	shl
+	llw  12
+	add
+ shl2
+ lsta M344
+ shl2
+	store		;$args
+	li	8
+	decs
+	.void
+ cx error
+M343:
+ li 1
+	slw 10
+	jump	M339
+M342:
+	lla	8
+	inc1
+M340:
+	llw	8
+	lw filenr
+	geq
+	jcnd	M341
+M339:
+	llw	6
+ li 3
+	mul
+	lw  files
+	add
+	store
+	entr	5
+	llw	7
+ li 3
+	shl
+	llw  12
+	add
+ shl2
+ stot
+	li	6
+	decs
+ cx alloc
+	lodfv
+	ssw 0
+	llw	10
+	jcnd	M345
+	llw	6
+ li 3
+	mul
+	lw  files
+	lsa 2
+	add
+ li 4294967295
+	ssw 0
+	jump	M346
+M345:
+	entr	5
+ li 0
+	llw	7
+ li 3
+	shl
+	llw  12
+	add
+	lsw 7
+	llw	9
+	store		;$args
+	li	9
+	decs
+ cx lseek
+ drop
+ li 0
+	slw 8
+	jump	M349
+M350:
+	entr	5
+ li 20
+	llw	14
+	llw	9
+	store		;$args
+	li	9
+	decs
+ cx read
+ drop
+	store
+	entr	5
+	llw	6
+ li 9
+	llw  13
+ shl2
+	store		;$args
+	li	9
+	decs
+ cx hashname
+	lodfv
+ li 2
+	shl
+	lw tab
+	add
+	llw  13
+	lsw 4
+	ssw 2
+	lla	8
+	inc1
+M349:
+	llw	8
+	llw	7
+ li 3
+	shl
+	llw  12
+	add
+	lsw 5
+	geq
+	jcnd	M350
+M348:
+ li 0
+	slw 8
+	jump	M353
+M354:
+	entr	5
+ li 20
+	llw	14
+	llw	9
+	store		;$args
+	li	9
+	decs
+ cx read
+ drop
+	llw  13
+	lsw 4
+ li 0
+	lss
+	jcnd	M355
+	llw  13
+	llw  13
+	lsw 4
+	neg
+	ssw 4
+ li 49
+	slw 11
+	jump	M356
+M355:
+ li 17
+	slw 11
+M356:
+	store
+	entr	5
+	llw	6
+	llw	11
+	llw  13
+ shl2
+	store		;$args
+	li	9
+	decs
+ cx hashname
+	lodfv
+ li 2
+	shl
+	lw tab
+	add
+	llw  13
+	lsw 4
+	ssw 2
+	lla	8
+	inc1
+M353:
+	llw	8
+	llw	7
+ li 3
+	shl
+	llw  12
+	add
+	lsw 6
+	geq
+	jcnd	M354
+M352:
+M346:
+	lla	6
+	inc1
+	lla	7
+	inc1
+M336:
+	llw	7
+	llw	5
+	geq
+	jcnd	M337
+M335:
+	lla	6
+	dec1
+	entr	5
+	llw	9
+ stot
+	li	6
+	decs
+ cx close
+ drop
+M333:
+	lla	6
+	inc1
+M331:
+	llw	6
+	lw filenr
+	geq
+	jcnd	M332
+M330:
+	li	0
+	rtn
+M328	.equ	11
+	.end	getlibraries
+	.vfn	getsymbols
+	entr	M359
+	li	16
+	alloc
+	slw	12
+	li	5
+	alloc
+	slw	14
+	llw  14
+ shl2
+	slw 15
+ li 0
+	slw 5
+	jump	M362
+M363:
+	llw	5
+ li 3
+	mul
+	lw  files
+	lsa 2
+	add
+	lsw 0
+	not
+	jcnd	M364
+	entr	5
+	llw	5
+ li 3
+	mul
+	lw  files
+	add
+	lsw 0
+	lw  tempname
+	store		;$args
+	li	8
+	decs
+ cx strcpy
+ drop
+M365	.dat	".o"
+	entr	5
+ lsta M365
+ shl2
+	lw  tempname
+	store		;$args
+	li	8
+	decs
+ cx strcat
+ drop
+	entr	5
+ li 0
+	lw  tempname
+	store		;$args
+	li	8
+	decs
+ cx open
+	copt
+	slw 7
+ li 4294967295
+	equ
+	jcnd	M366
+M367	.dat	"No file: %s\12"
+	entr	5
+	lw  tempname
+ lsta M367
+ shl2
+	store		;$args
+	li	8
+	decs
+	.void
+ cx error
+M366:
+	entr	5
+ li 60
+	llw  12
+ li 0
+	add
+ shl2
+	llw	7
+	store		;$args
+	li	9
+	decs
+ cx read
+ drop
+	llw  12
+	lsw 0
+	slw 8
+	llw	8
+ li 16416
+	neq
+	jcnd	M368
+	llw	8
+ li 20528
+	neq
+	jcnd	M368
+M369	.dat	"Not a Kronos C object file: %s\12"
+	entr	5
+	lw  tempname
+ lsta M369
+ shl2
+	store		;$args
+	li	8
+	decs
+	.void
+ cx error
+M368:
+	lw kron2
+ li 4294967295
+	equ
+	jcnd	M370
+	llw	8
+ li 16416
+	equ
+	jcnd	M9981
+ li 1
+	jump M9980
+M9981:
+	li	0
+M9980:
+	sw kron2
+	jump	M371
+M370:
+	lw kron2
+	llw	8
+ li 16416
+	equ
+	jcnd	M9979
+ li 1
+	jump M9978
+M9979:
+	li	0
+M9978:
+	neq
+	jcnd	M372
+M373	.dat	"Version conflict: %s\12"
+	entr	5
+	lw  tempname
+ lsta M373
+ shl2
+	store		;$args
+	li	8
+	decs
+	.void
+ cx error
+M372:
+M371:
+	llw  12
+	lsw 2
+	slw 9
+	llw  12
+	lsw 3
+	slw 10
+	llw  12
+	lsw 6
+	slw 13
+	entr	5
+ li 0
+	llw	13
+ li 2
+	shl
+	lsa 60
+	llw	7
+	store		;$args
+	li	9
+	decs
+ cx lseek
+ drop
+ li 0
+	slw 6
+	jump	M376
+M377:
+	entr	5
+ li 20
+	llw	15
+	llw	7
+	store		;$args
+	li	9
+	decs
+ cx read
+ drop
+	store
+	entr	5
+	llw	5
+ li 9
+	llw  14
+ shl2
+	store		;$args
+	li	9
+	decs
+ cx hashname
+	lodfv
+ li 2
+	shl
+	lw tab
+	add
+	llw  14
+	lsw 4
+	ssw 2
+	lla	6
+	inc1
+M376:
+	llw	6
+	llw	9
+	geq
+	jcnd	M377
+M375:
+ li 0
+	slw 6
+	jump	M380
+M381:
+	entr	5
+ li 20
+	llw	15
+	llw	7
+	store		;$args
+	li	9
+	decs
+ cx read
+ drop
+	llw  14
+	lsw 4
+ li 0
+	lss
+	jcnd	M382
+	llw  14
+	llw  14
+	lsw 4
+	neg
+	ssw 4
+ li 49
+	slw 11
+	jump	M383
+M382:
+ li 17
+	slw 11
+M383:
+	store
+	entr	5
+	llw	5
+	llw	11
+	llw  14
+ shl2
+	store		;$args
+	li	9
+	decs
+ cx hashname
+	lodfv
+ li 2
+	shl
+	lw tab
+	add
+	llw  14
+	lsw 4
+	ssw 2
+	lla	6
+	inc1
+M380:
+	llw	6
+	llw	10
+	geq
+	jcnd	M381
+M379:
+	entr	5
+	llw	7
+ stot
+	li	6
+	decs
+ cx close
+ drop
+M364:
+	lla	5
+	inc1
+M362:
+	llw	5
+	lw filenr
+	geq
+	jcnd	M363
+M361:
+	rtn
+M359	.equ	12
+	.end	getsymbols
+	.var	fpobj
+	.var	fpld
+	.fun	linkfile
+	entr	M388
+	li	16
+	alloc
+	slw	6
+	li	4
+	alloc
+	shl2
+	slw	21
+	li	256
+	alloc
+	shl2
+	slw	23
+M389	.dat	"\12...Checking %s"
+M390	.dat	"\12...Linking %s"
+	entr	5
+	llw	5
+ li 3
+	mul
+	lw  files
+	add
+	lsw 0
+	lw quiet
+	jcnd	M9977
+ lsta M389
+ shl2
+	jump M9976
+M9977:
+ lsta M390
+ shl2
+M9976:
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+	entr	5
+	lw  _iob
+	lsa 5
+ stot
+	li	6
+	decs
+ cx fflush
+ drop
+	entr	5
+	llw	5
+ li 3
+	mul
+	lw  files
+	add
+	lsw 0
+	lw  tempname
+	store		;$args
+	li	8
+	decs
+ cx strcpy
+ drop
+M392	.dat	".o"
+	entr	5
+ lsta M392
+ shl2
+	lw  tempname
+	store		;$args
+	li	8
+	decs
+ cx strcat
+ drop
+M393	.dat	"r"
+	entr	5
+ lsta M393
+ shl2
+	lw  tempname
+	store		;$args
+	li	8
+	decs
+ cx fopen
+	sw fpobj
+	entr	5
+	lw fpobj
+ li 15
+ li 4
+	llw  6
+ li 0
+	add
+ shl2
+	store		;$args
+	li	10
+	decs
+ cx fread
+ drop
+	llw  6
+	lsw 2
+	llw  6
+	lsw 3
+	add
+	slw 9
+	llw  6
+	lsw 4
+	slw 10
+	llw  6
+	lsw 5
+	slw 11
+	llw  6
+	lsw 6
+	slw 12
+	llw  6
+	lsw 7
+	slw 14
+	llw  6
+	lsw 8
+	slw 15
+	llw  6
+	lsw 9
+	slw 16
+	llw  6
+	lsw 10
+	slw 17
+	llw  6
+	lsw 11
+	sw modbyte
+	llw  6
+	lsw 12
+	slw 18
+	entr	5
+ li 1
+	llw	12
+ li 2
+	shl
+	llw	9
+ li 20
+	mul
+	add
+	lw fpobj
+	store		;$args
+	li	9
+	decs
+ cx fseek
+ drop
+ li 0
+	slw 7
+	jump	M398
+M399:
+	llw	7
+ li 3
+	mul
+	lw  files
+	lsa 1
+	add
+ li 0
+	ssw 0
+	lla	7
+	inc1
+M398:
+	llw	7
+	lw filenr
+	geq
+	jcnd	M399
+M397:
+ li 0
+	sw msgf
+	llw	10
+	llw	11
+	add
+	sw imptno
+ li 8
+	slw 20
+ li 0
+	slw 7
+	jump	M402
+M403:
+	entr	5
+	lw fpobj
+ li 16
+ li 1
+	llw  21
+	store		;$args
+	li	10
+	decs
+ cx fread
+ drop
+	llw	7
+	llw	10
+	geq
+	jcnd	M404
+ li 16
+	slw 20
+	li	0
+	llw  21
+	lsa 15
+	lxb
+ li 1
+	equ
+	jcnd	M405
+	li	0
+	llw  21
+	lsa 15
+ li 0
+	sxb
+	llw	20
+ li 32
+	or
+	slw 20
+M405:
+M404:
+	llw	7
+	lw  imptab
+	add
+	store
+	entr	5
+	llw	5
+	llw	20
+ li 0
+	or
+	llw  21
+	store		;$args
+	li	9
+	decs
+ cx hashname
+	lodfv
+ li 2
+	shl
+	lw tab
+	add
+	copt
+	slw 24
+	ssw 0
+	llw	24
+	lsw 1
+ li 3
+	mul
+	lw  files
+	lsa 1
+	add
+	inc1
+	lla	7
+	inc1
+M402:
+	llw	7
+	lw imptno
+	geq
+	jcnd	M403
+M401:
+	llw	5
+ li 3
+	mul
+	lw  files
+	lsa 1
+	add
+ li 0
+	ssw 0
+	lw tab
+	llw	5
+	ssw 1
+	lw tab
+ li 0
+	ssw 2
+ li 0
+	slw 7
+ li 1
+	slw 19
+	jump	M408
+M409:
+	llw	7
+ li 3
+	mul
+	lw  files
+	lsa 1
+	add
+	lsw 0
+	jcnd	M410
+	llw	7
+ li 3
+	mul
+	lw  files
+	lsa 1
+	add
+	llw	19
+	ssw 0
+	lla	19
+	inc1
+M410:
+	lla	7
+	inc1
+M408:
+	llw	7
+	lw filenr
+	geq
+	jcnd	M409
+M407:
+	lw quiet
+	not
+	jcnd	M411
+	entr	5
+	llw	5
+ li 3
+	mul
+	lw  files
+	add
+	lsw 0
+	lw  tempname
+	store		;$args
+	li	8
+	decs
+ cx strcpy
+ drop
+M412	.dat	".cod"
+	entr	5
+ lsta M412
+ shl2
+	lw  tempname
+	store		;$args
+	li	8
+	decs
+ cx strcat
+ drop
+M413	.dat	"w+"
+	entr	5
+ lsta M413
+ shl2
+	lw  tempname
+	store		;$args
+	li	8
+	decs
+ cx fopen
+	copt
+	sw fpld
+	not
+	jcnd	M414
+M415	.dat	"\12Can't create code file\12"
+	entr	5
+ lsta M415
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx error
+M414:
+ li 0
+	slw 7
+	jump	M418
+M419:
+	llw  6
+	llw	7
+	add
+ li 0
+	ssw 0
+	lla	7
+	inc1
+M418:
+	llw	7
+ li 16
+	geq
+	jcnd	M419
+M417:
+	llw  6
+ li 33619970
+	ssw 0
+	llw  6
+	llw  6
+	lsa 2
+	copt
+	lw mytime
+	ssw	0
+	lsw	0
+	ssw 1
+	llw  6
+	llw	12
+	ssw 3
+	llw  6
+	llw	14
+	llw	15
+	add
+	ssw 4
+	llw  6
+	llw  6
+	lsa 6
+	copt
+	llw	18
+	ssw	0
+	lsw	0
+	ssw 5
+	llw  6
+	llw	17
+	llw	19
+	add
+	ssw 7
+	llw  6
+	llw	19
+	ssw 8
+	llw  6
+	llw	16
+	ssw 9
+	llw  6
+ li 811888461
+	ssw 12
+	entr	5
+	lw fpld
+ li 16
+ li 4
+	llw  6
+ li 0
+	add
+ shl2
+	store		;$args
+	li	10
+	decs
+ cx fwrite
+ drop
+	entr	5
+ li 0
+ li 60
+	lw fpobj
+	store		;$args
+	li	9
+	decs
+ cx fseek
+ drop
+	llw	12
+	slw 13
+	jump	M422
+M423:
+	entr	5
+	lw fpobj
+ li 4
+ li 256
+	llw  23
+	store		;$args
+	li	10
+	decs
+ cx fread
+ drop
+	entr	5
+	lw fpld
+ li 4
+ li 256
+	llw  23
+	store		;$args
+	li	10
+	decs
+ cx fwrite
+ drop
+	lla	13
+ li 256
+	dec
+M422:
+	llw	13
+ li 256
+	leq
+	jcnd	M423
+M421:
+	entr	5
+	lw fpobj
+ li 4
+	llw	13
+	llw  23
+	store		;$args
+	li	10
+	decs
+ cx fread
+ drop
+	entr	5
+	lw fpld
+ li 4
+	llw	13
+	llw  23
+	store		;$args
+	li	10
+	decs
+ cx fwrite
+ drop
+	entr	5
+ li 1
+	llw	9
+ li 20
+	mul
+	llw	10
+	llw	11
+	add
+ li 4
+	shl
+	add
+	lw fpobj
+	store		;$args
+	li	9
+	decs
+ cx fseek
+ drop
+	entr	5
+	lw fpobj
+ li 4
+	llw	14
+	llw  23
+	store		;$args
+	li	10
+	decs
+ cx fread
+ drop
+	entr	5
+	lw fpld
+ li 4
+	llw	14
+	llw  23
+	store		;$args
+	li	10
+	decs
+ cx fwrite
+ drop
+	entr	5
+	llw	15
+ stot
+	li	6
+	decs
+ cx getcode
+ drop
+M411:
+	lw verbose
+	jcnd	M425
+M426	.dat	"  "
+	entr	5
+ lsta M426
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+M425:
+	lw filenr
+ li 1
+	sub
+	slw 7
+	jump	M429
+M430:
+	llw	7
+ li 3
+	mul
+	lw  files
+	lsa 1
+	add
+	lsw 0
+	jcnd	M431
+	entr	5
+ li 47
+	llw	7
+ li 3
+	mul
+	lw  files
+	add
+	lsw 0
+	store		;$args
+	li	8
+	decs
+ cx strrchr
+	slw 22
+	llw	22
+	not
+	jcnd	M432
+	llw	7
+ li 3
+	mul
+	lw  files
+	add
+	lsw 0
+	slw 22
+	jump	M433
+M432:
+	lla	22
+	inc1
+M433:
+	lw verbose
+	jcnd	M434
+M435	.dat	" %s"
+	entr	5
+	llw	22
+ lsta M435
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+M434:
+	entr	5
+	llw	22
+ stot
+	li	6
+	decs
+ cx strlen
+	lsa 1
+	slw 8
+	lw quiet
+	not
+	jcnd	M436
+	lw fpld
+	copt
+	dec1
+	lsw	0
+ li 0
+	lss
+	jcnd	M9975
+	entr	5
+	lw fpld
+ li 255
+	store		;$args
+	li	8
+	decs
+ cx _flsbuf
+	jump M9974
+M9975:
+	li	0
+	lw fpld
+	lsa 1
+	copt
+	inc1
+	lsw	0
+ li 1
+	sub
+ li 255
+	copt
+	stot
+	sxb
+	lodt
+M9974:
+ drop
+	lw fpld
+	copt
+	dec1
+	lsw	0
+ li 0
+	lss
+	jcnd	M9973
+	entr	5
+	lw fpld
+ li 255
+	store		;$args
+	li	8
+	decs
+ cx _flsbuf
+	jump M9972
+M9973:
+	li	0
+	lw fpld
+	lsa 1
+	copt
+	inc1
+	lsw	0
+ li 1
+	sub
+ li 255
+	copt
+	stot
+	sxb
+	lodt
+M9972:
+ drop
+	lw fpld
+	copt
+	dec1
+	lsw	0
+ li 0
+	lss
+	jcnd	M9971
+	entr	5
+	lw fpld
+ li 255
+	store		;$args
+	li	8
+	decs
+ cx _flsbuf
+	jump M9970
+M9971:
+	li	0
+	lw fpld
+	lsa 1
+	copt
+	inc1
+	lsw	0
+ li 1
+	sub
+ li 255
+	copt
+	stot
+	sxb
+	lodt
+M9970:
+ drop
+	lw fpld
+	copt
+	dec1
+	lsw	0
+ li 0
+	lss
+	jcnd	M9969
+	entr	5
+	lw fpld
+ li 255
+	store		;$args
+	li	8
+	decs
+ cx _flsbuf
+	jump M9968
+M9969:
+	li	0
+	lw fpld
+	lsa 1
+	copt
+	inc1
+	lsw	0
+ li 1
+	sub
+ li 255
+	copt
+	stot
+	sxb
+	lodt
+M9968:
+ drop
+	entr	5
+	lw fpld
+	llw	8
+ li 1
+	llw	22
+	store		;$args
+	li	10
+	decs
+ cx fwrite
+ drop
+	llw	8
+ li 4
+ mod
+	jcnd	M438
+ li 4
+	llw	8
+ li 4
+ mod
+	sub
+	slw 8
+	jump	M440
+M441:
+	lw fpld
+	copt
+	dec1
+	lsw	0
+ li 0
+	lss
+	jcnd	M9967
+	entr	5
+	lw fpld
+ li 0
+	store		;$args
+	li	8
+	decs
+ cx _flsbuf
+	jump M9966
+M9967:
+	li	0
+	lw fpld
+	lsa 1
+	copt
+	inc1
+	lsw	0
+ li 1
+	sub
+ li 0
+	copt
+	stot
+	sxb
+	lodt
+M9966:
+ drop
+M440:
+	llw	8
+	lla	8
+	dec1
+	not
+	jcnd	M441
+M439:
+M438:
+M436:
+M431:
+	lla	7
+	dec1
+M429:
+	llw	7
+ li 0
+	lss
+	jcnd	M430
+M428:
+	lw modbyte
+	jcnd	M442
+	lw quiet
+	not
+	jcnd	M442
+	lw heapsize
+ li 20
+	equ
+	jcnd	M9965
+	lw bufnum
+ li 4
+	neq
+	jcnd	M443
+M9965:
+	li	1
+	alloc
+	shl2
+	slw	25
+	la	modbyte
+	llw	12
+	lsa 16
+	llw	14
+	add
+ li 2
+	shl
+	inc
+	entr	5
+	lw fpld
+ stot
+	li	6
+	decs
+ cx fflush
+ drop
+	entr	5
+ li 0
+	lw modbyte
+	lw fpld
+	lsw 4
+	store		;$args
+	li	9
+	decs
+ cx lseek
+ drop
+	entr	5
+ li 4
+	llw  25
+	lw fpld
+	lsw 4
+	store		;$args
+	li	9
+	decs
+ cx read
+ drop
+	li	0
+	llw  25
+	lxb
+ li 16
+	equ
+	jcnd	M444
+	lw heapsize
+ li 20
+	neq
+	jcnd	M445
+	li	0
+	llw  25
+	lsa 1
+	lw heapsize
+	sxb
+M445:
+	lw bufnum
+ li 4
+	neq
+	jcnd	M446
+	li	0
+	llw  25
+	lsa 2
+	lw bufnum
+ li 0
+	add
+	sxb
+M446:
+	entr	5
+ li 1
+ li 4294967292
+	lw fpld
+	lsw 4
+	store		;$args
+	li	9
+	decs
+ cx lseek
+ drop
+	entr	5
+ li 4
+	llw  25
+	lw fpld
+	lsw 4
+	store		;$args
+	li	9
+	decs
+ cx write
+ drop
+	jump	M448
+M444:
+M449	.dat	"\12HELP!! Can't pass parameters: %d %\
+02x\12"
+	entr	5
+	li	0
+	llw  25
+	lxb
+	lw modbyte
+ lsta M449
+ shl2
+	store		;$args
+	li	9
+	decs
+ cx printf
+ drop
+M448:
+M443:
+M442:
+	entr	5
+	lw fpobj
+ stot
+	li	6
+	decs
+ cx fclose
+ drop
+	entr	5
+	lw fpld
+ stot
+	li	6
+	decs
+ cx fclose
+ drop
+	li	0
+	rtn
+M388	.equ	22
+	.end	linkfile
+	.svr	instr
+	.alb
+	li	256
+	alloc
+	sw	instr
+	.ale
+	.inb
+	lw	instr
+ li 1
+	ssw	16
+	lw	instr
+ li 2
+	ssw	17
+	lw	instr
+ li 4
+	ssw	18
+	lw	instr
+ li 1
+	ssw	20
+	lw	instr
+ li 1
+	ssw	21
+	lw	instr
+ li 1
+	ssw	22
+	lw	instr
+ li 8
+	ssw	23
+	lw	instr
+ li 2
+	ssw	24
+	lw	instr
+ li 2
+	ssw	25
+	lw	instr
+ li 1
+	ssw	26
+	lw	instr
+ li 1
+	ssw	27
+	lw	instr
+ li 2
+	ssw	28
+	lw	instr
+ li 2
+	ssw	29
+	lw	instr
+ li 1
+	ssw	30
+	lw	instr
+ li 1
+	ssw	31
+	lw	instr
+ li 1
+	ssw	32
+	lw	instr
+ li 1
+	ssw	33
+	lw	instr
+ li 8
+	ssw	34
+	lw	instr
+ li 1
+	ssw	35
+	lw	instr
+ li 1
+	ssw	48
+	lw	instr
+ li 1
+	ssw	49
+	lw	instr
+ li 8
+	ssw	50
+	lw	instr
+ li 1
+	ssw	51
+	lw	instr
+ li 1
+	ssw	159
+	lw	instr
+ li 1
+	ssw	182
+	lw	instr
+ li 1
+	ssw	183
+	lw	instr
+ li 3
+	ssw	184
+	lw	instr
+ li 3
+	ssw	185
+	lw	instr
+ li 2
+	ssw	186
+	lw	instr
+ li 2
+	ssw	188
+	lw	instr
+ li 1
+	ssw	190
+	lw	instr
+ li 1
+	ssw	191
+	lw	instr
+ li 2
+	ssw	194
+	lw	instr
+ li 1
+	ssw	196
+	lw	instr
+ li 1
+	ssw	201
+	lw	instr
+ li 8
+	ssw	204
+	lw	instr
+ li 1
+	ssw	205
+	lw	instr
+ li 1
+	ssw	207
+	lw	instr
+ li 8
+	ssw	235
+	.ine
+	.fun	getcode
+	entr	M453
+	llw	5
+ li 4
+	mul
+	slw 5
+ li 0
+	slw 6
+	jump	M455
+M456:
+	lw fpobj
+	copt
+	dec1
+	lsw	0
+ li 0
+	lss
+	jcnd	M9964
+	entr	5
+	lw fpobj
+ stot
+	li	6
+	decs
+ cx _filbuf
+	jump M9963
+M9964:
+	li	0
+	lw fpobj
+	lsa 1
+	copt
+	inc1
+	lsw	0
+ li 1
+	sub
+	lxb
+M9963:
+	slw 10
+	lla	6
+	inc1
+	lw fpld
+	copt
+	dec1
+	lsw	0
+ li 0
+	lss
+	jcnd	M9962
+	entr	5
+	lw fpld
+	llw	10
+ li 255
+ and
+	store		;$args
+	li	8
+	decs
+ cx _flsbuf
+	jump M9961
+M9962:
+	li	0
+	lw fpld
+	lsa 1
+	copt
+	inc1
+	lsw	0
+ li 1
+	sub
+	llw	10
+ li 255
+ and
+	copt
+	stot
+	sxb
+	lodt
+M9961:
+ drop
+	llw	10
+	lw  instr
+	add
+	lsw 0
+	copt
+	slw 7
+	not
+	jcnd	M457
+	jump	M455
+M457:
+	llw	7
+ li 8
+	lss
+	jcnd	M458
+	lla	6
+	llw	7
+	inc
+	jump	M460
+M461:
+	lw fpobj
+	copt
+	dec1
+	lsw	0
+ li 0
+	lss
+	jcnd	M9960
+	entr	5
+	lw fpobj
+ stot
+	li	6
+	decs
+ cx _filbuf
+	jump M9959
+M9960:
+	li	0
+	lw fpobj
+	lsa 1
+	copt
+	inc1
+	lsw	0
+ li 1
+	sub
+	lxb
+M9959:
+	slw 10
+	lw fpld
+	copt
+	dec1
+	lsw	0
+ li 0
+	lss
+	jcnd	M9958
+	entr	5
+	lw fpld
+	llw	10
+ li 255
+ and
+	store		;$args
+	li	8
+	decs
+ cx _flsbuf
+	jump M9957
+M9958:
+	li	0
+	lw fpld
+	lsa 1
+	copt
+	inc1
+	lsw	0
+ li 1
+	sub
+	llw	10
+ li 255
+ and
+	copt
+	stot
+	sxb
+	lodt
+M9957:
+ drop
+M460:
+	llw	7
+	lla	7
+	dec1
+	not
+	jcnd	M461
+M459:
+	jump	M455
+M458:
+	lla	6
+ li 2
+	inc
+	lw fpobj
+	copt
+	dec1
+	lsw	0
+ li 0
+	lss
+	jcnd	M9956
+	entr	5
+	lw fpobj
+ stot
+	li	6
+	decs
+ cx _filbuf
+	jump M9955
+M9956:
+	li	0
+	lw fpobj
+	lsa 1
+	copt
+	inc1
+	lsw	0
+ li 1
+	sub
+	lxb
+M9955:
+	slw 8
+	lw fpobj
+	copt
+	dec1
+	lsw	0
+ li 0
+	lss
+	jcnd	M9954
+	entr	5
+	lw fpobj
+ stot
+	li	6
+	decs
+ cx _filbuf
+	jump M9953
+M9954:
+	li	0
+	lw fpobj
+	lsa 1
+	copt
+	inc1
+	lsw	0
+ li 1
+	sub
+	lxb
+M9953:
+	slw 9
+	llw	9
+ li 8
+	shl
+	llw	8
+	add
+	slw 11
+	llw	10
+ li 235
+	equ
+	jcnd	M462
+	llw	11
+ li 256
+	lss
+	jcnd	M463
+	lw fpld
+	copt
+	dec1
+	lsw	0
+ li 0
+	lss
+	jcnd	M9952
+	entr	5
+	lw fpld
+ li 0
+	store		;$args
+	li	8
+	decs
+ cx _flsbuf
+	jump M9951
+M9952:
+	li	0
+	lw fpld
+	lsa 1
+	copt
+	inc1
+	lsw	0
+ li 1
+	sub
+ li 0
+	copt
+	stot
+	sxb
+	lodt
+M9951:
+ drop
+	lw fpld
+	copt
+	dec1
+	lsw	0
+ li 0
+	lss
+	jcnd	M9950
+	entr	5
+	lw fpld
+	llw	11
+ li 255
+ and
+	store		;$args
+	li	8
+	decs
+ cx _flsbuf
+	jump M9949
+M9950:
+	li	0
+	lw fpld
+	lsa 1
+	copt
+	inc1
+	lsw	0
+ li 1
+	sub
+	llw	11
+ li 255
+ and
+	copt
+	stot
+	sxb
+	lodt
+M9949:
+ drop
+	jump	M455
+M463:
+	lla	11
+ li 255
+	dec
+M462:
+	llw	11
+	lw  imptab
+	add
+	lsw 0
+	lsw 1
+	slw 8
+	llw	8
+ li 3
+	mul
+	lw  files
+	lsa 1
+	add
+	lsw 0
+	slw 9
+	llw	11
+	lw  imptab
+	add
+	lsw 0
+	lsw 2
+	slw 8
+	lw fpld
+	copt
+	dec1
+	lsw	0
+ li 0
+	lss
+	jcnd	M9948
+	entr	5
+	lw fpld
+	llw	9
+ li 255
+ and
+	store		;$args
+	li	8
+	decs
+ cx _flsbuf
+	jump M9947
+M9948:
+	li	0
+	lw fpld
+	lsa 1
+	copt
+	inc1
+	lsw	0
+ li 1
+	sub
+	llw	9
+ li 255
+ and
+	copt
+	stot
+	sxb
+	lodt
+M9947:
+ drop
+	lw fpld
+	copt
+	dec1
+	lsw	0
+ li 0
+	lss
+	jcnd	M9946
+	entr	5
+	lw fpld
+	llw	8
+ li 255
+ and
+	store		;$args
+	li	8
+	decs
+ cx _flsbuf
+	jump M9945
+M9946:
+	li	0
+	lw fpld
+	lsa 1
+	copt
+	inc1
+	lsw	0
+ li 1
+	sub
+	llw	8
+ li 255
+ and
+	copt
+	stot
+	sxb
+	lodt
+M9945:
+ drop
+M455:
+	llw	6
+	llw	5
+	geq
+	jcnd	M456
+M454:
+	li	0
+	rtn
+M453	.equ	8
+	.end	getcode
+	.stk	2579
+	.end	"lnk.c"

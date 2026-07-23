@@ -1,0 +1,5627 @@
+	.mod	"a_asm1.c"
+	.var	line
+	.alb
+	li	250
+	alloc
+	shl2
+	sw	line
+	.ale
+	.var	lp
+	.svr	poolpc
+	.svr	pooldata
+	.svr	fp
+	.svr	pcpnt
+	.svr	fno
+	.svr	srcflag
+	.svr	over
+	.vfn	Pass1
+	entr	M135
+	lw verbose
+ li 1
+	gtr
+	jcnd	M136
+M138	.dat	"Pass 1  ---  Code Generation\12"
+	entr	5
+ lsta M138
+ shl2
+	lw  _iob
+	lsa 10
+	store		;$args
+	li	8
+	decs
+ cx fprintf
+ drop
+M136:
+	entr	5
+	lw fpobj
+ li 4
+ li 15
+	lw  hd
+ shl2
+	store		;$args
+	li	10
+	decs
+ cx fwrite
+ drop
+	store
+	entr	5
+ li 47
+	lw  fname
+	store		;$args
+	li	8
+	decs
+ cx strrchr
+	lodfv
+	copt
+	slw 7
+	jcnd	M140
+	lla	7
+	inc1
+	jump	M141
+M140:
+	lw  fname
+	slw 7
+M141:
+	entr	5
+	llw	7
+ stot
+	li	6
+	decs
+ cx strlen
+	slw 6
+ li 0
+	slw 5
+	jump	M145
+M146:
+	entr	5
+	li	0
+	llw	7
+	llw	5
+	add
+	lxb
+ stot
+	li	6
+	decs
+	.void
+ cx putpool
+	lla	5
+	inc1
+M145:
+	llw	5
+	llw	6
+	geq
+	jcnd	M146
+M144:
+	entr	5
+ li 0
+ stot
+	li	6
+	decs
+	.void
+ cx putpool
+	lw pcc
+	jcnd	M147
+M148	.dat	"_zero"
+	entr	5
+ li 4
+ lsta M148
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx ExtFun
+ drop
+M147:
+ li 0
+	sw fno
+	jump	M151
+M152:
+M153	.dat	".a"
+	entr	5
+ lsta M153
+ shl2
+	lw fno
+	lw  files
+	add
+	lsw 0
+	store		;$args
+	li	8
+	decs
+ cx strcat
+ drop
+	lw verbose
+	jcnd	M154
+	lw filenr
+ li 1
+	gtr
+	jcnd	M154
+	lw verbose
+ li 1
+	gtr
+	jcnd	M155
+	lw fno
+	jcnd	M155
+M156	.dat	"\12"
+	entr	5
+ lsta M156
+ shl2
+	lw  _iob
+	lsa 10
+	store		;$args
+	li	8
+	decs
+ cx fprintf
+ drop
+M155:
+M157	.dat	"%s:\12"
+	entr	5
+	lw fno
+	lw  files
+	add
+	lsw 0
+ lsta M157
+ shl2
+	lw  _iob
+	lsa 10
+	store		;$args
+	li	9
+	decs
+ cx fprintf
+ drop
+M154:
+M158	.dat	"r"
+	entr	5
+ lsta M158
+ shl2
+	lw fno
+	lw  files
+	add
+	lsw 0
+	store		;$args
+	li	8
+	decs
+ cx fopen
+	copt
+	sw fptext
+	not
+	jcnd	M159
+	entr	5
+	lw  ofname
+ stot
+	li	6
+	decs
+ cx unlink
+ drop
+M161	.dat	"No file : %s\12\12"
+	entr	5
+	lw fno
+	lw  files
+	add
+	lsw 0
+ lsta M161
+ shl2
+	store		;$args
+	li	8
+	decs
+	.void
+ cx error
+M159:
+	lw fpcode
+	sw fp
+	la pc
+	sw pcpnt
+ li 0
+	sw lineno
+ li 0
+	sw srcflag
+	jump	M163
+M164:
+	la	lineno
+	inc1
+	.void
+ cx procline
+M163:
+	store
+	entr	5
+	lw fptext
+ li 1000
+	lw  line
+	store		;$args
+	li	9
+	decs
+ cx fgets
+	lodfv
+	not
+	jcnd	M164
+M162:
+	.void
+ cx fileend
+	entr	5
+	lw fptext
+ stot
+	li	6
+	decs
+ cx fclose
+ drop
+	la	fno
+	inc1
+M151:
+	lw fno
+	lw filenr
+	geq
+	jcnd	M152
+M150:
+	.void
+ cx modend
+	rtn
+M135	.equ	4
+	.end	Pass1
+	.sfn	where
+	entr	M168
+	lw over
+	jcnd	M169
+M170	.dat	"%s.o : "
+	entr	5
+	lw  fname
+ lsta M170
+ shl2
+	lw  _iob
+	lsa 10
+	store		;$args
+	li	9
+	decs
+ cx fprintf
+ drop
+	jump	M171
+M169:
+	lw filenr
+ li 1
+	gtr
+	jcnd	M172
+	lw verbose
+	not
+	jcnd	M172
+	lw fno
+	lw filenr
+	equ
+	jcnd	M173
+	la	fno
+	dec1
+M173:
+M174	.dat	"%s: "
+	entr	5
+	lw fno
+	lw  files
+	add
+	lsw 0
+ lsta M174
+ shl2
+	lw  _iob
+	lsa 10
+	store		;$args
+	li	9
+	decs
+ cx fprintf
+ drop
+M172:
+M175	.dat	"%3d : %s"
+	entr	5
+	lw  line
+	lw lineno
+ lsta M175
+ shl2
+	lw  _iob
+	lsa 10
+	store		;$args
+	li	10
+	decs
+ cx fprintf
+ drop
+M171:
+	rtn
+M168	.equ	1
+	.end	where
+	.vfn	werror
+	entr	M178
+	.void
+ cx where
+M179	.dat	"*** warning : %s\12"
+	entr	5
+	llw	5
+ lsta M179
+ shl2
+	lw  _iob
+	lsa 10
+	store		;$args
+	li	9
+	decs
+ cx fprintf
+ drop
+	rtn
+M178	.equ	2
+	.end	werror
+	.vfn	uerror
+	entr	M182
+	la	nerrors
+	copt
+	inc1
+	lsw	0
+ li 10
+	gtr
+	jcnd	M183
+M184	.dat	"Can't continue. Bye!"
+	entr	5
+ lsta M184
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx cerror
+M183:
+	.void
+ cx where
+M185	.dat	"*** error : %s\12"
+	entr	5
+	llw	5
+ lsta M185
+ shl2
+	lw  _iob
+	lsa 10
+	store		;$args
+	li	9
+	decs
+ cx fprintf
+ drop
+	rtn
+M182	.equ	2
+	.end	uerror
+	.vfn	cerror
+	entr	M188
+	.void
+ cx where
+M189	.dat	"\12*** fatal error : %s\12"
+	entr	5
+	llw	5
+ lsta M189
+ shl2
+	lw  _iob
+	lsa 10
+	store		;$args
+	li	9
+	decs
+ cx fprintf
+ drop
+	entr	5
+ li 1
+ stot
+	li	6
+	decs
+	.void
+ cx exit
+	rtn
+M188	.equ	2
+	.end	cerror
+	.sfn	getname
+	entr	M192
+	.svr	name
+	.alb
+	li	4
+	alloc
+	shl2
+	sw	name
+	.ale
+ li 0
+	slw 6
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+ cx skipspace
+	slw 5
+	li	0
+	llw	5
+	lxb
+	slw 7
+	li	0
+	llw	7
+	lw  _ctype
+	lsa 1
+	add
+	lxb
+ li 3
+	and
+	not
+	jcnd	M9999
+	llw	7
+ li 95
+	equ
+	jcnd	M194
+M9999:
+	jump	M197
+M198:
+	li	0
+	llw	7
+	lw  _ctype
+	lsa 1
+	add
+	lxb
+ li 8
+	and
+	jcnd	M199
+	jump	M196
+M199:
+	li	0
+	llw	6
+	lw  name
+	add
+	llw	7
+	sxb
+	li	0
+	lla	5
+	copt
+	inc1
+	lsw	0
+	lxb
+	slw 7
+	lla	6
+	inc1
+M197:
+	llw	6
+ li 15
+	geq
+	jcnd	M198
+M196:
+M194:
+	li	0
+	llw	6
+	lw  name
+	add
+ li 0
+	sxb
+	llw	6
+	not
+	jcnd	M200
+M201	.dat	"identifier missing"
+	entr	5
+ lsta M201
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+M200:
+	llw	6
+	jcnd	M9998
+	lw  name
+	jump M9997
+M9998:
+ li 0
+M9997:
+	rtn
+M192	.equ	4
+	.end	getname
+	.sfn	getnum
+	entr	M204
+ li 4294967295
+	slw 6
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+ cx skipspace
+	slw 5
+	li	0
+	llw	5
+	lxb
+	jcnd	M205
+M207	.dat	"%d"
+	store
+	entr	5
+	lla 6
+ lsta M207
+ shl2
+	llw	5
+	store		;$args
+	li	9
+	decs
+ cx sscanf
+	lodfv
+	jcnd	M208
+	llw	6
+ li 0
+	geq
+	jcnd	M208
+	llw	6
+ li 256
+	lss
+	jcnd	M208
+	llw	6
+	rtn
+M208:
+M205:
+M209	.dat	"number 0..255 required"
+	entr	5
+ lsta M209
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+ li 4294967295
+	rtn
+M204	.equ	3
+	.end	getnum
+	.sfn	getlabel
+	entr	M212
+ li 0
+	slw 7
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+ cx skipspace
+	slw 5
+	li	0
+	llw	5
+	lxb
+	slw 6
+	li	0
+	llw	6
+	lw  _ctype
+	lsa 1
+	add
+	lxb
+ li 3
+	and
+	jcnd	M213
+	llw	6
+	sw label_let
+	jump	M215
+M216:
+	llw	7
+ li 10
+	mul
+	llw	6
+ li 48
+	sub
+	add
+	slw 7
+M215:
+	li	0
+	li	0
+	lla	5
+	copt
+	inc1
+	lsw	0
+	lxb
+	copt
+	slw 6
+	lw  _ctype
+	lsa 1
+	add
+	lxb
+ li 4
+	and
+	not
+	jcnd	M216
+M214:
+	llw	7
+	jcnd	M217
+	llw	7
+	sw label_num
+	llw	5
+	rtn
+M217:
+M213:
+M218	.dat	"missing or incorrect label"
+	entr	5
+ lsta M218
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+ li 0
+	rtn
+M212	.equ	4
+	.end	getlabel
+	.sfn	skipspace
+	entr	M221
+	jump	M223
+M224:
+	lla	5
+	inc1
+M223:
+	li	0
+	li	0
+	llw	5
+	lxb
+	lw  _ctype
+	lsa 1
+	add
+	lxb
+ li 8
+	and
+	not
+	jcnd	M224
+M222:
+	llw	5
+	rtn
+M221	.equ	2
+	.end	skipspace
+	.sfn	putb
+	entr	M227
+	lw pcpnt
+	inc1
+	lw fp
+	copt
+	dec1
+	lsw	0
+ li 0
+	lss
+	jcnd	M9996
+	entr	5
+	lw fp
+	llw	5
+ li 255
+ and
+	store		;$args
+	li	8
+	decs
+ cx _flsbuf
+	jump M9995
+M9996:
+	li	0
+	lw fp
+	lsa 1
+	copt
+	inc1
+	lsw	0
+ li 1
+	sub
+	llw	5
+ li 255
+ and
+	copt
+	stot
+	sxb
+	lodt
+M9995:
+ drop
+	rtn
+M227	.equ	2
+	.end	putb
+	.sfn	putd
+	entr	M231
+	entr	5
+	llw	5
+	li	-256
+	and
+	li	8
+	ror
+ li 255
+	and
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	entr	5
+	llw	5
+ li 255
+	and
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	rtn
+M231	.equ	2
+	.end	putd
+	.sfn	put
+	entr	M234
+	entr	5
+	llw	5
+ li 255
+	and
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	entr	5
+	llw	5
+	li	-256
+	and
+	li	8
+	ror
+ li 255
+	and
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	entr	5
+	llw	5
+	li	-65536
+	and
+	li	16
+	ror
+ li 255
+	and
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	entr	5
+	llw	5
+	li	-16777216
+	and
+	li	24
+	ror
+ li 255
+	and
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	rtn
+M234	.equ	2
+	.end	put
+	.sfn	putpool
+	entr	M237
+	lw fpobj
+	copt
+	dec1
+	lsw	0
+ li 0
+	lss
+	jcnd	M9994
+	entr	5
+	lw fpobj
+	llw	5
+ li 255
+ and
+	store		;$args
+	li	8
+	decs
+ cx _flsbuf
+	jump M9993
+M9994:
+	li	0
+	lw fpobj
+	lsa 1
+	copt
+	inc1
+	lsw	0
+ li 1
+	sub
+	llw	5
+ li 255
+ and
+	copt
+	stot
+	sxb
+	lodt
+M9993:
+ drop
+	la	poolpc
+	inc1
+	rtn
+M237	.equ	2
+	.end	putpool
+	.sfn	poolreset
+	entr	M240
+	lw poolpc
+ li 4
+ mod
+	jcnd	M241
+	lw poolpc
+ li 4
+	div
+	lsa 1
+ li 2
+	shl
+	slw 6
+	llw	6
+	lw poolpc
+	sub
+	slw 5
+	jump	M243
+M244:
+	entr	5
+ li 0
+ stot
+	li	6
+	decs
+	.void
+ cx putpool
+M243:
+	llw	5
+	lla	5
+	dec1
+	not
+	jcnd	M244
+M242:
+	llw	6
+	sw poolpc
+M241:
+	lw poolpc
+	rtn
+M240	.equ	3
+	.end	poolreset
+	.sfn	putli
+	entr	M247
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+ cx abs
+	slw 6
+	llw	5
+ li 0
+	geq
+	jcnd	M249
+	llw	5
+ li 65536
+	lss
+	jcnd	M249
+	llw	5
+ li 16
+	lss
+	jcnd	M250
+	entr	5
+	llw	5
+ li 0
+	add
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	jump	M251
+M250:
+	llw	5
+ li 256
+	lss
+	jcnd	M252
+	entr	5
+ li 16
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	jump	M253
+M252:
+	entr	5
+ li 17
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	entr	5
+	llw	5
+ li 255
+	and
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	entr	5
+	llw	5
+ li 8
+	shr
+ li 255
+	and
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+M253:
+M251:
+	jump	M254
+M249:
+	entr	5
+ li 18
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+	.void
+ cx put
+M254:
+	rtn
+M247	.equ	4
+	.end	putli
+	.sfn	special
+	entr	M257
+	li	1
+	alloc
+	slw	9
+	store
+	entr	5
+	lw lp
+ stot
+	li	6
+	decs
+ cx skipspace
+	lodfv
+	copt
+	sw lp
+	slw 7
+	llw	7
+	jcnd	M258
+	li	0
+	li	0
+	llw	7
+	lxb
+	lw  _ctype
+	lsa 1
+	add
+	lxb
+ li 3
+	and
+	jcnd	M259
+	entr	5
+	llw	7
+ stot
+	li	6
+	decs
+ cx getlabel
+	not
+	jcnd	M260
+	rtn
+M260:
+	entr	5
+ li 16
+ stot
+	li	6
+	decs
+ cx DLabel
+	slw 8
+	entr	5
+ li 255
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	entr	5
+ li 0
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	entr	5
+	llw	8
+ stot
+	li	6
+	decs
+	.void
+ cx putd
+	rtn
+M259:
+	llw	5
+ li 201
+	equ
+	jcnd	M261
+	entr	5
+	lw lp
+ stot
+	li	6
+	decs
+ cx getnum
+	copt
+	slw 8
+ li 4294967295
+	equ
+	jcnd	M262
+	rtn
+M262:
+	entr	5
+ li 201
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	entr	5
+	llw	8
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	rtn
+M261:
+	jump	M264
+M265:
+	llw	6
+ li 46
+	neq
+	jcnd	M9992
+	llw	6
+ li 101
+	neq
+	jcnd	M9992
+	llw	6
+ li 69
+	equ
+	jcnd	M266
+M9992:
+M267	.dat	"%f"
+	entr	5
+	llw  9
+ lsta M267
+ shl2
+	lw lp
+	store		;$args
+	li	9
+	decs
+ cx sscanf
+	jcnd	M268
+	llw  9
+	lsw 0
+ li 0.000000000000000000e+00
+	fcmp
+	equ
+	jcnd	M269
+	entr	5
+ li 0
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	jump	M270
+M269:
+	entr	5
+ li 18
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	entr	5
+	llw  9
+	lsw 0
+ stot
+	li	6
+	decs
+	.void
+ cx put
+M270:
+	jump	M271
+M268:
+M272	.dat	"incorrect FP number"
+	entr	5
+ lsta M272
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+M271:
+	rtn
+M266:
+M264:
+	li	0
+	llw	7
+	lla	7
+	inc1
+	lxb
+	copt
+	slw 6
+	jcnd	M9991
+	llw	6
+ li 59
+	equ
+	jcnd	M265
+M9991:
+M263:
+M273	.dat	"%d"
+	entr	5
+	lla 8
+ lsta M273
+ shl2
+	lw lp
+	store		;$args
+	li	9
+	decs
+ cx sscanf
+	jcnd	M274
+	entr	5
+	llw	8
+ stot
+	li	6
+	decs
+	.void
+ cx putli
+	rtn
+M274:
+M258:
+M275	.dat	"Data label or constant expected"
+	entr	5
+ lsta M275
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+	rtn
+M257	.equ	6
+	.end	special
+	.sfn	procdata
+	entr	M278
+M281:
+	entr	5
+	lw lp
+ stot
+	li	6
+	decs
+ cx skipspace
+	sw lp
+	li	0
+	lw lp
+	lxb
+	slw 5
+	la	lp
+	inc1
+	llw	5
+	jcnd	M9990
+	llw	5
+ li 37
+	neq
+	jcnd	M9990
+	llw	5
+ li 59
+	equ
+	jcnd	M282
+M9990:
+	rtn
+M282:
+	llw	5
+ li 45
+	equ
+	jcnd	M283
+ li 1
+	slw 7
+	li	0
+	lw lp
+	lxb
+	slw 5
+	la	lp
+	inc1
+	jump	M284
+M283:
+ li 0
+	slw 7
+M284:
+	li	0
+	llw	5
+	lw  _ctype
+	lsa 1
+	add
+	lxb
+ li 4
+	and
+	not
+	jcnd	M285
+ li 0
+	sw pooldata
+M286	.dat	"integer expected"
+	entr	5
+ lsta M286
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+	rtn
+M285:
+	llw	5
+ li 48
+	sub
+	slw 6
+	jump	M288
+M289:
+	llw	6
+ li 10
+	mul
+	llw	5
+	add
+ li 48
+	sub
+	slw 6
+	la	lp
+	inc1
+M288:
+	li	0
+	li	0
+	lw lp
+	lxb
+	copt
+	slw 5
+	lw  _ctype
+	lsa 1
+	add
+	lxb
+ li 4
+	and
+	not
+	jcnd	M289
+M287:
+	llw	7
+	jcnd	M290
+	llw	6
+	neg
+	slw 6
+M290:
+	entr	5
+	lw fpobj
+	llw	6
+	store		;$args
+	li	8
+	decs
+ cx putw
+ drop
+	la	poolpc
+ li 4
+	inc
+	entr	5
+	lw lp
+ stot
+	li	6
+	decs
+ cx skipspace
+	sw lp
+	li	0
+	lw lp
+	lxb
+	slw 5
+	la	lp
+	inc1
+	llw	5
+	jcnd	M9989
+	llw	5
+ li 37
+	neq
+	jcnd	M9989
+	llw	5
+ li 59
+	equ
+	jcnd	M292
+M9989:
+ li 0
+	sw pooldata
+	rtn
+M292:
+	llw	5
+ li 44
+	neq
+	jcnd	M293
+ li 0
+	sw pooldata
+M294	.dat	" , expected between numbers"
+	entr	5
+ lsta M294
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+	rtn
+M293:
+	jump	M281
+M280:
+M278	.equ	4
+	.end	procdata
+	.sfn	scan
+	entr	M297
+ li 0
+	slw 6
+	li	0
+	li	0
+	lw lp
+	lxb
+	lw  _ctype
+	lsa 1
+	add
+	lxb
+ li 3
+	and
+	jcnd	M298
+	entr	5
+	lw lp
+ stot
+	li	6
+	decs
+ cx getlabel
+	copt
+	sw lp
+	not
+	jcnd	M299
+ li 5
+	rtn
+M299:
+	li	0
+	lw lp
+	lxb
+ li 58
+	equ
+	jcnd	M300
+ li 1
+	slw 6
+	la	lp
+	inc1
+M300:
+	entr	5
+	lw lp
+ stot
+	li	6
+	decs
+ cx skipspace
+	sw lp
+	llw	6
+	jcnd	M301
+	li	0
+	lw lp
+	lxb
+	jcnd	M302
+M303	.dat	"jump label error"
+	entr	5
+ lsta M303
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+M302:
+ li 3
+	rtn
+M301:
+ li 4
+	rtn
+M298:
+	entr	5
+	lw lp
+ stot
+	li	6
+	decs
+ cx skipspace
+	sw lp
+	li	0
+	lw lp
+	lxb
+	copt
+	slw 5
+ li 37
+	neq
+	jcnd	M9988
+	llw	5
+ li 59
+	equ
+	jcnd	M304
+M9988:
+ li 5
+	rtn
+M304:
+	llw	5
+ li 46
+	equ
+	jcnd	M305
+	la	lp
+	inc1
+ li 2
+	rtn
+M305:
+	llw	5
+	jcnd	M9987
+ li 1
+	jump M9986
+M9987:
+ li 5
+M9986:
+	rtn
+M297	.equ	3
+	.end	scan
+	.sfn	procline
+	entr	M308
+	lw  line
+	sw lp
+	li	0
+	lw lp
+	lxb
+	copt
+	slw 5
+ li 10
+	neq
+	jcnd	M9985
+	llw	5
+ li 37
+	neq
+	jcnd	M9985
+	llw	5
+ li 59
+	equ
+	jcnd	M309
+M9985:
+	rtn
+M309:
+	lw pooldata
+	jcnd	M310
+	.void
+ cx procdata
+	jump	M311
+M310:
+ cx scan
+	jump	M313
+M314:
+	.void
+ cx p_dir
+	jump	M312
+M315:
+	.void
+ cx p_instr
+	jump	M312
+M316:
+	entr	5
+ li 1
+ stot
+	li	6
+	decs
+ cx Label
+ drop
+	jump	M312
+M317:
+	.void
+ cx p_equ
+	jump	M312
+M313:
+	copt
+	li	1
+	equ
+	jcnd	M318
+	drop
+	jump	M315
+M318:
+	copt
+	li	2
+	equ
+	jcnd	M319
+	drop
+	jump	M314
+M319:
+	copt
+	li	3
+	equ
+	jcnd	M320
+	drop
+	jump	M316
+M320:
+	copt
+	li	4
+	equ
+	jcnd	M321
+	drop
+	jump	M317
+M321:
+	drop
+M312:
+M311:
+	rtn
+M308	.equ	2
+	.end	procline
+	.sfn	p_dir
+	entr	M324
+	li	0
+	lw lp
+	lxb
+	jump	M326
+M327:
+M329	.dat	"var"
+	entr	5
+ li 3
+ lsta M329
+ shl2
+	lw lp
+	store		;$args
+	li	9
+	decs
+ cx strncmp
+	not
+	jcnd	M330
+	entr	5
+	entr	5
+	lw lp
+	lsa 3
+ stot
+	li	6
+	decs
+ cx getname
+ stot
+ li 1
+ stot
+	li	7
+	decs
+ cx GlobVar
+ drop
+	rtn
+M330:
+M331	.dat	"vfn"
+	entr	5
+ li 3
+ lsta M331
+ shl2
+	lw lp
+	store		;$args
+	li	9
+	decs
+ cx strncmp
+	not
+	jcnd	M332
+	entr	5
+	entr	5
+	lw lp
+	lsa 3
+ stot
+	li	6
+	decs
+ cx getname
+ stot
+ li 5
+ stot
+	li	7
+	decs
+ cx GlobFun
+ drop
+	rtn
+M332:
+M333	.dat	"void"
+	entr	5
+ li 4
+ lsta M333
+ shl2
+	lw lp
+	store		;$args
+	li	9
+	decs
+ cx strncmp
+	not
+	jcnd	M334
+ li 4
+	sw srcflag
+	rtn
+M334:
+	jump	M325
+M335:
+M336	.dat	"svr"
+	entr	5
+ li 3
+ lsta M336
+ shl2
+	lw lp
+	store		;$args
+	li	9
+	decs
+ cx strncmp
+	not
+	jcnd	M337
+	entr	5
+	entr	5
+	lw lp
+	lsa 3
+ stot
+	li	6
+	decs
+ cx getname
+ stot
+ li 3
+ stot
+	li	7
+	decs
+ cx GlobVar
+ drop
+	rtn
+M337:
+M338	.dat	"sfn"
+	entr	5
+ li 3
+ lsta M338
+ shl2
+	lw lp
+	store		;$args
+	li	9
+	decs
+ cx strncmp
+	not
+	jcnd	M339
+	entr	5
+	entr	5
+	lw lp
+	lsa 3
+ stot
+	li	6
+	decs
+ cx getname
+ stot
+ li 3
+ stot
+	li	7
+	decs
+ cx GlobFun
+ drop
+	rtn
+M339:
+M340	.dat	"stk"
+	entr	5
+ li 3
+ lsta M340
+ shl2
+	lw lp
+	store		;$args
+	li	9
+	decs
+ cx strncmp
+	not
+	jcnd	M341
+M342	.dat	"%d"
+	store
+	entr	5
+	lla 5
+ lsta M342
+ shl2
+	lw lp
+	lsa 3
+	store		;$args
+	li	9
+	decs
+ cx sscanf
+	lodfv
+	jcnd	M9984
+	llw	5
+ li 0
+	lss
+	jcnd	M343
+M9984:
+M344	.dat	"illegal stack : number > 0"
+	entr	5
+ lsta M344
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+	jump	M345
+M343:
+	la	stksize
+	llw	5
+	inc
+M345:
+	rtn
+M341:
+	jump	M325
+M346:
+M347	.dat	"fun"
+	entr	5
+ li 3
+ lsta M347
+ shl2
+	lw lp
+	store		;$args
+	li	9
+	decs
+ cx strncmp
+	not
+	jcnd	M348
+	entr	5
+	entr	5
+	lw lp
+	lsa 3
+ stot
+	li	6
+	decs
+ cx getname
+ stot
+ li 1
+ stot
+	li	7
+	decs
+ cx GlobFun
+ drop
+	rtn
+M348:
+	jump	M325
+M349:
+M350	.dat	"mod"
+	entr	5
+ li 3
+ lsta M350
+ shl2
+	lw lp
+	store		;$args
+	li	9
+	decs
+ cx strncmp
+	not
+	jcnd	M351
+	rtn
+M351:
+	jump	M325
+M352:
+M353	.dat	"dat"
+	entr	5
+ li 3
+ lsta M353
+ shl2
+	lw lp
+	store		;$args
+	li	9
+	decs
+ cx strncmp
+	not
+	jcnd	M354
+M355	.dat	"label missing for .dat directive"
+	entr	5
+ lsta M355
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+	rtn
+M354:
+	jump	M325
+M356:
+M357	.dat	"equ"
+	entr	5
+ li 3
+ lsta M357
+ shl2
+	lw lp
+	store		;$args
+	li	9
+	decs
+ cx strncmp
+	not
+	jcnd	M358
+M359	.dat	"label missing for .equ directive"
+	entr	5
+ lsta M359
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+	rtn
+M358:
+M360	.dat	"end"
+	entr	5
+ li 3
+ lsta M360
+ shl2
+	lw lp
+	store		;$args
+	li	9
+	decs
+ cx strncmp
+	not
+	jcnd	M361
+	lw loc
+ li 1
+	and
+	jcnd	M362
+	.void
+ cx ftnend
+	jump	M363
+M362:
+	lw loc
+ li 2
+	and
+	jcnd	M364
+M365	.dat	"excessive .end ignored"
+	entr	5
+ lsta M365
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx werror
+M364:
+M363:
+	rtn
+M361:
+	jump	M325
+M366:
+M367	.dat	"inb"
+	entr	5
+ li 3
+ lsta M367
+ shl2
+	lw lp
+	store		;$args
+	li	9
+	decs
+ cx strncmp
+	not
+	jcnd	M368
+	lw fpinit
+	sw fp
+M369:
+	lw loc
+ li 2
+	and
+	jcnd	M370
+M371	.dat	".inb/.alb conflict"
+	entr	5
+ lsta M371
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+M370:
+	lw loc
+ li 2
+	or
+	sw loc
+	la pc0
+	sw pcpnt
+	rtn
+M368:
+M372	.dat	"ine"
+	entr	5
+ li 3
+ lsta M372
+ shl2
+	lw lp
+	store		;$args
+	li	9
+	decs
+ cx strncmp
+	not
+	jcnd	M373
+M374:
+	lw loc
+ li 2
+	and
+	not
+	jcnd	M375
+M376	.dat	"unmatched .ine: ignored"
+	entr	5
+ lsta M376
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx werror
+M375:
+	lw loc
+ li 4294967293
+	and
+	sw loc
+	lw fpcode
+	sw fp
+	la pc
+	sw pcpnt
+	rtn
+M373:
+M377	.dat	"int"
+	entr	5
+ li 3
+ lsta M377
+ shl2
+	lw lp
+	store		;$args
+	li	9
+	decs
+ cx strncmp
+	not
+	jcnd	M378
+M379	.dat	"label missing for .int directive"
+	entr	5
+ lsta M379
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+	rtn
+M378:
+	jump	M325
+M380:
+M381	.dat	"alb"
+	entr	5
+ li 3
+ lsta M381
+ shl2
+	lw lp
+	store		;$args
+	li	9
+	decs
+ cx strncmp
+	not
+	jcnd	M382
+	lw fpallo
+	sw fp
+	jump	M369
+M382:
+M383	.dat	"ale"
+	entr	5
+ li 3
+ lsta M383
+ shl2
+	lw lp
+	store		;$args
+	li	9
+	decs
+ cx strncmp
+	not
+	jcnd	M384
+	jump	M374
+M384:
+	jump	M325
+M326:
+	copt
+	li	97
+	equ
+	jcnd	M385
+	drop
+	jump	M380
+M385:
+	copt
+	li	100
+	equ
+	jcnd	M386
+	drop
+	jump	M352
+M386:
+	copt
+	li	101
+	equ
+	jcnd	M387
+	drop
+	jump	M356
+M387:
+	copt
+	li	102
+	equ
+	jcnd	M388
+	drop
+	jump	M346
+M388:
+	copt
+	li	105
+	equ
+	jcnd	M389
+	drop
+	jump	M366
+M389:
+	copt
+	li	109
+	equ
+	jcnd	M390
+	drop
+	jump	M349
+M390:
+	copt
+	li	115
+	equ
+	jcnd	M391
+	drop
+	jump	M335
+M391:
+	copt
+	li	118
+	equ
+	jcnd	M392
+	drop
+	jump	M327
+M392:
+	drop
+M325:
+M393	.dat	"illegal directive"
+	entr	5
+ lsta M393
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+	rtn
+M324	.equ	2
+	.end	p_dir
+	.sfn	p_num
+	entr	M396
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+ cx skipspace
+	slw 5
+	li	0
+	llw	5
+	lxb
+	jcnd	M397
+M398	.dat	"data after .int directive ignored"
+	entr	5
+ lsta M398
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+M397:
+	entr	5
+ li 9
+ stot
+	li	6
+	decs
+ cx DLabel
+	slw 6
+	llw	6
+ li 2
+	shl
+	lw dlabels
+	add
+	store
+ cx poolreset
+	lodfv
+ li 4
+	div
+	ssw 3
+	llw	6
+ li 2
+	shl
+	lw dlabels
+	add
+ li 8
+	ssw 2
+ li 1
+	sw pooldata
+	rtn
+M396	.equ	3
+	.end	p_num
+	.sfn	p_equ
+	entr	M401
+M402	.dat	".dat"
+	entr	5
+ li 4
+ lsta M402
+ shl2
+	lw lp
+	store		;$args
+	li	9
+	decs
+ cx strncmp
+	not
+	jcnd	M403
+	entr	5
+	lw lp
+	lsa 4
+ stot
+	li	6
+	decs
+	.void
+ cx p_dat
+	rtn
+M403:
+M404	.dat	".int"
+	entr	5
+ li 4
+ lsta M404
+ shl2
+	lw lp
+	store		;$args
+	li	9
+	decs
+ cx strncmp
+	not
+	jcnd	M405
+	entr	5
+	lw lp
+	lsa 4
+ stot
+	li	6
+	decs
+	.void
+ cx p_num
+	rtn
+M405:
+M406	.dat	".equ"
+	entr	5
+ li 4
+ lsta M406
+ shl2
+	lw lp
+	store		;$args
+	li	9
+	decs
+ cx strncmp
+	jcnd	M407
+M408	.dat	".equ, .dat or colon expected.. (?)"
+	entr	5
+ lsta M408
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+	rtn
+M407:
+	la	lp
+ li 4
+	inc
+	entr	5
+	lw lp
+ stot
+	li	6
+	decs
+ cx skipspace
+	sw lp
+M409	.dat	"%d"
+	li	0
+	lw lp
+	lxb
+	jcnd	M410
+	store
+	entr	5
+	lla 5
+ lsta M409
+ shl2
+	lw lp
+	store		;$args
+	li	9
+	decs
+ cx sscanf
+	lodfv
+	jcnd	M410
+	store
+	entr	5
+ li 17
+ stot
+	li	6
+	decs
+ cx DLabel
+	lodfv
+ li 2
+	shl
+	lw dlabels
+	add
+	slw 6
+	llw	6
+	llw	5
+	ssw 3
+	llw	6
+ li 16
+	ssw 2
+	rtn
+M410:
+M411	.dat	"integer expected"
+	entr	5
+ lsta M411
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+	rtn
+M401	.equ	3
+	.end	p_equ
+	.sfn	p_dat
+	entr	M414
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+ cx skipspace
+	slw 5
+	li	0
+	llw	5
+	lxb
+ li 34
+	neq
+	jcnd	M415
+M416	.dat	"String constant missing"
+	entr	5
+ lsta M416
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+	rtn
+M415:
+	lla	5
+	inc1
+ cx poolreset
+ li 4
+	div
+	slw 6
+	jump	M418
+M419:
+	llw	7
+	jump	M421
+M422:
+M423:
+M424	.dat	"Incorrect string"
+	entr	5
+ lsta M424
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+	rtn
+M425:
+	li	0
+	lla	5
+	copt
+	inc1
+	lsw	0
+	lxb
+	copt
+	slw 7
+	jump	M427
+M428:
+	jump	M418
+M429:
+	entr	5
+	lw fptext
+ li 1000
+	lw  line
+	store		;$args
+	li	9
+	decs
+ cx fgets
+	not
+	jcnd	M430
+M431	.dat	"Incorrect string"
+	entr	5
+ lsta M431
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+	rtn
+M430:
+	la	lineno
+	inc1
+	lw  line
+	slw 5
+	jump	M418
+M432:
+ li 10
+	slw 8
+	jump	M426
+M433:
+ li 9
+	slw 8
+	jump	M426
+M434:
+M435:
+M436:
+M437:
+M438:
+M439:
+M440:
+M441:
+	llw	7
+ li 48
+	sub
+	slw 8
+	li	0
+	lla	5
+	copt
+	inc1
+	lsw	0
+	lxb
+	copt
+	slw 7
+ li 48
+	geq
+	jcnd	M442
+	llw	7
+ li 56
+	lss
+	jcnd	M442
+	llw	8
+ li 3
+	shl
+	llw	7
+ li 48
+	sub
+	or
+	slw 8
+	li	0
+	lla	5
+	copt
+	inc1
+	lsw	0
+	lxb
+	copt
+	slw 7
+ li 48
+	geq
+	jcnd	M443
+	llw	7
+ li 56
+	lss
+	jcnd	M443
+	llw	8
+ li 3
+	shl
+	llw	7
+ li 48
+	sub
+	or
+	slw 8
+	jump	M444
+M443:
+	lla	5
+	dec1
+M444:
+	jump	M445
+M442:
+	lla	5
+	dec1
+M445:
+	jump	M426
+M446:
+	llw	7
+	slw 8
+	jump	M426
+M427:
+	copt
+	li	0
+	equ
+	jcnd	M447
+	drop
+	jump	M428
+M447:
+	copt
+	li	10
+	equ
+	jcnd	M448
+	drop
+	jump	M429
+M448:
+	copt
+	li	48
+	equ
+	jcnd	M449
+	drop
+	jump	M434
+M449:
+	copt
+	li	49
+	equ
+	jcnd	M450
+	drop
+	jump	M435
+M450:
+	copt
+	li	50
+	equ
+	jcnd	M451
+	drop
+	jump	M436
+M451:
+	copt
+	li	51
+	equ
+	jcnd	M452
+	drop
+	jump	M437
+M452:
+	copt
+	li	52
+	equ
+	jcnd	M453
+	drop
+	jump	M438
+M453:
+	copt
+	li	53
+	equ
+	jcnd	M454
+	drop
+	jump	M439
+M454:
+	copt
+	li	54
+	equ
+	jcnd	M455
+	drop
+	jump	M440
+M455:
+	copt
+	li	55
+	equ
+	jcnd	M456
+	drop
+	jump	M441
+M456:
+	copt
+	li	110
+	equ
+	jcnd	M457
+	drop
+	jump	M432
+M457:
+	copt
+	li	116
+	equ
+	jcnd	M458
+	drop
+	jump	M433
+M458:
+	drop
+	jump	M446
+M426:
+	jump	M420
+M459:
+	llw	7
+	slw 8
+	jump	M420
+M421:
+	copt
+	li	0
+	equ
+	jcnd	M460
+	drop
+	jump	M422
+M460:
+	copt
+	li	10
+	equ
+	jcnd	M461
+	drop
+	jump	M423
+M461:
+	copt
+	li	92
+	equ
+	jcnd	M462
+	drop
+	jump	M425
+M462:
+	drop
+	jump	M459
+M420:
+	entr	5
+	llw	8
+ stot
+	li	6
+	decs
+	.void
+ cx putpool
+	lla	5
+	inc1
+M418:
+	li	0
+	llw	5
+	lxb
+	copt
+	slw 7
+ li 34
+	equ
+	jcnd	M419
+M417:
+	entr	5
+ li 0
+ stot
+	li	6
+	decs
+	.void
+ cx putpool
+	entr	5
+ li 9
+ stot
+	li	6
+	decs
+ cx DLabel
+	slw 8
+	llw	8
+ li 2
+	shl
+	lw dlabels
+	add
+	llw	6
+	ssw 3
+	llw	8
+ li 2
+	shl
+	lw dlabels
+	add
+ li 8
+	ssw 2
+	rtn
+M414	.equ	5
+	.end	p_dat
+	.svr	instr
+	.inb
+	.ine
+	.alb
+	li	M464
+	alloc
+	sw	instr
+	.ale
+	.inb
+M465	.dat	"abs"
+	lw	instr
+	lsta	M465
+	shl2
+	ssw	0
+	lw	instr
+ li 3
+	ssw	2
+	lw	instr
+ li 166
+	ssw	3
+M466	.dat	"add"
+	lw	instr
+	lsta	M466
+	shl2
+	ssw	6
+	lw	instr
+ li 3
+	ssw	8
+	lw	instr
+ li 136
+	ssw	9
+M467	.dat	"alloc"
+	lw	instr
+	lsta	M467
+	shl2
+	ssw	12
+	lw	instr
+ li 5
+	ssw	14
+	lw	instr
+ li 200
+	ssw	15
+M468	.dat	"and"
+	lw	instr
+	lsta	M468
+	shl2
+	ssw	18
+	lw	instr
+ li 3
+	ssw	20
+	lw	instr
+ li 169
+	ssw	21
+M469	.dat	"bblt"
+	lw	instr
+	lsta	M469
+	shl2
+	ssw	24
+	lw	instr
+ li 4
+	ssw	26
+	lw	instr
+ li 238
+	ssw	27
+M470	.dat	"bbp"
+	lw	instr
+	lsta	M470
+	shl2
+	ssw	30
+	lw	instr
+ li 3
+	ssw	32
+	lw	instr
+ li 237
+	ssw	33
+M471	.dat	"bbu"
+	lw	instr
+	lsta	M471
+	shl2
+	ssw	36
+	lw	instr
+ li 3
+	ssw	38
+	lw	instr
+ li 236
+	ssw	39
+M472	.dat	"bic"
+	lw	instr
+	lsta	M472
+	shl2
+	ssw	42
+	lw	instr
+ li 3
+	ssw	44
+	lw	instr
+ li 171
+	ssw	45
+M473	.dat	"bit"
+	lw	instr
+	lsta	M473
+	shl2
+	ssw	48
+	lw	instr
+ li 3
+	ssw	50
+	lw	instr
+ li 173
+	ssw	51
+M474	.dat	"cf"
+	lw	instr
+	lsta	M474
+	shl2
+	ssw	54
+	lw	instr
+ li 2
+	ssw	56
+	lw	instr
+ li 206
+	ssw	57
+M475	.dat	"comp"
+	lw	instr
+	lsta	M475
+	shl2
+	ssw	60
+	lw	instr
+ li 4
+	ssw	62
+	lw	instr
+ li 195
+	ssw	63
+M476	.dat	"copt"
+	lw	instr
+	lsta	M476
+	shl2
+	ssw	66
+	lw	instr
+ li 4
+	ssw	68
+	lw	instr
+ li 181
+	ssw	69
+M477	.dat	"cx"
+	lw	instr
+	lsta	M477
+	shl2
+	ssw	72
+	lw	instr
+ li 6
+	ssw	73
+	lw	instr
+ li 2
+	ssw	74
+	lw	instr
+ li 204
+	ssw	75
+	lw	instr
+ li 208
+	ssw	76
+	lw	instr
+ li 207
+	ssw	77
+M478	.dat	"dec"
+	lw	instr
+	lsta	M478
+	shl2
+	ssw	78
+	lw	instr
+ li 3
+	ssw	80
+	lw	instr
+ li 231
+	ssw	81
+M479	.dat	"dec1"
+	lw	instr
+	lsta	M479
+	shl2
+	ssw	84
+	lw	instr
+ li 4
+	ssw	86
+	lw	instr
+ li 229
+	ssw	87
+M480	.dat	"decs"
+	lw	instr
+	lsta	M480
+	shl2
+	ssw	90
+	lw	instr
+ li 4
+	ssw	92
+	lw	instr
+ li 176
+	ssw	93
+M481	.dat	"div"
+	lw	instr
+	lsta	M481
+	shl2
+	ssw	96
+	lw	instr
+ li 3
+	ssw	98
+	lw	instr
+ li 139
+	ssw	99
+M482	.dat	"drop"
+	lw	instr
+	lsta	M482
+	shl2
+	ssw	102
+	lw	instr
+ li 4
+	ssw	104
+	lw	instr
+ li 177
+	ssw	105
+M483	.dat	"entr"
+	lw	instr
+	lsta	M483
+	shl2
+	ssw	108
+	lw	instr
+ li 64
+	ssw	109
+	lw	instr
+ li 4
+	ssw	110
+	lw	instr
+ li 201
+	ssw	111
+M484	.dat	"equ"
+	lw	instr
+	lsta	M484
+	shl2
+	ssw	114
+	lw	instr
+ li 3
+	ssw	116
+	lw	instr
+ li 164
+	ssw	117
+M485	.dat	"excl"
+	lw	instr
+	lsta	M485
+	shl2
+	ssw	120
+	lw	instr
+ li 4
+	ssw	122
+	lw	instr
+ li 225
+	ssw	123
+M486	.dat	"fabs"
+	lw	instr
+	lsta	M486
+	shl2
+	ssw	126
+	lw	instr
+ li 4
+	ssw	128
+	lw	instr
+ li 157
+	ssw	129
+M487	.dat	"fadd"
+	lw	instr
+	lsta	M487
+	shl2
+	ssw	132
+	lw	instr
+ li 4
+	ssw	134
+	lw	instr
+ li 152
+	ssw	135
+M488	.dat	"fcmp"
+	lw	instr
+	lsta	M488
+	shl2
+	ssw	138
+	lw	instr
+ li 4
+	ssw	140
+	lw	instr
+ li 156
+	ssw	141
+M489	.dat	"fdiv"
+	lw	instr
+	lsta	M489
+	shl2
+	ssw	144
+	lw	instr
+ li 4
+	ssw	146
+	lw	instr
+ li 155
+	ssw	147
+M490	.dat	"ffct"
+	lw	instr
+	lsta	M490
+	shl2
+	ssw	150
+	lw	instr
+ li 520
+	ssw	151
+	lw	instr
+ li 4
+	ssw	152
+	lw	instr
+ li 159
+	ssw	153
+M491	.dat	"fmul"
+	lw	instr
+	lsta	M491
+	shl2
+	ssw	156
+	lw	instr
+ li 4
+	ssw	158
+	lw	instr
+ li 154
+	ssw	159
+M492	.dat	"fneg"
+	lw	instr
+	lsta	M492
+	shl2
+	ssw	162
+	lw	instr
+ li 4
+	ssw	164
+	lw	instr
+ li 158
+	ssw	165
+M493	.dat	"fsub"
+	lw	instr
+	lsta	M493
+	shl2
+	ssw	168
+	lw	instr
+ li 4
+	ssw	170
+	lw	instr
+ li 153
+	ssw	171
+M494	.dat	"geq"
+	lw	instr
+	lsta	M494
+	shl2
+	ssw	174
+	lw	instr
+ li 3
+	ssw	176
+	lw	instr
+ li 163
+	ssw	177
+M495	.dat	"getm"
+	lw	instr
+	lsta	M495
+	shl2
+	ssw	180
+	lw	instr
+ li 4
+	ssw	182
+	lw	instr
+ li 130
+	ssw	183
+M496	.dat	"gtr"
+	lw	instr
+	lsta	M496
+	shl2
+	ssw	186
+	lw	instr
+ li 3
+	ssw	188
+	lw	instr
+ li 162
+	ssw	189
+M497	.dat	"idle"
+	lw	instr
+	lsta	M497
+	shl2
+	ssw	192
+	lw	instr
+ li 4
+	ssw	194
+	lw	instr
+ li 135
+	ssw	195
+M498	.dat	"in"
+	lw	instr
+	lsta	M498
+	shl2
+	ssw	198
+	lw	instr
+ li 2
+	ssw	200
+	lw	instr
+ li 172
+	ssw	201
+M499	.dat	"inc"
+	lw	instr
+	lsta	M499
+	shl2
+	ssw	204
+	lw	instr
+ li 3
+	ssw	206
+	lw	instr
+ li 230
+	ssw	207
+M500	.dat	"inc1"
+	lw	instr
+	lsta	M500
+	shl2
+	ssw	210
+	lw	instr
+ li 4
+	ssw	212
+	lw	instr
+ li 228
+	ssw	213
+M501	.dat	"incl"
+	lw	instr
+	lsta	M501
+	shl2
+	ssw	216
+	lw	instr
+ li 4
+	ssw	218
+	lw	instr
+ li 224
+	ssw	219
+M502	.dat	"jcnd"
+	lw	instr
+	lsta	M502
+	shl2
+	ssw	222
+	lw	instr
+ li 16
+	ssw	223
+	lw	instr
+ li 4
+	ssw	224
+	lw	instr
+ li 24
+	ssw	225
+	lw	instr
+ li 28
+	ssw	226
+M503	.dat	"jump"
+	lw	instr
+	lsta	M503
+	shl2
+	ssw	228
+	lw	instr
+ li 16
+	ssw	229
+	lw	instr
+ li 4
+	ssw	230
+	lw	instr
+ li 25
+	ssw	231
+	lw	instr
+ li 29
+	ssw	232
+M504	.dat	"la"
+	lw	instr
+	lsta	M504
+	shl2
+	ssw	234
+	lw	instr
+ li 1
+	ssw	235
+	lw	instr
+ li 2
+	ssw	236
+	lw	instr
+ li 23
+	ssw	237
+	lw	instr
+ li 21
+	ssw	238
+M505	.dat	"leq"
+	lw	instr
+	lsta	M505
+	shl2
+	ssw	240
+	lw	instr
+ li 3
+	ssw	242
+	lw	instr
+ li 161
+	ssw	243
+M506	.dat	"li"
+	lw	instr
+	lsta	M506
+	shl2
+	ssw	246
+	lw	instr
+ li 64
+	ssw	247
+	lw	instr
+ li 2
+	ssw	248
+M507	.dat	"lla"
+	lw	instr
+	lsta	M507
+	shl2
+	ssw	252
+	lw	instr
+ li 8
+	ssw	253
+	lw	instr
+ li 3
+	ssw	254
+	lw	instr
+ li 20
+	ssw	255
+M508	.dat	"llw"
+	lw	instr
+	li	258
+	add
+	lsta	M508
+	shl2
+	ssw	0
+	lw	instr
+	li	259
+	add
+ li 12
+	ssw	0
+	lw	instr
+	li	260
+	add
+ li 3
+	ssw	0
+	lw	instr
+	li	261
+	add
+ li 32
+	ssw	0
+	lw	instr
+	li	262
+	add
+ li 32
+	ssw	0
+M509	.dat	"lodfv"
+	lw	instr
+	li	264
+	add
+	lsta	M509
+	shl2
+	ssw	0
+	lw	instr
+	li	266
+	add
+ li 5
+	ssw	0
+	lw	instr
+	li	267
+	add
+ li 178
+	ssw	0
+M510	.dat	"lodt"
+	lw	instr
+	li	270
+	add
+	lsta	M510
+	shl2
+	ssw	0
+	lw	instr
+	li	272
+	add
+ li 4
+	ssw	0
+	lw	instr
+	li	273
+	add
+ li 233
+	ssw	0
+M511	.dat	"lpa"
+	lw	instr
+	li	276
+	add
+	lsta	M511
+	shl2
+	ssw	0
+	lw	instr
+	li	277
+	add
+ li 8
+	ssw	0
+	lw	instr
+	li	278
+	add
+ li 3
+	ssw	0
+	lw	instr
+	li	279
+	add
+ li 241
+	ssw	0
+M512	.dat	"lpc"
+	lw	instr
+	li	282
+	add
+	lsta	M512
+	shl2
+	ssw	0
+	lw	instr
+	li	283
+	add
+ li 258
+	ssw	0
+	lw	instr
+	li	284
+	add
+ li 3
+	ssw	0
+	lw	instr
+	li	285
+	add
+ li 235
+	ssw	0
+M513	.dat	"lpw"
+	lw	instr
+	li	288
+	add
+	lsta	M513
+	shl2
+	ssw	0
+	lw	instr
+	li	289
+	add
+ li 8
+	ssw	0
+	lw	instr
+	li	290
+	add
+ li 3
+	ssw	0
+	lw	instr
+	li	291
+	add
+ li 242
+	ssw	0
+M514	.dat	"lsa"
+	lw	instr
+	li	294
+	add
+	lsta	M514
+	shl2
+	ssw	0
+	lw	instr
+	li	295
+	add
+ li 8
+	ssw	0
+	lw	instr
+	li	296
+	add
+ li 3
+	ssw	0
+	lw	instr
+	li	297
+	add
+ li 22
+	ssw	0
+M515	.dat	"lss"
+	lw	instr
+	li	300
+	add
+	lsta	M515
+	shl2
+	ssw	0
+	lw	instr
+	li	302
+	add
+ li 3
+	ssw	0
+	lw	instr
+	li	303
+	add
+ li 160
+	ssw	0
+M516	.dat	"lsta"
+	lw	instr
+	li	306
+	add
+	lsta	M516
+	shl2
+	ssw	0
+	lw	instr
+	li	307
+	add
+ li 32
+	ssw	0
+	lw	instr
+	li	308
+	add
+ li 4
+	ssw	0
+	lw	instr
+	li	309
+	add
+ li 194
+	ssw	0
+M517	.dat	"lsw"
+	lw	instr
+	li	312
+	add
+	lsta	M517
+	shl2
+	ssw	0
+	lw	instr
+	li	313
+	add
+ li 12
+	ssw	0
+	lw	instr
+	li	314
+	add
+ li 3
+	ssw	0
+	lw	instr
+	li	315
+	add
+ li 35
+	ssw	0
+	lw	instr
+	li	316
+	add
+ li 96
+	ssw	0
+M518	.dat	"lw"
+	lw	instr
+	li	318
+	add
+	lsta	M518
+	shl2
+	ssw	0
+	lw	instr
+	li	319
+	add
+ li 5
+	ssw	0
+	lw	instr
+	li	320
+	add
+ li 2
+	ssw	0
+	lw	instr
+	li	321
+	add
+ li 34
+	ssw	0
+	lw	instr
+	li	322
+	add
+ li 64
+	ssw	0
+	lw	instr
+	li	323
+	add
+ li 33
+	ssw	0
+M519	.dat	"lxa"
+	lw	instr
+	li	324
+	add
+	lsta	M519
+	shl2
+	ssw	0
+	lw	instr
+	li	326
+	add
+ li 3
+	ssw	0
+	lw	instr
+	li	327
+	add
+ li 234
+	ssw	0
+M520	.dat	"lxb"
+	lw	instr
+	li	330
+	add
+	lsta	M520
+	shl2
+	ssw	0
+	lw	instr
+	li	332
+	add
+ li 3
+	ssw	0
+	lw	instr
+	li	333
+	add
+ li 64
+	ssw	0
+M521	.dat	"lxw"
+	lw	instr
+	li	336
+	add
+	lsta	M521
+	shl2
+	ssw	0
+	lw	instr
+	li	338
+	add
+ li 3
+	ssw	0
+	lw	instr
+	li	339
+	add
+ li 65
+	ssw	0
+M522	.dat	"mod"
+	lw	instr
+	li	342
+	add
+	lsta	M522
+	shl2
+	ssw	0
+	lw	instr
+	li	344
+	add
+ li 3
+	ssw	0
+	lw	instr
+	li	345
+	add
+ li 175
+	ssw	0
+M523	.dat	"move"
+	lw	instr
+	li	348
+	add
+	lsta	M523
+	shl2
+	ssw	0
+	lw	instr
+	li	350
+	add
+ li 4
+	ssw	0
+	lw	instr
+	li	351
+	add
+ li 192
+	ssw	0
+M524	.dat	"mul"
+	lw	instr
+	li	354
+	add
+	lsta	M524
+	shl2
+	ssw	0
+	lw	instr
+	li	356
+	add
+ li 3
+	ssw	0
+	lw	instr
+	li	357
+	add
+ li 138
+	ssw	0
+M525	.dat	"neg"
+	lw	instr
+	li	360
+	add
+	lsta	M525
+	shl2
+	ssw	0
+	lw	instr
+	li	362
+	add
+ li 3
+	ssw	0
+	lw	instr
+	li	363
+	add
+ li 167
+	ssw	0
+M526	.dat	"neq"
+	lw	instr
+	li	366
+	add
+	lsta	M526
+	shl2
+	ssw	0
+	lw	instr
+	li	368
+	add
+ li 3
+	ssw	0
+	lw	instr
+	li	369
+	add
+ li 165
+	ssw	0
+M527	.dat	"nop"
+	lw	instr
+	li	372
+	add
+	lsta	M527
+	shl2
+	ssw	0
+	lw	instr
+	li	374
+	add
+ li 3
+	ssw	0
+	lw	instr
+	li	375
+	add
+ li 203
+	ssw	0
+M528	.dat	"not"
+	lw	instr
+	li	378
+	add
+	lsta	M528
+	shl2
+	ssw	0
+	lw	instr
+	li	380
+	add
+ li 3
+	ssw	0
+	lw	instr
+	li	381
+	add
+ li 174
+	ssw	0
+M529	.dat	"or"
+	lw	instr
+	li	384
+	add
+	lsta	M529
+	shl2
+	ssw	0
+	lw	instr
+	li	386
+	add
+ li 2
+	ssw	0
+	lw	instr
+	li	387
+	add
+ li 168
+	ssw	0
+M530	.dat	"pcop"
+	lw	instr
+	li	390
+	add
+	lsta	M530
+	shl2
+	ssw	0
+	lw	instr
+	li	391
+	add
+ li 8
+	ssw	0
+	lw	instr
+	li	392
+	add
+ li 4
+	ssw	0
+	lw	instr
+	li	393
+	add
+ li 183
+	ssw	0
+M531	.dat	"quit"
+	lw	instr
+	li	396
+	add
+	lsta	M531
+	shl2
+	ssw	0
+	lw	instr
+	li	398
+	add
+ li 4
+	ssw	0
+	lw	instr
+	li	399
+	add
+ li 129
+	ssw	0
+M532	.dat	"reset"
+	lw	instr
+	li	402
+	add
+	lsta	M532
+	shl2
+	ssw	0
+	lw	instr
+	li	404
+	add
+ li 5
+	ssw	0
+	lw	instr
+	li	405
+	add
+ li 128
+	ssw	0
+M533	.dat	"rol"
+	lw	instr
+	li	408
+	add
+	lsta	M533
+	shl2
+	ssw	0
+	lw	instr
+	li	410
+	add
+ li 3
+	ssw	0
+	lw	instr
+	li	411
+	add
+ li 142
+	ssw	0
+M534	.dat	"ror"
+	lw	instr
+	li	414
+	add
+	lsta	M534
+	shl2
+	ssw	0
+	lw	instr
+	li	416
+	add
+ li 3
+	ssw	0
+	lw	instr
+	li	417
+	add
+ li 143
+	ssw	0
+M535	.dat	"rtn"
+	lw	instr
+	li	420
+	add
+	lsta	M535
+	shl2
+	ssw	0
+	lw	instr
+	li	422
+	add
+ li 3
+	ssw	0
+	lw	instr
+	li	423
+	add
+ li 202
+	ssw	0
+M536	.dat	"setm"
+	lw	instr
+	li	426
+	add
+	lsta	M536
+	shl2
+	ssw	0
+	lw	instr
+	li	428
+	add
+ li 4
+	ssw	0
+	lw	instr
+	li	429
+	add
+ li 131
+	ssw	0
+M537	.dat	"sgeq"
+	lw	instr
+	li	432
+	add
+	lsta	M537
+	shl2
+	ssw	0
+	lw	instr
+	li	434
+	add
+ li 4
+	ssw	0
+	lw	instr
+	li	435
+	add
+ li 227
+	ssw	0
+M538	.dat	"shl"
+	lw	instr
+	li	438
+	add
+	lsta	M538
+	shl2
+	ssw	0
+	lw	instr
+	li	440
+	add
+ li 3
+	ssw	0
+	lw	instr
+	li	441
+	add
+ li 140
+	ssw	0
+M539	.dat	"shl2"
+	lw	instr
+	li	444
+	add
+	lsta	M539
+	shl2
+	ssw	0
+	lw	instr
+	li	445
+	add
+ li 128
+	ssw	0
+	lw	instr
+	li	446
+	add
+ li 4
+	ssw	0
+	lw	instr
+	li	447
+	add
+ li 1
+	ssw	0
+M540	.dat	"shr"
+	lw	instr
+	li	450
+	add
+	lsta	M540
+	shl2
+	ssw	0
+	lw	instr
+	li	452
+	add
+ li 3
+	ssw	0
+	lw	instr
+	li	453
+	add
+ li 141
+	ssw	0
+M541	.dat	"shr2"
+	lw	instr
+	li	456
+	add
+	lsta	M541
+	shl2
+	ssw	0
+	lw	instr
+	li	457
+	add
+ li 128
+	ssw	0
+	lw	instr
+	li	458
+	add
+ li 4
+	ssw	0
+	lw	instr
+	li	459
+	add
+ li 2
+	ssw	0
+M542	.dat	"sleq"
+	lw	instr
+	li	462
+	add
+	lsta	M542
+	shl2
+	ssw	0
+	lw	instr
+	li	464
+	add
+ li 4
+	ssw	0
+	lw	instr
+	li	465
+	add
+ li 226
+	ssw	0
+M543	.dat	"slw"
+	lw	instr
+	li	468
+	add
+	lsta	M543
+	shl2
+	ssw	0
+	lw	instr
+	li	469
+	add
+ li 12
+	ssw	0
+	lw	instr
+	li	470
+	add
+ li 3
+	ssw	0
+	lw	instr
+	li	471
+	add
+ li 48
+	ssw	0
+	lw	instr
+	li	472
+	add
+ li 48
+	ssw	0
+M544	.dat	"spw"
+	lw	instr
+	li	474
+	add
+	lsta	M544
+	shl2
+	ssw	0
+	lw	instr
+	li	475
+	add
+ li 8
+	ssw	0
+	lw	instr
+	li	476
+	add
+ li 3
+	ssw	0
+	lw	instr
+	li	477
+	add
+ li 243
+	ssw	0
+M545	.dat	"ssw"
+	lw	instr
+	li	480
+	add
+	lsta	M545
+	shl2
+	ssw	0
+	lw	instr
+	li	481
+	add
+ li 12
+	ssw	0
+	lw	instr
+	li	482
+	add
+ li 3
+	ssw	0
+	lw	instr
+	li	483
+	add
+ li 51
+	ssw	0
+	lw	instr
+	li	484
+	add
+ li 112
+	ssw	0
+M546	.dat	"sswu"
+	lw	instr
+	li	486
+	add
+	lsta	M546
+	shl2
+	ssw	0
+	lw	instr
+	li	488
+	add
+ li 4
+	ssw	0
+	lw	instr
+	li	489
+	add
+ li 244
+	ssw	0
+M547	.dat	"stofv"
+	lw	instr
+	li	492
+	add
+	lsta	M547
+	shl2
+	ssw	0
+	lw	instr
+	li	494
+	add
+ li 5
+	ssw	0
+	lw	instr
+	li	495
+	add
+ li 180
+	ssw	0
+M548	.dat	"store"
+	lw	instr
+	li	498
+	add
+	lsta	M548
+	shl2
+	ssw	0
+	lw	instr
+	li	500
+	add
+ li 5
+	ssw	0
+	lw	instr
+	li	501
+	add
+ li 179
+	ssw	0
+M549	.dat	"stot"
+	lw	instr
+	li	504
+	add
+	lsta	M549
+	shl2
+	ssw	0
+	lw	instr
+	li	506
+	add
+ li 4
+	ssw	0
+	lw	instr
+	li	507
+	add
+ li 232
+	ssw	0
+M550	.dat	"sub"
+	lw	instr
+	li	510
+	add
+	lsta	M550
+	shl2
+	ssw	0
+	lw	instr
+	li	512
+	add
+ li 3
+	ssw	0
+	lw	instr
+	li	513
+	add
+ li 137
+	ssw	0
+M551	.dat	"sw"
+	lw	instr
+	li	516
+	add
+	lsta	M551
+	shl2
+	ssw	0
+	lw	instr
+	li	517
+	add
+ li 5
+	ssw	0
+	lw	instr
+	li	518
+	add
+ li 2
+	ssw	0
+	lw	instr
+	li	519
+	add
+ li 50
+	ssw	0
+	lw	instr
+	li	520
+	add
+ li 80
+	ssw	0
+	lw	instr
+	li	521
+	add
+ li 49
+	ssw	0
+M552	.dat	"swap"
+	lw	instr
+	li	522
+	add
+	lsta	M552
+	shl2
+	ssw	0
+	lw	instr
+	li	523
+	add
+ li 128
+	ssw	0
+	lw	instr
+	li	524
+	add
+ li 4
+	ssw	0
+	lw	instr
+	li	525
+	add
+ li 3
+	ssw	0
+M553	.dat	"sxb"
+	lw	instr
+	li	528
+	add
+	lsta	M553
+	shl2
+	ssw	0
+	lw	instr
+	li	530
+	add
+ li 3
+	ssw	0
+	lw	instr
+	li	531
+	add
+ li 80
+	ssw	0
+M554	.dat	"sxw"
+	lw	instr
+	li	534
+	add
+	lsta	M554
+	shl2
+	ssw	0
+	lw	instr
+	li	536
+	add
+ li 3
+	ssw	0
+	lw	instr
+	li	537
+	add
+ li 81
+	ssw	0
+M555	.dat	"tr"
+	lw	instr
+	li	540
+	add
+	lsta	M555
+	shl2
+	ssw	0
+	lw	instr
+	li	542
+	add
+ li 2
+	ssw	0
+	lw	instr
+	li	543
+	add
+ li 134
+	ssw	0
+M556	.dat	"tra"
+	lw	instr
+	li	546
+	add
+	lsta	M556
+	shl2
+	ssw	0
+	lw	instr
+	li	548
+	add
+ li 3
+	ssw	0
+	lw	instr
+	li	549
+	add
+ li 133
+	ssw	0
+M557	.dat	"trap"
+	lw	instr
+	li	552
+	add
+	lsta	M557
+	shl2
+	ssw	0
+	lw	instr
+	li	554
+	add
+ li 4
+	ssw	0
+	lw	instr
+	li	555
+	add
+ li 132
+	ssw	0
+M558	.dat	"trb"
+	lw	instr
+	li	558
+	add
+	lsta	M558
+	shl2
+	ssw	0
+	lw	instr
+	li	560
+	add
+ li 3
+	ssw	0
+	lw	instr
+	li	561
+	add
+ li 147
+	ssw	0
+M559	.dat	"xor"
+	lw	instr
+	li	564
+	add
+	lsta	M559
+	shl2
+	ssw	0
+	lw	instr
+	li	566
+	add
+ li 3
+	ssw	0
+	lw	instr
+	li	567
+	add
+ li 170
+	ssw	0
+	.ine
+M464	.equ	570
+	.sfn	find
+	entr	M562
+ li 0
+	slw 5
+ li 94
+	slw 6
+M565:
+	llw	5
+	llw	6
+	add
+ li 2
+	div
+	slw 7
+	llw	7
+ li 6
+	mul
+	lw  instr
+	add
+	slw 9
+	entr	5
+	llw	9
+	lsw 2
+	llw	9
+	lsw 0
+	lw lp
+	store		;$args
+	li	9
+	decs
+ cx strncmp
+	slw 8
+	llw	8
+	not
+	jcnd	M566
+	li	0
+	li	0
+	lw lp
+	llw	9
+	lsw 2
+	add
+	lxb
+	lw  _ctype
+	lsa 1
+	add
+	lxb
+ li 8
+	and
+	not
+	jcnd	M566
+ li 1
+	slw 8
+M566:
+	llw	8
+	not
+	jcnd	M567
+	llw	7
+	rtn
+M567:
+	llw	8
+ li 0
+	lss
+	jcnd	M568
+	llw	7
+ li 1
+	sub
+	slw 6
+	jump	M569
+M568:
+	llw	7
+	lsa 1
+	slw 5
+M569:
+	llw	5
+	llw	6
+	gtr
+	jcnd	M570
+ li 4294967295
+	rtn
+M570:
+	jump	M565
+M564:
+M562	.equ	6
+	.end	find
+	.sfn	p_instr
+	entr	M573
+	lw loc
+ li 3
+	and
+	not
+	jcnd	M574
+M575	.dat	"code outside of function"
+	entr	5
+ lsta M575
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+	rtn
+M574:
+ cx find
+	copt
+	slw 5
+ li 4294967295
+	equ
+	jcnd	M576
+M577	.dat	"illegal instruction"
+	entr	5
+ lsta M577
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+	rtn
+M576:
+	llw	5
+ li 6
+	mul
+	lw  instr
+	add
+	slw 7
+	llw	7
+	lsw 1
+	copt
+	slw 6
+	not
+	jcnd	M578
+	entr	5
+	llw	7
+	lsw 3
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	rtn
+M578:
+	la	lp
+	llw	7
+	lsw 2
+	inc
+	llw	6
+ li 8
+	and
+	jcnd	M579
+	entr	5
+	lw lp
+ stot
+	li	6
+	decs
+ cx getnum
+	copt
+	slw 5
+ li 4294967295
+	equ
+	jcnd	M580
+	rtn
+M580:
+	llw	6
+ li 512
+	and
+	jcnd	M581
+	llw	5
+ li 1
+	gtr
+	jcnd	M582
+M583	.dat	"FFCT : number : 0 or 1"
+	entr	5
+ lsta M583
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+M582:
+M581:
+	llw	6
+ li 4
+	and
+	jcnd	M584
+	llw	5
+ li 16
+	lss
+	jcnd	M584
+	entr	5
+	llw	7
+	lsw 4
+	llw	5
+	add
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	jump	M585
+M584:
+	entr	5
+	llw	7
+	lsw 3
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+M585:
+	rtn
+M579:
+	llw	6
+ li 128
+	and
+	jcnd	M586
+	llw	7
+	lsw 3
+	jump	M588
+M589:
+	entr	5
+ li 2
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	entr	5
+ li 140
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	rtn
+M590:
+	entr	5
+ li 2
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	entr	5
+ li 141
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	rtn
+M591:
+	lw kron2
+	jcnd	M592
+	entr	5
+ li 52
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	entr	5
+ li 232
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	entr	5
+ li 36
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	entr	5
+ li 233
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	jump	M593
+M592:
+	entr	5
+ li 240
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+M593:
+	rtn
+M588:
+	copt
+	li	1
+	equ
+	jcnd	M594
+	drop
+	jump	M589
+M594:
+	copt
+	li	2
+	equ
+	jcnd	M595
+	drop
+	jump	M590
+M595:
+	copt
+	li	3
+	equ
+	jcnd	M596
+	drop
+	jump	M591
+M596:
+	drop
+M587:
+	rtn
+M586:
+	llw	6
+ li 2
+	and
+	jcnd	M597
+	entr	5
+	lw lp
+ stot
+	li	6
+	decs
+ cx getname
+	copt
+	slw 8
+	not
+	jcnd	M598
+	rtn
+M598:
+	store
+	entr	5
+	lw srcflag
+	llw	8
+	store		;$args
+	li	8
+	decs
+ cx GlobFun
+	lodfv
+	copt
+	slw 5
+	jcnd	M599
+	llw	6
+ li 256
+	and
+	jcnd	M600
+	entr	5
+	llw	7
+	lsw 3
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+	.void
+ cx putd
+	jump	M601
+M600:
+	llw	5
+ li 16
+	lss
+	jcnd	M602
+	entr	5
+	llw	7
+	lsw 4
+	llw	5
+	add
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	jump	M603
+M602:
+	entr	5
+	llw	7
+	lsw 5
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+M603:
+M601:
+	jump	M604
+M599:
+	entr	5
+	llw	7
+	lsw 3
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	entr	5
+	lw srcflag
+	llw	8
+	store		;$args
+	li	8
+	decs
+ cx ExtFun
+	slw 5
+	llw	6
+ li 256
+	and
+	jcnd	M605
+	entr	5
+	llw	5
+	lsa 255
+ stot
+	li	6
+	decs
+	.void
+ cx putd
+	jump	M606
+M605:
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+	.void
+ cx putd
+M606:
+M604:
+ li 0
+	sw srcflag
+	rtn
+M597:
+	llw	6
+ li 1
+	and
+	jcnd	M607
+	entr	5
+	lw lp
+ stot
+	li	6
+	decs
+ cx getname
+	copt
+	slw 8
+	not
+	jcnd	M608
+	rtn
+M608:
+	llw	6
+ li 4
+	and
+	jcnd	M609
+	store
+	entr	5
+ li 0
+	llw	8
+	store		;$args
+	li	8
+	decs
+ cx GlobVar
+	lodfv
+	copt
+	slw 5
+	jcnd	M610
+	llw	5
+ li 16
+	lss
+	jcnd	M611
+	entr	5
+	llw	7
+	lsw 4
+	llw	5
+	add
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	jump	M612
+M611:
+	entr	5
+	llw	7
+	lsw 5
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+M612:
+	jump	M613
+M610:
+	entr	5
+	llw	7
+	lsw 3
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	entr	5
+	entr	5
+	llw	8
+ stot
+	li	6
+	decs
+ cx ExtVar
+ stot
+	li	6
+	decs
+	.void
+ cx putd
+M613:
+	rtn
+M609:
+	store
+	entr	5
+ li 0
+	llw	8
+	store		;$args
+	li	8
+	decs
+ cx GlobVar
+	lodfv
+	copt
+	slw 5
+	jcnd	M614
+	entr	5
+	llw	7
+	lsw 4
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	jump	M615
+M614:
+	entr	5
+	llw	7
+	lsw 3
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	entr	5
+	entr	5
+	llw	8
+ stot
+	li	6
+	decs
+ cx ExtVar
+ stot
+	li	6
+	decs
+	.void
+ cx putd
+M615:
+	rtn
+M607:
+	llw	6
+ li 64
+	and
+	jcnd	M616
+	entr	5
+	llw	7
+	lsw 3
+ stot
+	li	6
+	decs
+	.void
+ cx special
+	rtn
+M616:
+	llw	6
+ li 16
+	and
+	jcnd	M617
+	entr	5
+	lw lp
+ stot
+	li	6
+	decs
+ cx getlabel
+	not
+	jcnd	M618
+	rtn
+M618:
+	entr	5
+ li 0
+ stot
+	li	6
+	decs
+ cx Label
+	slw 5
+	entr	5
+	llw	5
+ li 3
+	mul
+	lw jlabels
+	add
+	lsw 2
+ li 4294967295
+	equ
+	jcnd	M9983
+ li 0
+	jump M9982
+M9983:
+ li 1
+M9982:
+	llw	7
+	lsa 3
+	add
+	lsw 0
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+	.void
+ cx putd
+	rtn
+M617:
+	llw	6
+ li 32
+	and
+	jcnd	M619
+	entr	5
+	lw lp
+ stot
+	li	6
+	decs
+ cx getlabel
+	not
+	jcnd	M620
+	rtn
+M620:
+	entr	5
+ li 8
+ stot
+	li	6
+	decs
+ cx DLabel
+	slw 5
+	entr	5
+	llw	7
+	lsw 3
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+	.void
+ cx putd
+	rtn
+M619:
+	rtn
+M573	.equ	5
+	.end	p_instr
+	.sfn	ftnend
+	entr	M623
+	li	25
+	alloc
+	shl2
+	slw	5
+	lw jl
+ li 3
+	mul
+	lw jlabels
+	add
+	lsa 3
+	slw 8
+	lw jlabels
+	lsa 3
+	slw 7
+	jump	M626
+M627:
+	llw	7
+	lsw 2
+ li 4294967295
+	equ
+	jcnd	M628
+M630	.dat	"undefined jump label : %c%d"
+	entr	5
+	llw	7
+	lsw 1
+	llw	7
+	lsw 0
+ lsta M630
+ shl2
+	llw  5
+	store		;$args
+	li	10
+	decs
+ cx sprintf
+ drop
+	entr	5
+	llw  5
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+M628:
+	lla	7
+ li 3
+	inc
+M626:
+	llw	7
+	llw	8
+	geq
+	jcnd	M627
+M625:
+	lw pc
+	lw maxfun
+	gtr
+	jcnd	M631
+	lw pc
+	sw maxfun
+M631:
+	lw gf
+ li 1
+	shl
+	lw  funtab
+	add
+	lw pc
+	ssw 0
+	lw gf
+ li 1
+	shl
+	lw  funtab
+	lsa 1
+	add
+	lw jl
+	ssw 0
+	lw jlabels
+	lsa 3
+	slw 7
+	jump	M634
+M635:
+	entr	5
+	llw	7
+	lsw 2
+ stot
+	li	6
+	decs
+	.void
+ cx put
+	lla	7
+ li 3
+	inc
+M634:
+	llw	7
+	llw	8
+	geq
+	jcnd	M635
+M633:
+	lw funvar
+	slw 6
+	jump	M638
+M639:
+	llw	6
+ li 5
+	mul
+	lw  globvar
+	lsa 4
+	add
+	lsw 0
+ li 2
+	and
+	jcnd	M640
+	li	0
+	llw	6
+ li 5
+	mul
+	lw  globvar
+	add
+ shl2
+ li 36
+	sxb
+M640:
+	lla	6
+	inc1
+M638:
+	llw	6
+	lw gv
+	gtr
+	jcnd	M639
+M637:
+	lw verbose
+ li 1
+	gtr
+	jcnd	M641
+M642	.dat	"#"
+	entr	5
+ lsta M642
+ shl2
+	lw  _iob
+	lsa 10
+	store		;$args
+	li	8
+	decs
+ cx fprintf
+ drop
+M641:
+ li 0
+	copt
+	sw st
+	sw loc
+	rtn
+M623	.equ	5
+	.end	ftnend
+	.sfn	CheckExternals
+	entr	M645
+	lw ev
+ li 5
+	mul
+	lw  extvar
+	lsa 5
+	add
+	slw 7
+	lw fileev
+ li 5
+	mul
+	lw  extvar
+	add
+	slw 6
+	jump	M648
+M649:
+	llw	6
+	lsw 4
+ li 0
+	geq
+	jcnd	M650
+	store
+	entr	5
+ li 0
+	llw	6
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx GlobVar
+	lodfv
+	copt
+	slw 5
+	jcnd	M651
+	llw	6
+	llw	5
+	neg
+	ssw 4
+M651:
+M650:
+	lla	6
+ li 5
+	inc
+M648:
+	llw	6
+	llw	7
+	geq
+	jcnd	M649
+M647:
+	lw ef
+ li 5
+	mul
+	lw  extfun
+	lsa 5
+	add
+	slw 7
+	lw fileef
+ li 5
+	mul
+	lw  extfun
+	add
+	slw 6
+	jump	M654
+M655:
+	llw	6
+	lsw 4
+ li 0
+	geq
+	jcnd	M656
+	store
+	entr	5
+	llw	6
+	lsw 4
+ li 4
+	and
+	jcnd	M9981
+ li 4
+	jump M9980
+M9981:
+ li 0
+M9980:
+	llw	6
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx GlobFun
+	lodfv
+	copt
+	slw 5
+	jcnd	M657
+	llw	6
+	llw	5
+	neg
+	ssw 4
+M657:
+M656:
+	lla	6
+ li 5
+	inc
+M654:
+	llw	6
+	llw	7
+	geq
+	jcnd	M655
+M653:
+	rtn
+M645	.equ	4
+	.end	CheckExternals
+	.sfn	fileend
+	entr	M660
+	lw loc
+	jcnd	M661
+M662	.dat	"Unexpected EOF"
+	entr	5
+ lsta M662
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+M661:
+	.void
+ cx CheckExternals
+	lw filenr
+ li 1
+	gtr
+	jcnd	M663
+	lw filegv
+ li 5
+	mul
+	lw  globvar
+	add
+	slw 5
+	lw gv
+ li 5
+	mul
+	lw  globvar
+	add
+	slw 6
+	jump	M666
+M667:
+	llw	5
+	lsw 4
+ li 2
+	and
+	jcnd	M668
+	li	0
+	llw	5
+ shl2
+ li 36
+	sxb
+M668:
+	lla	5
+ li 5
+	inc
+M666:
+	llw	5
+	llw	6
+	gtr
+	jcnd	M667
+M665:
+	lw filegf
+ li 5
+	mul
+	lw  globfun
+	add
+	slw 5
+	lw gf
+ li 5
+	mul
+	lw  globfun
+	add
+	slw 6
+	jump	M671
+M672:
+	llw	5
+	lsw 4
+ li 2
+	and
+	jcnd	M673
+	li	0
+	llw	5
+ shl2
+ li 36
+	sxb
+M673:
+	lla	5
+ li 5
+	inc
+M671:
+	llw	5
+	llw	6
+	gtr
+	jcnd	M672
+M670:
+M663:
+	lw dl
+	lsa 1
+	sw filedl
+	lw gv
+	lsa 1
+	sw filegv
+	lw gf
+	lsa 1
+	sw filegf
+	lw ef
+	lsa 1
+	sw fileef
+	lw ev
+	lsa 1
+	sw fileev
+	rtn
+M660	.equ	3
+	.end	fileend
+	.svr	main_proc
+	.alb
+	li	41
+	alloc
+	sw	main_proc
+	.ale
+	.inb
+M675	.dat	" .fun  _main "
+	lw	main_proc
+	lsta	M675
+	shl2
+	ssw	0
+M676	.dat	" entr  4 "
+	lw	main_proc
+	lsta	M676
+	shl2
+	ssw	1
+M677	.dat	" li 64 "
+	lw	main_proc
+	lsta	M677
+	shl2
+	ssw	2
+M678	.dat	" alloc "
+	lw	main_proc
+	lsta	M678
+	shl2
+	ssw	3
+M679	.dat	" shl2 "
+	lw	main_proc
+	lsta	M679
+	shl2
+	ssw	4
+M680	.dat	" copt "
+	lw	main_proc
+	lsta	M680
+	shl2
+	ssw	5
+M681	.dat	" slw 6 "
+	lw	main_proc
+	lsta	M681
+	shl2
+	ssw	6
+M682	.dat	"  li 5 "
+	lw	main_proc
+	lsta	M682
+	shl2
+	ssw	7
+M683	.dat	" alloc "
+	lw	main_proc
+	lsta	M683
+	shl2
+	ssw	8
+M684	.dat	" shl2 "
+	lw	main_proc
+	lsta	M684
+	shl2
+	ssw	9
+M685	.dat	" copt "
+	lw	main_proc
+	lsta	M685
+	shl2
+	ssw	10
+M686	.dat	" slw 7 "
+	lw	main_proc
+	lsta	M686
+	shl2
+	ssw	11
+M687	.dat	" li 512 "
+	lw	main_proc
+	lsta	M687
+	shl2
+	ssw	12
+M688	.dat	" li 4 "
+	lw	main_proc
+	lsta	M688
+	shl2
+	ssw	13
+M689	.dat	" la errno "
+	lw	main_proc
+	lsta	M689
+	shl2
+	ssw	14
+M690	.dat	" .void _stargs "
+	lw	main_proc
+	lsta	M690
+	shl2
+	ssw	15
+M691	.dat	" cx _stargs "
+	lw	main_proc
+	lsta	M691
+	shl2
+	ssw	16
+M692	.dat	" entr  5 "
+	lw	main_proc
+	lsta	M692
+	shl2
+	ssw	17
+M693	.dat	" llw 7 "
+	lw	main_proc
+	lsta	M693
+	shl2
+	ssw	18
+M694	.dat	" llw 6 "
+	lw	main_proc
+	lsta	M694
+	shl2
+	ssw	19
+M695	.dat	" store "
+	lw	main_proc
+	lsta	M695
+	shl2
+	ssw	20
+M696	.dat	" li 8 "
+	lw	main_proc
+	lsta	M696
+	shl2
+	ssw	21
+M697	.dat	" decs "
+	lw	main_proc
+	lsta	M697
+	shl2
+	ssw	22
+M698	.dat	" cx _getargs "
+	lw	main_proc
+	lsta	M698
+	shl2
+	ssw	23
+M699	.dat	" entr  5 "
+	lw	main_proc
+	lsta	M699
+	shl2
+	ssw	24
+M700	.dat	" lw _argc_"
+	lw	main_proc
+	lsta	M700
+	shl2
+	ssw	25
+M701	.dat	" store "
+	lw	main_proc
+	lsta	M701
+	shl2
+	ssw	26
+M702	.dat	" li 8 "
+	lw	main_proc
+	lsta	M702
+	shl2
+	ssw	27
+M703	.dat	" decs "
+	lw	main_proc
+	lsta	M703
+	shl2
+	ssw	28
+M704	.dat	" cx main "
+	lw	main_proc
+	lsta	M704
+	shl2
+	ssw	29
+M705	.dat	" entr  5 "
+	lw	main_proc
+	lsta	M705
+	shl2
+	ssw	30
+M706	.dat	" stot "
+	lw	main_proc
+	lsta	M706
+	shl2
+	ssw	31
+M707	.dat	" li 6 "
+	lw	main_proc
+	lsta	M707
+	shl2
+	ssw	32
+M708	.dat	" decs "
+	lw	main_proc
+	lsta	M708
+	shl2
+	ssw	33
+M709	.dat	" .void "
+	lw	main_proc
+	lsta	M709
+	shl2
+	ssw	34
+M710	.dat	" cx exit "
+	lw	main_proc
+	lsta	M710
+	shl2
+	ssw	35
+M711	.dat	" rtn "
+	lw	main_proc
+	lsta	M711
+	shl2
+	ssw	36
+M712	.dat	" .end  _main "
+	lw	main_proc
+	lsta	M712
+	shl2
+	ssw	37
+M713	.dat	" .inb "
+	lw	main_proc
+	lsta	M713
+	shl2
+	ssw	38
+M714	.dat	" cx _main "
+	lw	main_proc
+	lsta	M714
+	shl2
+	ssw	39
+M715	.dat	" .ine "
+	lw	main_proc
+	lsta	M715
+	shl2
+	ssw	40
+	.ine
+	.sfn	modend
+	entr	M718
+	li	25
+	alloc
+	shl2
+	slw	6
+ li 1
+	sw over
+ li 1
+	slw 5
+	jump	M721
+M722:
+	llw	5
+ li 2
+	shl
+	lw dlabels
+	add
+	lsw 2
+ li 32
+	and
+	jcnd	M723
+M724	.dat	"undefined data label : %c%d"
+	entr	5
+	llw	5
+ li 2
+	shl
+	lw dlabels
+	add
+	lsw 1
+	llw	5
+ li 2
+	shl
+	lw dlabels
+	add
+	lsw 0
+ lsta M724
+ shl2
+	llw  6
+	store		;$args
+	li	10
+	decs
+ cx sprintf
+ drop
+	entr	5
+	llw  6
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+M723:
+	lla	5
+	inc1
+M721:
+	llw	5
+	lw dl
+	gtr
+	jcnd	M722
+M720:
+ li 1
+	copt
+	sw fileev
+	sw fileef
+	lw filenr
+ li 1
+	gtr
+	jcnd	M725
+	.void
+ cx CheckExternals
+M725:
+	lw nerrors
+	jcnd	M726
+	rtn
+M726:
+	lw nmain
+	jcnd	M727
+ li 0
+	sw loc
+ li 0
+	slw 5
+	jump	M730
+M731:
+	entr	5
+	llw	5
+	lw  main_proc
+	add
+	lsw 0
+	lw  line
+	store		;$args
+	li	8
+	decs
+ cx strcpy
+ drop
+	.void
+ cx procline
+	lla	5
+	inc1
+M730:
+	llw	5
+ li 41
+	geq
+	jcnd	M731
+M729:
+M727:
+ li 2
+	sw loc
+	lw fpinit
+	sw fp
+	la pc0
+	sw pcpnt
+	entr	5
+	lw stksize
+	lsa 5
+ stot
+	li	6
+	decs
+	.void
+ cx putli
+	entr	5
+ li 202
+ stot
+	li	6
+	decs
+	.void
+ cx putb
+	lw pcc
+	jcnd	M732
+	lw stksize
+	jcnd	M732
+	lw fpallo
+	sw fp
+M733	.dat	"\11lla\11\
+5\12"
+	entr	5
+ lsta M733
+ shl2
+	lw  line
+	store		;$args
+	li	8
+	decs
+ cx strcpy
+ drop
+	.void
+ cx procline
+M734	.dat	"\11li\11%d\12"
+	entr	5
+	lw stksize
+ lsta M734
+ shl2
+	lw  line
+	store		;$args
+	li	9
+	decs
+ cx sprintf
+ drop
+	.void
+ cx procline
+M735	.dat	"\11.void\12"
+	entr	5
+ lsta M735
+ shl2
+	lw  line
+	store		;$args
+	li	8
+	decs
+ cx strcpy
+ drop
+	.void
+ cx procline
+M736	.dat	"\11cx\11_zero\12"
+	entr	5
+ lsta M736
+ shl2
+	lw  line
+	store		;$args
+	li	8
+	decs
+ cx strcpy
+ drop
+	.void
+ cx procline
+M732:
+ cx poolreset
+	sw poolsize
+	lw pc0
+	lsa 7
+	lw maxfun
+	gtr
+	jcnd	M737
+	lw pc0
+	lsa 7
+	sw maxfun
+M737:
+	lw  funtab
+	lw pc0
+	ssw 0
+	lw  funtab
+ li 0
+	ssw 1
+	lw verbose
+ li 1
+	gtr
+	jcnd	M738
+M739	.dat	"\12"
+	entr	5
+ lsta M739
+ shl2
+	lw  _iob
+	lsa 10
+	store		;$args
+	li	8
+	decs
+ cx fprintf
+ drop
+M738:
+	rtn
+M718	.equ	3
+	.end	modend
+	.stk	865
+	.end	"a_asm1.c"

@@ -1,0 +1,47 @@
+	.mod	"va.c"
+	.fun	main
+	entr	M71
+M73	.dat	"d=%d x=%x s=%s c=%c\12"
+M74	.dat	"world"
+	entr	5
+ li 88
+ lsta M74
+ shl2
+ li 255
+ li 42
+ lsta M73
+ shl2
+	store		;$args
+	li	11
+	decs
+ cx printf
+ drop
+M75	.dat	"three: %d %d %d\12"
+	entr	5
+ li 33
+ li 22
+ li 11
+ lsta M75
+ shl2
+	store		;$args
+	li	10
+	decs
+ cx printf
+ drop
+M76	.dat	"neg=%d big=%d\12"
+	entr	5
+ li 100000
+ li 4294967289
+ lsta M76
+ shl2
+	store		;$args
+	li	9
+	decs
+ cx printf
+ drop
+ li 0
+	rtn
+M71	.equ	1
+	.end	main
+	.stk	0
+	.end	"va.c"

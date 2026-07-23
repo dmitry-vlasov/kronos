@@ -1,0 +1,2146 @@
+	.mod	"a_asm.c"
+	.var	files
+	.alb
+	li	25
+	alloc
+	sw	files
+	.ale
+	.var	filenr
+	.var	globvar
+	.alb
+	li	1280
+	alloc
+	sw	globvar
+	.ale
+	.var	globfun
+	.alb
+	li	1280
+	alloc
+	sw	globfun
+	.ale
+	.var	extvar
+	.alb
+	li	5000
+	alloc
+	sw	extvar
+	.ale
+	.var	extfun
+	.alb
+	li	5000
+	alloc
+	sw	extfun
+	.ale
+	.var	gv
+	.inb
+ li 1
+	sw	gv
+	.ine
+	.var	gf
+	.var	ev
+	.var	ef
+	.var	filegv
+	.inb
+ li 2
+	sw	filegv
+	.ine
+	.var	filegf
+	.inb
+ li 1
+	sw	filegf
+	.ine
+	.var	extv
+	.var	extf
+	.var	imptno
+	.var	fileef
+	.inb
+ li 1
+	sw	fileef
+	.ine
+	.var	fileev
+	.inb
+ li 1
+	sw	fileev
+	.ine
+	.var	dlabels
+	.var	datlab
+	.inb
+ li 500
+	sw	datlab
+	.ine
+	.var	dl
+	.var	filedl
+	.inb
+ li 1
+	sw	filedl
+	.ine
+	.var	jlabels
+	.var	jumplab
+	.inb
+ li 500
+	sw	jumplab
+	.ine
+	.var	jl
+	.var	funtab
+	.alb
+	li	512
+	alloc
+	sw	funtab
+	.ale
+	.var	maxfun
+	.var	lineno
+	.var	nerrors
+	.var	label_let
+	.var	label_num
+	.var	loc
+	.var	fsize
+	.var	codesize
+	.var	poolsize
+	.var	stksize
+	.var	verbose
+	.var	kron2
+	.var	jump0
+	.var	jumpfs
+	.var	jumpjj
+	.var	entr
+	.var	stld0
+	.var	stld1
+	.var	pcc
+	.inb
+ li 1
+	sw	pcc
+	.ine
+	.var	nmain
+	.var	st
+	.var	pc
+	.var	pc0
+	.var	fptext
+	.var	fpcode
+	.var	fpinit
+	.var	fpobj
+	.var	fpallo
+	.var	funvar
+	.var	fname
+	.alb
+	li	20
+	alloc
+	shl2
+	sw	fname
+	.ale
+	.var	ofname
+	.alb
+	li	20
+	alloc
+	shl2
+	sw	ofname
+	.ale
+	.svr	release
+	.inb
+M131	.dat	"Kronos C Assembler [2.5]  /01-Mar-89/"
+	lsta	M131
+	shl2
+	sw	release
+	.ine
+	.fun	main
+	entr	M135
+	llw	5
+ li 2
+	lss
+	jcnd	M136
+M138	.dat	"%s\12"
+	entr	5
+	lw release
+ lsta M138
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+M139	.dat	"\12Usage : asm file [file]... [options]\12\12"
+	entr	5
+ lsta M139
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+M140	.dat	"-v  verbose (-v -v is still more) \12"
+	entr	5
+ lsta M140
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+M141	.dat	"-o <file>  output file name: <file>.o\12"
+	entr	5
+ lsta M141
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+M142	.dat	"-u  user program (don't do PCC-flavoured optimizing)\12"
+	entr	5
+ lsta M142
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+M143	.dat	"-k  produce Kronos 2 object files (default 2.5)\12"
+	entr	5
+ lsta M143
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+M144	.dat	"-d <num> allocate space for <num> data labels (default %d)\12"
+	entr	5
+ li 500
+ lsta M144
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+M145	.dat	"-j <num> allocate space for <num> jump labels (default %d)\12"
+	entr	5
+ li 500
+ lsta M145
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+M146	.dat	"\12ASM can assemble up to \
+25 assembler files into one object file.\12"
+	entr	5
+ lsta M146
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+M147	.dat	"If -o option is not used, the object file is named after fir\
+st\12"
+	entr	5
+ lsta M147
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+M148	.dat	"assembler file listed in command line.\12\12Limits:\12"
+	entr	5
+ lsta M148
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+M149	.dat	"\11max. no of undefined variables - %d\12"
+	entr	5
+ li 1000
+ lsta M149
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+M150	.dat	"\11max. no of undefined functions - %d\12"
+	entr	5
+ li 1000
+ lsta M150
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+	entr	5
+ li 1
+ stot
+	li	6
+	decs
+	.void
+ cx exit
+M136:
+	jump	M152
+M153:
+	li	0
+	llw	6
+	lsw 0
+	lxb
+ li 45
+	equ
+	jcnd	M154
+	li	0
+	llw	6
+	lsw 0
+	lsa 1
+	lxb
+	jump	M156
+M157:
+ li 0
+	sw pcc
+	jump	M155
+M158:
+ li 1
+	sw kron2
+	jump	M155
+M159:
+M161	.dat	"%d"
+	lla	6
+	copt
+	inc1
+	lsw	0
+	lsw 0
+	jcnd	M9999
+	store
+	entr	5
+	lla 7
+ lsta M161
+ shl2
+	llw	6
+	lsw 0
+	store		;$args
+	li	9
+	decs
+ cx sscanf
+	lodfv
+ li 1
+	neq
+	jcnd	M162
+M9999:
+M163	.dat	"-d : number expected\12\12"
+	entr	5
+ lsta M163
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx error
+M162:
+	llw	7
+ li 100
+	gtr
+	jcnd	M164
+	llw	7
+	sw datlab
+M164:
+	jump	M155
+M165:
+M166	.dat	"%d"
+	lla	6
+	copt
+	inc1
+	lsw	0
+	lsw 0
+	jcnd	M9998
+	store
+	entr	5
+	lla 7
+ lsta M166
+ shl2
+	llw	6
+	lsw 0
+	store		;$args
+	li	9
+	decs
+ cx sscanf
+	lodfv
+ li 1
+	neq
+	jcnd	M167
+M9998:
+M168	.dat	"-j : number expected\12\12"
+	entr	5
+ lsta M168
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx error
+M167:
+	llw	7
+ li 100
+	gtr
+	jcnd	M169
+	llw	7
+	sw jumplab
+M169:
+	jump	M155
+M170:
+	la	verbose
+	inc1
+	jump	M155
+M171:
+	li	0
+	lw  fname
+	lxb
+	jcnd	M172
+M173	.dat	"Duplicate -o\12\12"
+	entr	5
+ lsta M173
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx error
+M172:
+	lla	6
+	copt
+	inc1
+	lsw	0
+	lsw 0
+	not
+	jcnd	M174
+M175	.dat	"No output file name\12\12"
+	entr	5
+ lsta M175
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx error
+M174:
+	store
+	entr	5
+ li 46
+	llw	6
+	lsw 0
+	store		;$args
+	li	8
+	decs
+ cx strrchr
+	lodfv
+	copt
+	slw 8
+	jcnd	M176
+M178	.dat	".o"
+	entr	5
+ lsta M178
+ shl2
+	llw	8
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	jcnd	M179
+M180	.dat	"Illegal output file name : %s\12\12"
+	entr	5
+	llw	6
+	lsw 0
+ lsta M180
+ shl2
+	store		;$args
+	li	8
+	decs
+	.void
+ cx error
+	jump	M181
+M179:
+	entr	5
+	store
+	entr	5
+	llw	6
+	lsw 0
+ stot
+	li	6
+	decs
+ cx strlen
+	lodfv
+ li 2
+	sub
+	llw	6
+	lsw 0
+	lw  fname
+	store		;$args
+	li	9
+	decs
+ cx strncpy
+ drop
+M181:
+	jump	M183
+M176:
+	entr	5
+	llw	6
+	lsw 0
+	lw  fname
+	store		;$args
+	li	8
+	decs
+ cx strcpy
+ drop
+M183:
+	jump	M155
+M184:
+M185	.dat	"Unknown flag : %s\12\12"
+	entr	5
+	llw	6
+	lsw 0
+ lsta M185
+ shl2
+	store		;$args
+	li	8
+	decs
+	.void
+ cx error
+	jump	M155
+M156:
+	copt
+	li	100
+	equ
+	jcnd	M186
+	drop
+	jump	M159
+M186:
+	copt
+	li	106
+	equ
+	jcnd	M187
+	drop
+	jump	M165
+M187:
+	copt
+	li	107
+	equ
+	jcnd	M188
+	drop
+	jump	M158
+M188:
+	copt
+	li	111
+	equ
+	jcnd	M189
+	drop
+	jump	M171
+M189:
+	copt
+	li	117
+	equ
+	jcnd	M190
+	drop
+	jump	M157
+M190:
+	copt
+	li	118
+	equ
+	jcnd	M191
+	drop
+	jump	M170
+M191:
+	drop
+	jump	M184
+M155:
+	jump	M152
+M154:
+	entr	5
+	llw	6
+	lsw 0
+ stot
+	li	6
+	decs
+ cx addfile
+ drop
+M152:
+	lla	6
+	copt
+	inc1
+	lsw	0
+	lsw 0
+	not
+	jcnd	M153
+M151:
+	lw filenr
+	not
+	jcnd	M193
+M194	.dat	"No files to assemble\12\12"
+	entr	5
+ lsta M194
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx error
+M193:
+	lw verbose
+	jcnd	M195
+M197	.dat	"%s\12"
+	entr	5
+	lw release
+ lsta M197
+ shl2
+	lw  _iob
+	lsa 10
+	store		;$args
+	li	9
+	decs
+ cx fprintf
+ drop
+M195:
+	store
+	entr	5
+	lw datlab
+ li 16
+	store		;$args
+	li	8
+	decs
+ cx calloc
+	lodfv
+ shr2
+	copt
+	sw dlabels
+	not
+	jcnd	M198
+M199	.dat	"No memory for data labels\12\12"
+	entr	5
+ lsta M199
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx error
+M198:
+	store
+	entr	5
+	lw jumplab
+ li 12
+	store		;$args
+	li	8
+	decs
+ cx calloc
+	lodfv
+ shr2
+	copt
+	sw jlabels
+	not
+	jcnd	M200
+M201	.dat	"No memory for jump labels\12\12"
+	entr	5
+ lsta M201
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx error
+M200:
+	store
+ cx tmpfile
+	lodfv
+	copt
+	sw fpcode
+	jcnd	M9997
+	store
+ cx tmpfile
+	lodfv
+	copt
+	sw fpinit
+	jcnd	M9997
+	store
+ cx tmpfile
+	lodfv
+	copt
+	sw fpallo
+	not
+	jcnd	M202
+M9997:
+M203	.dat	"Can't create temporary file\12\12"
+	entr	5
+ lsta M203
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx error
+M202:
+	li	0
+	lw  fname
+	lxb
+	not
+	jcnd	M204
+	entr	5
+	lw files
+	lsw 0
+	lw  fname
+	store		;$args
+	li	8
+	decs
+ cx strcpy
+ drop
+M204:
+	entr	5
+	lw  fname
+	lw  ofname
+	store		;$args
+	li	8
+	decs
+ cx strcpy
+ drop
+M205	.dat	".o"
+	entr	5
+ lsta M205
+ shl2
+	lw  ofname
+	store		;$args
+	li	8
+	decs
+ cx strcat
+ drop
+M206	.dat	"w"
+	entr	5
+ lsta M206
+ shl2
+	lw  ofname
+	store		;$args
+	li	8
+	decs
+ cx fopen
+	copt
+	sw fpobj
+	not
+	jcnd	M207
+M208	.dat	"Can't create object file\12\12"
+	entr	5
+ lsta M208
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx error
+M207:
+	.void
+ cx Pass1
+	lw nerrors
+	jcnd	M209
+	entr	5
+	lw fpobj
+ stot
+	li	6
+	decs
+ cx fclose
+ drop
+	entr	5
+	lw  ofname
+ stot
+	li	6
+	decs
+ cx unlink
+ drop
+M212	.dat	"Assembly terminated.\12\12"
+	entr	5
+ lsta M212
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx error
+M209:
+	.void
+ cx Pass2
+	lw verbose
+	jcnd	M213
+M214	.dat	"Code\11%d\11Pool\11%d\11Stack\11\11%d\12"
+	entr	5
+	lw stksize
+	lw poolsize
+ li 4
+	div
+	lw codesize
+ li 4
+	div
+ lsta M214
+ shl2
+	lw  _iob
+	lsa 10
+	store		;$args
+	li	11
+	decs
+ cx fprintf
+ drop
+M215	.dat	"Functions %d\11Globals\11%d\11Externals\11%d\12"
+	entr	5
+	lw imptno
+	lw gv
+ li 1
+	sub
+	lw gf
+ lsta M215
+ shl2
+	lw  _iob
+	lsa 10
+	store		;$args
+	li	11
+	decs
+ cx fprintf
+ drop
+M216	.dat	"File size %d bytes\12"
+	entr	5
+	lw fsize
+ lsta M216
+ shl2
+	lw  _iob
+	lsa 10
+	store		;$args
+	li	9
+	decs
+ cx fprintf
+ drop
+M213:
+	lw verbose
+ li 1
+	gtr
+	jcnd	M217
+	lw jumpfs
+	not
+	jcnd	M9996
+	lw jump0
+	not
+	jcnd	M9996
+	lw jumpjj
+	not
+	jcnd	M9996
+	lw stld0
+	not
+	jcnd	M9996
+	lw stld1
+	not
+	jcnd	M9996
+	lw entr
+	jcnd	M217
+M9996:
+M218	.dat	"** Optimizations :\12"
+	entr	5
+ lsta M218
+ shl2
+	lw  _iob
+	lsa 10
+	store		;$args
+	li	8
+	decs
+ cx fprintf
+ drop
+	lw jumpfs
+	jcnd	M219
+M220	.dat	"\11Short jumps : %d\12"
+	entr	5
+	lw jumpfs
+ lsta M220
+ shl2
+	lw  _iob
+	lsa 10
+	store		;$args
+	li	9
+	decs
+ cx fprintf
+ drop
+M219:
+	lw jump0
+	jcnd	M221
+M222	.dat	"\11Jumps to next instruction : %d\12"
+	entr	5
+	lw jump0
+ lsta M222
+ shl2
+	lw  _iob
+	lsa 10
+	store		;$args
+	li	9
+	decs
+ cx fprintf
+ drop
+M221:
+	lw jumpjj
+	jcnd	M223
+M224	.dat	"\11Jumps to jumps : %d\12"
+	entr	5
+	lw jumpjj
+ lsta M224
+ shl2
+	lw  _iob
+	lsa 10
+	store		;$args
+	li	9
+	decs
+ cx fprintf
+ drop
+M223:
+	lw stld0
+	not
+	jcnd	M9995
+	lw stld1
+	jcnd	M225
+M9995:
+M226	.dat	"\11Store/Load : "
+	entr	5
+ lsta M226
+ shl2
+	lw  _iob
+	lsa 10
+	store		;$args
+	li	8
+	decs
+ cx fprintf
+ drop
+	lw stld0
+	jcnd	M227
+M228	.dat	"short %d "
+	entr	5
+	lw stld0
+ lsta M228
+ shl2
+	lw  _iob
+	lsa 10
+	store		;$args
+	li	9
+	decs
+ cx fprintf
+ drop
+M227:
+	lw stld1
+	jcnd	M229
+M230	.dat	"long %d "
+	entr	5
+	lw stld1
+ lsta M230
+ shl2
+	lw  _iob
+	lsa 10
+	store		;$args
+	li	9
+	decs
+ cx fprintf
+ drop
+M229:
+M231	.dat	"\12"
+	entr	5
+ lsta M231
+ shl2
+	lw  _iob
+	lsa 10
+	store		;$args
+	li	8
+	decs
+ cx fprintf
+ drop
+M225:
+	lw entr
+	jcnd	M232
+M233	.dat	"\11Entr/entr : %d\12"
+	entr	5
+	lw entr
+ lsta M233
+ shl2
+	lw  _iob
+	lsa 10
+	store		;$args
+	li	9
+	decs
+ cx fprintf
+ drop
+M232:
+	lw jump0
+ li 1
+	shl
+	lw jumpfs
+	add
+	lw jumpjj
+ li 3
+	mul
+	add
+	lw stld1
+	add
+	lw entr
+ li 1
+	shl
+	add
+	slw 7
+	llw	7
+ li 100
+	mul
+	lw codesize
+	llw	7
+	add
+	div
+	slw 7
+	llw	7
+	jcnd	M234
+M235	.dat	"\11Total %\
+2d %% of code size\12"
+	entr	5
+	llw	7
+ lsta M235
+ shl2
+	lw  _iob
+	lsa 10
+	store		;$args
+	li	9
+	decs
+ cx fprintf
+ drop
+M234:
+M217:
+	entr	5
+	lw fpinit
+ stot
+	li	6
+	decs
+ cx fclose
+ drop
+	entr	5
+	lw fpcode
+ stot
+	li	6
+	decs
+ cx fclose
+ drop
+	entr	5
+	lw fpallo
+ stot
+	li	6
+	decs
+ cx fclose
+ drop
+	entr	5
+	lw fpobj
+ stot
+	li	6
+	decs
+ cx fclose
+ drop
+	entr	5
+ li 0
+ stot
+	li	6
+	decs
+	.void
+ cx exit
+	li	0
+	rtn
+M135	.equ	5
+	.end	main
+	.fun	addfile
+	entr	M238
+	store
+	entr	5
+ li 46
+	llw	5
+	store		;$args
+	li	8
+	decs
+ cx strrchr
+	lodfv
+	copt
+	slw 6
+	jcnd	M239
+M240	.dat	".a"
+	entr	5
+ lsta M240
+ shl2
+	llw	6
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	jcnd	M241
+M242	.dat	"Illegal file name : %s\12"
+	entr	5
+	llw	5
+ lsta M242
+ shl2
+	store		;$args
+	li	8
+	decs
+	.void
+ cx error
+M241:
+	li	0
+	llw	6
+ li 0
+	sxb
+M239:
+ li 0
+	slw 7
+	jump	M245
+M246:
+	entr	5
+	llw	7
+	lw  files
+	add
+	lsw 0
+	llw	5
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	not
+	jcnd	M247
+M248	.dat	"File occurs twice : %s\12"
+	entr	5
+	llw	5
+ lsta M248
+ shl2
+	store		;$args
+	li	8
+	decs
+	.void
+ cx error
+M247:
+	lla	7
+	inc1
+M245:
+	llw	7
+	lw filenr
+	geq
+	jcnd	M246
+M244:
+	la	filenr
+	copt
+	inc1
+	lsw	0
+ li 25
+	equ
+	jcnd	M249
+M250	.dat	"Too many files\12"
+	entr	5
+ lsta M250
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx error
+M249:
+	lw filenr
+ li 1
+	sub
+	lw  files
+	add
+	store
+	entr	5
+	store
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+ cx strlen
+	lodfv
+	lsa 3
+ stot
+	li	6
+	decs
+ cx malloc
+	lodfv
+	ssw 0
+	lw filenr
+ li 1
+	sub
+	lw  files
+	add
+	lsw 0
+	not
+	jcnd	M251
+M252	.dat	"Not enough heap\12"
+	entr	5
+ lsta M252
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx error
+M251:
+	entr	5
+	llw	5
+	lw filenr
+ li 1
+	sub
+	lw  files
+	add
+	lsw 0
+	store		;$args
+	li	8
+	decs
+ cx strcpy
+ drop
+	lw filenr
+	rtn
+M238	.equ	4
+	.end	addfile
+	.vfn	error
+	entr	M255
+	entr	5
+	llw	6
+	llw	5
+	lw  _iob
+	lsa 10
+	store		;$args
+	li	9
+	decs
+ cx fprintf
+ drop
+	entr	5
+ li 1
+ stot
+	li	6
+	decs
+	.void
+ cx exit
+	rtn
+M255	.equ	3
+	.end	error
+	.fun	GlobVar
+	entr	M259
+ li 0
+	slw 8
+	llw	5
+	not
+	jcnd	M260
+ li 0
+	rtn
+M260:
+	li	0
+	llw	5
+	lxb
+	slw 11
+	llw	6
+ li 2
+	and
+	jcnd	M261
+	lw loc
+ li 1
+	and
+	jcnd	M262
+	lw funvar
+ li 5
+	mul
+	lw  globvar
+	add
+	slw 9
+	jump	M263
+M262:
+	lw filegv
+ li 5
+	mul
+	lw  globvar
+	add
+	slw 9
+M263:
+	jump	M264
+M261:
+	lw  globvar
+	lsa 10
+	slw 9
+M264:
+	lw gv
+	slw 7
+	lw gv
+ li 5
+	mul
+	lw  globvar
+	add
+	slw 10
+	jump	M267
+M268:
+	llw	11
+	li	0
+	llw	10
+ shl2
+	lxb
+	equ
+	jcnd	M269
+	store
+	entr	5
+	llw	5
+	llw	10
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	lodfv
+	not
+	jcnd	M269
+ li 1
+	slw 8
+	jump	M266
+M269:
+	lla	10
+ li 5
+	dec
+	lla	7
+	dec1
+M267:
+	llw	10
+	llw	9
+	lss
+	jcnd	M268
+M266:
+	llw	6
+ li 1
+	and
+	jcnd	M270
+	llw	8
+	jcnd	M271
+M272	.dat	"variable declared twice"
+	entr	5
+ lsta M272
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+	llw	7
+	rtn
+M271:
+	la	gv
+	copt
+	inc1
+	lsw	0
+ li 256
+	equ
+	jcnd	M273
+M274	.dat	"too many global variables: limit 254"
+	entr	5
+ lsta M274
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx cerror
+M273:
+	lw gv
+ li 5
+	mul
+	lw  globvar
+	add
+	slw 10
+	entr	5
+	llw	5
+	llw	10
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx strcpy
+ drop
+	llw	10
+	llw	6
+ li 4294967294
+	and
+	ssw 4
+	lw gv
+	rtn
+M270:
+	llw	8
+	jcnd	M9994
+	llw	7
+	jump M9993
+M9994:
+ li 0
+M9993:
+	rtn
+M259	.equ	8
+	.end	GlobVar
+	.fun	GlobFun
+	entr	M278
+ li 0
+	slw 8
+	llw	6
+ li 1
+	and
+	jcnd	M279
+	lw loc
+ li 1
+	and
+	jcnd	M280
+M281	.dat	"function inside of function"
+	entr	5
+ lsta M281
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+	jump	M282
+M280:
+	lw loc
+ li 2
+	and
+	jcnd	M283
+M284	.dat	"function inside initialization code"
+	entr	5
+ lsta M284
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+M283:
+M282:
+	lw loc
+ li 1
+	or
+	sw loc
+ li 0
+	sw st
+	lw gv
+	lsa 1
+	sw funvar
+ li 0
+	copt
+	sw jl
+	sw pc
+M279:
+	llw	5
+	not
+	jcnd	M285
+ li 0
+	rtn
+M285:
+	li	0
+	llw	5
+	lxb
+	slw 11
+	llw	6
+ li 2
+	and
+	jcnd	M286
+	lw filegf
+ li 5
+	mul
+	lw  globfun
+	add
+	slw 9
+	jump	M287
+M286:
+	lw  globfun
+	lsa 5
+	slw 9
+M287:
+	lw gf
+	slw 7
+	lw gf
+ li 5
+	mul
+	lw  globfun
+	add
+	slw 10
+	jump	M290
+M291:
+	llw	11
+	li	0
+	llw	10
+ shl2
+	lxb
+	equ
+	jcnd	M292
+	store
+	entr	5
+	llw	5
+	llw	10
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	lodfv
+	not
+	jcnd	M292
+ li 1
+	slw 8
+	jump	M289
+M292:
+	lla	10
+ li 5
+	dec
+	lla	7
+	dec1
+M290:
+	llw	10
+	llw	9
+	lss
+	jcnd	M291
+M289:
+	llw	6
+ li 1
+	and
+	jcnd	M293
+	llw	8
+	jcnd	M294
+M295	.dat	"function declared twice"
+	entr	5
+ lsta M295
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+	llw	7
+	rtn
+M294:
+	la	gf
+	copt
+	inc1
+	lsw	0
+ li 256
+	equ
+	jcnd	M296
+M297	.dat	"too many functions: limit 255"
+	entr	5
+ lsta M297
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx cerror
+M296:
+M298	.dat	"main"
+	entr	5
+ lsta M298
+ shl2
+	llw	5
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	not
+	jcnd	M299
+	lw nmain
+	jcnd	M300
+M301	.dat	"duplicate main"
+	entr	5
+ lsta M301
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+M300:
+	lw gf
+	sw nmain
+M299:
+	lw gf
+ li 5
+	mul
+	lw  globfun
+	add
+	slw 10
+	entr	5
+	llw	5
+	llw	10
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx strcpy
+ drop
+	llw	10
+	llw	6
+ li 4294967294
+	and
+	ssw 4
+	lw gf
+	rtn
+M293:
+	llw	8
+	jcnd	M302
+	llw	10
+	lsw 4
+ li 2
+	and
+	not
+	jcnd	M302
+	llw	6
+ li 4
+	and
+	llw	10
+	lsw 4
+ li 4
+	and
+	neq
+	jcnd	M303
+	li	25
+	alloc
+	shl2
+	slw	12
+M305	.dat	"non-void call to void function %s"
+M306	.dat	"void call to non-void function %s"
+	entr	5
+	llw	10
+ shl2
+	llw	10
+	lsw 4
+ li 4
+	and
+	jcnd	M9992
+ lsta M305
+ shl2
+	jump M9991
+M9992:
+ lsta M306
+ shl2
+M9991:
+	llw  12
+	store		;$args
+	li	9
+	decs
+ cx sprintf
+ drop
+	entr	5
+	llw  12
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+M303:
+M302:
+	llw	8
+	jcnd	M9990
+	llw	7
+	jump M9989
+M9990:
+ li 0
+M9989:
+	rtn
+M278	.equ	9
+	.end	GlobFun
+	.fun	ExtVar
+	entr	M310
+	llw	5
+	not
+	jcnd	M311
+ li 0
+	rtn
+M311:
+	li	0
+	llw	5
+	lxb
+	slw 9
+	lw ev
+ li 5
+	mul
+	lw  extvar
+	lsa 5
+	add
+	slw 8
+	lw fileev
+	slw 6
+	lw fileev
+ li 5
+	mul
+	lw  extvar
+	add
+	slw 7
+	jump	M314
+M315:
+	llw	9
+	li	0
+	llw	7
+ shl2
+	lxb
+	equ
+	jcnd	M316
+	store
+	entr	5
+	llw	5
+	llw	7
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	lodfv
+	not
+	jcnd	M316
+	jump	M313
+M316:
+	lla	7
+ li 5
+	inc
+	lla	6
+	inc1
+M314:
+	llw	7
+	llw	8
+	geq
+	jcnd	M315
+M313:
+	llw	6
+	lw ev
+	gtr
+	jcnd	M317
+	la	ev
+	copt
+	inc1
+	lsw	0
+ li 1000
+	equ
+	jcnd	M318
+M319	.dat	"too many external variables"
+	entr	5
+ lsta M319
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx cerror
+M318:
+	entr	5
+	llw	5
+	llw	8
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx strcpy
+ drop
+	llw	8
+ li 0
+	ssw 4
+M317:
+	llw	6
+	rtn
+M310	.equ	6
+	.end	ExtVar
+	.fun	ExtFun
+	entr	M323
+	llw	5
+	not
+	jcnd	M324
+ li 0
+	rtn
+M324:
+	li	0
+	llw	5
+	lxb
+	slw 10
+	lw ef
+ li 5
+	mul
+	lw  extfun
+	lsa 5
+	add
+	slw 9
+	lw fileef
+	slw 7
+	lw fileef
+ li 5
+	mul
+	lw  extfun
+	add
+	slw 8
+	jump	M327
+M328:
+	llw	10
+	li	0
+	llw	8
+ shl2
+	lxb
+	equ
+	jcnd	M329
+	store
+	entr	5
+	llw	5
+	llw	8
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	lodfv
+	not
+	jcnd	M329
+	jump	M326
+M329:
+	lla	8
+ li 5
+	inc
+	lla	7
+	inc1
+M327:
+	llw	8
+	llw	9
+	geq
+	jcnd	M328
+M326:
+	llw	7
+	lw ef
+	gtr
+	jcnd	M330
+	la	ef
+	copt
+	inc1
+	lsw	0
+ li 1000
+	equ
+	jcnd	M331
+M332	.dat	"too many external functions"
+	entr	5
+ lsta M332
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx cerror
+M331:
+	entr	5
+	llw	5
+	llw	9
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx strcpy
+ drop
+	llw	9
+	llw	6
+	ssw 4
+M330:
+	llw	7
+	rtn
+M323	.equ	7
+	.end	ExtFun
+	.fun	Label
+	entr	M336
+ li 0
+	slw 7
+	lw loc
+ li 1
+	and
+	not
+	jcnd	M337
+M338	.dat	"jump label outside of function"
+	entr	5
+ lsta M338
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+ li 0
+	rtn
+M337:
+	lw jlabels
+	lsa 3
+	slw 8
+	lw jl
+	slw 6
+	lw jl
+ li 3
+	mul
+	lw jlabels
+	add
+	slw 9
+	jump	M341
+M342:
+	llw	9
+	lsw 1
+	lw label_num
+	equ
+	jcnd	M343
+	llw	9
+	lsw 0
+	lw label_let
+	equ
+	jcnd	M343
+ li 1
+	slw 7
+	jump	M340
+M343:
+	lla	9
+ li 3
+	dec
+	lla	6
+	dec1
+M341:
+	llw	9
+	llw	8
+	lss
+	jcnd	M342
+M340:
+	llw	5
+ li 1
+	and
+	not
+	jcnd	M9988
+	llw	7
+	not
+	jcnd	M344
+M9988:
+	llw	7
+	jcnd	M345
+	llw	6
+ li 3
+	mul
+	lw jlabels
+	add
+	lsw 2
+ li 4294967295
+	neq
+	jcnd	M346
+M347	.dat	"jump label declared twice"
+	entr	5
+ lsta M347
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+	jump	M348
+M346:
+	llw	6
+ li 3
+	mul
+	lw jlabels
+	add
+	lw pc
+	ssw 2
+M348:
+	llw	6
+	rtn
+M345:
+	la	jl
+	copt
+	inc1
+	lsw	0
+	lw jumplab
+	equ
+	jcnd	M349
+M350	.dat	"jump table overflow"
+	entr	5
+ lsta M350
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx cerror
+M349:
+	lw jl
+ li 3
+	mul
+	lw jlabels
+	add
+	slw 9
+	llw	9
+	lw label_num
+	ssw 1
+	llw	9
+	lw label_let
+	ssw 0
+	llw	9
+	llw	5
+ li 1
+	and
+	jcnd	M9987
+	lw pc
+	jump M9986
+M9987:
+ li 4294967295
+M9986:
+	ssw 2
+	lw jl
+	rtn
+M344:
+	llw	6
+	rtn
+M336	.equ	6
+	.end	Label
+	.fun	DLabel
+	entr	M354
+ li 0
+	slw 7
+	lw filedl
+ li 2
+	shl
+	lw dlabels
+	add
+	slw 8
+	lw dl
+	slw 6
+	lw dl
+ li 2
+	shl
+	lw dlabels
+	add
+	slw 9
+	jump	M357
+M358:
+	llw	9
+	lsw 1
+	lw label_num
+	equ
+	jcnd	M359
+	llw	9
+	lsw 0
+	lw label_let
+	equ
+	jcnd	M359
+ li 1
+	slw 7
+	jump	M356
+M359:
+	lla	9
+ li 4
+	dec
+	lla	6
+	dec1
+M357:
+	llw	9
+	llw	8
+	lss
+	jcnd	M358
+M356:
+	llw	5
+ li 1
+	and
+	not
+	jcnd	M9985
+	llw	7
+	not
+	jcnd	M360
+M9985:
+	llw	5
+ li 4294967294
+	and
+	slw 5
+	llw	7
+	jcnd	M361
+	llw	9
+	lsw 2
+ li 32
+	and
+	not
+	jcnd	M362
+M363	.dat	"data label declared twice"
+	entr	5
+ lsta M363
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+	jump	M364
+M362:
+	llw	5
+	llw	9
+	lsw 2
+ li 4294967263
+	and
+	neq
+	jcnd	M365
+M366	.dat	"data label conflict"
+	entr	5
+ lsta M366
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+M365:
+M364:
+	llw	6
+	rtn
+M361:
+	la	dl
+	copt
+	inc1
+	lsw	0
+	lw datlab
+	equ
+	jcnd	M367
+M368	.dat	"data labels table overflow"
+	entr	5
+ lsta M368
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx cerror
+M367:
+	lw dl
+ li 2
+	shl
+	lw dlabels
+	add
+	slw 9
+	llw	9
+	lw label_num
+	ssw 1
+	llw	9
+ li 0
+	ssw 3
+	llw	9
+	lw label_let
+	ssw 0
+	llw	9
+	llw	5
+ li 32
+	or
+	ssw 2
+	lw dl
+	rtn
+M360:
+	llw	5
+	llw	9
+	lsw 2
+ li 4294967263
+	and
+	neq
+	jcnd	M369
+M370	.dat	"data label conflict"
+	entr	5
+ lsta M370
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx uerror
+M369:
+	llw	6
+	rtn
+M354	.equ	6
+	.end	DLabel
+	.stk	13137
+	.end	"a_asm.c"

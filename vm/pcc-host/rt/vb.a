@@ -1,0 +1,47 @@
+	.mod	"vb.c"
+	.fun	main
+	entr	M71
+M73	.dat	"[%5d][%-5d][%05d]\12"
+	entr	5
+ li 42
+ li 42
+ li 42
+ lsta M73
+ shl2
+	store		;$args
+	li	10
+	decs
+ cx printf
+ drop
+M74	.dat	"oct=%o unsigned=%u pct=%%\12"
+	entr	5
+ li 4000000000
+ li 64
+ lsta M74
+ shl2
+	store		;$args
+	li	9
+	decs
+ cx printf
+ drop
+M75	.dat	"str=[%10s][%-10s]\12"
+M76	.dat	"hi"
+M77	.dat	"hi"
+	entr	5
+ lsta M77
+ shl2
+ lsta M76
+ shl2
+ lsta M75
+ shl2
+	store		;$args
+	li	9
+	decs
+ cx printf
+ drop
+ li 0
+	rtn
+M71	.equ	1
+	.end	main
+	.stk	0
+	.end	"vb.c"

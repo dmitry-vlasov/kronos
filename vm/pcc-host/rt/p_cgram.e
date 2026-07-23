@@ -1,0 +1,34 @@
+"cgram.y", line 342, warning: # 18
+"cgram.y", line 344, warning: # 18
+"cgram.y", line 346, warning: # 18
+"cgram.y", line 348, warning: # 18
+"cgram.y", line 607, warning: # 18
+"cgram.y", line 643, warning: # 18
+"cgram.y", line 714, warning: # 18
+"cgram.y", line 731, warning: # 18
+"cgram.y", line 733, warning: # 18
+"cgram.y", line 735, warning: # 18
+"cgram.y", line 737, warning: # 18
+"cgram.y", line 739, warning: # 18
+"cgram.y", line 741, warning: # 18
+"cgram.y", line 743, warning: # 18
+"cgram.y", line 745, warning: # 18
+"cgram.y", line 747, warning: # 18
+"cgram.y", line 749, warning: # 18
+"cgram.y", line 751, warning: # 18
+"cgram.y", line 753, warning: # 18
+"cgram.y", line 759, warning: # 18
+"cgram.y", line 761, warning: # 18
+"cgram.y", line 763, warning: # 18
+"cgram.y", line 765, warning: # 18
+"cgram.y", line 767, warning: # 18
+"cgram.y", line 769, warning: # 18
+"cgram.y", line 771, warning: # 18
+"cgram.y", line 776, warning: # 18
+"cgram.y", line 778, warning: # 18
+"cgram.y", line 798, warning: # 18
+"cgram.y", line 888, warning: # 18
+"cgram.y", line 890, warning: # 18
+"cgram.y", line 892, warning: # 18
+
+*** Notice: 32 warning(s)

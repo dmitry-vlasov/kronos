@@ -1,0 +1,70 @@
+	.mod	"test2.c"
+	.var	arr
+	.alb
+	li	10
+	alloc
+	sw	arr
+	.ale
+	.fun	fib
+	entr	M16
+	llw	5
+ li 2
+	lss
+	jcnd	M17
+	llw	5
+	rtn
+M17:
+	store
+	entr	5
+	llw	5
+ li 1
+	sub
+ stot
+	li	6
+	decs
+ cx fib
+	lodfv
+	store
+	entr	5
+	llw	5
+ li 2
+	sub
+ stot
+	li	6
+	decs
+ cx fib
+	lodfv
+	add
+	rtn
+M16	.equ	2
+	.end	fib
+	.fun	sum
+	entr	M21
+ li 0
+	slw 6
+ li 0
+	slw 5
+	jump	M24
+M25:
+	llw	5
+	lw  arr
+	add
+	lsw 0
+	llw	6
+	add
+	slw 6
+	llw	5
+	lsa 1
+	slw 5
+M24:
+	llw	5
+ li 10
+	geq
+	jcnd	M25
+M23:
+	llw	6
+	rtn
+M21	.equ	3
+	.end	sum
+	.stk	10
+	.end	"test2.c"

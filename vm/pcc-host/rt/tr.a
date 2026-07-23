@@ -1,0 +1,49 @@
+	.mod	"tr.c"
+	.fun	main
+	entr	M71
+	li	10
+	alloc
+	shl2
+	slw	7
+M73	.dat	"/usr1/env.cod"
+	entr	5
+ li 0
+ lsta M73
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx open
+	slw 5
+	entr	5
+ li 32
+	llw  7
+	llw	5
+	store		;$args
+	li	9
+	decs
+ cx read
+	slw 6
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+ cx close
+ drop
+M77	.dat	"READ-CLOSE OK n=%d\12"
+	entr	5
+	llw	6
+ lsta M77
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+ li 0
+	rtn
+M71	.equ	4
+	.end	main
+	.stk	0
+	.end	"tr.c"

@@ -1,0 +1,78 @@
+	.mod	"dg.c"
+	.fun	main
+	entr	M72
+ li 0
+	sw errno
+M74	.dat	"/usr1/mr.dat"
+	entr	5
+ li 438
+ lsta M74
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx creat
+	slw 5
+M76	.dat	"creat=%d errno=0x%x\12"
+	entr	5
+	lw errno
+	llw	5
+ lsta M76
+ shl2
+	store		;$args
+	li	9
+	decs
+ cx printf
+ drop
+ li 0
+	sw errno
+M78	.dat	"/usr1/mr.dat"
+	entr	5
+ li 0
+ lsta M78
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx open
+	slw 5
+M79	.dat	"open=%d errno=0x%x\12"
+	entr	5
+	lw errno
+	llw	5
+ lsta M79
+ shl2
+	store		;$args
+	li	9
+	decs
+ cx printf
+ drop
+ li 0
+	sw errno
+M80	.dat	"/usr1/dg.cod"
+	entr	5
+ li 0
+ lsta M80
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx open
+	slw 5
+M81	.dat	"open(existing dg.cod)=%d errno=0x%x\12"
+	entr	5
+	lw errno
+	llw	5
+ lsta M81
+ shl2
+	store		;$args
+	li	9
+	decs
+ cx printf
+ drop
+ li 0
+	rtn
+M72	.equ	2
+	.end	main
+	.stk	0
+	.end	"dg.c"

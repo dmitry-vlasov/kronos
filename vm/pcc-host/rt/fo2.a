@@ -1,0 +1,50 @@
+	.mod	"fo2.c"
+	.fun	main
+	entr	M71
+M73	.dat	"start\12"
+	entr	5
+ lsta M73
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+M74	.dat	"/usr1/test.c"
+M75	.dat	"r"
+	entr	5
+ lsta M75
+ shl2
+ lsta M74
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx fopen
+	slw 5
+M76	.dat	"fopen done: %s\12"
+M77	.dat	"OK"
+M78	.dat	"NULL"
+	entr	5
+	llw	5
+	jcnd	M9999
+ lsta M77
+ shl2
+	jump M9998
+M9999:
+ lsta M78
+ shl2
+M9998:
+ lsta M76
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+ li 0
+	rtn
+M71	.equ	2
+	.end	main
+	.stk	0
+	.end	"fo2.c"

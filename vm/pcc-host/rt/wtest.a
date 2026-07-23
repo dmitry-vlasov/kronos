@@ -1,0 +1,20 @@
+	.mod	"wtest.c"
+	.fun	main
+	entr	M15
+M17	.dat	"HELLO from C!\12"
+	entr	5
+ li 14
+ lsta M17
+ shl2
+ li 1
+	store		;$args
+	li	9
+	decs
+ cx write
+ drop
+ li 0
+	rtn
+M15	.equ	1
+	.end	main
+	.stk	0
+	.end	"wtest.c"

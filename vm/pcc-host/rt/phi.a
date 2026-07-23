@@ -1,0 +1,20 @@
+	.mod	"phi.c"
+	.fun	main
+	entr	M71
+M73	.dat	"NATIVE PIPELINE!\12"
+	entr	5
+ li 17
+ lsta M73
+ shl2
+ li 1
+	store		;$args
+	li	9
+	decs
+ cx write
+ drop
+ li 0
+	rtn
+M71	.equ	1
+	.end	main
+	.stk	0
+	.end	"phi.c"

@@ -1,0 +1,18 @@
+	.mod	"hi.c"
+	.fun	main
+	entr	M71
+M73	.dat	"Hello from resurrected Kronos C!\12"
+	entr	5
+ lsta M73
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+ li 0
+	rtn
+M71	.equ	1
+	.end	main
+	.stk	0
+	.end	"hi.c"

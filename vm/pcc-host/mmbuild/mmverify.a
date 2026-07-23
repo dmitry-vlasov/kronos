@@ -1,0 +1,4412 @@
+	.mod	"mmverify.c"
+	.fun	xalloc
+	entr	M71
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+ cx malloc
+	slw 6
+	llw	6
+	not
+	jcnd	M72
+M74	.dat	"?out of memory (%d bytes)\12"
+	entr	5
+	llw	5
+ lsta M74
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+	entr	5
+ li 1
+ stot
+	li	6
+	decs
+	.void
+ cx exit
+M72:
+	llw	6
+	rtn
+M71	.equ	3
+	.end	xalloc
+	.fun	xrealloc
+	entr	M78
+	llw	5
+	not
+	jcnd	M79
+	entr	5
+	llw	6
+ stot
+	li	6
+	decs
+ cx xalloc
+	rtn
+M79:
+	entr	5
+	llw	6
+	llw	5
+	store		;$args
+	li	8
+	decs
+ cx realloc
+	slw 5
+	llw	5
+	not
+	jcnd	M80
+M81	.dat	"?out of memory (%d bytes)\12"
+	entr	5
+	llw	6
+ lsta M81
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+	entr	5
+ li 1
+ stot
+	li	6
+	decs
+	.void
+ cx exit
+M80:
+	llw	5
+	rtn
+M78	.equ	3
+	.end	xrealloc
+	.var	spool
+	.var	spTop
+	.var	spCap
+	.fun	intern_str
+	entr	M88
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+ cx strlen
+	lsa 1
+	slw 6
+	lw spTop
+	llw	6
+	add
+	lw spCap
+	gtr
+	jcnd	M90
+	lw spTop
+	llw	6
+	add
+ li 1
+	shl
+ li 1024
+	add
+	sw spCap
+	entr	5
+	lw spCap
+	lw spool
+	store		;$args
+	li	8
+	decs
+ cx xrealloc
+	sw spool
+M90:
+	lw spTop
+	slw 7
+	entr	5
+	llw	5
+	lw spool
+	llw	7
+	add
+	store		;$args
+	li	8
+	decs
+ cx strcpy
+ drop
+	la	spTop
+	llw	6
+	inc
+	llw	7
+	rtn
+M88	.equ	4
+	.end	intern_str
+	.var	symName
+	.var	symVar
+	.var	nsym
+	.var	symCap
+	.var	symHash
+	.var	symHashSz
+	.fun	hashstr
+	entr	M100
+ li 0
+	slw 6
+	jump	M102
+M103:
+	llw	6
+ li 31
+	mul
+	li	0
+	llw	5
+	lxb
+	add
+	slw 6
+	lla	5
+	inc1
+M102:
+	li	0
+	llw	5
+	lxb
+	not
+	jcnd	M103
+M101:
+	llw	6
+ li 2147483647
+	and
+	rtn
+M100	.equ	3
+	.end	hashstr
+	.fun	findsym
+	entr	M107
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+ cx hashstr
+	lw symHashSz
+ li 1
+	sub
+	and
+	slw 6
+M110:
+	lw symHash
+	llw	6
+	add
+	lsw 0
+	slw 7
+	llw	7
+	not
+	jcnd	M111
+ li 4294967295
+	rtn
+M111:
+	entr	5
+	llw	5
+	llw	7
+ li 1
+	sub
+	lw symName
+	add
+	lsw 0
+	lw spool
+	add
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	not
+	jcnd	M113
+	llw	7
+ li 1
+	sub
+	rtn
+M113:
+	lw symHashSz
+ li 1
+	sub
+	llw	6
+	lsa 1
+	and
+	slw 6
+	jump	M110
+M109:
+M107	.equ	4
+	.end	findsym
+	.vfn	symrehash
+	entr	M117
+	lw symHashSz
+ li 1
+	shl
+	slw 7
+	entr	5
+	lw symHash
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx free
+	entr	5
+	llw	7
+ li 2
+	shl
+ stot
+	li	6
+	decs
+ cx xalloc
+ shr2
+	sw symHash
+	entr	5
+	llw	7
+ li 2
+	shl
+ li 0
+	lw symHash
+ shl2
+	store		;$args
+	li	9
+	decs
+ cx memset
+ drop
+	llw	7
+	sw symHashSz
+ li 0
+	slw 5
+	jump	M120
+M121:
+	entr	5
+	lw symName
+	llw	5
+	add
+	lsw 0
+	lw spool
+	add
+ stot
+	li	6
+	decs
+ cx hashstr
+	lw symHashSz
+ li 1
+	sub
+	and
+	slw 6
+	jump	M123
+M124:
+	lw symHashSz
+ li 1
+	sub
+	llw	6
+	lsa 1
+	and
+	slw 6
+M123:
+	lw symHash
+	llw	6
+	add
+	lsw 0
+	not
+	jcnd	M124
+M122:
+	lw symHash
+	llw	6
+	add
+	llw	5
+	lsa 1
+	ssw 0
+	lla	5
+	inc1
+M120:
+	llw	5
+	lw nsym
+	geq
+	jcnd	M121
+M119:
+	rtn
+M117	.equ	4
+	.end	symrehash
+	.fun	addsym
+	entr	M128
+	lw nsym
+	lsa 1
+	lw symCap
+	gtr
+	jcnd	M129
+	lw symCap
+ li 1
+	shl
+ li 256
+	add
+	sw symCap
+	entr	5
+	lw symCap
+ li 2
+	shl
+	lw symName
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx xrealloc
+ shr2
+	sw symName
+	entr	5
+	lw symCap
+	lw symVar
+	store		;$args
+	li	8
+	decs
+ cx xrealloc
+	sw symVar
+M129:
+	lw nsym
+ li 3
+	mul
+	lw symHashSz
+ li 1
+	shl
+	gtr
+	jcnd	M130
+	.void
+ cx symrehash
+M130:
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+ cx intern_str
+	slw 8
+	lw symName
+	lw nsym
+	add
+	llw	8
+	ssw 0
+	li	0
+	lw symVar
+	lw nsym
+	add
+	llw	6
+ li 255
+ and
+	sxb
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+ cx hashstr
+	lw symHashSz
+ li 1
+	sub
+	and
+	slw 7
+	jump	M132
+M133:
+	lw symHashSz
+ li 1
+	sub
+	llw	7
+	lsa 1
+	and
+	slw 7
+M132:
+	lw symHash
+	llw	7
+	add
+	lsw 0
+	not
+	jcnd	M133
+M131:
+	lw symHash
+	llw	7
+	add
+	lw nsym
+	lsa 1
+	ssw 0
+	lw nsym
+	la	nsym
+	inc1
+	rtn
+M128	.equ	5
+	.end	addsym
+	.var	stType
+	.var	stLabel
+	.var	stMathOff
+	.var	stMathLen
+	.var	stFrHypOff
+	.var	stFrHypLen
+	.var	stFrDvOff
+	.var	stFrDvLen
+	.var	nst
+	.var	stCap
+	.var	mstr
+	.var	mstrTop
+	.var	mstrCap
+	.var	frhyp
+	.var	frhypTop
+	.var	frhypCap
+	.var	frdv
+	.var	frdvTop
+	.var	frdvCap
+	.var	labHash
+	.var	labHashSz
+	.var	nlab
+	.fun	findlab
+	entr	M159
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+ cx hashstr
+	lw labHashSz
+ li 1
+	sub
+	and
+	slw 6
+M162:
+	lw labHash
+	llw	6
+	add
+	lsw 0
+	slw 7
+	llw	7
+	not
+	jcnd	M163
+ li 4294967295
+	rtn
+M163:
+	entr	5
+	llw	5
+	llw	7
+ li 1
+	sub
+	lw stLabel
+	add
+	lsw 0
+	lw spool
+	add
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	not
+	jcnd	M164
+	llw	7
+ li 1
+	sub
+	rtn
+M164:
+	lw labHashSz
+ li 1
+	sub
+	llw	6
+	lsa 1
+	and
+	slw 6
+	jump	M162
+M161:
+M159	.equ	4
+	.end	findlab
+	.vfn	labrehash
+	entr	M168
+	lw labHashSz
+ li 1
+	shl
+	slw 7
+	entr	5
+	lw labHash
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx free
+	entr	5
+	llw	7
+ li 2
+	shl
+ stot
+	li	6
+	decs
+ cx xalloc
+ shr2
+	sw labHash
+	entr	5
+	llw	7
+ li 2
+	shl
+ li 0
+	lw labHash
+ shl2
+	store		;$args
+	li	9
+	decs
+ cx memset
+ drop
+	llw	7
+	sw labHashSz
+ li 0
+	slw 5
+	jump	M171
+M172:
+	lw stLabel
+	llw	5
+	add
+	lsw 0
+ li 0
+	lss
+	jcnd	M173
+	jump	M169
+M173:
+	entr	5
+	lw stLabel
+	llw	5
+	add
+	lsw 0
+	lw spool
+	add
+ stot
+	li	6
+	decs
+ cx hashstr
+	lw labHashSz
+ li 1
+	sub
+	and
+	slw 6
+	jump	M175
+M176:
+	lw labHashSz
+ li 1
+	sub
+	llw	6
+	lsa 1
+	and
+	slw 6
+M175:
+	lw labHash
+	llw	6
+	add
+	lsw 0
+	not
+	jcnd	M176
+M174:
+	lw labHash
+	llw	6
+	add
+	llw	5
+	lsa 1
+	ssw 0
+M169:
+	lla	5
+	inc1
+M171:
+	llw	5
+	lw nst
+	geq
+	jcnd	M172
+M170:
+	rtn
+M168	.equ	4
+	.end	labrehash
+	.fun	newstmt
+	entr	M180
+	lw nst
+	lsa 1
+	lw stCap
+	gtr
+	jcnd	M181
+	lw stCap
+ li 1
+	shl
+ li 256
+	add
+	sw stCap
+	entr	5
+	lw stCap
+ li 2
+	shl
+	lw stType
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx xrealloc
+ shr2
+	sw stType
+	entr	5
+	lw stCap
+ li 2
+	shl
+	lw stLabel
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx xrealloc
+ shr2
+	sw stLabel
+	entr	5
+	lw stCap
+ li 2
+	shl
+	lw stMathOff
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx xrealloc
+ shr2
+	sw stMathOff
+	entr	5
+	lw stCap
+ li 2
+	shl
+	lw stMathLen
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx xrealloc
+ shr2
+	sw stMathLen
+	entr	5
+	lw stCap
+ li 2
+	shl
+	lw stFrHypOff
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx xrealloc
+ shr2
+	sw stFrHypOff
+	entr	5
+	lw stCap
+ li 2
+	shl
+	lw stFrHypLen
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx xrealloc
+ shr2
+	sw stFrHypLen
+	entr	5
+	lw stCap
+ li 2
+	shl
+	lw stFrDvOff
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx xrealloc
+ shr2
+	sw stFrDvOff
+	entr	5
+	lw stCap
+ li 2
+	shl
+	lw stFrDvLen
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx xrealloc
+ shr2
+	sw stFrDvLen
+M181:
+	lw stType
+	lw nst
+	add
+ li 0
+	ssw 0
+	lw stLabel
+	lw nst
+	add
+ li 4294967295
+	ssw 0
+	lw stMathOff
+	lw nst
+	add
+ li 0
+	ssw 0
+	lw stMathLen
+	lw nst
+	add
+ li 0
+	ssw 0
+	lw stFrHypOff
+	lw nst
+	add
+ li 0
+	ssw 0
+	lw stFrHypLen
+	lw nst
+	add
+ li 0
+	ssw 0
+	lw stFrDvOff
+	lw nst
+	add
+ li 0
+	ssw 0
+	lw stFrDvLen
+	lw nst
+	add
+ li 0
+	ssw 0
+	lw nst
+	la	nst
+	inc1
+	rtn
+M180	.equ	1
+	.end	newstmt
+	.vfn	setlabel
+	entr	M185
+	lw stLabel
+	llw	5
+	add
+	store
+	entr	5
+	llw	6
+ stot
+	li	6
+	decs
+ cx intern_str
+	lodfv
+	ssw 0
+	lw nlab
+ li 3
+	mul
+	lw labHashSz
+ li 1
+	shl
+	gtr
+	jcnd	M186
+	.void
+ cx labrehash
+M186:
+	entr	5
+	llw	6
+ stot
+	li	6
+	decs
+ cx hashstr
+	lw labHashSz
+ li 1
+	sub
+	and
+	slw 7
+	jump	M188
+M189:
+	lw labHashSz
+ li 1
+	sub
+	llw	7
+	lsa 1
+	and
+	slw 7
+M188:
+	lw labHash
+	llw	7
+	add
+	lsw 0
+	not
+	jcnd	M189
+M187:
+	lw labHash
+	llw	7
+	add
+	llw	5
+	lsa 1
+	ssw 0
+	la	nlab
+	inc1
+	rtn
+M185	.equ	4
+	.end	setlabel
+	.var	actHyp
+	.var	actHypTop
+	.var	actHypCap
+	.var	actDv
+	.var	actDvTop
+	.var	actDvCap
+	.var	scHyp
+	.var	scDv
+	.var	scTop
+	.var	scCap
+	.vfn	pushi
+	entr	M203
+	llw	6
+	lsw 0
+	lsa 1
+	llw	7
+	lsw 0
+	gtr
+	jcnd	M204
+	llw	7
+	llw	7
+	lsw 0
+ li 1
+	shl
+	lsa 64
+	ssw 0
+	llw	5
+	store
+	entr	5
+	llw	7
+	lsw 0
+ li 2
+	shl
+	llw	5
+	lsw 0
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx xrealloc
+	lodfv
+ shr2
+	ssw 0
+M204:
+	llw	6
+	copt
+	inc1
+	lsw	0
+ li 1
+	sub
+	llw	5
+	lsw 0
+	add
+	llw	8
+	ssw 0
+	rtn
+M203	.equ	5
+	.end	pushi
+	.var	fp
+	.var	tok
+	.alb
+	li	2048
+	alloc
+	shl2
+	sw	tok
+	.ale
+	.var	toklen
+	.var	pushedback
+	.var	gLab
+	.alb
+	li	2048
+	alloc
+	shl2
+	sw	gLab
+	.ale
+	.var	gVs
+	.alb
+	li	512
+	alloc
+	sw	gVs
+	.ale
+	.fun	rawtok
+	entr	M214
+M217:
+	lw fp
+	copt
+	dec1
+	lsw	0
+ li 0
+	lss
+	jcnd	M9999
+	entr	5
+	lw fp
+ stot
+	li	6
+	decs
+ cx _filbuf
+	jump M9998
+M9999:
+	li	0
+	lw fp
+	lsa 1
+	copt
+	inc1
+	lsw	0
+ li 1
+	sub
+	lxb
+M9998:
+	slw 5
+M216:
+	llw	5
+ li 32
+	neq
+	jcnd	M217
+	llw	5
+ li 9
+	neq
+	jcnd	M217
+	llw	5
+ li 10
+	neq
+	jcnd	M217
+	llw	5
+ li 13
+	neq
+	jcnd	M217
+	llw	5
+ li 12
+	neq
+	jcnd	M217
+M215:
+	llw	5
+ li 4294967295
+	equ
+	jcnd	M219
+ li 0
+	sw toklen
+ li 0
+	rtn
+M219:
+ li 0
+	slw 6
+	jump	M221
+M222:
+	llw	6
+ li 8191
+	lss
+	jcnd	M223
+	li	0
+	llw	6
+	lw  tok
+	add
+	llw	5
+ li 255
+ and
+	sxb
+	lla	6
+	inc1
+M223:
+	lw fp
+	copt
+	dec1
+	lsw	0
+ li 0
+	lss
+	jcnd	M9997
+	entr	5
+	lw fp
+ stot
+	li	6
+	decs
+ cx _filbuf
+	jump M9996
+M9997:
+	li	0
+	lw fp
+	lsa 1
+	copt
+	inc1
+	lsw	0
+ li 1
+	sub
+	lxb
+M9996:
+	slw 5
+M221:
+	llw	5
+ li 4294967295
+	neq
+	jcnd	M9995
+	llw	5
+ li 32
+	neq
+	jcnd	M9995
+	llw	5
+ li 9
+	neq
+	jcnd	M9995
+	llw	5
+ li 10
+	neq
+	jcnd	M9995
+	llw	5
+ li 13
+	neq
+	jcnd	M9995
+	llw	5
+ li 12
+	equ
+	jcnd	M222
+M9995:
+M220:
+	li	0
+	llw	6
+	lw  tok
+	add
+ li 0
+	sxb
+	llw	6
+	sw toklen
+ li 1
+	rtn
+M214	.equ	3
+	.end	rawtok
+	.fun	gettok
+	entr	M227
+M230:
+ cx rawtok
+	not
+	jcnd	M231
+ li 0
+	rtn
+M231:
+M232	.dat	"$("
+	entr	5
+ lsta M232
+ shl2
+	lw  tok
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	not
+	jcnd	M233
+M236:
+ cx rawtok
+	not
+	jcnd	M237
+M238	.dat	"?unterminated comment\12"
+	entr	5
+ lsta M238
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+	entr	5
+ li 1
+ stot
+	li	6
+	decs
+	.void
+ cx exit
+M237:
+M239	.dat	"$)"
+	entr	5
+ lsta M239
+ shl2
+	lw  tok
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	not
+	jcnd	M240
+	jump	M235
+M240:
+	jump	M236
+M235:
+	jump	M228
+M233:
+ li 1
+	rtn
+M228:
+	jump	M230
+M229:
+M227	.equ	1
+	.end	gettok
+	.var	mbuf
+	.alb
+	li	65536
+	alloc
+	sw	mbuf
+	.ale
+	.var	mbn
+	.fun	readmath
+	entr	M246
+ li 0
+	sw mbn
+M249:
+ cx gettok
+	not
+	jcnd	M250
+M251	.dat	"?EOF in statement\12"
+	entr	5
+ lsta M251
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+	entr	5
+ li 1
+ stot
+	li	6
+	decs
+	.void
+ cx exit
+M250:
+M252	.dat	"$."
+	entr	5
+ lsta M252
+ shl2
+	lw  tok
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	not
+	jcnd	M253
+ li 0
+	rtn
+M253:
+M254	.dat	"$="
+	entr	5
+ lsta M254
+ shl2
+	lw  tok
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	not
+	jcnd	M255
+ li 1
+	rtn
+M255:
+	entr	5
+	lw  tok
+ stot
+	li	6
+	decs
+ cx findsym
+	slw 5
+	llw	5
+ li 0
+	lss
+	jcnd	M256
+M257	.dat	"?undeclared math symbol '%s'\12"
+	entr	5
+	lw  tok
+ lsta M257
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+	entr	5
+ li 1
+ stot
+	li	6
+	decs
+	.void
+ cx exit
+M256:
+	lw mbn
+ li 65536
+	geq
+	jcnd	M258
+M259	.dat	"?math string too long\12"
+	entr	5
+ lsta M259
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+	entr	5
+ li 1
+ stot
+	li	6
+	decs
+	.void
+ cx exit
+M258:
+	lw mbn
+	lw  mbuf
+	add
+	llw	5
+	ssw 0
+	la	mbn
+	inc1
+	jump	M249
+M248:
+M246	.equ	2
+	.end	readmath
+	.fun	storemath
+	entr	M263
+	lw mstrTop
+	lw mbn
+	add
+	lw mstrCap
+	gtr
+	jcnd	M264
+	lw mstrTop
+	lw mbn
+	add
+ li 1
+	shl
+ li 4096
+	add
+	sw mstrCap
+	entr	5
+	lw mstrCap
+ li 2
+	shl
+	lw mstr
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx xrealloc
+ shr2
+	sw mstr
+M264:
+	lw mstrTop
+	slw 5
+ li 0
+	slw 6
+	jump	M267
+M268:
+	lw mstrTop
+	lw mstr
+	add
+	llw	6
+	lw  mbuf
+	add
+	lsw 0
+	ssw 0
+	la	mstrTop
+	inc1
+	lla	6
+	inc1
+M267:
+	llw	6
+	lw mbn
+	geq
+	jcnd	M268
+M266:
+	llw	5
+	rtn
+M263	.equ	3
+	.end	storemath
+	.var	subOff
+	.var	subLen
+	.var	subGen
+	.var	subCap
+	.var	curGen
+	.vfn	subensure
+	entr	M277
+	lw nsym
+	lw subCap
+	gtr
+	jcnd	M278
+	lw subCap
+	slw 6
+	lw nsym
+ li 1
+	shl
+ li 256
+	add
+	sw subCap
+	entr	5
+	lw subCap
+ li 2
+	shl
+	lw subOff
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx xrealloc
+ shr2
+	sw subOff
+	entr	5
+	lw subCap
+ li 2
+	shl
+	lw subLen
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx xrealloc
+ shr2
+	sw subLen
+	entr	5
+	lw subCap
+ li 2
+	shl
+	lw subGen
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx xrealloc
+ shr2
+	sw subGen
+	llw	6
+	slw 5
+	jump	M281
+M282:
+	lw subGen
+	llw	5
+	add
+ li 0
+	ssw 0
+	lla	5
+	inc1
+M281:
+	llw	5
+	lw subCap
+	geq
+	jcnd	M282
+M280:
+M278:
+	rtn
+M277	.equ	3
+	.end	subensure
+	.var	estk
+	.var	estkTop
+	.var	estkCap
+	.var	stkOff
+	.var	stkLen
+	.var	stkN
+	.var	stkCap
+	.var	tmpe
+	.var	tmpeCap
+	.vfn	estk_reserve
+	entr	M295
+	lw estkTop
+	llw	5
+	add
+	lw estkCap
+	gtr
+	jcnd	M296
+	lw estkTop
+	llw	5
+	add
+ li 1
+	shl
+ li 4096
+	add
+	sw estkCap
+	entr	5
+	lw estkCap
+ li 2
+	shl
+	lw estk
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx xrealloc
+ shr2
+	sw estk
+M296:
+	rtn
+M295	.equ	2
+	.end	estk_reserve
+	.vfn	stk_push
+	entr	M300
+	lw stkN
+	lsa 1
+	lw stkCap
+	gtr
+	jcnd	M301
+	lw stkCap
+ li 1
+	shl
+ li 256
+	add
+	sw stkCap
+	entr	5
+	lw stkCap
+ li 2
+	shl
+	lw stkOff
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx xrealloc
+ shr2
+	sw stkOff
+	entr	5
+	lw stkCap
+ li 2
+	shl
+	lw stkLen
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx xrealloc
+ shr2
+	sw stkLen
+M301:
+	lw stkOff
+	lw stkN
+	add
+	llw	5
+	ssw 0
+	lw stkLen
+	lw stkN
+	add
+	llw	6
+	ssw 0
+	la	stkN
+	inc1
+	rtn
+M300	.equ	3
+	.end	stk_push
+	.vfn	push_raw
+	entr	M305
+	entr	5
+	llw	6
+ stot
+	li	6
+	decs
+	.void
+ cx estk_reserve
+	lw estkTop
+	slw 7
+ li 0
+	slw 8
+	jump	M308
+M309:
+	lw estkTop
+	lw estk
+	add
+	llw	5
+	llw	8
+	add
+	lsw 0
+	ssw 0
+	la	estkTop
+	inc1
+	lla	8
+	inc1
+M308:
+	llw	8
+	llw	6
+	geq
+	jcnd	M309
+M307:
+	entr	5
+	llw	6
+	llw	7
+	store		;$args
+	li	8
+	decs
+	.void
+ cx stk_push
+	rtn
+M305	.equ	5
+	.end	push_raw
+	.var	progname
+	.var	errcount
+	.fun	dosubst
+	entr	M315
+ li 0
+	slw 9
+ li 0
+	slw 7
+	jump	M318
+M319:
+	llw	5
+	llw	7
+	add
+	lsw 0
+	slw 10
+	li	0
+	lw symVar
+	llw	10
+	add
+	lxb
+	jcnd	M320
+	lw subGen
+	llw	10
+	add
+	lsw 0
+	lw curGen
+	equ
+	jcnd	M320
+	lw subOff
+	llw	10
+	add
+	lsw 0
+	slw 11
+	lw subLen
+	llw	10
+	add
+	lsw 0
+	slw 12
+	llw	9
+	llw	12
+	add
+	lw tmpeCap
+	gtr
+	jcnd	M321
+	llw	9
+	llw	12
+	add
+ li 1
+	shl
+ li 256
+	add
+	sw tmpeCap
+	entr	5
+	lw tmpeCap
+ li 2
+	shl
+	lw tmpe
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx xrealloc
+ shr2
+	sw tmpe
+M321:
+ li 0
+	slw 8
+	jump	M324
+M325:
+	llw	9
+	lw tmpe
+	add
+	lw estk
+	llw	11
+	add
+	llw	8
+	add
+	lsw 0
+	ssw 0
+	lla	9
+	inc1
+	lla	8
+	inc1
+M324:
+	llw	8
+	llw	12
+	geq
+	jcnd	M325
+M323:
+	jump	M326
+M320:
+	llw	9
+	lsa 1
+	lw tmpeCap
+	gtr
+	jcnd	M327
+	llw	9
+	lsa 1
+ li 1
+	shl
+ li 256
+	add
+	sw tmpeCap
+	entr	5
+	lw tmpeCap
+ li 2
+	shl
+	lw tmpe
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx xrealloc
+ shr2
+	sw tmpe
+M327:
+	llw	9
+	lw tmpe
+	add
+	llw	10
+	ssw 0
+	lla	9
+	inc1
+M326:
+	lla	7
+	inc1
+M318:
+	llw	7
+	llw	6
+	geq
+	jcnd	M319
+M317:
+	llw	9
+	rtn
+M315	.equ	9
+	.end	dosubst
+	.var	varSeen
+	.var	varSeenCap
+	.var	varGen
+	.vfn	varensure
+	entr	M334
+	lw nsym
+	lw varSeenCap
+	gtr
+	jcnd	M335
+	lw varSeenCap
+	slw 6
+	lw nsym
+ li 1
+	shl
+ li 256
+	add
+	sw varSeenCap
+	entr	5
+	lw varSeenCap
+ li 2
+	shl
+	lw varSeen
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx xrealloc
+ shr2
+	sw varSeen
+	llw	6
+	slw 5
+	jump	M338
+M339:
+	lw varSeen
+	llw	5
+	add
+ li 0
+	ssw 0
+	lla	5
+	inc1
+M338:
+	llw	5
+	lw varSeenCap
+	geq
+	jcnd	M339
+M337:
+M335:
+	rtn
+M334	.equ	3
+	.end	varensure
+	.fun	checkdv
+	entr	M343
+	lw stFrDvOff
+	llw	5
+	add
+	lsw 0
+	slw 8
+	lw stFrDvLen
+	llw	5
+	add
+	lsw 0
+	slw 9
+ li 0
+	slw 7
+	jump	M346
+M347:
+	lw frdv
+	llw	8
+	add
+	llw	7
+ li 1
+	shl
+	add
+	lsw 0
+	slw 10
+	llw	7
+ li 1
+	shl
+	llw	8
+	add
+	lw frdv
+	add
+	lsw 1
+	slw 11
+	lw subGen
+	llw	10
+	add
+	lsw 0
+	lw curGen
+	equ
+	jcnd	M9994
+	lw subGen
+	llw	11
+	add
+	lsw 0
+	lw curGen
+	neq
+	jcnd	M348
+M9994:
+	jump	M344
+M348:
+ li 0
+	slw 12
+	jump	M351
+M352:
+	lw subOff
+	llw	10
+	add
+	lsw 0
+	lw estk
+	add
+	llw	12
+	add
+	lsw 0
+	slw 14
+	li	0
+	lw symVar
+	llw	14
+	add
+	lxb
+	not
+	jcnd	M353
+	jump	M349
+M353:
+ li 0
+	slw 13
+	jump	M356
+M357:
+	lw subOff
+	llw	11
+	add
+	lsw 0
+	lw estk
+	add
+	llw	13
+	add
+	lsw 0
+	slw 15
+	li	0
+	lw symVar
+	llw	15
+	add
+	lxb
+	not
+	jcnd	M358
+	jump	M354
+M358:
+	llw	14
+	llw	15
+	equ
+	jcnd	M359
+M360	.dat	"  *dv fail: shared var %s\12"
+	entr	5
+	lw symName
+	llw	14
+	add
+	lsw 0
+	lw spool
+	add
+ lsta M360
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+ li 0
+	rtn
+M359:
+ li 0
+	slw 18
+ li 0
+	slw 19
+	jump	M363
+M364:
+	lw actDv
+	llw	19
+	add
+	lsw 0
+	slw 20
+	lw actDv
+	llw	19
+	add
+	lsw 1
+	slw 21
+	llw	20
+	llw	14
+	equ
+	jcnd	M9992
+	llw	21
+	llw	15
+	neq
+	jcnd	M9993
+M9992:
+	llw	20
+	llw	15
+	equ
+	jcnd	M365
+	llw	21
+	llw	14
+	equ
+	jcnd	M365
+M9993:
+ li 1
+	slw 18
+	jump	M362
+M365:
+	lla	19
+ li 2
+	inc
+M363:
+	llw	19
+	lw actDvTop
+	geq
+	jcnd	M364
+M362:
+	llw	18
+	not
+	jcnd	M366
+M367	.dat	"  *dv fail: %s , %s not disjoint\12"
+	entr	5
+	lw symName
+	llw	15
+	add
+	lsw 0
+	lw spool
+	add
+	lw symName
+	llw	14
+	add
+	lsw 0
+	lw spool
+	add
+ lsta M367
+ shl2
+	store		;$args
+	li	9
+	decs
+ cx printf
+ drop
+ li 0
+	rtn
+M366:
+M354:
+	lla	13
+	inc1
+M356:
+	llw	13
+	lw subLen
+	llw	11
+	add
+	lsw 0
+	geq
+	jcnd	M357
+M355:
+M349:
+	lla	12
+	inc1
+M351:
+	llw	12
+	lw subLen
+	llw	10
+	add
+	lsw 0
+	geq
+	jcnd	M352
+M350:
+M344:
+	lla	7
+	inc1
+M346:
+	llw	7
+	llw	9
+	geq
+	jcnd	M347
+M345:
+ li 1
+	rtn
+M343	.equ	18
+	.end	checkdv
+	.fun	apply
+	entr	M371
+	lw stFrHypLen
+	llw	5
+	add
+	lsw 0
+	slw 7
+	lw stkN
+	llw	7
+	lss
+	jcnd	M372
+M373	.dat	"  *stack underflow applying %s\12"
+	entr	5
+	lw stLabel
+	llw	5
+	add
+	lsw 0
+	lw spool
+	add
+ lsta M373
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+ li 0
+	rtn
+M372:
+	lw stkN
+	llw	7
+	sub
+	slw 9
+	la	curGen
+	inc1
+	lw stFrHypOff
+	llw	5
+	add
+	lsw 0
+	slw 11
+ li 0
+	slw 8
+	jump	M376
+M377:
+	lw frhyp
+	llw	11
+	add
+	llw	8
+	add
+	lsw 0
+	slw 10
+	lw stkOff
+	llw	9
+	add
+	llw	8
+	add
+	lsw 0
+	slw 18
+	lw stkLen
+	llw	9
+	add
+	llw	8
+	add
+	lsw 0
+	slw 19
+	lw stType
+	llw	10
+	add
+	lsw 0
+ li 1
+	equ
+	jcnd	M378
+	lw stMathOff
+	llw	10
+	add
+	lsw 0
+	lw mstr
+	add
+	lsw 0
+	slw 14
+	lw stMathOff
+	llw	10
+	add
+	lsw 0
+	lw mstr
+	add
+	lsw 1
+	slw 15
+	llw	19
+ li 1
+	geq
+	jcnd	M9991
+	lw estk
+	llw	18
+	add
+	lsw 0
+	llw	14
+	neq
+	jcnd	M379
+M9991:
+M380	.dat	"  *typecode mismatch for %s\12"
+	entr	5
+	lw stLabel
+	llw	5
+	add
+	lsw 0
+	lw spool
+	add
+ lsta M380
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+ li 0
+	rtn
+M379:
+	lw subOff
+	llw	15
+	add
+	llw	18
+	lsa 1
+	ssw 0
+	lw subLen
+	llw	15
+	add
+	llw	19
+ li 1
+	sub
+	ssw 0
+	lw subGen
+	llw	15
+	add
+	lw curGen
+	ssw 0
+	jump	M381
+M378:
+	entr	5
+	lw stMathLen
+	llw	10
+	add
+	lsw 0
+	lw stMathOff
+	llw	10
+	add
+	lsw 0
+	lw mstr
+	add
+	store		;$args
+	li	8
+	decs
+ cx dosubst
+	slw 20
+	llw	20
+	llw	19
+	neq
+	jcnd	M382
+M383	.dat	"  *hyp mismatch (len) for %s\12"
+	entr	5
+	lw stLabel
+	llw	5
+	add
+	lsw 0
+	lw spool
+	add
+ lsta M383
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+ li 0
+	rtn
+M382:
+ li 0
+	slw 13
+	jump	M386
+M387:
+	lw tmpe
+	llw	13
+	add
+	lsw 0
+	lw estk
+	llw	18
+	add
+	llw	13
+	add
+	lsw 0
+	neq
+	jcnd	M388
+M389	.dat	"  *hyp mismatch for %s\12"
+	entr	5
+	lw stLabel
+	llw	5
+	add
+	lsw 0
+	lw spool
+	add
+ lsta M389
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+ li 0
+	rtn
+M388:
+	lla	13
+	inc1
+M386:
+	llw	13
+	llw	20
+	geq
+	jcnd	M387
+M385:
+M381:
+	lla	8
+	inc1
+M376:
+	llw	8
+	llw	7
+	geq
+	jcnd	M377
+M375:
+	entr	5
+	llw	6
+	llw	5
+	store		;$args
+	li	8
+	decs
+ cx checkdv
+	not
+	jcnd	M390
+ li 0
+	rtn
+M390:
+	entr	5
+	lw stMathLen
+	llw	5
+	add
+	lsw 0
+	lw stMathOff
+	llw	5
+	add
+	lsw 0
+	lw mstr
+	add
+	store		;$args
+	li	8
+	decs
+ cx dosubst
+	slw 16
+	llw	7
+ li 0
+	gtr
+	jcnd	M391
+	lw stkOff
+	llw	9
+	add
+	lsw 0
+	sw estkTop
+M391:
+	llw	9
+	sw stkN
+	entr	5
+	llw	16
+ stot
+	li	6
+	decs
+	.void
+ cx estk_reserve
+	lw estkTop
+	slw 17
+ li 0
+	slw 8
+	jump	M394
+M395:
+	lw estkTop
+	lw estk
+	add
+	lw tmpe
+	llw	8
+	add
+	lsw 0
+	ssw 0
+	la	estkTop
+	inc1
+	lla	8
+	inc1
+M394:
+	llw	8
+	llw	16
+	geq
+	jcnd	M395
+M393:
+	entr	5
+	llw	16
+	llw	17
+	store		;$args
+	li	8
+	decs
+	.void
+ cx stk_push
+ li 1
+	rtn
+M371	.equ	17
+	.end	apply
+	.fun	dostep
+	entr	M399
+	llw	5
+ li 0
+	lss
+	jcnd	M400
+ li 0
+	rtn
+M400:
+	lw stType
+	llw	5
+	add
+	lsw 0
+ li 1
+	neq
+	jcnd	M9990
+	lw stType
+	llw	5
+	add
+	lsw 0
+ li 2
+	equ
+	jcnd	M401
+M9990:
+	entr	5
+	lw stMathLen
+	llw	5
+	add
+	lsw 0
+	lw stMathOff
+	llw	5
+	add
+	lsw 0
+	lw mstr
+	add
+	store		;$args
+	li	8
+	decs
+	.void
+ cx push_raw
+	jump	M402
+M401:
+	entr	5
+	llw	6
+	llw	5
+	store		;$args
+	li	8
+	decs
+ cx apply
+	rtn
+M402:
+ li 1
+	rtn
+M399	.equ	3
+	.end	dostep
+	.var	savOff
+	.var	savLen
+	.var	savN
+	.var	savCap
+	.var	savPool
+	.var	savPoolTop
+	.var	savPoolCap
+	.vfn	save_top
+	entr	M413
+	lw stkN
+ li 1
+	lss
+	jcnd	M414
+M415	.dat	"  *nothing to save\12"
+	entr	5
+ lsta M415
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+	rtn
+M414:
+	lw stkN
+ li 1
+	sub
+	lw stkOff
+	add
+	lsw 0
+	slw 5
+	lw stkN
+ li 1
+	sub
+	lw stkLen
+	add
+	lsw 0
+	slw 6
+	lw savN
+	lsa 1
+	lw savCap
+	gtr
+	jcnd	M416
+	lw savCap
+ li 1
+	shl
+	lsa 64
+	sw savCap
+	entr	5
+	lw savCap
+ li 2
+	shl
+	lw savOff
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx xrealloc
+ shr2
+	sw savOff
+	entr	5
+	lw savCap
+ li 2
+	shl
+	lw savLen
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx xrealloc
+ shr2
+	sw savLen
+M416:
+	lw savPoolTop
+	llw	6
+	add
+	lw savPoolCap
+	gtr
+	jcnd	M417
+	lw savPoolTop
+	llw	6
+	add
+ li 1
+	shl
+ li 1024
+	add
+	sw savPoolCap
+	entr	5
+	lw savPoolCap
+ li 2
+	shl
+	lw savPool
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx xrealloc
+ shr2
+	sw savPool
+M417:
+	lw savPoolTop
+	slw 8
+ li 0
+	slw 7
+	jump	M420
+M421:
+	lw savPoolTop
+	lw savPool
+	add
+	lw estk
+	llw	5
+	add
+	llw	7
+	add
+	lsw 0
+	ssw 0
+	la	savPoolTop
+	inc1
+	lla	7
+	inc1
+M420:
+	llw	7
+	llw	6
+	geq
+	jcnd	M421
+M419:
+	lw savOff
+	lw savN
+	add
+	llw	8
+	ssw 0
+	lw savLen
+	lw savN
+	add
+	llw	6
+	ssw 0
+	la	savN
+	inc1
+	rtn
+M413	.equ	5
+	.end	save_top
+	.fun	verify
+	entr	M425
+ li 0
+	sw stkN
+ li 0
+	sw estkTop
+ li 0
+	sw savN
+ li 0
+	sw savPoolTop
+	.void
+ cx subensure
+ cx gettok
+	not
+	jcnd	M426
+M427	.dat	"?EOF in proof\12"
+	entr	5
+ lsta M427
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+ li 0
+	rtn
+M426:
+M428	.dat	"("
+M429	.dat	"$("
+	store
+	entr	5
+ lsta M428
+ shl2
+	lw  tok
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	lodfv
+	jcnd	M9989
+	store
+	entr	5
+ lsta M429
+ shl2
+	lw  tok
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	lodfv
+	not
+	jcnd	M430
+M9989:
+ li 0
+	slw 9
+ li 0
+	slw 10
+ li 0
+	slw 11
+M433:
+ cx gettok
+	not
+	jcnd	M434
+M435	.dat	"?EOF in compressed proof\12"
+	entr	5
+ lsta M435
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+ li 0
+	rtn
+M434:
+M436	.dat	")"
+	entr	5
+ lsta M436
+ shl2
+	lw  tok
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	not
+	jcnd	M437
+	jump	M432
+M437:
+	entr	5
+	lw  tok
+ stot
+	li	6
+	decs
+ cx findlab
+	slw 7
+	llw	7
+ li 0
+	lss
+	jcnd	M438
+M439	.dat	"?unknown label '%s' in proof of %s\12"
+	entr	5
+	lw stLabel
+	llw	5
+	add
+	lsw 0
+	lw spool
+	add
+	lw  tok
+ lsta M439
+ shl2
+	store		;$args
+	li	9
+	decs
+ cx printf
+ drop
+ li 0
+	rtn
+M438:
+	llw	10
+	lsa 1
+	llw	11
+	gtr
+	jcnd	M440
+	llw	11
+ li 1
+	shl
+	lsa 32
+	slw 11
+	entr	5
+	llw	11
+ li 2
+	shl
+	llw	9
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx xrealloc
+ shr2
+	slw 9
+M440:
+	llw	10
+	llw	9
+	add
+	llw	7
+	ssw 0
+	lla	10
+	inc1
+	jump	M433
+M432:
+	lw stFrHypLen
+	llw	5
+	add
+	lsw 0
+	slw 14
+	lw stFrHypOff
+	llw	5
+	add
+	lsw 0
+	slw 15
+ li 0
+	slw 13
+ li 1
+	slw 8
+M443:
+ li 0
+	slw 17
+ cx gettok
+	not
+	jcnd	M444
+M445	.dat	"?EOF in compressed proof\12"
+	entr	5
+ lsta M445
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+ li 0
+	slw 8
+	jump	M442
+M444:
+M446	.dat	"$."
+	entr	5
+ lsta M446
+ shl2
+	lw  tok
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	not
+	jcnd	M447
+ li 1
+	slw 17
+M447:
+	llw	17
+	jcnd	M448
+	jump	M442
+M448:
+ li 0
+	slw 12
+	jump	M451
+M452:
+	li	0
+	llw	12
+	lw  tok
+	add
+	lxb
+	slw 16
+	llw	16
+ li 65
+	geq
+	jcnd	M453
+	llw	16
+ li 84
+	leq
+	jcnd	M453
+	llw	13
+ li 20
+	mul
+	llw	16
+ li 64
+	sub
+	add
+	slw 13
+	llw	13
+	llw	14
+	leq
+	jcnd	M454
+	entr	5
+	llw	5
+	llw	15
+	llw	13
+	add
+ li 1
+	sub
+	lw frhyp
+	add
+	lsw 0
+	store		;$args
+	li	8
+	decs
+ cx dostep
+	not
+	jcnd	M455
+ li 0
+	slw 8
+M455:
+	jump	M456
+M454:
+	llw	13
+	llw	14
+	llw	10
+	add
+	leq
+	jcnd	M457
+	entr	5
+	llw	5
+	llw	13
+	llw	14
+	sub
+ li 1
+	sub
+	llw	9
+	add
+	lsw 0
+	store		;$args
+	li	8
+	decs
+ cx dostep
+	not
+	jcnd	M458
+ li 0
+	slw 8
+M458:
+	jump	M459
+M457:
+	llw	13
+	llw	14
+	sub
+	llw	10
+	sub
+ li 1
+	sub
+	slw 18
+	llw	18
+ li 0
+	geq
+	jcnd	M9988
+	llw	18
+	lw savN
+	geq
+	jcnd	M460
+M9988:
+M461	.dat	"?bad saved ref\12"
+	entr	5
+ lsta M461
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+ li 0
+	slw 8
+	jump	M462
+M460:
+	entr	5
+	lw savLen
+	llw	18
+	add
+	lsw 0
+	lw savOff
+	llw	18
+	add
+	lsw 0
+	lw savPool
+	add
+	store		;$args
+	li	8
+	decs
+	.void
+ cx push_raw
+M462:
+M459:
+M456:
+ li 0
+	slw 13
+	llw	8
+	not
+	jcnd	M463
+	jump	M450
+M463:
+	jump	M464
+M453:
+	llw	16
+ li 85
+	geq
+	jcnd	M465
+	llw	16
+ li 89
+	leq
+	jcnd	M465
+	llw	13
+ li 5
+	mul
+	llw	16
+ li 84
+	sub
+	add
+	slw 13
+	jump	M466
+M465:
+	llw	16
+ li 90
+	equ
+	jcnd	M467
+	.void
+ cx save_top
+	jump	M468
+M467:
+M469	.dat	"?bad char '%c' in compressed proof\12"
+	entr	5
+	llw	16
+ lsta M469
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+ li 0
+	slw 8
+	jump	M450
+M468:
+M466:
+M464:
+	lla	12
+	inc1
+M451:
+	li	0
+	llw	12
+	lw  tok
+	add
+	lxb
+	not
+	jcnd	M452
+M450:
+	llw	8
+	not
+	jcnd	M470
+	jump	M442
+M470:
+	jump	M443
+M442:
+	llw	9
+	jcnd	M471
+	entr	5
+	llw	9
+ shl2
+ stot
+	li	6
+	decs
+	.void
+ cx free
+M471:
+	jump	M472
+M430:
+ li 1
+	slw 8
+M475:
+M476	.dat	"$."
+	entr	5
+ lsta M476
+ shl2
+	lw  tok
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	not
+	jcnd	M477
+	jump	M474
+M477:
+M478	.dat	"?"
+	entr	5
+ lsta M478
+ shl2
+	lw  tok
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	not
+	jcnd	M479
+M480	.dat	"  (incomplete proof)\12"
+	entr	5
+ lsta M480
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+ li 0
+	slw 8
+	jump	M481
+M479:
+	entr	5
+	lw  tok
+ stot
+	li	6
+	decs
+ cx findlab
+	slw 7
+	llw	7
+ li 0
+	lss
+	jcnd	M482
+M483	.dat	"?unknown label '%s' in proof of %s\12"
+	entr	5
+	lw stLabel
+	llw	5
+	add
+	lsw 0
+	lw spool
+	add
+	lw  tok
+ lsta M483
+ shl2
+	store		;$args
+	li	9
+	decs
+ cx printf
+ drop
+ li 0
+	slw 8
+	jump	M474
+M482:
+	entr	5
+	llw	5
+	llw	7
+	store		;$args
+	li	8
+	decs
+ cx dostep
+	not
+	jcnd	M484
+ li 0
+	slw 8
+	jump	M474
+M484:
+M481:
+ cx gettok
+	not
+	jcnd	M485
+M486	.dat	"?EOF in proof\12"
+	entr	5
+ lsta M486
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+ li 0
+	slw 8
+	jump	M474
+M485:
+	jump	M475
+M474:
+M472:
+	llw	8
+	jcnd	M487
+	lw stkN
+ li 1
+	neq
+	jcnd	M488
+M489	.dat	"  *stack has %d entries (want 1)\12"
+	entr	5
+	lw stkN
+ lsta M489
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+ li 0
+	slw 8
+	jump	M490
+M488:
+	lw stkLen
+	lsw 0
+	slw 9
+	lw stkOff
+	lsw 0
+	slw 10
+	llw	9
+	lw stMathLen
+	llw	5
+	add
+	lsw 0
+	neq
+	jcnd	M491
+ li 0
+	slw 8
+	jump	M492
+M491:
+ li 0
+	slw 11
+	jump	M495
+M496:
+	lw estk
+	llw	10
+	add
+	llw	11
+	add
+	lsw 0
+	lw stMathOff
+	llw	5
+	add
+	lsw 0
+	lw mstr
+	add
+	llw	11
+	add
+	lsw 0
+	neq
+	jcnd	M497
+ li 0
+	slw 8
+	jump	M494
+M497:
+	lla	11
+	inc1
+M495:
+	llw	11
+	llw	9
+	geq
+	jcnd	M496
+M494:
+M492:
+	llw	8
+	not
+	jcnd	M498
+M499	.dat	"  *proof result does not match assertion\12"
+	entr	5
+ lsta M499
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+M498:
+M490:
+M487:
+M500	.dat	"$."
+	jump	M502
+M503:
+ cx gettok
+	not
+	jcnd	M504
+	jump	M501
+M504:
+M502:
+	store
+	entr	5
+ lsta M500
+ shl2
+	lw  tok
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	lodfv
+	not
+	jcnd	M503
+M501:
+	llw	8
+	rtn
+M425	.equ	15
+	.end	verify
+	.var	isMand
+	.var	isMandCap
+	.var	mandGen
+	.vfn	mandensure
+	entr	M511
+	lw nsym
+	lw isMandCap
+	gtr
+	jcnd	M512
+	lw isMandCap
+	slw 6
+	lw nsym
+ li 1
+	shl
+ li 256
+	add
+	sw isMandCap
+	entr	5
+	lw isMandCap
+ li 2
+	shl
+	lw isMand
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx xrealloc
+ shr2
+	sw isMand
+	llw	6
+	slw 5
+	jump	M515
+M516:
+	lw isMand
+	llw	5
+	add
+ li 0
+	ssw 0
+	lla	5
+	inc1
+M515:
+	llw	5
+	lw isMandCap
+	geq
+	jcnd	M516
+M514:
+M512:
+	rtn
+M511	.equ	3
+	.end	mandensure
+	.vfn	buildframe
+	entr	M520
+	.void
+ cx mandensure
+	la	mandGen
+	inc1
+	lw stMathOff
+	llw	5
+	add
+	lsw 0
+	slw 6
+	jump	M523
+M524:
+	lw mstr
+	llw	6
+	add
+	lsw 0
+	slw 8
+	li	0
+	lw symVar
+	llw	8
+	add
+	lxb
+	jcnd	M525
+	lw isMand
+	llw	8
+	add
+	lw mandGen
+	ssw 0
+M525:
+	lla	6
+	inc1
+M523:
+	llw	6
+	lw stMathOff
+	llw	5
+	add
+	lsw 0
+	lw stMathLen
+	llw	5
+	add
+	lsw 0
+	add
+	geq
+	jcnd	M524
+M522:
+ li 0
+	slw 6
+	jump	M528
+M529:
+	lw actHyp
+	llw	6
+	add
+	lsw 0
+	slw 14
+	lw stType
+	llw	14
+	add
+	lsw 0
+ li 2
+	equ
+	jcnd	M530
+	lw stMathOff
+	llw	14
+	add
+	lsw 0
+	slw 7
+	jump	M533
+M534:
+	lw mstr
+	llw	7
+	add
+	lsw 0
+	slw 8
+	li	0
+	lw symVar
+	llw	8
+	add
+	lxb
+	jcnd	M535
+	lw isMand
+	llw	8
+	add
+	lw mandGen
+	ssw 0
+M535:
+	lla	7
+	inc1
+M533:
+	llw	7
+	lw stMathOff
+	llw	14
+	add
+	lsw 0
+	lw stMathLen
+	llw	14
+	add
+	lsw 0
+	add
+	geq
+	jcnd	M534
+M532:
+M530:
+	lla	6
+	inc1
+M528:
+	llw	6
+	lw actHypTop
+	geq
+	jcnd	M529
+M527:
+	lw frhypTop
+	slw 11
+ li 0
+	slw 6
+	jump	M538
+M539:
+	lw actHyp
+	llw	6
+	add
+	lsw 0
+	slw 14
+	lw stType
+	llw	14
+	add
+	lsw 0
+ li 2
+	equ
+	jcnd	M540
+	lw frhypTop
+	lsa 1
+	lw frhypCap
+	gtr
+	jcnd	M541
+	lw frhypCap
+ li 1
+	shl
+ li 256
+	add
+	sw frhypCap
+	entr	5
+	lw frhypCap
+ li 2
+	shl
+	lw frhyp
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx xrealloc
+ shr2
+	sw frhyp
+M541:
+	lw frhypTop
+	lw frhyp
+	add
+	llw	14
+	ssw 0
+	la	frhypTop
+	inc1
+	jump	M542
+M540:
+	lw stMathOff
+	llw	14
+	add
+	lsw 0
+	lw mstr
+	add
+	lsw 1
+	slw 15
+	lw isMand
+	llw	15
+	add
+	lsw 0
+	lw mandGen
+	equ
+	jcnd	M543
+	lw frhypTop
+	lsa 1
+	lw frhypCap
+	gtr
+	jcnd	M544
+	lw frhypCap
+ li 1
+	shl
+ li 256
+	add
+	sw frhypCap
+	entr	5
+	lw frhypCap
+ li 2
+	shl
+	lw frhyp
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx xrealloc
+ shr2
+	sw frhyp
+M544:
+	lw frhypTop
+	lw frhyp
+	add
+	llw	14
+	ssw 0
+	la	frhypTop
+	inc1
+M543:
+M542:
+	lla	6
+	inc1
+M538:
+	llw	6
+	lw actHypTop
+	geq
+	jcnd	M539
+M537:
+	lw stFrHypOff
+	llw	5
+	add
+	llw	11
+	ssw 0
+	lw stFrHypLen
+	llw	5
+	add
+	lw frhypTop
+	llw	11
+	sub
+	ssw 0
+	lw frdvTop
+	slw 12
+ li 0
+	slw 13
+ li 0
+	slw 6
+	jump	M547
+M548:
+	lw actDv
+	llw	6
+	add
+	lsw 0
+	slw 14
+	lw actDv
+	llw	6
+	add
+	lsw 1
+	slw 15
+	lw isMand
+	llw	14
+	add
+	lsw 0
+	lw mandGen
+	equ
+	jcnd	M549
+	lw isMand
+	llw	15
+	add
+	lsw 0
+	lw mandGen
+	equ
+	jcnd	M549
+	lw frdvTop
+	lsa 2
+	lw frdvCap
+	gtr
+	jcnd	M550
+	lw frdvCap
+ li 1
+	shl
+ li 256
+	add
+	sw frdvCap
+	entr	5
+	lw frdvCap
+ li 2
+	shl
+	lw frdv
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx xrealloc
+ shr2
+	sw frdv
+M550:
+	lw frdvTop
+	lw frdv
+	add
+	llw	14
+	ssw 0
+	la	frdvTop
+	inc1
+	lw frdvTop
+	lw frdv
+	add
+	llw	15
+	ssw 0
+	la	frdvTop
+	inc1
+	lla	13
+	inc1
+M549:
+	lla	6
+ li 2
+	inc
+M547:
+	llw	6
+	lw actDvTop
+	geq
+	jcnd	M548
+M546:
+	lw stFrDvOff
+	llw	5
+	add
+	llw	12
+	ssw 0
+	lw stFrDvLen
+	llw	5
+	add
+	llw	13
+	ssw 0
+	rtn
+M520	.equ	12
+	.end	buildframe
+	.var	nverified
+	.var	nfailed
+	.var	naxiom
+	.fun	main
+	entr	M557
+ li 0
+	sw spool
+ li 0
+	sw spTop
+ li 0
+	sw spCap
+ li 0
+	sw symName
+ li 0
+	sw symVar
+ li 0
+	sw nsym
+ li 0
+	sw symCap
+ li 0
+	sw symHash
+ li 0
+	sw symHashSz
+ li 0
+	sw stType
+ li 0
+	sw stLabel
+ li 0
+	sw stMathOff
+ li 0
+	sw stMathLen
+ li 0
+	sw stFrHypOff
+ li 0
+	sw stFrHypLen
+ li 0
+	sw stFrDvOff
+ li 0
+	sw stFrDvLen
+ li 0
+	sw nst
+ li 0
+	sw stCap
+ li 0
+	sw mstr
+ li 0
+	sw mstrTop
+ li 0
+	sw mstrCap
+ li 0
+	sw frhyp
+ li 0
+	sw frhypTop
+ li 0
+	sw frhypCap
+ li 0
+	sw frdv
+ li 0
+	sw frdvTop
+ li 0
+	sw frdvCap
+ li 0
+	sw labHash
+ li 0
+	sw labHashSz
+ li 0
+	sw nlab
+ li 0
+	sw actHyp
+ li 0
+	sw actHypTop
+ li 0
+	sw actHypCap
+ li 0
+	sw actDv
+ li 0
+	sw actDvTop
+ li 0
+	sw actDvCap
+ li 0
+	sw scHyp
+ li 0
+	sw scDv
+ li 0
+	sw scTop
+ li 0
+	sw scCap
+ li 0
+	sw subOff
+ li 0
+	sw subLen
+ li 0
+	sw subGen
+ li 0
+	sw subCap
+ li 0
+	sw curGen
+ li 0
+	sw estk
+ li 0
+	sw estkTop
+ li 0
+	sw estkCap
+ li 0
+	sw stkOff
+ li 0
+	sw stkLen
+ li 0
+	sw stkN
+ li 0
+	sw stkCap
+ li 0
+	sw tmpe
+ li 0
+	sw tmpeCap
+ li 0
+	sw varSeen
+ li 0
+	sw varSeenCap
+ li 0
+	sw varGen
+ li 0
+	sw savOff
+ li 0
+	sw savLen
+ li 0
+	sw savN
+ li 0
+	sw savCap
+ li 0
+	sw savPool
+ li 0
+	sw savPoolTop
+ li 0
+	sw savPoolCap
+ li 0
+	sw isMand
+ li 0
+	sw isMandCap
+ li 0
+	sw mandGen
+ li 0
+	sw nverified
+ li 0
+	sw nfailed
+ li 0
+	sw naxiom
+ li 0
+	sw errcount
+ li 0
+	sw mbn
+ li 0
+	sw toklen
+ li 0
+	sw pushedback
+M558	.dat	"mmverify"
+ lsta M558
+ shl2
+	sw progname
+	llw	5
+ li 2
+	lss
+	jcnd	M559
+M560	.dat	"usage: mmverify file.mm\12"
+	entr	5
+ lsta M560
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+ li 1
+	rtn
+M559:
+M561	.dat	"r"
+	entr	5
+ lsta M561
+ shl2
+	llw	6
+	lsw 1
+	store		;$args
+	li	8
+	decs
+ cx fopen
+	sw fp
+	lw fp
+	not
+	jcnd	M562
+M563	.dat	"?cannot open %s\12"
+	entr	5
+	llw	6
+	lsw 1
+ lsta M563
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+ li 1
+	rtn
+M562:
+ li 65536
+	sw spCap
+	entr	5
+	lw spCap
+ stot
+	li	6
+	decs
+ cx xalloc
+	sw spool
+ li 0
+	sw spTop
+ li 1024
+	sw symHashSz
+	entr	5
+	lw symHashSz
+ li 2
+	shl
+ stot
+	li	6
+	decs
+ cx xalloc
+ shr2
+	sw symHash
+	entr	5
+	lw symHashSz
+ li 2
+	shl
+ li 0
+	lw symHash
+ shl2
+	store		;$args
+	li	9
+	decs
+ cx memset
+ drop
+ li 4096
+	sw labHashSz
+	entr	5
+	lw labHashSz
+ li 2
+	shl
+ stot
+	li	6
+	decs
+ cx xalloc
+ shr2
+	sw labHash
+	entr	5
+	lw labHashSz
+ li 2
+	shl
+ li 0
+	lw labHash
+ shl2
+	store		;$args
+	li	9
+	decs
+ cx memset
+ drop
+M564	.dat	"mmverify: checking %s\12"
+	entr	5
+	llw	6
+	lsw 1
+ lsta M564
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+	jump	M566
+M567:
+	li	0
+	lw  tok
+	lxb
+ li 36
+	equ
+	jcnd	M568
+	lw toklen
+ li 2
+	equ
+	jcnd	M568
+	li	0
+	lw  tok
+	lsa 1
+	lxb
+	slw 11
+	llw	11
+ li 99
+	neq
+	jcnd	M9987
+	llw	11
+ li 118
+	equ
+	jcnd	M569
+M9987:
+M572:
+ cx gettok
+	not
+	jcnd	M573
+M574	.dat	"?EOF\12"
+	entr	5
+ lsta M574
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+ li 1
+	rtn
+M573:
+M575	.dat	"$."
+	entr	5
+ lsta M575
+ shl2
+	lw  tok
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	not
+	jcnd	M576
+	jump	M571
+M576:
+	entr	5
+	lw  tok
+ stot
+	li	6
+	decs
+ cx findsym
+ li 0
+	geq
+	jcnd	M577
+	jump	M578
+M577:
+	entr	5
+	llw	11
+ li 118
+	equ
+	jcnd	M9986
+ li 1
+	jump M9985
+M9986:
+	li	0
+M9985:
+	lw  tok
+	store		;$args
+	li	8
+	decs
+ cx addsym
+ drop
+M578:
+	jump	M572
+M571:
+	jump	M579
+M569:
+	llw	11
+ li 100
+	equ
+	jcnd	M580
+ li 0
+	slw 12
+M583:
+ cx gettok
+	not
+	jcnd	M584
+M585	.dat	"?EOF\12"
+	entr	5
+ lsta M585
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+ li 1
+	rtn
+M584:
+M586	.dat	"$."
+	entr	5
+ lsta M586
+ shl2
+	lw  tok
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	not
+	jcnd	M587
+	jump	M582
+M587:
+	entr	5
+	lw  tok
+ stot
+	li	6
+	decs
+ cx findsym
+	slw 10
+	llw	10
+ li 0
+	lss
+	jcnd	M588
+M589	.dat	"?unknown var in $d\12"
+	entr	5
+ lsta M589
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+ li 1
+	rtn
+M588:
+	llw	12
+ li 512
+	lss
+	jcnd	M590
+	llw	12
+	lw  gVs
+	add
+	llw	10
+	ssw 0
+	lla	12
+	inc1
+M590:
+	jump	M583
+M582:
+ li 0
+	slw 7
+	jump	M593
+M594:
+	llw	7
+	lsa 1
+	slw 8
+	jump	M597
+M598:
+	entr	5
+	llw	7
+	lw  gVs
+	add
+	lsw 0
+	la actDvCap
+	la actDvTop
+	la actDv
+	store		;$args
+	li	10
+	decs
+	.void
+ cx pushi
+	entr	5
+	llw	8
+	lw  gVs
+	add
+	lsw 0
+	la actDvCap
+	la actDvTop
+	la actDv
+	store		;$args
+	li	10
+	decs
+	.void
+ cx pushi
+	lla	8
+	inc1
+M597:
+	llw	8
+	llw	12
+	geq
+	jcnd	M598
+M596:
+	lla	7
+	inc1
+M593:
+	llw	7
+	llw	12
+	geq
+	jcnd	M594
+M592:
+	jump	M599
+M580:
+	llw	11
+ li 123
+	equ
+	jcnd	M600
+	lw scTop
+	lsa 1
+	lw scCap
+	gtr
+	jcnd	M601
+	lw scCap
+ li 1
+	shl
+	lsa 64
+	sw scCap
+	entr	5
+	lw scCap
+ li 2
+	shl
+	lw scHyp
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx xrealloc
+ shr2
+	sw scHyp
+	entr	5
+	lw scCap
+ li 2
+	shl
+	lw scDv
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx xrealloc
+ shr2
+	sw scDv
+M601:
+	lw scHyp
+	lw scTop
+	add
+	lw actHypTop
+	ssw 0
+	lw scDv
+	lw scTop
+	add
+	lw actDvTop
+	ssw 0
+	la	scTop
+	inc1
+	jump	M602
+M600:
+	llw	11
+ li 125
+	equ
+	jcnd	M603
+	lw scTop
+ li 0
+	gtr
+	jcnd	M604
+	la	scTop
+	dec1
+	lw scHyp
+	lw scTop
+	add
+	lsw 0
+	sw actHypTop
+	lw scDv
+	lw scTop
+	add
+	lsw 0
+	sw actDvTop
+M604:
+	jump	M605
+M603:
+	llw	11
+ li 91
+	equ
+	jcnd	M606
+M609:
+ cx gettok
+	not
+	jcnd	M610
+M611	.dat	"?EOF in $[\12"
+	entr	5
+ lsta M611
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+ li 1
+	rtn
+M610:
+M612	.dat	"$]"
+	entr	5
+ lsta M612
+ shl2
+	lw  tok
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	not
+	jcnd	M613
+	jump	M608
+M613:
+	jump	M609
+M608:
+	jump	M614
+M606:
+M615	.dat	"?unexpected token %s\12"
+	entr	5
+	lw  tok
+ lsta M615
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+ li 1
+	rtn
+M614:
+M605:
+M602:
+M599:
+M579:
+	jump	M616
+M568:
+	li	0
+	lw  tok
+	lxb
+ li 36
+	equ
+	jcnd	M617
+M618	.dat	"?unexpected %s (missing label?)\12"
+	entr	5
+	lw  tok
+ lsta M618
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+ li 1
+	rtn
+M617:
+	entr	5
+	lw  tok
+	lw  gLab
+	store		;$args
+	li	8
+	decs
+ cx strcpy
+ drop
+ cx gettok
+	not
+	jcnd	M619
+M620	.dat	"?EOF after label\12"
+	entr	5
+ lsta M620
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+ li 1
+	rtn
+M619:
+M621	.dat	"$f"
+	entr	5
+ lsta M621
+ shl2
+	lw  tok
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	not
+	jcnd	M622
+ cx readmath
+	slw 8
+ cx newstmt
+	slw 9
+	entr	5
+	lw  gLab
+	llw	9
+	store		;$args
+	li	8
+	decs
+	.void
+ cx setlabel
+	lw stType
+	llw	9
+	add
+ li 1
+	ssw 0
+	lw stMathOff
+	llw	9
+	add
+	store
+ cx storemath
+	lodfv
+	ssw 0
+	lw stMathLen
+	llw	9
+	add
+	lw mbn
+	ssw 0
+	entr	5
+	llw	9
+	la actHypCap
+	la actHypTop
+	la actHyp
+	store		;$args
+	li	10
+	decs
+	.void
+ cx pushi
+	jump	M623
+M622:
+M624	.dat	"$e"
+	entr	5
+ lsta M624
+ shl2
+	lw  tok
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	not
+	jcnd	M625
+ cx readmath
+	slw 8
+ cx newstmt
+	slw 9
+	entr	5
+	lw  gLab
+	llw	9
+	store		;$args
+	li	8
+	decs
+	.void
+ cx setlabel
+	lw stType
+	llw	9
+	add
+ li 2
+	ssw 0
+	lw stMathOff
+	llw	9
+	add
+	store
+ cx storemath
+	lodfv
+	ssw 0
+	lw stMathLen
+	llw	9
+	add
+	lw mbn
+	ssw 0
+	entr	5
+	llw	9
+	la actHypCap
+	la actHypTop
+	la actHyp
+	store		;$args
+	li	10
+	decs
+	.void
+ cx pushi
+	jump	M626
+M625:
+M627	.dat	"$a"
+	entr	5
+ lsta M627
+ shl2
+	lw  tok
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	not
+	jcnd	M628
+ cx readmath
+	slw 8
+ cx newstmt
+	slw 9
+	entr	5
+	lw  gLab
+	llw	9
+	store		;$args
+	li	8
+	decs
+	.void
+ cx setlabel
+	lw stType
+	llw	9
+	add
+ li 3
+	ssw 0
+	lw stMathOff
+	llw	9
+	add
+	store
+ cx storemath
+	lodfv
+	ssw 0
+	lw stMathLen
+	llw	9
+	add
+	lw mbn
+	ssw 0
+	entr	5
+	llw	9
+ stot
+	li	6
+	decs
+	.void
+ cx buildframe
+	la	naxiom
+	inc1
+	jump	M629
+M628:
+M630	.dat	"$p"
+	entr	5
+ lsta M630
+ shl2
+	lw  tok
+	store		;$args
+	li	8
+	decs
+ cx strcmp
+	not
+	jcnd	M631
+ cx readmath
+	slw 8
+	llw	8
+ li 1
+	neq
+	jcnd	M632
+M633	.dat	"?$p without proof: %s\12"
+	entr	5
+	lw  gLab
+ lsta M633
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+ li 1
+	rtn
+M632:
+ cx newstmt
+	slw 9
+	entr	5
+	lw  gLab
+	llw	9
+	store		;$args
+	li	8
+	decs
+	.void
+ cx setlabel
+	lw stType
+	llw	9
+	add
+ li 4
+	ssw 0
+	lw stMathOff
+	llw	9
+	add
+	store
+ cx storemath
+	lodfv
+	ssw 0
+	lw stMathLen
+	llw	9
+	add
+	lw mbn
+	ssw 0
+	entr	5
+	llw	9
+ stot
+	li	6
+	decs
+	.void
+ cx buildframe
+	entr	5
+	llw	9
+ stot
+	li	6
+	decs
+ cx verify
+	jcnd	M634
+	la	nverified
+	inc1
+	jump	M635
+M634:
+	la	nfailed
+	inc1
+M636	.dat	"  FAILED: %s\12"
+	entr	5
+	lw  gLab
+ lsta M636
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+M635:
+	lw nverified
+	lw nfailed
+	add
+ li 200
+ mod
+	not
+	jcnd	M637
+M638	.dat	"  .. %d proofs checked (%d ok, %d bad)\12"
+	entr	5
+	lw nfailed
+	lw nverified
+	lw nverified
+	lw nfailed
+	add
+ lsta M638
+ shl2
+	store		;$args
+	li	10
+	decs
+ cx printf
+ drop
+M637:
+	jump	M639
+M631:
+M640	.dat	"?expected $f/$e/$a/$p after label %s, got %s\12"
+	entr	5
+	lw  tok
+	lw  gLab
+ lsta M640
+ shl2
+	store		;$args
+	li	9
+	decs
+ cx printf
+ drop
+ li 1
+	rtn
+M639:
+M629:
+M626:
+M623:
+M616:
+M566:
+ cx gettok
+	not
+	jcnd	M567
+M565:
+	entr	5
+	lw fp
+ stot
+	li	6
+	decs
+ cx fclose
+ drop
+M642	.dat	"\12=== done: %d proofs verified, %d FAILED, %d axioms, %d symbols ===\12"
+	entr	5
+	lw nsym
+	lw naxiom
+	lw nfailed
+	lw nverified
+ lsta M642
+ shl2
+	store		;$args
+	li	11
+	decs
+ cx printf
+ drop
+	lw nfailed
+	jcnd	M9984
+ li 1
+	jump M9983
+M9984:
+ li 0
+M9983:
+	rtn
+M557	.equ	9
+	.end	main
+	.stk	70144
+	.end	"mmverify.c"

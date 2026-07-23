@@ -1,0 +1,45 @@
+	.mod	"argtest.c"
+	.fun	main
+	entr	M71
+M73	.dat	"argc=%d\12"
+	entr	5
+	llw	5
+ lsta M73
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+ li 0
+	slw 7
+	jump	M76
+M77:
+M78	.dat	"argv[%d]=[%s]\12"
+	entr	5
+	llw	6
+	llw	7
+	add
+	lsw 0
+	llw	7
+ lsta M78
+ shl2
+	store		;$args
+	li	9
+	decs
+ cx printf
+ drop
+	lla	7
+	inc1
+M76:
+	llw	7
+	llw	5
+	geq
+	jcnd	M77
+M75:
+ li 0
+	rtn
+M71	.equ	4
+	.end	main
+	.stk	0
+	.end	"argtest.c"

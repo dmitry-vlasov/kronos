@@ -1,0 +1,18 @@
+	.mod	"ptest.c"
+	.fun	main
+	entr	M15
+M17	.dat	"Hello via puts from Kronos C!"
+	entr	5
+ lsta M17
+ shl2
+ stot
+	li	6
+	decs
+ cx puts
+ drop
+ li 0
+	rtn
+M15	.equ	1
+	.end	main
+	.stk	0
+	.end	"ptest.c"

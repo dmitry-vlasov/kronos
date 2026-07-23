@@ -1,0 +1,140 @@
+	.mod	"fot.c"
+	.fun	main
+	entr	M71
+	li	10
+	alloc
+	shl2
+	slw	8
+M73	.dat	"/usr1/test.c"
+	entr	5
+ li 0
+ lsta M73
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx open
+	slw 5
+M75	.dat	"open() fd=%d\12"
+	entr	5
+	llw	5
+ lsta M75
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+	llw	5
+ li 0
+	geq
+	jcnd	M76
+	entr	5
+ li 30
+	llw  8
+	llw	5
+	store		;$args
+	li	9
+	decs
+ cx read
+	slw 6
+	li	0
+	llw  8
+	llw	6
+	add
+ li 0
+	sxb
+M78	.dat	"  read %d: [%s]\12"
+	entr	5
+	llw  8
+	llw	6
+ lsta M78
+ shl2
+	store		;$args
+	li	9
+	decs
+ cx printf
+ drop
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+ cx close
+ drop
+M76:
+M80	.dat	"/usr1/test.c"
+M81	.dat	"r"
+	entr	5
+ lsta M81
+ shl2
+ lsta M80
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx fopen
+	slw 7
+M82	.dat	"fopen() = %s\12"
+M83	.dat	"OK"
+M84	.dat	"NULL"
+	entr	5
+	llw	7
+	jcnd	M9999
+ lsta M83
+ shl2
+	jump M9998
+M9999:
+ lsta M84
+ shl2
+M9998:
+ lsta M82
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx printf
+ drop
+	llw	7
+	jcnd	M85
+	entr	5
+	llw	7
+ li 30
+ li 1
+	llw  8
+	store		;$args
+	li	10
+	decs
+ cx fread
+	slw 6
+	li	0
+	llw  8
+	llw	6
+	add
+ li 0
+	sxb
+M87	.dat	"  fread %d: [%s]\12"
+	entr	5
+	llw  8
+	llw	6
+ lsta M87
+ shl2
+	store		;$args
+	li	9
+	decs
+ cx printf
+ drop
+	entr	5
+	llw	7
+ stot
+	li	6
+	decs
+ cx fclose
+ drop
+M85:
+ li 0
+	rtn
+M71	.equ	5
+	.end	main
+	.stk	0
+	.end	"fot.c"

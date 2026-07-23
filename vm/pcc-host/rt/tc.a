@@ -1,0 +1,46 @@
+	.mod	"tc.c"
+	.fun	main
+	entr	M71
+M73	.dat	"/usr1/tc.dat"
+	entr	5
+ li 438
+ lsta M73
+ shl2
+	store		;$args
+	li	8
+	decs
+ cx creat
+	slw 5
+M75	.dat	"abc\12"
+	entr	5
+ li 4
+ lsta M75
+ shl2
+	llw	5
+	store		;$args
+	li	9
+	decs
+ cx write
+ drop
+	entr	5
+	llw	5
+ stot
+	li	6
+	decs
+ cx close
+ drop
+M78	.dat	"CREAT-CLOSE OK\12"
+	entr	5
+ lsta M78
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+ li 0
+	rtn
+M71	.equ	2
+	.end	main
+	.stk	0
+	.end	"tc.c"

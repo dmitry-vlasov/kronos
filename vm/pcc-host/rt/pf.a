@@ -1,0 +1,27 @@
+	.mod	"pf.c"
+	.fun	main
+	entr	M15
+M17	.dat	"priming line"
+	entr	5
+ lsta M17
+ shl2
+ stot
+	li	6
+	decs
+ cx puts
+ drop
+M19	.dat	"Hello via printf!\12"
+	entr	5
+ lsta M19
+ shl2
+ stot
+	li	6
+	decs
+ cx printf
+ drop
+ li 0
+	rtn
+M15	.equ	1
+	.end	main
+	.stk	0
+	.end	"pf.c"

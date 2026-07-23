@@ -1,0 +1,25 @@
+	.mod	"hello.c"
+	.fun	square
+	entr	M15
+	llw	5
+	llw	5
+	mul
+	rtn
+M15	.equ	2
+	.end	square
+	.fun	main
+	entr	M19
+	entr	5
+ li 6
+ stot
+	li	6
+	decs
+ cx square
+	lsa 6
+	slw 5
+	llw	5
+	rtn
+M19	.equ	2
+	.end	main
+	.stk	0
+	.end	"hello.c"

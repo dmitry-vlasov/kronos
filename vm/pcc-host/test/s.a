@@ -1,0 +1,10 @@
+	.mod	s.c
+	.fun	f
+	entr	M15
+	llw	5
+	lsw 1
+	rtn
+M15	.equ	2
+	.end	f
+	.stk	0
+	.end	s.c

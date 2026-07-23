@@ -1,0 +1,9 @@
+	.mod	"../crts/matherr.c"
+	.fun	matherr
+	entr	M50
+ li 0
+	rtn
+M50	.equ	2
+	.end	matherr
+	.stk	0
+	.end	"../crts/matherr.c"

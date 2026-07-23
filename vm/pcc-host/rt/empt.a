@@ -1,0 +1,9 @@
+	.mod	"empt.c"
+	.fun	main
+	entr	M15
+ li 0
+	rtn
+M15	.equ	1
+	.end	main
+	.stk	0
+	.end	"empt.c"

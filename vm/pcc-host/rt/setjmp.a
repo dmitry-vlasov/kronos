@@ -1,0 +1,74 @@
+	.mod	"../crts/setjmp.c"
+	.svr	_regs_env
+	.svr	_val
+	.svr	_Lreg
+	.fun	setjmp
+	entr	M18
+
+	llw	5
+	copt
+	sw	_regs_env
+	lla	0     	   ; _regs_env[0..3] = _Lreg[0..3];
+	copt
+	sw	_Lreg
+	li	4
+	move
+	lw	_regs_env   ; _regs_env[4]= _Lreg
+	lw	_Lreg
+	ssw	4
+	lw	_regs_env   ; _regs_env[5..12] = _Lreg[-8..-1]
+	lsa	5
+	lw	_Lreg
+	li	8	    ; NB! for KRONOS P2.55 must be 16
+	sub
+	li	8
+	move
+ li 0
+	rtn
+M18	.equ	2
+	.end	setjmp
+	.vfn	longjmp
+	entr	M22
+	llw	5
+	sw _regs_env
+	llw	6
+	sw _val
+
+	li	1     ; S = _regs_env[4]
+	alloc
+	lw	_regs_env
+	lsw	4
+	li	1
+	sub
+	sub
+	decs
+	cx	_jump
+	rtn
+M22	.equ	3
+	.end	longjmp
+	.sfn	_jump
+	entr	M26
+
+	lla	0      ; _Lreg[0..3] = _regs_env[0..3]
+	lw	_regs_env
+	li	4
+	move
+	lla	0	; _Lreg[-8..-1] = _regs_env[5..12]
+	li	8
+	sub
+	lw	_regs_env
+	lsa	5
+	li	8	; NB! for KRONOS P2.55 must be 16
+	move
+	lw _val
+	not
+	jcnd	M27
+ li 1
+	sw _val
+M27:
+	lw _val
+	rtn
+M26	.equ	1
+	.end	_jump
+	.stk	0
+	.end	"../crts/setjmp.c"

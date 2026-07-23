@@ -1,0 +1,157 @@
+	.mod	"../crts/c_run.c"
+	.fun	_getpid
+	entr	M15
+	li	0
+	rtn
+M15	.equ	1
+	.end	_getpid
+	.fun	_sbrk
+	entr	M19
+	li	0
+	rtn
+M19	.equ	1
+	.end	_sbrk
+	.fun	_open
+	entr	M23
+	li	0
+	rtn
+M23	.equ	1
+	.end	_open
+	.fun	_access
+	entr	M27
+	li	0
+	rtn
+M27	.equ	1
+	.end	_access
+	.fun	_close
+	entr	M31
+	li	0
+	rtn
+M31	.equ	1
+	.end	_close
+	.fun	_unlink
+	entr	M35
+	li	0
+	rtn
+M35	.equ	1
+	.end	_unlink
+	.fun	_read
+	entr	M39
+	li	0
+	rtn
+M39	.equ	1
+	.end	_read
+	.fun	_write
+	entr	M43
+	li	0
+	rtn
+M43	.equ	1
+	.end	_write
+	.fun	_lseek
+	entr	M47
+	li	0
+	rtn
+M47	.equ	1
+	.end	_lseek
+	.vfn	_termid
+	entr	M51
+	rtn
+M51	.equ	1
+	.end	_termid
+	.fun	_isatty
+	entr	M55
+	li	0
+	rtn
+M55	.equ	1
+	.end	_isatty
+	.vfn	__exit
+	entr	M59
+	rtn
+M59	.equ	1
+	.end	__exit
+	.vfn	__abort
+	entr	M63
+	rtn
+M63	.equ	1
+	.end	__abort
+	.vfn	_stargs
+	entr	M67
+	rtn
+M67	.equ	1
+	.end	_stargs
+	.fun	_ctime
+	entr	M71
+	li	0
+	rtn
+M71	.equ	1
+	.end	_ctime
+	.vfn	_prch
+	entr	M75
+	rtn
+M75	.equ	1
+	.end	_prch
+	.fun	_system
+	entr	M79
+	li	0
+	rtn
+M79	.equ	1
+	.end	_system
+	.fun	_perror
+	entr	M83
+	li	0
+	rtn
+M83	.equ	1
+	.end	_perror
+	.vfn	look
+	entr	M87
+	rtn
+M87	.equ	1
+	.end	look
+	.fun	_time
+	entr	M91
+	li	0
+	rtn
+M91	.equ	1
+	.end	_time
+	.fun	_rename
+	entr	M95
+	li	0
+	rtn
+M95	.equ	1
+	.end	_rename
+	.vfn	_zero
+	entr	M99
+	rtn
+M99	.equ	1
+	.end	_zero
+	.fun	_iocntrl
+	entr	M103
+	li	0
+	rtn
+M103	.equ	1
+	.end	_iocntrl
+	.vfn	_setipt
+	entr	M107
+	rtn
+M107	.equ	1
+	.end	_setipt
+	.fun	_chdir
+	entr	M111
+	li	0
+	rtn
+M111	.equ	1
+	.end	_chdir
+	.fun	_mkdir
+	entr	M115
+	li	0
+	rtn
+M115	.equ	1
+	.end	_mkdir
+	.fun	_rmdir
+	entr	M119
+	li	0
+	rtn
+M119	.equ	1
+	.end	_rmdir
+	.stk	0
+	.end	"../crts/c_run.c"
