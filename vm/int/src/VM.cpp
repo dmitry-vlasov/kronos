@@ -106,8 +106,11 @@ inline int VM::Next4()
     return *((int*)&((byte*)code)[pc]);
 }
 
+/* host-port debug: ring buffer of recent instructions, dumped on a 4Ch E-stack trap */
+static int  _rbPC[64], _rbIR[64], _rbSP[64], _rbL[64], _rbS[64], _rbH[64], _rbG[64];
+static long _rbN = 0;
 
-inline 
+inline
 void VM::Push(int w)
 {
     if (sp >= 0 && sp < AStackSize)
@@ -649,6 +652,14 @@ void VM::Run(bool init_bDebug)
 
         if (Ipt != 0)
         {
+            if (Ipt == 0x4C || Ipt == 3 || Ipt == 0x49 || Ipt == 7) {
+                fprintf(stderr, "\n=== TRAP dump (Ipt=0x%02X %s) badAddr=0x%08X (%d): last instrs ===\n",
+                        Ipt, Ipt==3 ? "MEM-OUT-OF-RANGE" : "ESTACK", mem.lastBadAddr, mem.lastBadAddr);
+                long _lo = _rbN>=64 ? _rbN-64 : 0;
+                for (long _k=_lo; _k<_rbN; _k++)
+                    fprintf(stderr, "  PC=%d IR=%02X sp=%d G=%d L=%d S=%d H=%d\n",
+                            _rbPC[_k&63], _rbIR[_k&63], _rbSP[_k&63], _rbG[_k&63], _rbL[_k&63], _rbS[_k&63], _rbH[_k&63]);
+            }
             Trap(Ipt);
             Ipt = 0;
         }
@@ -659,6 +670,8 @@ void VM::Run(bool init_bDebug)
         }
         PCs = PC;
         IR  = code[PC++];
+        _rbPC[_rbN&63]=PCs; _rbIR[_rbN&63]=IR; _rbSP[_rbN&63]=sp;
+        _rbL[_rbN&63]=L; _rbS[_rbN&63]=S; _rbH[_rbN&63]=H; _rbG[_rbN&63]=G; _rbN++;
 
 #ifdef KTRACE
         { static long _n=0;
@@ -2039,9 +2052,13 @@ int VM::DiskOperation(int op, int dsk, int sec, int adr, int len)
                 {
                     std::time_t t = std::time(0);   // get time now
                     std::tm* now = std::localtime(&t);
-                    mem[adr++] = now->tm_year; // st.wYear;
-                    mem[adr++] = now->tm_mon;  // st.wMonth;
-                    mem[adr++] = now->tm_wday; // st.wDay;
+                    // Year is pinned to 2017: the SHIPPED xd1 Time.pack rejects anything later
+                    // (see sd_disk_controller.vhdl RTC_YEAR), so a real full year (2026) would be
+                    // refused and the clock would fall back to 1986 -- too early for mx's ".sym not
+                    // from the future" check (the OS .sym are dated ~2009). Month/day/time run live.
+                    mem[adr++] = 2017;                // st.wYear  (clamped to the shipped Time.pack max)
+                    mem[adr++] = now->tm_mon + 1;     // st.wMonth (1..12; was 0-indexed -> pack rejected m=0)
+                    mem[adr++] = now->tm_mday;        // st.wDay   (day-of-month; was tm_wday=weekday)
                     mem[adr++] = now->tm_hour; // st.wHour;
                     mem[adr++] = now->tm_min;  // st.wMinute;
                     mem[adr++] = now->tm_sec;  // st.wSecond;

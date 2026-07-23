@@ -10,7 +10,12 @@ constexpr int MEM_RELEASE = 0x00800000;
 constexpr int PAGE_READWRITE = 0x0;
 
 inline void* VirtualAlloc(void* dummy, size_t size, dword x, dword y) {
-    return malloc(size);
+    // Windows VirtualAlloc(MEM_COMMIT) returns ZERO-initialized pages; malloc
+    // does not.  The Kronos OS + C runtime rely on zeroed memory (BSS,
+    // uninitialised globals, fresh heap) -- host-port 2026-07: use calloc so
+    // the port matches Windows semantics (was `malloc`, giving intermittent
+    // garbage-pointer memory-violation traps).
+    return calloc(size, 1);
 }
 
 inline void VirtualFree(void* p, dword x, dword y) {

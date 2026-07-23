@@ -116,7 +116,9 @@ int main(int argc, const char* argv[])
     // we do not want Abort|Retry|Ignore - do we?
     //::SetErrorMode(SEM_FAILCRITICALERRORS|SEM_NOOPENFILEERRORBOX);
     
-    const int MemorySize = 1024 * K; // 1M dword = 4MB
+    const int MemorySize = 0x1E0000; // host-port: 1.875M dword = 7.5MB (was 1M=4MB;
+                                     // too small to natively clink 10 pcc modules).
+                                     // Capped just below the IGD480 at word 0x1F0000.
     VM vm(MemorySize*4, &mouse, &con);
 
     AddConsole(vm);

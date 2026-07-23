@@ -60,6 +60,8 @@ private:
     int* data;
     int  nMemorySize;
     bool bOutOfRange;
+public:
+    int  lastBadAddr;
 };
 
 
@@ -84,6 +86,7 @@ MEMORY::reference MEMORY::operator[](int n)
     {
 //      trace("MEMORY.OutOfRange 0x%08x\n", n);
         bOutOfRange = true;
+        lastBadAddr = n;
         return reference(null, this);
     }
 }
