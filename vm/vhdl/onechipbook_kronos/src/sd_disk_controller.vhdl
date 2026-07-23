@@ -49,18 +49,23 @@ entity sd_disk_controller is
     generic (
         CLK_DIV      : integer := 64;    -- sd_reader SPI divider
         BOOT_SECTORS : integer := 4;     -- sectors auto-loaded to word 0 at reset
-        -- MULTI-DISK LAYOUT on one card: unit N occupies its own region
-        -- starting at sector N * 2**DISK_SHIFT, so /dev/xd0 and /dev/xd1 are
-        -- genuinely different media. Before this, every unit was served the
-        -- SAME image, which is why fschk reported /dev/xd1 with xd0's size
-        -- (197 blocks) -- and system.cnf has "$ ROOT xd1", so the OS's root was
-        -- silently xd0's filesystem.
-        --   sector 0      : xd0.dsk   (1580 sectors)
-        --   sector 65536  : xd1.dsk  (41680 sectors)
-        DISK_SHIFT   : integer := 16;        -- 65536 sectors = 32 MB per unit
-        NDISKS       : integer := 2;         -- units beyond this fail, as the VM does
-        DISK_4KB     : integer := 197;       -- size of unit 0, in 4KB blocks
-        DISK1_4KB    : integer := 5210;      -- size of unit 1
+        -- MULTI-DISK LAYOUT: the card carries a real MBR partition table at
+        -- sector 0, and unit N is mapped to the Nth primary partition -- its
+        -- base sector and size are READ FROM THE MBR at power-up (see the
+        -- MBR_* states), so /dev/xd0..xd3 are genuinely different media whose
+        -- offsets live on the card, not in this bitstream. A partition entry
+        -- with zero size (or no partition table at all) makes that unit fail,
+        -- exactly as the VM does for a missing /dev/xdN.
+        --   partition 1 : xd0   (Excelsior root/boot volume, type 0xDA)
+        --   partition 2 : xd1   (Excelsior, type 0xDA)
+        --   partition 3 : FAT16 exchange volume (type 0x0E, also usable on Linux)
+        -- The generics below are the LEGACY FALLBACK used only when sector 0
+        -- carries no valid 0xAA55 MBR: the old fixed "sector = unit<<DISK_SHIFT"
+        -- region map, so a raw (un-partitioned) card still boots.
+        DISK_SHIFT   : integer := 16;        -- fallback: 65536 sectors per unit
+        NDISKS       : integer := 2;         -- fallback unit count (superseded by MBR)
+        DISK_4KB     : integer := 197;       -- fallback size of unit 0, in 4KB blocks
+        DISK1_4KB    : integer := 5210;      -- fallback size of unit 1
         -- watchdog length; a testbench shortens it to prove the no-hang path
         WDOG_CYCLES  : integer := 10000000;   -- getsize4kb answer (xd0.dsk = 808960 B)
         -- ---- io2 gettime (op 6): this board IS the system clock ----
@@ -87,7 +92,7 @@ entity sd_disk_controller is
         reg_stb   : in  std_logic;                      -- one pulse per access
         reg_we    : in  std_logic;
         -- DMA master (to the SDRAM arbiter; cyc = stb)
-        dma_adr   : out std_logic_vector(18 downto 0);
+        dma_adr   : out std_logic_vector(22 downto 0);
         dma_dat   : out std_logic_vector(31 downto 0);
         dma_stb   : out std_logic;
         dma_we    : out std_logic;
@@ -115,11 +120,24 @@ architecture rtl of sd_disk_controller is
 
     -- registers
     signal r_sec    : unsigned(31 downto 0) := (others => '0');
-    signal r_adr    : unsigned(18 downto 0) := (others => '0');
+    signal r_adr    : unsigned(22 downto 0) := (others => '0');
     signal r_len    : unsigned(31 downto 0) := (others => '0');
     signal r_dsk    : unsigned(31 downto 0) := (others => '0');
     -- first sector of the selected unit; 0 during boot, when r_dsk is 0
     signal disk_base : unsigned(31 downto 0) := (others => '0');
+    -- Partition table read from the card's MBR at power-up. part_base(N) is the
+    -- first 512-byte sector of unit N, part_size(N) its length in sectors; a
+    -- zero size marks an absent unit. Loaded with the legacy sector=unit<<SHIFT
+    -- map first (so a card with no MBR still works) and overwritten from the
+    -- MBR when a valid 0xAA55 signature is found. t_base/t_size stage the bytes
+    -- as they stream in, committed only once the signature checks out.
+    type lba_arr is array(0 to 3) of unsigned(31 downto 0);
+    signal part_base : lba_arr := (others => (others => '0'));
+    signal part_size : lba_arr := (others => (others => '0'));
+    signal t_base    : lba_arr := (others => (others => '0'));
+    signal t_size    : lba_arr := (others => (others => '0'));
+    signal part_valid: std_logic := '0';
+    signal mbr_sig   : unsigned(15 downto 0) := (others => '0');
     signal r_result : std_logic := '0';
     signal r_busy   : std_logic := '0';
     signal op_done  : std_logic := '0';
@@ -128,7 +146,8 @@ architecture rtl of sd_disk_controller is
 
     -- engine
     -- W_FILL: ask the CPU for a word.  W_RUN: stream it out to the card.
-    type st_t is (D_WAITCARD, D_BOOT, D_IDLE, D_DISPATCH,
+    type st_t is (D_WAITCARD, MBR_REQ, MBR_DATA, MBR_DONE, MBR_BOOT,
+                  D_BOOT, D_IDLE, D_DISPATCH,
                   R_REQ, R_DATA, R_NEXT, R_FINISH, D_SIZE, D_FAILED,
                   -- W_FILL: ask the CPU for a word. W_START: kick off CMD24.
                   -- W_RUN: stream bytes until the card releases busy.
@@ -141,14 +160,14 @@ architecture rtl of sd_disk_controller is
     signal cur_sec   : unsigned(31 downto 0) := (others => '0');
     signal secs_left : unsigned(15 downto 0) := (others => '0');
     signal words_left: unsigned(15 downto 0) := (others => '0');
-    signal wr_ptr    : unsigned(18 downto 0) := (others => '0');
+    signal wr_ptr    : unsigned(22 downto 0) := (others => '0');
     signal bcount    : integer range 0 to 3 := 0;
     signal sbyte_cnt : integer range 0 to 511 := 0;
     signal wbuf      : std_logic_vector(23 downto 0) := (others => '0');
 
     -- DMA skid buffer
     signal dma_pend  : std_logic := '0';
-    signal dma_adr_r : unsigned(18 downto 0) := (others => '0');
+    signal dma_adr_r : unsigned(22 downto 0) := (others => '0');
     signal dma_dat_r : std_logic_vector(31 downto 0) := (others => '0');
     signal dma_over  : std_logic := '0';   -- overrun diagnostic (should never set)
 
@@ -254,6 +273,9 @@ begin
         (others => '0');
 
     process (clk)
+        variable ent  : integer range 0 to 3;    -- MBR partition entry index
+        variable fld  : integer range 0 to 15;   -- byte offset within an entry
+        variable lane : integer range 0 to 3;    -- byte lane within a 32-bit field
     begin
         if rising_edge(clk) then
             rd_req <= '0';
@@ -293,7 +315,7 @@ begin
                 if reg_stb = '1' and reg_we = '1' and r_busy = '0' then
                     case reg_adr is
                         when "000" => r_sec <= unsigned(reg_dat_i);
-                        when "001" => r_adr <= unsigned(reg_dat_i(18 downto 0));
+                        when "001" => r_adr <= unsigned(reg_dat_i(22 downto 0));
                         when "010" => r_len <= unsigned(reg_dat_i);
                         when "110" => r_dsk <= unsigned(reg_dat_i);
                         when "011" =>
@@ -323,20 +345,102 @@ begin
 
                 case st is
                     -- ---------------- boot: card init then sectors 0..N-1 to word 0
+                    -- ---- power-up: wait for the card, then read the MBR ----
                     when D_WAITCARD =>
                         if s_error = '1' then
                             boot_fail_r <= '1'; st <= D_FAILED;
                         elsif s_ready = '1' then
-                            if BOOT_SECTORS > 0 then
-                                cur_sec    <= (others => '0');
-                                secs_left  <= to_unsigned(BOOT_SECTORS, 16);
-                                words_left <= to_unsigned(BOOT_SECTORS*128, 16);
-                                wr_ptr     <= (others => '0');
-                                st <= R_REQ;
-                            else
-                                booting <= '0'; boot_done_r <= '1';
-                                r_busy <= '0'; st <= D_IDLE;
+                            -- legacy fallback map (used if there is no valid MBR)
+                            part_base(0) <= (others => '0');
+                            part_base(1) <= shift_left(to_unsigned(1, 32), DISK_SHIFT);
+                            part_base(2) <= shift_left(to_unsigned(2, 32), DISK_SHIFT);
+                            part_base(3) <= shift_left(to_unsigned(3, 32), DISK_SHIFT);
+                            part_size(0) <= to_unsigned(DISK_4KB  * 8, 32);
+                            part_size(1) <= to_unsigned(DISK1_4KB * 8, 32);
+                            part_size(2) <= (others => '0');
+                            part_size(3) <= (others => '0');
+                            part_valid   <= '0';
+                            t_base  <= (others => (others => '0'));
+                            t_size  <= (others => (others => '0'));
+                            mbr_sig <= (others => '0');
+                            disk_base <= (others => '0');   -- the MBR is at sector 0
+                            st <= MBR_REQ;
+                        end if;
+
+                    -- Read sector 0 and latch the four primary partition entries
+                    -- (LBA start at entry+8, sector count at entry+12) plus the
+                    -- 0xAA55 signature. Bytes stream in low-address first.
+                    when MBR_REQ =>
+                        if s_error = '1' then
+                            st <= MBR_BOOT;             -- no MBR: legacy map stands
+                        elsif s_ready = '1' then
+                            lba <= (others => '0');
+                            rd_req <= '1';
+                            sbyte_cnt <= 0;
+                            st <= MBR_DATA;
+                        end if;
+
+                    when MBR_DATA =>
+                        if s_error = '1' then
+                            st <= MBR_BOOT;
+                        elsif s_dvalid = '1' then
+                            if sbyte_cnt >= 446 and sbyte_cnt <= 509 then
+                                ent  := (sbyte_cnt - 446) / 16;
+                                fld  := (sbyte_cnt - 446) mod 16;
+                                lane := fld mod 4;
+                                if fld >= 8 and fld <= 11 then          -- LBA start
+                                    case lane is
+                                        when 0 => t_base(ent)(7 downto 0)   <= unsigned(s_data);
+                                        when 1 => t_base(ent)(15 downto 8)  <= unsigned(s_data);
+                                        when 2 => t_base(ent)(23 downto 16) <= unsigned(s_data);
+                                        when others => t_base(ent)(31 downto 24) <= unsigned(s_data);
+                                    end case;
+                                elsif fld >= 12 then                    -- sector count
+                                    case lane is
+                                        when 0 => t_size(ent)(7 downto 0)   <= unsigned(s_data);
+                                        when 1 => t_size(ent)(15 downto 8)  <= unsigned(s_data);
+                                        when 2 => t_size(ent)(23 downto 16) <= unsigned(s_data);
+                                        when others => t_size(ent)(31 downto 24) <= unsigned(s_data);
+                                    end case;
+                                end if;
+                            elsif sbyte_cnt = 510 then
+                                mbr_sig(7 downto 0)  <= unsigned(s_data);
+                            elsif sbyte_cnt = 511 then
+                                mbr_sig(15 downto 8) <= unsigned(s_data);
                             end if;
+                            if sbyte_cnt = 511 then
+                                st <= MBR_DONE;
+                            else
+                                sbyte_cnt <= sbyte_cnt + 1;
+                            end if;
+                        end if;
+
+                    when MBR_DONE =>
+                        -- A valid table (0xAA55 with a non-empty partition 1)
+                        -- replaces the legacy map; otherwise the fallback stands.
+                        if mbr_sig = x"AA55" and t_size(0) /= 0 then
+                            part_base <= t_base;
+                            part_size <= t_size;
+                            part_valid <= '1';
+                        else
+                            part_valid <= '0';
+                        end if;
+                        st <= MBR_BOOT;
+
+                    -- Boot from the first sector of unit 0 -- part_base(0), which
+                    -- is the partition-1 start on a partitioned card and 0 on a
+                    -- legacy one, so the same path serves both.
+                    when MBR_BOOT =>
+                        if BOOT_SECTORS > 0 then
+                            disk_base  <= part_base(0);
+                            cur_sec    <= (others => '0');
+                            secs_left  <= to_unsigned(BOOT_SECTORS, 16);
+                            words_left <= to_unsigned(BOOT_SECTORS*128, 16);
+                            wr_ptr     <= (others => '0');
+                            st <= R_REQ;
+                        else
+                            booting <= '0'; boot_done_r <= '1';
+                            r_busy <= '0'; st <= D_IDLE;
                         end if;
 
                     when D_BOOT =>          -- (unused placeholder state)
@@ -346,24 +450,21 @@ begin
                         null;               -- waiting for a CMD write
 
                     when D_DISPATCH =>
-                        -- single SD card backs every disk unit the booter/OS
-                        -- references (the VM boots with disk0=disk1=same image),
-                        -- so serve any disk number rather than only unit 0.
-                        if r_dsk >= NDISKS then
-                            -- no such unit: fail cleanly, exactly as the VM does
-                            -- for /dev/xd2 ("invalid operation")
+                        -- Map the requested unit to its partition (base + size
+                        -- read from the MBR at boot). Units past the table, or
+                        -- ones whose partition is empty, fail like a missing
+                        -- /dev/xdN. r_dsk(1:0) is always in 0..3, so indexing the
+                        -- 4-entry table is safe even when r_dsk itself is larger.
+                        if r_dsk > 3 or part_size(to_integer(r_dsk(1 downto 0))) = 0 then
                             r_result <= '0'; op_done <= '1'; r_busy <= '0'; st <= D_IDLE;
                         else
-                            disk_base <= shift_left(r_dsk, DISK_SHIFT);
+                            disk_base <= part_base(to_integer(r_dsk(1 downto 0)));
                             case to_integer(cmd_op) is
                                 when 1 | 2 =>           -- mount / dismount
                                     r_result <= '1'; op_done <= '1'; r_busy <= '0'; st <= D_IDLE;
-                                when 3 =>               -- getsize4kb: one DATA word
-                                    if r_dsk = 0 then
-                                        dat_reg <= std_logic_vector(to_unsigned(DISK_4KB, 32));
-                                    else
-                                        dat_reg <= std_logic_vector(to_unsigned(DISK1_4KB, 32));
-                                    end if;
+                                when 3 =>               -- getsize4kb: partition sectors / 8
+                                    dat_reg <= std_logic_vector(
+                                        shift_right(part_size(to_integer(r_dsk(1 downto 0))), 3));
                                     dat_valid <= '1';
                                     st <= D_SIZE;
                                 when 4 =>               -- read LEN bytes from SEC
