@@ -14,6 +14,7 @@ set_global_assignment -name VHDL_FILE src/sdram_controller.vhdl
 set_global_assignment -name VHDL_FILE ../tang_nano_kronos/src/sd_reader.vhdl
 set_global_assignment -name VHDL_FILE src/sd_disk_controller.vhdl
 set_global_assignment -name VHDL_FILE src/dl11_console.vhdl
+set_global_assignment -name VHDL_FILE src/suspend_ctrl.vhdl
 set_global_assignment -name VHDL_FILE src/OneChipBookM3b.vhdl
 set_global_assignment -name VHDL_FILE src/font_rom.vhdl
 set_global_assignment -name VHDL_FILE src/video_pll.vhdl

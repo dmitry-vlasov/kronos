@@ -127,7 +127,23 @@ begin
             -- console garbage and a stale tick divisor makes the OS clock run
             -- fast, neither of which points at the PLL.
             CLK_HZ   => CLK_HZ_NEW,
-            BAUD_DIV => CLK_HZ_NEW / 57600)
+            BAUD_DIV => CLK_HZ_NEW / 57600,
+            -- Suspend-to-RAM sleep mode ON for this build. The idle window is
+            -- clock-derived (like every other time constant here) so it stays
+            -- ~3 s whatever the PLL ratio -- short enough to observe sleep/wake
+            -- during bring-up; raise to CLK_HZ_NEW * 30 for daily use once the
+            -- sleep/wake round trip is confirmed on hardware. Keep the multiplier
+            -- under ~80 or CLK_HZ_NEW*N overflows a 32-bit integer.
+            -- Fallbacks if this misbehaves: set halt => '0' in OneChipBookM3b
+            -- (sleep still works via SDRAM self-refresh), then SUSPEND_EN => false
+            -- to rebuild the exact validated bitstream.
+            SUSPEND_EN          => true,
+            -- Power-on default sleep timeout in seconds; the OS overrides it at
+            -- runtime via out(0x20, seconds). 1200 = 20 min.
+            SUSPEND_DEFAULT_SEC => 1200,
+            -- Clean board: diagnostics off. Normal mode shows only LED1 (sleep
+            -- blink) and LED9 (panic); LED2..LED8 stay dark.
+            SUSPEND_DIAG        => false)
         port map (
             clk => clk_sys, clk_ref => clk, rst_n => rst_n, led => led, sw => sw,
             sd_sclk => sd_sclk, sd_mosi => sd_mosi, sd_cs => sd_cs, sd_miso => sd_miso,

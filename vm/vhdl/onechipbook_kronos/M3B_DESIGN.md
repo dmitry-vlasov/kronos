@@ -1,5 +1,9 @@
 # M3b — booting the real Excelsior OS from SD
 
+> **See also:** [`SUSPEND_TO_RAM.md`](SUSPEND_TO_RAM.md) — the suspend-to-RAM
+> sleep mode (SDRAM self-refresh + CPU freeze + DPMS screen-off, the
+> `sleeptime`/`sleep` OS commands, and the `0x7FF020`/`0x7FF021` registers).
+
 ## The instruction-set gap (the crux)
 
 `xd0.dsk` was built for the **Kronos-3 VM** (`vm/int`). Its boot chain and OS
@@ -71,6 +75,36 @@ dd xd0.dsk (whole image) onto the card → controller auto-loads sectors 0-3
 (the genuine two-stage loader) → CPU warm-restarts → stage-1 calls io2 to load
 the booter → booter sizes memory (expects "1024KB memory" on the console),
 reads SYSTEM.BOOT via io2 ("Loaded OK"), builds the OS process, TRAnsfers.
+
+## Disk layout (MBR partitions)
+
+The card carries a real **MBR partition table** at sector 0. At power-up
+`sd_disk_controller` reads sector 0, and maps io2 unit N to the Nth primary
+partition — base sector and length come from the table, so the layout lives on
+the card, not in the bitstream (states `MBR_REQ/MBR_DATA/MBR_DONE/MBR_BOOT`;
+the boot block is loaded from partition 1's start, not absolute sector 0).
+
+    partition 1 → unit 0 (/dev/xd0)  Excelsior boot/root, type 0xDA
+    partition 2 → unit 1 (/dev/xd1)  Excelsior,            type 0xDA
+    partition 3 → unit 2 (/dev/xd2)  FAT16 exchange vol,   type 0x0E
+
+Type 0xDA hides the Excelsior volumes from Linux; type 0x0E (FAT16-LBA) is
+read/write on both Linux and Excelsior's `MSDOS.m` driver — the shared area.
+`getsize4kb` now returns each partition's own `sectors/8`.
+
+**Backward compatible:** if sector 0 has no `0xAA55` signature the controller
+falls back to the legacy fixed `sector = unit<<16` map and boots from sector 0,
+so a raw (un-partitioned) card still works.
+
+Build a card image with **`mkcard.py`** (writes the MBR, drops xd0/xd1 into the
+Excelsior partitions, and `mkfs.fat`s the FAT one):
+
+    ./mkcard.py --xd0 ../../../xd0.dsk --xd1 ../../../xd1.dsk --fat-mb 128 --out card.img
+    sudo dd if=card.img of=/dev/sdX bs=4M conv=fsync status=progress   # check /dev/sdX!
+
+The parser is unit-tested by `sim/tb_mbr.vhdl` (+ `sim/gen_mbrtest.py`), which
+drives the io2 register interface against a crafted MBR and checks each unit
+maps to the right absolute LBA, plus getsize and out-of-range rejection.
 
 ## Simulation faithfulness — IMPORTANT
 

@@ -60,7 +60,25 @@ entity OneChipBookM3b is
         -- when NO adapter is plugged in, uart_rxd now carries a WEAK PULL-UP
         -- (see the .qsf), which parks it at the UART idle/mark level so no
         -- start bit can ever be manufactured out of noise.
-        UART_RX_EN   : boolean := true
+        UART_RX_EN   : boolean := true;
+        -- Suspend-to-RAM sleep mode. OFF by default so a normal build is the
+        -- validated bitstream unchanged (the whole sequencer sits inside a
+        -- generate that is not emitted when false, and halt/suspend are tied to
+        -- '0'). When true: after SUSPEND_IDLE_CYCLES with no keypress, the next
+        -- time the CPU is parked on the IDLE instruction the machine drops the
+        -- SDRAM into self-refresh and freezes the CPU; any key wakes it. See
+        -- src/suspend_ctrl.vhdl. Default idle window ~1 s at 21.477 MHz -- well
+        -- over the 20 ms tick period so ordinary between-tick idle never trips.
+        SUSPEND_EN          : boolean := false;
+        -- Power-on default sleep timeout, in SECONDS. The OS can change it at
+        -- runtime by writing the I/O register at word 0x7FF020 (via out(0x20,s));
+        -- 0 disables auto-sleep. 1200 = 20 min.
+        SUSPEND_DEFAULT_SEC : integer := 1200;
+        -- Diagnostic: when true, NORMAL mode repurposes the (otherwise dark)
+        -- LED2..LED8 to show the suspend machinery live, so a board with no UART
+        -- can see WHY sleep is/ isn't triggering. See the led_diag block. Off for
+        -- a clean board.
+        SUSPEND_DIAG        : boolean := false
     );
     port (
         clk      : in    std_logic;
@@ -104,7 +122,7 @@ entity OneChipBookM3b is
         vga_g     : out  std_logic_vector(5 downto 0);
         vga_b     : out  std_logic_vector(5 downto 0);
         -- debug taps (unconnected in synthesis; used by the testbench)
-        dbg_adr  : out   std_logic_vector(18 downto 0);
+        dbg_adr  : out   std_logic_vector(22 downto 0);
         dbg_stb  : out   std_logic;
         dbg_we   : out   std_logic;
         dbg_dat  : out   std_logic_vector(31 downto 0);
@@ -121,12 +139,44 @@ architecture Behaviour of OneChipBookM3b is
     -- CPU
     signal cpu_halted, cpu_idle : std_logic;
     signal cpu_ireq   : std_logic_vector(3 downto 0) := (others => '0');
+    -- suspend-to-RAM (see suspend_ctrl); all constant '0' when SUSPEND_EN=false
+    signal cpu_halt       : std_logic;
+    signal sdc_suspend    : std_logic;
+    signal sdc_suspended  : std_logic;
+    signal sleeping       : std_logic;
+    signal susp_activity  : std_logic;
+    signal sc_reset       : std_logic;   -- suspend_ctrl reset: held until boot done
+    -- OS-writable sleep timeout (seconds) at I/O word 0x7FF020, and a 1 Hz tick.
+    signal timeout_sec    : std_logic_vector(15 downto 0);
+    signal sel_timeout    : std_logic;
+    signal sel_sleepnow   : std_logic;   -- I/O 0x7FF021: write = sleep now
+    signal force_sleep    : std_logic;
+    signal sec_tick       : std_logic := '0';
+    signal sec_cnt        : integer range 0 to 49 := 0;   -- 50 x 20ms tick = 1 s
+    -- VGA outputs are gated on `sleeping` (blank + DPMS) via these internal nets.
+    signal vga_hs_i, vga_vs_i : std_logic;
+    signal vga_r_i, vga_g_i, vga_b_i : std_logic_vector(5 downto 0);
+    -- LED display mode. DEBUG (the historical view) vs NORMAL (quiet board:
+    -- only LED1 gives a rare short blink while asleep). normal_mode is forced
+    -- '0' unless SUSPEND_EN, so a non-suspend build keeps the exact LED wiring.
+    signal normal_mode    : std_logic;
+    signal sleep_blink    : std_logic;
+    signal blink_cnt      : std_logic_vector(25 downto 0) := (others => '0');
+    signal led_dbg        : std_logic_vector(8 downto 0);   -- the historical LEDs
+    signal led_normal     : std_logic_vector(8 downto 0);   -- quiet-mode LEDs
+    -- suspend diagnostics (only meaningful/driven when SUSPEND_EN)
+    signal sc_ramp        : std_logic_vector(2 downto 0);   -- inact ramp from suspend_ctrl
+    signal idle_seen      : std_logic := '0';   -- sticky: cpu_idle ever asserted
+    signal ever_slept     : std_logic := '0';   -- sticky: sleeping ever asserted
+    signal act_stretch    : std_logic;          -- kbd_frame, stretched to be visible
+    signal act_cnt        : std_logic_vector(23 downto 0) := (others => '0');
+    signal led_diag       : std_logic_vector(8 downto 0);   -- diagnostic LEDs
     -- 20 ms (50 Hz) timer tick -- the reference VM calls its source a "20 msec
     -- interrupt source" (VM.h) and raises Ipt=1 from it.
     constant TICK_DIV : integer := CLK_HZ / 50; -- OS 50 Hz tick, clock-derived
     signal tick_cnt   : integer range 0 to TICK_DIV - 1 := 0;
     signal tick       : std_logic := '0';
-    signal cpu_adr    : std_logic_vector(18 downto 0);
+    signal cpu_adr    : std_logic_vector(22 downto 0);
     signal cpu_dat_i, cpu_dat_o : std_logic_vector(31 downto 0);
     signal cpu_we, cpu_cyc, cpu_stb, cpu_ack, cpu_err, cpu_lock : std_logic;
     signal cpu_reset  : std_logic;
@@ -139,9 +189,13 @@ architecture Behaviour of OneChipBookM3b is
 
     -- Top of physical RAM the OS may use (first word that reads 0 / drops writes).
     --
-    -- 0x70000 = 458752 words = 1792 KB. This is the largest 64K-word multiple
-    -- that still sits below the 0x7F000 I/O page, and memory_top() fills a 64K
-    -- block before probing its top, so the boundary must be such a multiple.
+    -- 0x7F0000 = 8323072 words = 31.75 MB. This is the largest 64K-word multiple
+    -- that still sits below the 0x7FF000 I/O page (the top 4K of the 23-bit
+    -- space), and memory_top() fills a 64K block before probing its top, so the
+    -- boundary must be such a multiple. (Was 0x70000 = 1792 KB when the bus was
+    -- 19-bit / 2 MB; the datapath is now 23-bit so the SDRAM's full 32 MB is
+    -- reachable. The I/O page rode the top of the space up from 0x7F000 to
+    -- 0x7FF000 automatically -- it is rg_io=0xFFFFF000 truncated to address_size.)
     --
     -- It used to be 512 KB, and that was NOT enough for the OS: past "Loaded OK"
     -- it printed "0080h" forever. The reference VM reproduces that EXACTLY when
@@ -157,19 +211,19 @@ architecture Behaviour of OneChipBookM3b is
     -- every read reaches that logic; DataCacheFM's mem_cacheable0 no longer
     -- matters, though it is kept in step with this constant in case the cache is
     -- ever restored.)
-    constant RAM_TOP  : std_logic_vector(18 downto 0) := "1110000000000000000"; -- 0x70000 = 1792 KB
+    constant RAM_TOP  : std_logic_vector(22 downto 0) := "11111110000000000000000"; -- 0x7F0000 = 31.75 MB
     signal sel_oor    : std_logic;                 -- CPU access at/above RAM_TOP
     signal oor_ack    : std_logic := '0';
 
     -- SDRAM controller bus (arbitrated CPU / disk DMA)
-    signal sdc_adr    : std_logic_vector(18 downto 0);
+    signal sdc_adr    : std_logic_vector(22 downto 0);
     signal sdc_dat_i, sdc_dat_o : std_logic_vector(31 downto 0);
     signal sdc_we, sdc_stb, sdc_cyc, sdc_ack, sdc_ready : std_logic;
     signal granted_dma : std_logic := '0';
 
     -- disk controller
     signal dsk_rdata  : std_logic_vector(31 downto 0);
-    signal dma_adr    : std_logic_vector(18 downto 0);
+    signal dma_adr    : std_logic_vector(22 downto 0);
     signal dma_dat    : std_logic_vector(31 downto 0);
     signal dma_stb, dma_we, dma_ack : std_logic;
     signal boot_done, boot_fail, disk_busy : std_logic;
@@ -258,6 +312,8 @@ architecture Behaviour of OneChipBookM3b is
     signal perf_sel    : std_logic;
     signal perf_ch     : std_logic_vector(7 downto 0);
     signal perf_stb    : std_logic;
+    signal perf_en     : std_logic;   -- = not sw(7); a named signal, since GHDL
+                                      -- rejects an operator expression as a port actual
     signal con_tx_idle : std_logic;
     signal perf_ack    : std_logic;
     signal con_stb    : std_logic;
@@ -326,8 +382,8 @@ begin
     cpu_reset  <= reset or not boot_done;
 
     cpu : entity work.Kronos
-        generic map (address_size => 19)
-        port map (rs_mode => "01", halt => '0', halted => cpu_halted, idle => cpu_idle,
+        generic map (address_size => 23)
+        port map (rs_mode => "01", halt => cpu_halt, halted => cpu_halted, idle => cpu_idle,
             ireq => cpu_ireq, clk_i => clk, rst_i => cpu_reset,
             adr_o => cpu_adr, dat_i => cpu_dat_i, dat_o => cpu_dat_o,
             we_o => cpu_we, stb_o => cpu_stb, cyc_o => cpu_cyc,
@@ -352,7 +408,10 @@ begin
     -- Console OUTPUT (VM trap 0x0D) is deliberately not wired: transmit already
     -- works without it, and it would need a second line the OS does not enable.
     cpu_ireq(0) <= dl11_rx_irq;
-    cpu_ireq(1) <= tick;
+    -- Mask the 50 Hz timer while asleep so nothing but a key ends the sleep and
+    -- the interrupt latch does not accumulate ticks. `sleeping` is a constant
+    -- '0' when SUSPEND_EN=false, so this is exactly `tick` in a normal build.
+    cpu_ireq(1) <= tick and not sleeping;
     cpu_ireq(2) <= '0';
     cpu_ireq(3) <= '0';
 
@@ -369,11 +428,46 @@ begin
         end if;
     end process;
 
+    -- 1 Hz tick for the sleep timer: 50 of the 50 Hz ticks. Seconds, not clocks,
+    -- so a 20-minute timeout fits (see suspend_ctrl / the timeout register).
+    process (clk)
+    begin
+        if rising_edge(clk) then
+            sec_tick <= '0';
+            if reset = '1' then
+                sec_cnt <= 0;
+            elsif tick = '1' then
+                if sec_cnt = 49 then sec_cnt <= 0; sec_tick <= '1';
+                else sec_cnt <= sec_cnt + 1; end if;
+            end if;
+        end if;
+    end process;
+
+    -- Sleep-timeout register: power-on default SUSPEND_DEFAULT_SEC, then whatever
+    -- the OS writes via out(0x20, seconds). One write per I/O transaction.
+    process (clk)
+    begin
+        if rising_edge(clk) then
+            if reset = '1' then
+                timeout_sec <= conv_std_logic_vector(SUSPEND_DEFAULT_SEC, 16);
+            elsif sel_timeout = '1' and cpu_cyc = '1' and cpu_stb = '1'
+                  and cpu_we = '1' and io_ack = '0' then
+                timeout_sec <= cpu_dat_o(15 downto 0);
+            end if;
+        end if;
+    end process;
+
     -- ------------------------------------------------ I/O page decode
-    sel_iopage <= '1' when cpu_adr(18 downto 12) = "1111111" else '0';
-    sel_disk   <= '1' when sel_iopage = '1' and cpu_adr(11 downto 3) = "000000010" else '0';
-    sel_dl11   <= '1' when sel_iopage = '1' and cpu_adr(11 downto 2) = "1111101110" else '0';
-    sel_legacy <= '1' when sel_iopage = '1' and cpu_adr(11 downto 0) = X"000" else '0';
+    sel_iopage <= '1' when cpu_adr(22 downto 12) = "11111111111" else '0';
+    sel_disk    <= '1' when sel_iopage = '1' and cpu_adr(11 downto 3) = "000000010" else '0';
+    sel_dl11    <= '1' when sel_iopage = '1' and cpu_adr(11 downto 2) = "1111101110" else '0';
+    sel_legacy  <= '1' when sel_iopage = '1' and cpu_adr(11 downto 0) = X"000" else '0';
+    -- sleep-timeout register (free I/O offset, clear of disk 0x10-0x17 / DL11 /
+    -- legacy 0x000). out(0x20, s) writes it; io0(0x20) reads it back.
+    sel_timeout  <= '1' when sel_iopage = '1' and cpu_adr(11 downto 0) = X"020" else '0';
+    -- sleep-NOW register: any write (out(0x21, x)) puts the machine to sleep
+    -- immediately -- the `sleep` command.
+    sel_sleepnow <= '1' when sel_iopage = '1' and cpu_adr(11 downto 0) = X"021" else '0';
 
     -- Out-of-range (>= RAM_TOP, not I/O): not a real SDRAM access; reads 0,
     -- writes dropped, one-cycle ack -- like unmapped memory. This is what lets
@@ -398,9 +492,10 @@ begin
         end if;
     end process;
 
-    io_rdata <= dsk_rdata   when sel_disk = '1' else
-                dl11_rdata  when sel_dl11 = '1' else
-                X"00000001" when sel_legacy = '1' else
+    io_rdata <= dsk_rdata          when sel_disk = '1' else
+                dl11_rdata         when sel_dl11 = '1' else
+                (X"0000" & timeout_sec) when sel_timeout = '1' else
+                X"00000001"        when sel_legacy = '1' else
                 (others => '0');
 
     cpu_dat_i <= (others => '0') when sel_oor = '1' else
@@ -440,11 +535,12 @@ begin
     dma_ack   <= sdc_ack and granted_dma;
 
     sdc : entity work.sdram_controller
-        generic map (ADDR_BITS => 19, T_INIT => SD_T_INIT, T_REFI => SD_T_REFI)
+        generic map (ADDR_BITS => 23, T_INIT => SD_T_INIT, T_REFI => SD_T_REFI)
         port map (clk => clk, reset => reset,
             wb_adr => sdc_adr, wb_dat_i => sdc_dat_i, wb_dat_o => sdc_dat_o,
             wb_we => sdc_we, wb_stb => sdc_stb, wb_cyc => sdc_cyc, wb_ack => sdc_ack, ready => sdc_ready,
             read_lat => rd_lat_sel,
+            suspend => sdc_suspend, suspended => sdc_suspended,
             sd_a => sd_a, sd_ba => sd_ba, sd_dq => sd_dq, sd_cke => sd_cke,
             sd_cs_n => sd_cs_n, sd_ras_n => sd_ras_n, sd_cas_n => sd_cas_n, sd_we_n => sd_we_n,
             sd_dqml => sd_dqml, sd_dqmh => sd_dqmh);
@@ -457,6 +553,8 @@ begin
     -- one strobe per 0x7F000 write (io_ack rises the cycle after the request,
     -- so the "and not io_ack" term makes this exactly one cycle wide)
     legacy_wr  <= sel_legacy and cpu_cyc and cpu_stb and cpu_we and not io_ack;
+    -- one-cycle pulse on a write to the sleep-NOW register -> suspend_ctrl force
+    force_sleep <= sel_sleepnow and cpu_cyc and cpu_stb and cpu_we and not io_ack;
 
     -- BOOT_SECTORS = 8: the VM's ReadBooter reads 4096 bytes = 8 sectors = 1024
     -- words of boot code (vm/int/src/Kronos3vm.cpp), and zero-inits memory. The
@@ -507,9 +605,10 @@ begin
     -- The previous wiring (enable => sw(7)) reported by default and had to be
     -- switched OFF, which is backwards for scaffolding and is what polluted an
     -- ordinary session. ~4s between reports keeps it unobtrusive when it is on.
+    perf_en <= not sw(7);
     perf_rep : entity work.perf_report
         generic map (PERIOD => CLK_HZ * 4)
-        port map (clk => clk, reset => reset, enable => not sw(7),
+        port map (clk => clk, reset => reset, enable => perf_en,
                   samerow => m_samerow, avgcyc => m_avgcyc, txnrate => m_txnrate,
                   tx_ready => con_tx_idle, tx_ack => perf_ack, cpu_busy => con_stb,
                   tx_byte => perf_ch, tx_stb => perf_stb);
@@ -522,6 +621,92 @@ begin
         port map (clk => clk, reset => reset,
                   ps2_clk => ps2_clk, ps2_data => ps2_data,
                   ascii => kbd_ascii, stb => kbd_stb, frame_stb => kbd_frame);
+
+    -- ------------------------------------------------ suspend to RAM (sleep)
+    -- "Activity" = a PS/2 frame (key press OR release) OR the OS emitting a
+    -- console byte (con_strobe). Either resets the inactivity timer while awake,
+    -- so the machine stays awake not only while you type but while any program
+    -- is producing output -- a compile, kmm, ls -- which is the compute-safety
+    -- guard: with the cpu_idle gate gone (this OS busy-polls), a running task
+    -- would otherwise look like inactivity and sleep. Only a PS/2 frame can WAKE
+    -- it from sleep, because the CPU is halted then and con_strobe cannot fire.
+    -- (A truly silent long compute -- no output at all for the timeout -- would
+    -- still sleep; a keypress resumes it. If a task needs that, add an SDRAM-
+    -- activity term here.) The wake key still reaches the OS via kbd_stb above.
+    susp_activity <= kbd_frame or con_strobe;
+    -- Hold the sequencer disabled until the OS has printed "Loaded OK": with the
+    -- idle gate off (below) it would otherwise count the boot's long, keyless
+    -- disk load as inactivity and sleep mid-boot. lok_seen latches on that
+    -- string and stays set, so sleep is armed only once the OS is up.
+    sc_reset <= reset or not lok_seen;
+    gen_suspend : if SUSPEND_EN generate
+        sc : entity work.suspend_ctrl
+            -- IDLE_GATED=false: this OS busy-polls and never executes IDLE, so
+            -- cpu_idle never asserts; sleep on inactivity alone. The timeout is
+            -- the runtime register, counted in seconds via sec_tick.
+            generic map (IDLE_GATED => false)
+            port map (clk => clk, reset => sc_reset,
+                      cpu_idle => cpu_idle, activity => susp_activity,
+                      sleep_now => force_sleep,
+                      sec_tick => sec_tick, timeout_sec => timeout_sec,
+                      sdc_suspended => sdc_suspended,
+                      cpu_halt => cpu_halt, sdc_suspend => sdc_suspend,
+                      sleeping => sleeping, dbg_ramp => sc_ramp);
+
+        -- Diagnostic latches/stretch (free even when SUSPEND_DIAG=false; the
+        -- led_diag mux below only shows them when it is true). idle_seen answers
+        -- the key question -- does the OS ever execute the IDLE instruction? --
+        -- and act_stretch makes a brief kbd_frame visible so we can see whether a
+        -- spurious PS/2 frame is resetting the inactivity timer.
+        diag : process (clk)
+        begin
+            if rising_edge(clk) then
+                if reset = '1' then
+                    idle_seen <= '0'; ever_slept <= '0'; act_cnt <= (others => '0');
+                else
+                    if cpu_idle = '1' then idle_seen  <= '1'; end if;
+                    if sleeping  = '1' then ever_slept <= '1'; end if;
+                    if susp_activity = '1' then act_cnt <= (others => '1');   -- ~0.65 s stretch
+                    elsif act_cnt /= 0     then act_cnt <= act_cnt - 1; end if;
+                end if;
+            end if;
+        end process;
+        act_stretch <= '0' when act_cnt = 0 else '1';
+
+        -- SW4 picks the LED display. Active-low DIPs (OFF = '1'), so at rest the
+        -- board is QUIET (normal_mode = '1'); flip SW4 ON for the debug view.
+        --
+        -- NOT SW3: on this board SW3 (sw(2), PIN_55) has an undocumented effect
+        -- on the VGA line-scan generator -- driving it corrupts the on-screen
+        -- font (partial characters), exactly as SW1/SW2 do. Only SW4..SW7 are
+        -- safe live inputs (they carried the read_lat sweep with the VGA running
+        -- and never disturbed it). SW4 = sw(3) = dbg_idx bit3, so the only cost is
+        -- that the post-panic dump can't reach its bit3-set indices in debug
+        -- mode (e.g. perf index 40); every counter and the boot-status LEDs are
+        -- unaffected.
+        normal_mode <= sw(3);
+
+        -- Sleep indicator: a rare, brief flash on LED1 while asleep. blink_cnt
+        -- wraps about every 3 s at 21.477 MHz; the top four bits are set for the
+        -- last 1/16 of that, so LED1 pulses ~0.2 s roughly every 3 s.
+        blink : process (clk)
+        begin
+            if rising_edge(clk) then blink_cnt <= blink_cnt + 1; end if;
+        end process;
+        sleep_blink <= '1' when (sleeping = '1' and blink_cnt(25 downto 22) = "1111")
+                       else '0';
+    end generate;
+    gen_no_suspend : if not SUSPEND_EN generate
+        cpu_halt    <= '0';
+        sdc_suspend <= '0';
+        sleeping    <= '0';
+        normal_mode <= '0';        -- always the historical LEDs
+        sleep_blink <= '0';
+        sc_ramp     <= "000";
+        idle_seen   <= '0';
+        ever_slept  <= '0';
+        act_stretch <= '0';
+    end generate;
 
     -- Keyboard diagnostics. These answer the one question the screen cannot:
     -- is the keyboard talking to us at all? frame_seen lights if ANY well-formed
@@ -613,8 +798,21 @@ begin
     vga : entity work.vga_console
         port map (pclk => pclk, reset => reset,
                   ch => cdc_byte, ch_tog => cdc_tog,
-                  hsync => vga_hsync, vsync => vga_vsync,
-                  r => vga_r, g => vga_g, b => vga_b);
+                  hsync => vga_hs_i, vsync => vga_vs_i,
+                  r => vga_r_i, g => vga_g_i, b => vga_b_i);
+
+    -- Screen off while asleep: blank the pixels AND drop hsync/vsync so the
+    -- monitor loses signal and enters power-save (DPMS off). `sleeping` is in the
+    -- system-clock domain and the VGA runs on pclk, but this is just a slow,
+    -- glitch-tolerant blank enable (stable for seconds), so no CDC is needed. The
+    -- console's own text RAM is untouched, so the frame is intact again the
+    -- instant it wakes (the monitor takes ~1 s to re-lock sync). When SUSPEND_EN
+    -- is false, sleeping is a constant '0' and these are exactly the raw outputs.
+    vga_hsync <= vga_hs_i when sleeping = '0' else '0';
+    vga_vsync <= vga_vs_i when sleeping = '0' else '0';
+    vga_r     <= vga_r_i  when sleeping = '0' else (others => '0');
+    vga_g     <= vga_g_i  when sleeping = '0' else (others => '0');
+    vga_b     <= vga_b_i  when sleeping = '0' else (others => '0');
 
     -- stretch UART TX activity so it is visible on a LED; and LATCH the two
     -- "the OS actually ran" milestones (they only ever happen on a correct boot,
@@ -804,15 +1002,52 @@ begin
     readout <= (diag_wrote or perf_sel) and not is_status;
     is_status <= '1' when dbg_view = "00" else '0';
 
-    led(0) <= dbg_byte(0) when readout = '1' else prescaler(23);   -- heartbeat
-    led(1) <= dbg_byte(1) when readout = '1' else sdc_ready;
-    led(2) <= dbg_byte(2) when readout = '1' else boot_done;
-    led(3) <= dbg_byte(3) when readout = '1' else rbuf_seen;   -- OS CONSUMED a key
-    led(4) <= dbg_byte(4) when readout = '1' else con_seen;
-    led(5) <= dbg_byte(5) when readout = '1' else kbd_seen;    -- a key DECODED
-    led(6) <= dbg_byte(6) when readout = '1' else rx_ien_now;  -- OS wants IRQ input
-    led(7) <= dbg_byte(7) when readout = '1' else lok_seen;        -- *** Loaded OK ***
-    led(8) <= diag_wrote;                                          -- panic
+    -- The historical "debug" LED view (led_dbg). led(0)=LED1 is a free-running
+    -- heartbeat; led(1..7)=LED2..LED8 latch boot/status milestones; led(8)=LED9
+    -- is the panic flag. In readout='1' they instead show the DIP-selected dump.
+    led_dbg(0) <= dbg_byte(0) when readout = '1' else prescaler(23);   -- heartbeat
+    led_dbg(1) <= dbg_byte(1) when readout = '1' else sdc_ready;
+    led_dbg(2) <= dbg_byte(2) when readout = '1' else boot_done;
+    led_dbg(3) <= dbg_byte(3) when readout = '1' else rbuf_seen;   -- OS CONSUMED a key
+    led_dbg(4) <= dbg_byte(4) when readout = '1' else con_seen;
+    led_dbg(5) <= dbg_byte(5) when readout = '1' else kbd_seen;    -- a key DECODED
+    led_dbg(6) <= dbg_byte(6) when readout = '1' else rx_ien_now;  -- OS wants IRQ input
+    led_dbg(7) <= dbg_byte(7) when readout = '1' else lok_seen;        -- *** Loaded OK ***
+    led_dbg(8) <= diag_wrote;                                          -- panic
+
+    -- The "normal" quiet view: only LED1 lives, giving a rare short blink while
+    -- the machine is asleep and off otherwise (the board's own power LED already
+    -- says "on"). LED9 keeps the panic flag -- a crash should never go dark.
+    led_normal <= (0 => sleep_blink, 8 => diag_wrote, others => '0');
+
+    -- The DIAGNOSTIC view (SUSPEND_DIAG=true, normal mode). Reads the suspend
+    -- machinery straight off the LEDs on a UART-less board:
+    --   LED1 sleep_blink   -- blinks iff it actually sleeps
+    --   LED2 idle_seen     -- STICKY: has the CPU ever executed IDLE? (the key
+    --                         question -- dark here means the OS never idles /
+    --                         cpu_idle never reaches us, so sleep can't arm)
+    --   LED3 cpu_idle      -- LIVE: is the CPU in IDLE right now
+    --   LED4 act_stretch   -- a PS/2 frame fired (stretched ~0.65 s). If this
+    --                         flickers while you are NOT typing, spurious frames
+    --                         are resetting the inactivity timer
+    --   LED5/6/7 ramp      -- inactivity timer past 1/4, 1/2, 3/4 of ~3 s: should
+    --                         climb steadily when idle & untouched, then sleep
+    --   LED8 ever_slept    -- STICKY: did it ever enter sleep
+    --   LED9 panic
+    led_diag <= (0 => sleep_blink, 1 => idle_seen, 2 => cpu_idle, 3 => act_stretch,
+                 4 => sc_ramp(0), 5 => sc_ramp(1), 6 => sc_ramp(2),
+                 7 => ever_slept, 8 => diag_wrote);
+
+    -- SW4 selects between them, and ONLY in a SUSPEND_EN build (normal_mode is a
+    -- hard '0' otherwise, so a non-suspend build drives led straight from
+    -- led_dbg exactly as before). In a suspend build, SW4 OFF (rest) = quiet;
+    -- SW4 ON = debug. Because SW4 = dbg_idx bit3, turning debug on pins that bit
+    -- to 0, which costs the post-panic dump only its bit3-set indices (e.g. perf
+    -- index 40); every counter and the boot-status LEDs stay reachable. (SW3 was
+    -- avoided -- it disturbs the board VGA; see the normal_mode assignment.)
+    led <= led_diag   when (normal_mode = '1' and SUSPEND_DIAG) else
+           led_normal when normal_mode = '1' else
+           led_dbg;
 
     dbg_adr  <= cpu_adr;
     dbg_stb  <= cpu_cyc and cpu_stb;

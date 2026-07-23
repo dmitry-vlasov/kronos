@@ -28,7 +28,10 @@ entity sdram_controller is
         T_RP      : integer := 2;        -- PRECHARGE period
         T_RFC     : integer := 4;        -- AUTO_REFRESH period
         T_MRD     : integer := 2;        -- LOAD_MODE period
-        T_WR      : integer := 2         -- write recovery before precharge
+        T_WR      : integer := 2;        -- write recovery before precharge
+        T_XSR     : integer := 8         -- SELF-REFRESH exit -> first command (tXSR).
+                                         -- Datasheet tXSR is ~70 ns; 8 cycles is
+                                         -- safe up to well past the board's clock.
     );
     port (
         clk      : in  std_logic;
@@ -45,6 +48,20 @@ entity sdram_controller is
         read_lat : in  std_logic_vector(3 downto 0) := "0100";  -- READ cmd -> first captured
                                          -- half-word, in cycles (CAS_LAT + register skew).
                                          -- Runtime-adjustable to tune SDRAM read capture on HW.
+        -- Suspend-to-RAM (self-refresh). Assert `suspend` to park the SDRAM in
+        -- self-refresh: the controller finishes any access already in flight,
+        -- issues an AUTO_REFRESH with CKE dropping LOW (the JEDEC self-refresh
+        -- entry), and then holds CKE low issuing nothing. The device retains all
+        -- data on its own internal refresh at microamp-class current -- this is
+        -- the "RAM" half of suspend-to-RAM. Deassert `suspend` to resume: CKE
+        -- goes high, the controller waits tXSR, issues one refresh and returns
+        -- to normal service. While parked it does NOT ack bus requests, so a
+        -- master that touches RAM simply STALLS until resume (this is what lets
+        -- the CPU be frozen by the bus rather than needing an explicit clock
+        -- gate). `suspended` reads '1' from entry until service is fully
+        -- restored, so a top-level sequencer can wait on it in both directions.
+        suspend   : in  std_logic := '0';
+        suspended : out std_logic;
         -- SDRAM device
         sd_a     : out std_logic_vector(12 downto 0);
         sd_ba    : out std_logic_vector(1 downto 0);
@@ -75,7 +92,8 @@ architecture rtl of sdram_controller is
     constant MODE_REG : std_logic_vector(12 downto 0) := "0000000100001";
 
     type state_t is (S_RESET, S_INIT_WAIT, S_INIT_PRE, S_INIT_REF, S_INIT_MRS,
-                     S_IDLE, S_REFRESH, S_ACTIVE, S_READ_DATA, S_WRITE_DATA, S_RECOVER, S_ACK, S_GAP);
+                     S_IDLE, S_REFRESH, S_ACTIVE, S_READ_DATA, S_WRITE_DATA, S_RECOVER, S_ACK, S_GAP,
+                     S_SELF_ENTRY, S_SELF_HOLD, S_SELF_EXIT);   -- suspend-to-RAM
     signal state : state_t := S_RESET;
 
     signal cmd      : std_logic_vector(3 downto 0) := CMD_NOP;
@@ -95,13 +113,22 @@ architecture rtl of sdram_controller is
     signal dqm      : std_logic_vector(1 downto 0) := "11";
     signal rd_lo    : std_logic_vector(15 downto 0) := (others => '0');
 
+    -- SDRAM clock-enable: high in normal operation, LOW only while parked in
+    -- self-refresh. Registered so the entry command and CKE fall on one edge.
+    signal sr_cke   : std_logic := '1';
+
 begin
     -- SDRAM command / bidir data
     sd_cs_n  <= cmd(3);
     sd_ras_n <= cmd(2);
     sd_cas_n <= cmd(1);
     sd_we_n  <= cmd(0);
-    sd_cke   <= '1';
+    sd_cke   <= sr_cke;
+    -- '1' from self-refresh entry, through the parked hold, until service is
+    -- fully restored (back in S_IDLE). A sequencer waits high before cutting
+    -- power / gating clocks, and waits low again before releasing the CPU.
+    suspended <= '1' when (state = S_SELF_ENTRY or state = S_SELF_HOLD
+                           or state = S_SELF_EXIT) else '0';
     sd_dqml  <= dqm(0);
     sd_dqmh  <= dqm(1);
     sd_dq    <= dq_out when dq_oe = '1' else (others => 'Z');
@@ -122,8 +149,12 @@ begin
             cmd    <= CMD_NOP;
             wb_ack <= '0';
 
-            -- refresh interval counter (runs once initialised)
-            if state = S_RESET or state = S_INIT_WAIT then
+            -- refresh interval counter (runs once initialised). Frozen while
+            -- parked in self-refresh: the device is refreshing itself, so the
+            -- controller must not queue a normal AUTO_REFRESH -- and clearing
+            -- ref_due here means it does not fire one the instant it resumes.
+            if state = S_RESET or state = S_INIT_WAIT
+               or state = S_SELF_ENTRY or state = S_SELF_HOLD or state = S_SELF_EXIT then
                 ref_cnt <= 0; ref_due <= '0';
             elsif ref_cnt >= T_REFI then
                 ref_due <= '1';
@@ -134,6 +165,7 @@ begin
             if reset = '1' then
                 state <= S_RESET; ready <= '0'; dq_oe <= '0'; dqm <= "11";
                 delay <= 0; init_ref <= 0; ref_cnt <= 0; ref_due <= '0';
+                sr_cke <= '1';
             else
                 case state is
 
@@ -176,7 +208,17 @@ begin
                     -- ---- normal operation --------------------------------
                     when S_IDLE =>
                         ready <= '1'; dq_oe <= '0'; dqm <= "11";
-                        if ref_due = '1' then
+                        -- Suspend takes priority: we only reach S_IDLE with every
+                        -- bank precharged (auto-precharge closes the row after
+                        -- each access), which is exactly the precondition for a
+                        -- clean self-refresh entry. Any access already accepted
+                        -- is in S_ACTIVE/READ/WRITE and finishes normally first,
+                        -- because those states never look at `suspend`.
+                        if suspend = '1' then
+                            -- self-refresh ENTRY: AUTO_REFRESH command with CKE
+                            -- dropping low on the same edge (both registered here).
+                            cmd <= CMD_REF; sr_cke <= '0'; state <= S_SELF_ENTRY;
+                        elsif ref_due = '1' then
                             cmd <= CMD_REF; delay <= T_RFC; ref_due <= '0'; ref_cnt <= 0;
                             state <= S_REFRESH;
                         elsif wb_cyc = '1' and wb_stb = '1' then
@@ -245,6 +287,32 @@ begin
 
                     when S_GAP =>
                         state <= S_IDLE;
+
+                    -- ---- suspend to RAM (self-refresh) -------------------
+                    when S_SELF_ENTRY =>
+                        -- The AUTO_REFRESH was issued on the way in and CKE is
+                        -- now low, so the device has entered self-refresh. cmd
+                        -- defaults to NOP here; CKE stays low because sr_cke is
+                        -- only ever reassigned on the way out.
+                        state <= S_SELF_HOLD;
+
+                    when S_SELF_HOLD =>
+                        -- Parked: CKE low, no commands, no acks. The SDRAM holds
+                        -- its contents by itself. Wait for the resume request.
+                        if suspend = '0' then
+                            sr_cke <= '1';       -- CKE high -> exit self-refresh
+                            delay  <= T_XSR;      -- tXSR before any command
+                            state  <= S_SELF_EXIT;
+                        end if;
+
+                    when S_SELF_EXIT =>
+                        -- CKE is high again; NOP for tXSR, then one AUTO_REFRESH
+                        -- (recommended after self-refresh) and back to service.
+                        if delay = 0 then
+                            cmd <= CMD_REF; delay <= T_RFC; state <= S_REFRESH;
+                        else
+                            delay <= delay - 1;
+                        end if;
 
                     when others =>
                         state <= S_RESET;
