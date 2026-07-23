@@ -1,7 +1,7 @@
 # OneChipBook-12 pin assignments (authoritative)
 
 FPGA: **Altera Cyclone EP1C12Q240** (12,060 LE, 239,616 bits M4K RAM), 240-pin PQFP.
-Confirm the exact speed grade from the chip marking — assumed **C8N** (Intel refs also list C6N).
+Speed grade **C8N CONFIRMED** — the TR Rev1.01 schematic names U1 as EP1C12Q240C8N.
 Source: *OneChipBook Series-12 Technical Reference, Rev 1.0* (8086YES!). All numbers below are FPGA pin numbers.
 
 ## Clock (confirmed from schematic p.17)
@@ -97,10 +97,57 @@ FPGA-side pin groups, for reference: 1#DB9 uses FPGA 1..7,
 ## DIP switches (×8)
 - SW1..8 = 53,54,55,56,57,58,59,60. SW1 & SW2 also drive the VGA line-scan generator.
 
-## Expansion slot (50-pin: 42 GPIO + RESET + power)
-GPIO FPGA pins: 122,123,124,125,126,127,128,131,132,133,134,135,136,137,138,
-139,140,141,143,156,158,159,160,161,162,163,164,165,166,167,168,169,170,173,
-174,175,176,177,178,144,179,180.  Pin15=RESET(153). 41/43 GND, 45/47 +5V, 48 +12V, 50 -12V, 49 Audio-L.
+## Expansion slots (50-pin, 42 GPIO + RESET + power) — full contact map, TR Rev1.01 p.9/p.11
+
+The INTERNAL card slot (item 17) and the EXTERNAL cartridge slot (item 4) carry
+THE SAME FPGA pins in parallel (TR p.5 states it; the two tables agree) with
+**ONE exception: contact 4 = FPGA 125 on the external slot but FPGA 121 on the
+internal slot** (both IOs exist with their own series resistors in the
+schematic, so this is a real difference, not a typo — treat contact 4 as
+slot-dependent). Only one slot usable at a time; the idle slot is a stub on
+every line. **Every slot IO passes through a 100Ω series resistor on the
+motherboard (R51–R94).** Only TWO ground contacts (41/43) serve all 42
+signals — mind simultaneous-switching noise on wide fast buses (slow slew,
+consider halving the link clock if flaky).
+
+| contact | FPGA | contact | FPGA |
+|---|------|---|------|
+| 1 | 122 | 2 | 123 |
+| 3 | 124 | 4 | **125 ext / 121 int** |
+| 5 | 126 | 6 | 127 |
+| 7 | 128 | 8 | 131 (DPCLK5) |
+| 9 | 132 | 10 | 133 |
+| 11 | 134 | 12 | 135 |
+| 13 | 136 | 14 | 137 |
+| 15 | RESET (153) | 16 | 138 |
+| 17 | 139 | 18 | 140 |
+| 19 | 141 | 20 | 143 (PLL2_OUTn) |
+| 21 | 156 | 22 | 158 |
+| 23 | 159 | 24 | 160 |
+| 25 | 161 | 26 | 162 |
+| 27 | 163 | 28 | 164 |
+| 29 | 165 | 30 | 166 |
+| 31 | 167 | 32 | 168 |
+| 33 | 169 | 34 | 170 (DPCLK4) |
+| 35 | 173 | 36 | 174 |
+| 37 | 175 | 38 | 176 |
+| 39 | 177 | 40 | 178 |
+| 41 | GND | 42 | 144 (PLL2_OUTp) |
+| 43 | GND | 44 | 179 |
+| 45 | +5V | 46 | 180 |
+| 47 | +5V | 48 | **+12V** |
+| 49 | Audio-L | 50 | **−12V** |
+
+Notes:
+- **PLL2_OUTp/n = FPGA 144/143 = contacts 42/20** (schematic U1: IO144/PLL2_OUTp,
+  IO143/PLL2_OUTn). Contact 42 sits between the GND contacts — ideal for a
+  forwarded clock output.
+- DPCLK5/DPCLK4 (FPGA 131/170, contacts 8/34) are dedicated clock-network
+  inputs on the Cyclone — use these if a card ever drives a clock INTO the FPGA.
+- **Audio-L (contact 49) ties into the board's SOUND_L analog path** — an
+  expansion card can inject audio into the built-in amplifier/speakers/volume
+  knob (mono; DC-block and attenuate to the 6-bit-ladder's level range).
+- ±12V on 48/50: keep card pins and probes away unless deliberately used.
 
 ## OSD / FN keys (handled by the keyboard MCU, independent of the FPGA)
 FN+1 LCD↔VGA, FN+3 backlight, FN+4 built-in↔external kbd, FN+F3/F4/F5 OSD menus, **FN+R = assert RESET**.
