@@ -17,6 +17,7 @@ FROM k_run     IMPORT  kopen,kclose,kread,kwrite,klseek,
 FROM Heap      IMPORT  ALLOCATE, DEALLOCATE;
 FROM StdIO     IMPORT  WriteString;
 FROM Strings   IMPORT  copy;   (* current API: was Str1 *)
+FROM Time      IMPORT  time;   (* real OS clock -- un-stubs C time() *)
 IMPORT  low: lowLevel;
 
 VAR    ft         : ARRAY [0..fmax] OF ADDRESS;
@@ -164,7 +165,9 @@ PROCEDURE _rmdir(pn:PCCH):INTEGER;    BEGIN RETURN fail END _rmdir;
 PROCEDURE _system(cmdl:PCCH):INTEGER; BEGIN RETURN fail END _system;
 PROCEDURE _perror():PCCH;             BEGIN RETURN pcch(ADR(errmsg),0) END _perror;
 PROCEDURE _look(i:INTEGER);           BEGIN END _look;
-PROCEDURE _time(tloc:PINT):INTEGER;   BEGIN RETURN 0 END _time;
+PROCEDURE _time(tloc:PINT):INTEGER;
+VAR ct:INTEGER;
+BEGIN ct:=time(); IF tloc#NIL THEN tloc^:=ct END; RETURN ct END _time;
 PROCEDURE _ctime(clock:PINT):PCCH;    BEGIN RETURN pcch(ADR(errmsg),0) END _ctime;
 PROCEDURE _iocntrl(fd,op:INTEGER; buf:PCCH):INTEGER; BEGIN RETURN fail END _iocntrl;
 PROCEDURE _setipt(ipt:INTEGER; flag:BOOLEAN); BEGIN END _setipt;
