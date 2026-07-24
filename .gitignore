@@ -43,6 +43,14 @@ vm/vhdl/onechipbook_kronos/card.img
 /sercmd_last.bin
 **/__pycache__/
 
+# --- Kronos3vm release-ZIP docs (ship with the distribution, not tracked here) ---
+/readme.eng.txt
+/readme.rus.txt
+/doc/*.pdf
+
+# --- machine-specific editor config ---
+.vscode/
+
 # --- pcc C toolchain: transient compiler logs + cpp intermediates (regen via build.sh) ---
 vm/pcc-host/**/*.err
 vm/pcc-host/**/*.pccerr
