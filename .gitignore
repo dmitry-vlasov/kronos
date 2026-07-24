@@ -32,6 +32,7 @@ vm/vhdl/tang_nano_kronos/boot_rom_aggregate.txt
 
 # --- scratch: disk images, deployed Kronos binaries, console dumps (regenerable) ---
 /*.dsk
+/boot.img
 /card.img
 vm/vhdl/onechipbook_kronos/card.img
 /*.cod
