@@ -26,14 +26,14 @@ std::string show_deque(const std::deque<char>& d) {
 
 int cO_lin::busyRead() {
     int ch = EMPTY;
-    //input_m.lock();
+    input_m.lock();
     if (!in.empty()) {
         //std:: cout << show_deque(in) << std::endl;
         ch = in.front();
         //std::cout << "CHAR (A): '" << (char)ch << "': " << std::hex << int(ch) << std::endl;
         in.pop_front();
     }
-    //input_m.unlock();
+    input_m.unlock();
     return ch;
 }
 
@@ -284,10 +284,10 @@ void cO_lin::kbdReader() {
         }
         std::cout << "CHAR (B): " << ch << ", deque: " << s << std::endl;
         */
-        //input_m.lock();
+        input_m.lock();
         in.push_back(ch);
         decode(ch);
-        //input_m.unlock();
+        input_m.unlock();
     }
 }
 
