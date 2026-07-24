@@ -1,7 +1,0 @@
-QUARTUS_VERSION = "11.0"
-# OneChipBook (Altera Cyclone EP1C12) Kronos CPU port.
-# The ORIGINAL Cyclone (EP1C12) is supported only up to Quartus II 11.0sp1 --
-# support was REMOVED in 11.1. (13.0sp1 is the last for Cyclone *II*, not I.)
-# Open this .qpf in Quartus II 11.0sp1 Web Edition.
-
-PROJECT_REVISION = "kronos_onechip"

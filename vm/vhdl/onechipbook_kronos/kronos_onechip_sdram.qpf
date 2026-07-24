@@ -1,4 +1,0 @@
-QUARTUS_VERSION = "11.0"
-# OneChipBook Kronos-with-SDRAM (M2). Cyclone EP1C12 -> Quartus II 11.0sp1.
-# Generate the `sdram_pll` (MegaWizard altpll) before compiling -- see the .qsf.
-PROJECT_REVISION = "kronos_onechip_sdram"
