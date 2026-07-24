@@ -1,5 +1,15 @@
 # M3b — booting the real Excelsior OS from SD
 
+> **STATUS — RESOLVED / SHIPPING.** M3b boots the real Excelsior OS on hardware and
+> runs as an interactive workstation (VGA console, PS/2 keyboard, SD read/write,
+> 2-way write-back cache, self-hosting C toolchain). The "Current status" and
+> iteration sections below are the **historical bring-up record** — the account of
+> how the memory_top / cache read-during-write boot fault was found and fixed (root
+> cause: the Cyclone M4K read-during-write hazard; fix: the cache bypass, later
+> superseded by the working 2-way cache). They are kept for their debugging value,
+> not as a description of the present state. See [README.md](README.md) for the
+> current, buildable picture.
+
 > **See also:** [`SUSPEND_TO_RAM.md`](SUSPEND_TO_RAM.md) — the suspend-to-RAM
 > sleep mode (SDRAM self-refresh + CPU freeze + DPMS screen-off, the
 > `sleeptime`/`sleep` OS commands, and the `0x7FF020`/`0x7FF021` registers).

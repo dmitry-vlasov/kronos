@@ -1,94 +1,116 @@
 # Kronos on the OneChipBook (Altera Cyclone EP1C12)
 
-Port of the Kronos CPU to the OneChipBook 1.2 (Altera Cyclone **EP1C12**, 32 MB
-SDRAM, 1024×768 VGA, PS/2 keyboard, SD). Goal: boot the real Excelsior OS and run
-it as an interactive workstation — the 32 MB SDRAM clears the RAM wall that capped
-the Tang Nano 9K.
+Port of the Kronos CPU **and the real Excelsior OS** to the OneChipBook 1.2 — an
+Altera Cyclone **EP1C12** board (2011-era Cyclone I) with 32 MB SDRAM, 1024×768
+VGA, a PS/2 port and a microSD slot.
 
-## Status — core port (this stage)
+It is a working interactive workstation: the board boots the genuine Excelsior iV
+OS from the SD card into SDRAM, brings up a VGA text console and a PS/2 keyboard,
+lets you log in and run commands, and reads **and writes** the SD card — all on
+real silicon. The Kronos C toolchain even self-hosts on it.
 
-The **vendor-neutral Kronos core** (CPU + 4-way caches + 80 Kbit microcode ROM) is
-ported to Altera and proven to boot in simulation. What changed vs. the Xilinx/
-Gowin builds:
+## What works (on hardware)
 
-| Piece | Xilinx/Gowin | OneChipBook (Altera) |
-|-------|--------------|----------------------|
-| Microcode ROM (2048×40) | inferred | **unchanged** — inferred, maps to M4K |
-| `BlockRam` (4× in cache) | `RAMB16_S36_S36` primitive | **inferred** dual-port → M4K ([src/BlockRam.vhdl](src/BlockRam.vhdl)) |
-| `DistrRam` (4× in stack) | `RAM16X1D` primitive | **inferred** → LUT/MLAB ([src/DistrRam.vhdl](src/DistrRam.vhdl)) |
-| Boot image into RAM | Gowin: boot-copy FSM (no init) | **direct RAM init** — Quartus honours it |
-| `trace` (textio) | `true` | `false` for synthesis ([src/KronosTypes.vhdl](src/KronosTypes.vhdl)) |
-| Clock | DCM / Gowin rPLL | altpll *(added with the board)* |
+- **Boots the real OS** from microSD into SDRAM (address bus widened to 23 bits →
+  up to **31.75 MB** usable; see the RAM-extension notes in the design doc).
+- **VGA text console** — 1024×768, 128×50 chars, 8×14 font, ANSI escapes + scrolling.
+  The system clock *is* the pixel clock (no separate video PLL needed for text).
+- **PS/2 keyboard** — scan-set-2 decoded into the DL11 console receiver.
+- **Data cache** — 2-way set-associative, write-back (best ~15 k dhrystones, ≈7×
+  the uncached core).
+- **microSD** — multi-partition card (MBR): boot + system + a native Excelsior
+  sources volume + a FAT16 exchange partition. Reads and writes.
+- **Serial console** — bidirectional 3.3 V TTL @ 57600 on the DB9 (see pinout doc).
+- **Suspend-to-RAM** sleep mode (SDRAM self-refresh; wake on any PS/2 key).
+- **Real-time clock** via the io2 bridge (survives disk access; year/day/time).
 
-The one inferred memory file is shared by **both** Quartus (M4K) and GHDL (sim).
+Default build config (in [src/OneChipBookM3bTop.vhdl](src/OneChipBookM3bTop.vhdl)):
+system PLL on at **25.77 MHz** (`SYS_PLL_ON`, ×6/5 of the 21.477 MHz oscillator)
+and suspend enabled (`SUSPEND_EN`). Flip those generics off to fall back to the
+21.477 MHz / no-sleep configuration.
+
+## The two buildable projects
+
+| Quartus project | Top entity | Purpose |
+|-----------------|------------|---------|
+| `kronos_onechip_m3b` | `OneChipBookM3bTop` | **The workstation** — CPU + SDRAM + cache + microcode + `sd_disk_controller` + DL11 console + VGA + PS/2. Boots the OS from SD. |
+| `expansion_beacon`   | `expansion_beacon` | Pin-ID beacon for bringing up the Tang Nano 9K video/audio expansion card (see [../tang9k_card/DESIGN.md](../tang9k_card/DESIGN.md)). |
+
+(The earlier M0–M2 bring-up projects — core-fit, SDRAM, and SD diagnostics — were
+one-shot scaffolding and have been removed now that M3b subsumes them. They remain
+in git history.)
 
 ## Build (Quartus)
 
-The EP1C12 is the *original* Cyclone — supported only up to **Quartus II 11.0sp1**
-(removed in 11.1; note 13.0sp1 is the last for Cyclone *II*, not I). Not modern
-Quartus Prime. Open [kronos_onechip.qpf](kronos_onechip.qpf), then Compile. This
-synthesises [OneChipKronos](src/OneChipKronos.vhdl) — Kronos + caches + microcode +
-a 1024-word init'd bring-up RAM holding the stub booter — to confirm the core
-**fits the EP1C12** and meets timing.
+The EP1C12 is the *original* Cyclone, supported only up to **Quartus II 11.0sp1**
+(dropped in 11.1; 13.0sp1 is the last for Cyclone *II*, not I) — not modern Quartus
+Prime. Device is `EP1C12Q240C8` (no "N" suffix in 11.0; C8 = slowest/safest grade).
+Pins come from the board schematic — see [ONECHIPBOOK_PINOUT.md](ONECHIPBOOK_PINOUT.md).
 
-Device is `EP1C12Q240C8` (Quartus 11.0 has no "N" suffix; C8 = slowest/safest grade).
-Pins are set from the board schematic — see [ONECHIPBOOK_PINOUT.md](ONECHIPBOOK_PINOUT.md).
+Headless compile:
+
+```sh
+~/altera/11.0/quartus/bin/quartus_sh --flow compile kronos_onechip_m3b
+```
+
+**Then build the EPCS configuration image explicitly** — `--flow compile` does *not*
+regenerate the serial-flash `.pof`, so a stale image gets flashed if you skip this:
+
+```sh
+quartus_cpf -c -d EPCS4 output_files/kronos_onechip_m3b.sof output_files/kronos_onechip_m3b.pof
+```
+
+Program the `.pof` to the on-board EPCS with the USB-Blaster, unplug the Blaster,
+and power-cycle so the FPGA configures from flash.
 
 ### Installing Quartus 11.0 on a modern Linux
 
 The 2011 32-bit installer crashes on modern distros ("ImportError: No module named
 _md5"). [tools/install_quartus11_linux.sh](tools/install_quartus11_linux.sh) works
-around it (LD_PRELOAD the installer's own OpenSSL 0.9.8 + the system 32-bit zlib,
-and call `altera_installer_cmd` directly). The installed tools then run natively —
-no workaround needed for `quartus_sh`/`quartus_map`/`quartus_fit`.
-
-### Headless compile (no GUI)
-
-```sh
-~/altera/11.0/quartus/bin/quartus_sh --flow compile kronos_onechip
-```
-
-### M4K budget (why the bring-up RAM is only 1024 words)
-
-Microcode (~20 M4K) + 4 cache `BlockRam` (~16) + 1024×32 RAM (~8) ≈ 44 of the
-EP1C12's 52 M4K. The **real** design moves main memory to external SDRAM, freeing
-the internal RAM entirely — so the full design has ample M4K headroom.
+around it (LD_PRELOAD the installer's OpenSSL 0.9.8 + system 32-bit zlib, then call
+`altera_installer_cmd` directly). The installed tools run natively afterwards.
 
 ## Simulate
 
 ```sh
-cd sim && bash compile_onechip.sh
-# -> *** PASS: ported core booted -- fetched code, wrote '#', halted ***
+cd sim && bash compile_onechip_m3b.sh          # boots the modelled SD boot chain
+bash run_sdram_checks.sh                        # SDRAM controller / suspend checks
 ```
 
-Uses the `*_sim.vhdl` CPU variants (the real `cpu/` files don't compile under GHDL
-due to a textio `write()` overload — Quartus is unaffected) plus the **same**
+The sim uses the `*_sim.vhdl` CPU variants (the real `cpu/` files don't compile
+under GHDL due to a textio `write()` overload — Quartus is unaffected) plus the same
 inferred Altera memory the synthesis build uses.
 
-## M0 done on hardware; M2 (SDRAM) sim-verified
+## Build the SD card
 
-- **M0** (blink/boot from M4K) — flashed, runs on the board ✓
-- **M2** — the CPU boots from the **32 MB SDRAM** ([OneChipKronosSDRAM](src/OneChipKronosSDRAM.vhdl)):
-  `sdram_controller` (Wishbone SDR controller) + a boot-copy FSM that fills SDRAM
-  from an M4K image, then the CPU warm-restarts out of SDRAM. Sim-verified
-  (`sim/compile_onechip_sdram.sh` → PASS). **This clears the RAM wall** — the OS
-  can fit. Synthesis project: `kronos_onechip_sdram.{qpf,qsf,sdc}`.
+```sh
+python3 mkxd.py    ...   # format/populate native Excelsior volumes
+python3 mkcard.py  ...   # assemble the multi-partition card image (MBR)
+sudo dd if=card.img of=/dev/sdX bs=1M      # write to the microSD
+```
 
-### M2 hardware bring-up
+`card.img` and the `*.dsk` volume images are build outputs (git-ignored).
 
-1. **Generate the PLL** in Quartus (MegaWizard → altpll), name it `sdram_pll`:
-   inclk0 = 21.48 MHz; c0 = 21.48 MHz 0°; **c1 = 21.48 MHz, −90°** (SDRAM clock,
-   pin 38); enable `locked`. Add the generated file to the `.qsf` (uncomment the line).
-2. Compile `kronos_onechip_sdram` (11.0sp1) → `.pof`, flash as in M0.
-3. Watch the LEDs: **LED1 blink**, **LED2** = SDRAM ready, **LED3** = boot image
-   copied, **LED4** = CPU fetched code from SDRAM, **LED5** = wrote `#`, **LED6** = halted.
-4. If reads are wrong, **tune** `SD_READ_LAT` (in the top's generic) and the PLL c1
-   phase together — the classic SDRAM read-capture alignment.
+## Directory layout
 
-## Next stages
+```
+src/                 synthesizable VHDL (OneChipBookM3b* top, cache, SDRAM, DL11,
+                     VGA console, PS/2, sd_disk_controller, suspend, PLLs, font ROM)
+sim/                 GHDL testbenches + compile scripts (m3b boot, SDRAM, suspend)
+tools/               host utilities (font ROM gen, column patcher, UART capture,
+                     Quartus 11 installer)
+os_util/             Excelsior-side Modula sources (sleep/suspend helpers)
+mkcard.py, mkxd.py   SD card + Excelsior-volume image builders
+*.qpf / *.qsf / *.sdc Quartus projects for the two buildable designs
+```
 
-3. **SD boot** — `sd_reader` + `sd_boot_loader` are written and vendor-neutral
-   (see `../tang_nano_kronos`); load the real OS image into SDRAM, then boot it.
-4. **VGA** text console + **PS/2** keyboard — first interactive I/O (reuse OneChipMSX).
-5. Re-test the **data cache** on Altera silicon (its Gowin read-corruption bug may
-   not recur; its altsyncram RDW is DONT_CARE now).
+## Design docs
+
+- [M3B_DESIGN.md](M3B_DESIGN.md) — the M3b architecture: the Kronos instruction-set
+  gap, VM semantics, boot flow, MBR disk layout, and the bring-up debugging record.
+- [ONECHIPBOOK_PINOUT.md](ONECHIPBOOK_PINOUT.md) — authoritative FPGA pin map,
+  including the expansion-slot contacts used by the video card.
+- [SUSPEND_TO_RAM.md](SUSPEND_TO_RAM.md) — the sleep-mode design (SDRAM self-refresh
+  + inactivity sequencer + wake logic).
+- [../tang9k_card/DESIGN.md](../tang9k_card/DESIGN.md) — the Tang Nano 9K video/audio
+  expansion card intended to run DOOM.
