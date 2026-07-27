@@ -149,6 +149,48 @@ address and the signature could not come out zero.
   18-cycle minimum period that is ~147 MB/s per channel and ~295 MB/s
   aggregate, against the OneChipBook's ~6.7 MB/s.
 
+### 2.0a PHASE 2 GATE — MEASURED on a real boot trace (2026-07-27)
+
+852,180 memory accesses tapped at the arbitrated Wishbone during a real
+Excelsior boot in GHDL, with the **direct-mapped** cache §4b forces on this
+board, disk DMA included. Costs measured from the RTL, not estimated: read hit
+74 ns, read miss 592 ns, write 370 ns, OneChipBook ~596 ns.
+
+| policy | burst | entries | hit | ns/access | vs OneChipBook |
+|---|---|---:|---:|---:|---:|
+| **as built** | 32 B | 2 | 40.4% | 263 | **2.26x** |
+| write-combine | 32 B | 2 | 87.3% | 129 | 4.60x |
+| write-combine | 64 B | 2 | 93.6% | 102 | **5.84x** |
+
+**The gate is met: the burst buffer works and the port is worth building.**
+Even as built the 9K is 2.26x the OneChipBook despite the direct-mapped cache
+and despite a miss being merely level with SDRAM — the buffer is carrying the
+whole margin, exactly as §2.4 predicted it would have to.
+
+**Three findings that change the design rather than confirm it:**
+
+* **Write-combining is worth another ~2.5x** (2.26x -> 5.84x). The controller as
+  built serves READ hits only, so every store is its own masked burst. Absorbing
+  writes with per-word dirty bits and flushing each dirty entry as ONE masked
+  burst captures locality that is currently discarded. This is the single
+  largest improvement available and it is not implemented.
+* **`BUF_ENTRIES = 2` is exactly right, and not arbitrary.** Under
+  write-combining 1 entry gives 6.8% hit / 487 ns, 2 gives 87.3% / 129 ns, and
+  3 or more add nothing. The read and write streams interleave, so each needs
+  an entry — one is catastrophic, three is waste.
+* **64-byte bursts are worth ~1.27x over 32 B** (129 -> 102 ns). Combined with
+  phase 1's finding that bursts are critical-word-first — so burst size costs
+  nothing in latency — this settles the question left open in
+  `PSRAM_IP_SETUP.md` §4a in favour of regenerating the IP at 64 B.
+
+**Caveat on the trace, stated plainly:** the run reached its 500 ms limit
+without printing `Loaded OK`, so this is the boot loader, the SD image load and
+early execution — not a fully booted OS running user programs. The read
+fraction rises from 35% to 50% across the trace and the hit rate with it, so a
+longer trace would if anything favour the buffer further; but the steady state
+of a running OS has not been sampled, and these numbers should be re-taken once
+phase 3 boots.
+
 ### 2.1a The IP's user protocol — MEASURED 2026-07-27
 
 None of this is documented: the core is encrypted, Gowin's own reference driver
