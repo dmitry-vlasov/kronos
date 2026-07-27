@@ -43,7 +43,8 @@ entity psram_channel_model is
         ADDR_BITS  : integer := 21;   -- 16-bit words; 2**21 x 2 B = 4 MB
         READ_LAT   : integer := 17;   -- measured: cmd_en -> first rd_data_valid
         MIN_PERIOD : integer := 18;   -- measured: 16 fails, 18 passes
-        CALIB_CYC  : integer := 64    -- shortened for simulation
+        CALIB_CYC  : integer := 64;   -- shortened for simulation
+        BURST_W    : integer := 8     -- 32-bit beats per burst: 8 = 32 B, 16 = 64 B
     );
     port (
         clk           : in  std_logic;
@@ -116,7 +117,7 @@ begin
                     since_cmd := 0;
 
                     if cmd = '1' then
-                        wr_left := 8;
+                        wr_left := BURST_W;
                         wr_addr := to_integer(unsigned(addr));
                         rd_pend := -1; rd_left := 0;
                     else
@@ -130,7 +131,7 @@ begin
                 -- Beat 0 lands on the SAME cycle as cmd_en, which is why this
                 -- runs after the command block above and not before it.
                 if wr_left > 0 then
-                    a := (wr_addr + 2*(8 - wr_left)) mod 2**ADDR_BITS;
+                    a := (wr_addr + 2*(BURST_W - wr_left)) mod 2**ADDR_BITS;
                     if poisoned then
                         -- corrupt rather than skip: a controller that violates
                         -- spacing must FAIL a data check, not silently no-op
@@ -159,12 +160,12 @@ begin
                 if rd_pend > 0 then
                     rd_pend := rd_pend - 1;
                     if rd_pend = 0 then
-                        rd_left := 8;
+                        rd_left := BURST_W;
                     end if;
                 end if;
 
                 if rd_left > 0 then
-                    a := (rd_addr + 2*(8 - rd_left)) mod 2**ADDR_BITS;
+                    a := (rd_addr + 2*(BURST_W - rd_left)) mod 2**ADDR_BITS;
                     if poisoned then
                         rd_data <= (others => 'X');
                     else
@@ -194,6 +195,9 @@ end architecture model;
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
+
+library work;
+use work.psram_cfg.all;
 
 entity PSRAM_Memory_Interface_HS_2CH_Top is
     port (
@@ -243,6 +247,7 @@ begin
     clk_out <= ps_clk;
 
     ch0 : entity work.psram_channel_model
+        generic map (BURST_W => work.psram_cfg.BURST_W)
         port map (clk => ps_clk, rst_n => rst_n,
                   cmd => cmd0, cmd_en => cmd_en0, addr => addr0,
                   wr_data => wr_data0, data_mask => data_mask0,
@@ -250,6 +255,7 @@ begin
                   init_calib => init_calib0);
 
     ch1 : entity work.psram_channel_model
+        generic map (BURST_W => work.psram_cfg.BURST_W)
         port map (clk => ps_clk, rst_n => rst_n,
                   cmd => cmd1, cmd_en => cmd_en1, addr => addr1,
                   wr_data => wr_data1, data_mask => data_mask1,

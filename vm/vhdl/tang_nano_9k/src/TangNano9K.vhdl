@@ -274,7 +274,28 @@ begin
     dma_ack   <= mem_ack and granted_dma;
 
     mem : entity work.psram_controller
-        generic map (ADDR_BITS => ADDR_BITS, BUF_ENTRIES => 2, WORDS_BURST => 8)
+        generic map (ADDR_BITS => ADDR_BITS, BUF_ENTRIES => 2,
+                     -- BURST SIZE: 8 = 32 B (src/psram_ip), 16 = 64 B
+                     -- (src/psram_ip2). Both are generated, both pass the full
+                     -- test suite, and switching is three lines: this generic,
+                     -- the .v path in kronos9k.tcl, and sim/psram_cfg.vhdl.
+                     --
+                     -- Measured on the real boot trace with per-size costs:
+                     --            32 B     64 B
+                     --   perf     3.58x    4.11x   vs the OneChipBook
+                     --   logic    7,372    7,472
+                     --   CLS      3,925    4,017
+                     --   clk_27   28.378   27.242  MHz achieved, 27.0 required
+                     --
+                     -- 64 B is faster and it is what the phase-2 analysis
+                     -- argued for -- but it leaves the CPU clock 0.9% of margin,
+                     -- and phase 1 measured the placer swinging +-10 MHz on
+                     -- identical source. Staying at 32 B until the machine
+                     -- BOOTS: debugging a design that does not work on a build
+                     -- that might also be marginal is a bad trade for 1.15x.
+                     -- Revisit after reclaiming logic from sd_disk_controller
+                     -- (2,144 LC, 1,252 registers, zero memory bits).
+                     WORDS_BURST => 8)
         port map (
             clk => clk, reset => reset,
             memory_clk => memory_clk, pll_lock => pll_lock,

@@ -36,7 +36,7 @@ SRC=../src
 run_case () {
     local name="$1" ctrl="$2" expect="$3"
     rm -rf work_chk && mkdir work_chk
-    ghdl -a $STD --workdir=work_chk psram_model.vhdl $SRC/BlockRamDC.vhdl \
+    ghdl -a $STD --workdir=work_chk psram_cfg.vhdl psram_model.vhdl $SRC/BlockRamDC.vhdl \
         "$ctrl" tb_psram_ctrl.vhdl \
         > /dev/null 2>&1 || { echo "  $name: ANALYSIS ERROR"; return 1; }
     if timeout 600 ghdl -r $STD --workdir=work_chk tb_psram_ctrl \
@@ -77,7 +77,7 @@ run_case "2 stale-buffer" /tmp/pc_stale.vhdl FAIL || bad=1
 # MODEL directly instead; that is what the claim was really about.
 echo "  -- model spacing (tb_psram_model) --"
 rm -rf work_chk && mkdir work_chk
-ghdl -a $STD --workdir=work_chk psram_model.vhdl tb_psram_model.vhdl >/dev/null 2>&1
+ghdl -a $STD --workdir=work_chk psram_cfg.vhdl psram_model.vhdl tb_psram_model.vhdl >/dev/null 2>&1
 if timeout 300 ghdl -r $STD --workdir=work_chk tb_psram_model \
         -gVIOLATE=false --stop-time=1ms 2>&1 | grep -q "PASS"; then
     echo "  [ok]   3a legal spacing  -> clean"

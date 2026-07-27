@@ -1,6 +1,7 @@
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
+use work.psram_cfg.all;
 
 -- ============================================================================
 -- Directed correctness test for psram_controller against the behavioural model.
@@ -26,6 +27,9 @@ end tb_psram_ctrl;
 
 architecture tb of tb_psram_ctrl is
     constant ADDR_BITS : integer := 21;
+    -- 8 = 32 B burst, 16 = 64 B. Both must pass; the IP is generated at one of
+    -- them and the controller must not silently assume either.
+    constant WORDS_BURST : integer := 8;
 
     signal clk      : std_logic := '0';   -- 27 MHz CPU clock
     signal memclk   : std_logic := '0';   -- 2x the IP user clock
@@ -59,7 +63,8 @@ begin
     memclk <= not memclk after 3.014 ns when not done else '0';   -- ~165.9 MHz
 
     dut : entity work.psram_controller
-        generic map (ADDR_BITS => ADDR_BITS, BUF_ENTRIES => 2)
+        generic map (ADDR_BITS => ADDR_BITS, BUF_ENTRIES => 2,
+                     WORDS_BURST => WORDS_BURST)
         port map (
             clk => clk, reset => reset, memory_clk => memclk, pll_lock => '1',
             wb_adr => wb_adr, wb_dat_i => wb_dat_i, wb_dat_o => wb_dat_o,
@@ -136,6 +141,13 @@ begin
             end if;
         end procedure;
     begin
+        -- The model's burst width comes from psram_cfg, the controller's from a
+        -- generic. If they drift, the simulation models a machine that does not
+        -- exist -- so refuse to run rather than report a meaningless result.
+        assert WORDS_BURST = work.psram_cfg.BURST_W
+            report "WORDS_BURST (" & integer'image(WORDS_BURST)
+                 & ") /= psram_cfg.BURST_W (" & integer'image(work.psram_cfg.BURST_W)
+                 & ") -- model and IP disagree" severity failure;
         wait for 200 ns; reset <= '0';
         wait until ready = '1';
         wait until rising_edge(clk);

@@ -117,6 +117,9 @@ end psram_controller;
 
 architecture rtl of psram_controller is
 
+    -- NO generic here: the real IP bakes its burst length in at generation and
+    -- Gowin rejects a generic the entity does not have. The simulation model
+    -- learns it from sim/psram_cfg.vhdl instead.
     component PSRAM_Memory_Interface_HS_2CH_Top
         port (
             clk             : in  std_logic;

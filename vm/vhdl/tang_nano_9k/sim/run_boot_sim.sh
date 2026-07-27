@@ -20,7 +20,7 @@ ghdl -a $STD $W $S/BlockRam_sim.vhdl $SRC/DistrRam.vhdl
 ghdl -a --std=93 -fsynopsys -frelaxed $W $CPU/uCmdBits.vhdl $CPU/KronosTypes.vhdl $SRC/Microcode.vhdl
 ghdl -a $STD $W $CPU/ALU.vhdl $S/Decode_sim.vhdl $S/InstructionCache_sim.vhdl \
                 DataCacheFM_dm.vhdl $S/DataStorage_ocb_sim.vhdl $S/Kronos_sim.vhdl
-ghdl -a $STD $W rPLL_sim.vhdl ../src/BlockRamDC.vhdl psram_model.vhdl ../src/psram_controller.vhdl
+ghdl -a $STD $W psram_cfg.vhdl rPLL_sim.vhdl ../src/BlockRamDC.vhdl psram_model.vhdl ../src/psram_controller.vhdl
 ghdl -a $STD $W $S/sd_reader_turbo.vhdl $SRC/sd_disk_controller.vhdl \
                 $SRC/dl11_console.vhdl $S/sd_model_xd0.vhdl \
                 ../src/TangNano9K.vhdl tb_kronos9k.vhdl

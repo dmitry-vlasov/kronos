@@ -22,11 +22,19 @@ confirm the two agree. Believe the RTL if they ever differ.
 """
 import sys, collections
 
-HIT_NS, MISS_NS, WRITE_NS, OCB_NS = 74.0, 592.0, 370.0, 596.0
+# MEASURED per burst size in tb_psram_ctrl. They are NOT the same for both, and
+# the first version of this script assumed they were -- which is what made 64 B
+# look like a straight 1.27x win. A 64 B burst is 16 beats, not 8, so both a
+# miss and a flush cost more; the higher hit rate has to pay for that.
+#                 hit    miss   flush
+COST = {8:  (111.0, 629.0, 370.0),
+        16: (111.0, 703.0, 481.0)}
+OCB_NS = 596.0
 
 
 def as_built(trace, entries, wpb):
-    """What psram_controller does today: read-allocate, write-through."""
+    """Read-allocate, write-through (the pre-phase-2 policy)."""
+    HIT_NS, MISS_NS, WRITE_NS = COST[wpb]
     tags, victim, ns, hits = [], 0, 0.0, 0
     for addr, op in trace:
         tag = addr // wpb
@@ -55,6 +63,7 @@ def write_combine(trace, entries, wpb):
     the same value. The as-built policy needs it too, but write-combining makes
     it load-bearing for every store in the machine. Verify it on hardware before
     adopting this policy (psram_controller.vhdl header)."""
+    HIT_NS, MISS_NS, WRITE_NS = COST[wpb]
     tags, dirty, victim, ns, hits = [], [], 0, 0.0, 0
     for addr, op in trace:
         tag = addr // wpb
