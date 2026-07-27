@@ -163,7 +163,7 @@ architecture rtl of psram_soak is
 
     -- ---------------------------------------------------------- test FSM
     type state_t is (S_WAIT_CALIB, S_SYNC, S_FREQ, S_CAL, S_T1_WRITE, S_T1_READ,
-                     S_T1_CAPTURE, S_DONE, S_IDLE);
+                     S_T1_CAPTURE, S_T1_EMIT, S_DONE, S_IDLE);
     signal state : state_t;
 
     type tag_t is (T_SYNC, T_FRQM, T_FRQP, T_CAL, T_BST, T_DONE);
@@ -178,6 +178,12 @@ architecture rtl of psram_soak is
     -- almost impossible to capture: you had to press reset inside a three
     -- second window with the port already open. It now loops.
     signal rerun_ctr : unsigned(25 downto 0) := (others => '0');
+    -- A burst is 8 beats arriving back to back; the reporter needs ~11
+    -- character-times per record. Capture the whole burst into a buffer first,
+    -- then emit at leisure.
+    type burst_t is array(0 to 7) of std_logic_vector(31 downto 0);
+    signal burst_buf : burst_t;
+    signal cap_idx   : integer range 0 to 7 := 0;
 
     -- record handshake, ps_clk -> clk_27mhz. tag/val are held stable while the
     -- request is outstanding, so only the toggles need synchronising.
@@ -360,26 +366,48 @@ begin
                     idx <= 0;
 
                 when S_T1_WRITE =>
-                    cmd_q    <= "11";                  -- write
-                    cmd_en_q <= "11";
-                    addr_q   <= std_logic_vector(to_unsigned(idx, 21));
-                    wr_q     <= X"1000000" & std_logic_vector(to_unsigned(idx, 4));
+                    -- ONE burst-write command, then 8 consecutive data beats.
+                    -- The previous build pulsed cmd_en on all 8 cycles with a
+                    -- different address each time -- 8 overlapping 32-byte
+                    -- burst commands, which is why nothing we wrote ever
+                    -- landed and the read-back returned calibration residue.
+                    cmd_q  <= "11";                       -- write
+                    addr_q <= (others => '0');
+                    if idx = 0 then
+                        cmd_en_q <= "11";
+                    end if;
+                    -- Each 32-bit beat carries its two HALFWORD indices, so any
+                    -- rotation or half-word offset in the read-back is obvious
+                    -- at a glance: beat i = (2i+1)<<16 | 2i.
+                    wr_q <= std_logic_vector(to_unsigned(2*idx + 1, 16)) &
+                            std_logic_vector(to_unsigned(2*idx, 16));
                     if idx = 7 then idx <= 0; state <= S_T1_READ;
                     else idx <= idx + 1; end if;
 
                 when S_T1_READ =>
-                    cmd_q    <= "00";                  -- read
-                    cmd_en_q <= "01";                  -- channel 0
-                    addr_q   <= std_logic_vector(to_unsigned(idx, 21));
+                    cmd_q    <= "00";                     -- read
+                    cmd_en_q <= "01";                     -- channel 0
+                    addr_q   <= (others => '0');
+                    cap_idx  <= 0;
                     state    <= S_T1_CAPTURE;
 
                 when S_T1_CAPTURE =>
                     if ps_valid(0) = '1' then
-                        tag <= T_BST; val <= ps_rd0;
-                        req_tog <= not req_tog; rec_pending <= '1';
-                        if idx = 7 then idx <= 0; state <= S_DONE;
-                        else idx <= idx + 1; state <= S_T1_READ; end if;
+                        burst_buf(cap_idx) <= ps_rd0;
+                        if cap_idx = 7 then
+                            cap_idx <= 0;
+                            idx     <= 0;
+                            state   <= S_T1_EMIT;
+                        else
+                            cap_idx <= cap_idx + 1;
+                        end if;
                     end if;
+
+                when S_T1_EMIT =>
+                    tag <= T_BST; val <= burst_buf(idx);
+                    req_tog <= not req_tog; rec_pending <= '1';
+                    if idx = 7 then idx <= 0; state <= S_DONE;
+                    else idx <= idx + 1; end if;
 
                 when S_DONE =>
                     tag <= T_DONE; val <= X"0000000" & "00" & ps_calib;

@@ -494,10 +494,18 @@ the data path: x8 DDR moves 16 bits per memory clock, and `4 * DQ_WIDTH = 32`
 bits per user beat = two memory clocks. The board oscillator is 27 MHz, which is
 not a divisor of 83.
 
-> An earlier revision guessed 41.5 MHz from a `CLK_RATIO` of 4. The RTL says the
-> divider is fixed at 2, and the IP dialog **offers no CLK Ratio field at all**
-> for this device (confirmed 2026-07-27) — which is the same fact from the other
-> side. 83 MHz it is, and there is nothing to select.
+> **MEASURED ON HARDWARE 2026-07-27 and confirmed.** The soak test counts each
+> clock against exactly 27,000,000 board cycles and reports Hz/2048:
+> `FRQM=00013C59` = 80,985 -> **165.857 MHz**, exactly the PLL target, and
+> `FRQP=00009E2D` = 40,493 -> **82.93 MHz**, exactly `memory_clk / 2` (the one
+> LSB is gate-boundary quantisation). The RTL, the timing report and the
+> hardware all agree.
+>
+> An intermediate revision of this document claimed clk_out was ~41.5 MHz,
+> inferred from a garbled terminal capture. That was wrong and is withdrawn --
+> the bytes it rested on were miniterm's UTF-8 replacement characters, not data.
+> The console was fine at 57600 the whole time; the fault was in reading a
+> mangled rendering instead of capturing raw bytes.
 
 There are two ways out and only one of them is safe:
 
@@ -633,8 +641,20 @@ spend the remaining logic on HDMI.
    independent user ports**, not one wide bus — see §2.3.
 2. ~~`ADDR_WIDTH` semantics~~ → 21 bits per channel counting **16-bit words**
    over 4 MB (`2^21 x 2 B x 2 ch = 8 MB`). Kronos word address maps to `addr`
-   shifted left one, `addr[0] = 0` — **derived, and phase 1 must confirm the
-   stride before the CPU depends on it.**
+   shifted left one, `addr[0] = 0`. **MEASURED ON HARDWARE 2026-07-27 — no
+   longer derived.** Reading successive addresses returned a 16-bit sliding
+   window:
+
+   ```
+   BST =000055AA      addr 1 = [0000][55AA]
+   BST =55AA33CC      addr 2 = [55AA][33CC]
+   BST =33CC0000      addr 3 = [33CC][0000]
+   ```
+
+   Each step advances by exactly ONE 16-bit halfword inside the 32-bit beat,
+   which is only consistent with a 16-bit word address. **So the capacity is
+   8 MB, not 16 MB, and `address_size` stays 21** — question 8a is closed and
+   the free-memory upside is not there.
 
 3. ~~Legal `CLK_RATIO` values~~ → **no such option exists** for this device. The
    user clock is fixed at `memory_clk / 2` = **83 MHz**. `Initial Latency` is
@@ -655,14 +675,10 @@ spend the remaining logic on HDMI.
 
 ### 8a. New questions the generated IP raised
 
-* **Actual capacity.** The `.ipc` names `MEMORY_TYPE=W955D8MBYA`, not the
-  `W955D8MKY-6I` the IP doc advertised. With `ADDR_WIDTH = 21` the density is
-  either 4 MB/channel (16-bit word addressing → 8 MB total, matching Gowin's
-  documented 64 Mb) or 8 MB/channel (32-bit word addressing → **16 MB total**).
-  The documented capacity says the former and the plan assumes it. Phase 1
-  settles it with an aliasing probe — write at 0 and at the 4 MB boundary and see
-  whether they collide. **If it is 16 MB, that is free memory and
-  `address_size` becomes 22.** Do not plan on it; do measure it.
+* ~~**Actual capacity.**~~ **CLOSED 2026-07-27 by measurement: 8 MB.** `addr`
+  counts 16-bit words, proven by the halfword-sliding read-back above, so a
+  channel is 4 MB and the pair is 8 MB — matching Gowin's documented 64 Mb.
+  `address_size` stays 21 and there is no free memory to collect.
 * **`DISABLE_IO=true`.** The IP does not instantiate the pad buffers, so the top
   level must declare the `O_psram_*` / `IO_psram_*` ports itself (per the
   generated `_tmp.v` template). Whether the `.cst` also needs `IO_LOC` lines for
