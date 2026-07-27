@@ -122,7 +122,31 @@ not a bring-up requirement.
 
 Generate into `vm/vhdl/tang_nano_9k/src/psram_ip/`.
 
-## 4a. Burst Mode — why 32
+## 4b. REGENERATE AT 64 BYTES (2026-07-27)
+
+Phase 2 settled this. Regenerate the IP with **Burst Mode = 64**, everything
+else unchanged, into the same directory.
+
+The §4a argument for 32 B rested on three points and two of them have now been
+measured away:
+
+* *"Latency to the first word is identical at every burst size, so a larger
+  burst buys only buffer coverage."* — True, and phase 1 confirmed bursts are
+  **critical-word-first**, so 64 B costs nothing in latency to the word the CPU
+  waits for.
+* *"Channel occupancy — a larger burst holds the channel 4x longer."* — Real,
+  but phase 2's boot trace shows it does not bite: 64 B is **1.27x faster**
+  than 32 B on real traffic (129 → 102 ns/access with write-combining, 263 →
+  248 ns as built).
+* *"Flip-flops — a buffer entry is burst-sized registers."* — Still true, and
+  now affordable: phase 2 also showed **2 entries is the right count** (1 is
+  catastrophic, 3+ add nothing), so 64 B x 2 entries is 1,024 FF of the 6,480
+  available, against 2,213 currently used by the whole soak build.
+
+The unmeasured-hit-rate worry that justified caution in §4a is gone: it is
+measured now, on 852,180 accesses of a real boot.
+
+## 4a. Burst Mode — why 32 (superseded by §4b)
 
 The dialog offers **16 / 32 / 64 / 128** bytes. At 166 MHz with fixed latency
 the fixed overhead per burst is CA 18 ns + latency 72 ns = **90 ns**, and each

@@ -165,6 +165,7 @@ architecture rtl of psram_soak is
     type state_t is (S_WAIT_CALIB, S_SYNC, S_FREQ, S_CAL,
                      S_A_WR, S_A_GAP, S_A_RD4, S_A_CAP4, S_A_GAP8, S_A_RD8, S_A_CAP8,
                      S_I_BOTH, S_I_CAPB, S_I_GAP, S_I_ONE, S_I_CAPO,
+                     S_M_WR1, S_M_G1, S_M_WR2, S_M_G2, S_M_RD, S_M_CAP, S_M_EMIT,
                      S_F_WR, S_F_GAP, S_V_RD, S_V_CAP, S_V_GAP, S_T5_EMIT,
                      S_DONE, S_IDLE);
     signal state : state_t;
@@ -175,7 +176,7 @@ architecture rtl of psram_soak is
     attribute syn_encoding of state : signal is "onehot";
 
     type tag_t is (T_SYNC, T_FRQM, T_FRQP, T_LAT, T_AL4, T_AL8, T_IND,
-                   T_PAT, T_ER0, T_ER1, T_TFL, T_TVR, T_DONE);
+                   T_MSK, T_PAT, T_ER0, T_ER1, T_TFL, T_TVR, T_DONE);
     signal tag, rep_tag : tag_t;
     signal val, rep_val : std_logic_vector(31 downto 0);
 
@@ -239,6 +240,7 @@ architecture rtl of psram_soak is
     constant N_BURSTS   : integer := 131072;  -- 2**21 addresses / 16 per burst
 
     signal wcnt    : integer range 0 to 7 := 0;
+    signal ps_mask_q : std_logic_vector(3 downto 0) := "0000";
     -- Comparing against expect() in one cycle put the critical path at
     -- pat -> invert 32 bits -> compare -> increment err, for -1.5 ns of slack.
     -- Register the expected value and compare on the following cycle instead;
@@ -336,6 +338,7 @@ architecture rtl of psram_soak is
             when T_AL4  => s := ('A','L','4',' ');   -- read at addr 4
             when T_AL8  => s := ('A','L','8',' ');   -- read at addr 8
             when T_IND  => s := ('I','N','D',' ');   -- both<<16 | one
+            when T_MSK  => s := ('M','S','K',' ');   -- per-beat data_mask
             when T_PAT  => s := ('P','A','T',' ');   -- 0 = addr-in-addr, 1 = ~
             when T_ER0  => s := ('E','R','0',' ');
             when T_ER1  => s := ('E','R','1',' ');
@@ -548,14 +551,77 @@ begin
                     lat_ctr <= lat_ctr + 1;
                     if ps_valid(0) = '1' then
                         if cap_idx = 7 then
-                            ind_one <= lat_ctr; cap_idx <= 0;
-                            bidx <= (others => '0'); wcnt <= 0; pat <= '0';
+                            ind_one <= lat_ctr; cap_idx <= 0; wcnt <= 0;
+                            state <= S_M_WR1;
+                        else cap_idx <= cap_idx + 1; end if;
+                    end if;
+
+                -- ==================== T6: PER-BEAT data_mask ====================
+                -- THE ONE THING PHASE 1 ASSUMED RATHER THAN MEASURED, and both
+                -- psram_controller and the write-combining policy depend on it.
+                -- A Kronos word store drives 8 beats and masks 7 of them; if the
+                -- mask is not honoured PER BEAT, every store corrupts 28
+                -- neighbouring bytes.
+                --
+                -- Write pattern A over a whole burst unmasked, then rewrite the
+                -- SAME burst with pattern B and the mask OPEN on beat 3 only.
+                -- Three outcomes, all distinguishable in the read-back:
+                --   beat3 = B, others = A   -> per-beat masking WORKS
+                --   every beat = B          -> mask ignored entirely
+                --   every beat = A          -> mask blocks everything
+                when S_M_WR1 =>
+                    cmd_q <= "11";
+                    addr_q <= std_logic_vector(to_unsigned(16#40#, 21));
+                    if wcnt = 0 then cmd_en_q <= "11"; end if;
+                    ps_mask_q <= "0000";                    -- all beats written
+                    wr_q <= X"AAAA" & X"000" & std_logic_vector(to_unsigned(wcnt,4));
+                    if wcnt = 7 then wcnt <= 0; gap_ctr <= 0; state <= S_M_G1;
+                    else wcnt <= wcnt + 1; end if;
+
+                when S_M_G1 =>
+                    if gap_ctr = CMD_PERIOD then gap_ctr <= 0; state <= S_M_WR2;
+                    else gap_ctr <= gap_ctr + 1; end if;
+
+                when S_M_WR2 =>
+                    cmd_q <= "11";
+                    addr_q <= std_logic_vector(to_unsigned(16#40#, 21));
+                    if wcnt = 0 then cmd_en_q <= "11"; end if;
+                    if wcnt = 3 then ps_mask_q <= "0000";   -- this beat only
+                    else             ps_mask_q <= "1111"; end if;
+                    wr_q <= X"BBBB" & X"000" & std_logic_vector(to_unsigned(wcnt,4));
+                    if wcnt = 7 then wcnt <= 0; gap_ctr <= 0; state <= S_M_G2;
+                    else wcnt <= wcnt + 1; end if;
+
+                when S_M_G2 =>
+                    if gap_ctr = CMD_PERIOD then gap_ctr <= 0; state <= S_M_RD;
+                    else gap_ctr <= gap_ctr + 1; end if;
+
+                when S_M_RD =>
+                    cmd_q <= "00"; cmd_en_q <= "01";
+                    addr_q <= std_logic_vector(to_unsigned(16#40#, 21));
+                    ps_mask_q <= "0000";
+                    cap_idx <= 0; state <= S_M_CAP;
+
+                when S_M_CAP =>
+                    if ps_valid(0) = '1' then
+                        burst_buf(cap_idx) <= ps_rd0;
+                        if cap_idx = 7 then
+                            cap_idx <= 0; idx <= 0; state <= S_M_EMIT;
+                        else cap_idx <= cap_idx + 1; end if;
+                    end if;
+
+                when S_M_EMIT =>
+                    -- beats 2, 3, 4: the masked-open beat and its neighbours
+                    tag <= T_MSK; val <= burst_buf(idx + 2);
+                    req_tog <= not req_tog; rec_pending <= '1';
+                    if idx = 2 then
+                        idx <= 0;
+                        bidx <= (others => '0'); wcnt <= 0; pat <= '0';
                             t_beg <= cyc_lo;
                             sig0 <= (others => '0'); sig1 <= (others => '0');
                             t_beg <= cyc_lo;
                             state <= S_F_WR;
-                        else cap_idx <= cap_idx + 1; end if;
-                    end if;
+                    else idx <= idx + 1; end if;
 
                 -- ============================ T5: full-array integrity
                 -- Address-in-address over ALL 2**21 addresses of BOTH channels,
@@ -675,8 +741,8 @@ begin
     ps_cmd <= cmd_q;  ps_cmd_en <= cmd_en_q;
     ps_addr0 <= addr_q; ps_addr1 <= addr_q;
     ps_wr0 <= wr_q;     ps_wr1 <= wr_q;
-    ps_mask0 <= "0000";                  -- active low: writes all 4 bytes
-    ps_mask1 <= "0000";
+    ps_mask0 <= ps_mask_q;               -- active low; T6 varies it PER BEAT
+    ps_mask1 <= ps_mask_q;
 
     -- ============================= reporter + UART (27 MHz -- the KNOWN clock)
     process (clk_27mhz)
