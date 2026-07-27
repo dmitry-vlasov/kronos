@@ -141,10 +141,19 @@ byte-identical results because no write was landing either way.)
 **COMMAND SPACING IS THE USER'S RESPONSIBILITY.** The IP exposes **no `ready`
 and no `busy` output** — check the port list. Nothing stops you issuing a
 command while the PHY still has CA + latency + 8 beats to go on the wire, and
-if you do, the transaction is silently corrupted rather than delayed. Measured:
-a write-to-read gap of 8 cycles fails, 32 cycles works. **`psram_controller`
-must therefore enforce a minimum command period by construction**, which is a
-design requirement, not a tuning parameter.
+if you do, the transaction is silently corrupted rather than delayed.
+
+**Measured minimum command period: 20 user-clock cycles (~241 ns at
+82.93 MHz).** Bisected on hardware with an on-chip pass/fail check: a read
+issued 16 cycles after the write `cmd_en` FAILS, 20 cycles PASSES, and
+everything from 20 to 48 passes. That matches the physics — CA (3 memory
+clocks) + fixed latency (12) + 32 bytes at 2 B per memory clock (16) = 31
+memory clocks ~ 15.5 user clocks, plus controller overhead — so the burst is
+simply not off the wire before ~16 cycles.
+
+**`psram_controller` must enforce this by construction.** It is a design
+requirement, not a tuning parameter, and it is the controller's real
+throughput limit.
 
 ### 2.2 `psram_controller.vhdl` — a drop-in for `sdram_controller.vhdl`
 

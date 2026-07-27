@@ -167,7 +167,7 @@ architecture rtl of psram_soak is
                      S_DONE, S_IDLE);
     signal state : state_t;
 
-    type tag_t is (T_SYNC, T_FRQM, T_FRQP, T_CAL, T_CFG, T_BST, T_RES, T_DONE);
+    type tag_t is (T_SYNC, T_FRQM, T_FRQP, T_CAL, T_CFG, T_BST, T_RES, T_LAT, T_DONE);
     signal tag, rep_tag : tag_t;
     signal val, rep_val : std_logic_vector(31 downto 0);
 
@@ -206,6 +206,12 @@ architecture rtl of psram_soak is
     signal gap_len : integer range 0 to 1023;
     signal gap_ctr : integer range 0 to 1023 := 0;
     signal ok      : std_logic := '1';
+    -- READ LATENCY: cycles from the read cmd_en to the first rd_data_valid.
+    -- This is the number the one-word cache line actually waits on, and it is
+    -- what the burst buffer in section 2.2 has to be justified against -- so
+    -- measure it rather than continue quoting a datasheet estimate.
+    signal lat_ctr : integer range 0 to 255 := 0;
+    signal lat_val : integer range 0 to 255 := 0;
 
     -- record handshake, ps_clk -> clk_27mhz. tag/val are held stable while the
     -- request is outstanding, so only the toggles need synchronising.
@@ -261,6 +267,7 @@ architecture rtl of psram_soak is
             when T_SYNC => s := ('U','U','U','U');
             when T_CFG  => s := ('C','F','G',' ');
             when T_RES  => s := ('R','E','S',' ');
+            when T_LAT  => s := ('L','A','T',' ');
             when T_FRQM => s := ('F','R','Q','M');
             when T_FRQP => s := ('F','R','Q','P');
             when T_CAL  => s := ('C','A','L',' ');
@@ -434,11 +441,15 @@ begin
                     cmd_q    <= "00";                     -- read
                     cmd_en_q <= "01";                     -- channel 0
                     addr_q   <= (others => '0');
-                    cap_idx  <= 0;
+                    cap_idx  <= 0; lat_ctr <= 0;
                     state    <= S_T1_CAPTURE;
 
                 when S_T1_CAPTURE =>
+                    if ps_valid(0) = '0' and cap_idx = 0 then
+                        lat_ctr <= lat_ctr + 1;
+                    end if;
                     if ps_valid(0) = '1' then
+                        if cap_idx = 0 then lat_val <= lat_ctr; end if;
                         burst_buf(cap_idx) <= ps_rd0;
                         if ps_rd0 /= (std_logic_vector(to_unsigned(2*cap_idx+1,16)) &
                                       std_logic_vector(to_unsigned(2*cap_idx,16))) then
@@ -455,11 +466,14 @@ begin
                     -- one verdict plus two beats per configuration
                     if idx = 0 then
                         tag <= T_RES; val <= X"0000000" & "000" & ok;
+                    elsif idx = 1 then
+                        tag <= T_LAT;
+                        val <= std_logic_vector(to_unsigned(lat_val, 32));
                     else
-                        tag <= T_BST; val <= burst_buf(idx - 1);
+                        tag <= T_BST; val <= burst_buf(idx - 2);
                     end if;
                     req_tog <= not req_tog; rec_pending <= '1';
-                    if idx = 2 then
+                    if idx = 3 then
                         idx <= 0; ok <= '1';
                         if cfg = 7 then state <= S_DONE;
                         else cfg <= cfg + 1; state <= S_CFG; end if;
@@ -500,9 +514,10 @@ begin
     -- Now bisect the minimum command spacing, which 8 fails and 32 passes.
     -- This number goes straight into psram_controller as a hard requirement.
     woff <= 0;
+    -- finer bisect: 8 fails and 12 passes, so step one cycle at a time
     with cfg select gap_len <=
-         8 when "000",  12 when "001",  16 when "010",  20 when "011",
-        24 when "100",  28 when "101",  32 when "110",  40 when others;
+         8 when "000",   9 when "001",  10 when "010",  11 when "011",
+        12 when "100",  13 when "101",  14 when "110",  16 when others;
     ps_mask0 <= "0000";                  -- active-low, proven irrelevant so far
     ps_mask1 <= "0000";
 
