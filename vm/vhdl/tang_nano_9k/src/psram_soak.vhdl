@@ -162,11 +162,11 @@ architecture rtl of psram_soak is
     signal calib_done         : std_logic;
 
     -- ---------------------------------------------------------- test FSM
-    type state_t is (S_WAIT_CALIB, S_SYNC, S_FREQ, S_CAL, S_T1_WRITE, S_T1_READ,
-                     S_T1_CAPTURE, S_T1_EMIT, S_DONE, S_IDLE);
+    type state_t is (S_WAIT_CALIB, S_SYNC, S_FREQ, S_CAL, S_CFG, S_T1_WRITE,
+                     S_T1_READ, S_T1_CAPTURE, S_T1_EMIT, S_DONE, S_IDLE);
     signal state : state_t;
 
-    type tag_t is (T_SYNC, T_FRQM, T_FRQP, T_CAL, T_BST, T_DONE);
+    type tag_t is (T_SYNC, T_FRQM, T_FRQP, T_CAL, T_CFG, T_BST, T_DONE);
     signal tag, rep_tag : tag_t;
     signal val, rep_val : std_logic_vector(31 downto 0);
 
@@ -184,6 +184,24 @@ architecture rtl of psram_soak is
     type burst_t is array(0 to 7) of std_logic_vector(31 downto 0);
     signal burst_buf : burst_t;
     signal cap_idx   : integer range 0 to 7 := 0;
+
+    -- ------------------------------------------------------ protocol sweep
+    -- The IP's write handshake is undocumented: the core is encrypted, the
+    -- NPU reference driver that uses it is encrypted too, and the reference
+    -- designs are online-only. Two candidate unknowns remain after the first
+    -- two hardware runs, in which nothing we wrote ever landed:
+    --
+    --   * how many cycles wr_data lags cmd_en (0..3), and
+    --   * whether data_mask is active-low (0 = write the byte, the HyperRAM
+    --     RWDS convention) or active-high.
+    --
+    -- Guessing one per flash-and-capture cycle is far too slow. Sweep all
+    -- eight combinations in ONE bitstream and report the read-back for each;
+    -- whichever CFG is followed by 00010000 / 00030002 / 00050004 / 00070006
+    -- is the correct protocol.
+    signal cfg  : unsigned(2 downto 0) := (others => '0');
+    signal wcnt : integer range 0 to 11 := 0;
+    signal woff : integer range 0 to 3;
 
     -- record handshake, ps_clk -> clk_27mhz. tag/val are held stable while the
     -- request is outstanding, so only the toggles need synchronising.
@@ -237,6 +255,7 @@ architecture rtl of psram_soak is
     begin
         case t is
             when T_SYNC => s := ('U','U','U','U');
+            when T_CFG  => s := ('C','F','G',' ');
             when T_FRQM => s := ('F','R','Q','M');
             when T_FRQP => s := ('F','R','Q','P');
             when T_CAL  => s := ('C','A','L',' ');
@@ -362,27 +381,36 @@ begin
                 when S_CAL =>
                     tag <= T_FRQP; val <= std_logic_vector(pfreq);
                     req_tog <= not req_tog; rec_pending <= '1';
+                    state <= S_CFG;
+                    idx <= 0; cfg <= (others => '0');
+
+                when S_CFG =>
+                    tag <= T_CFG;
+                    val <= X"0000000" & '0' & std_logic_vector(cfg);
+                    req_tog <= not req_tog; rec_pending <= '1';
+                    wcnt <= 0;
                     state <= S_T1_WRITE;
-                    idx <= 0;
 
                 when S_T1_WRITE =>
-                    -- ONE burst-write command, then 8 consecutive data beats.
-                    -- The previous build pulsed cmd_en on all 8 cycles with a
-                    -- different address each time -- 8 overlapping 32-byte
-                    -- burst commands, which is why nothing we wrote ever
-                    -- landed and the read-back returned calibration residue.
-                    cmd_q  <= "11";                       -- write
+                    -- ONE burst-write command, then 8 data beats, delayed by
+                    -- `woff` cycles relative to cmd_en. Each beat carries its
+                    -- two HALFWORD indices so any rotation is visible at once.
+                    cmd_q  <= "11";
                     addr_q <= (others => '0');
-                    if idx = 0 then
+                    if wcnt = 0 then
                         cmd_en_q <= "11";
                     end if;
-                    -- Each 32-bit beat carries its two HALFWORD indices, so any
-                    -- rotation or half-word offset in the read-back is obvious
-                    -- at a glance: beat i = (2i+1)<<16 | 2i.
-                    wr_q <= std_logic_vector(to_unsigned(2*idx + 1, 16)) &
-                            std_logic_vector(to_unsigned(2*idx, 16));
-                    if idx = 7 then idx <= 0; state <= S_T1_READ;
-                    else idx <= idx + 1; end if;
+                    if wcnt >= woff then
+                        wr_q <= std_logic_vector(to_unsigned(2*(wcnt-woff) + 1, 16)) &
+                                std_logic_vector(to_unsigned(2*(wcnt-woff), 16));
+                    else
+                        wr_q <= (others => '0');
+                    end if;
+                    if wcnt = 7 + woff then
+                        wcnt <= 0; state <= S_T1_READ;
+                    else
+                        wcnt <= wcnt + 1;
+                    end if;
 
                 when S_T1_READ =>
                     cmd_q    <= "00";                     -- read
@@ -395,19 +423,23 @@ begin
                     if ps_valid(0) = '1' then
                         burst_buf(cap_idx) <= ps_rd0;
                         if cap_idx = 7 then
-                            cap_idx <= 0;
-                            idx     <= 0;
-                            state   <= S_T1_EMIT;
+                            cap_idx <= 0; idx <= 0; state <= S_T1_EMIT;
                         else
                             cap_idx <= cap_idx + 1;
                         end if;
                     end if;
 
                 when S_T1_EMIT =>
+                    -- four beats per configuration keeps the sweep readable
                     tag <= T_BST; val <= burst_buf(idx);
                     req_tog <= not req_tog; rec_pending <= '1';
-                    if idx = 7 then idx <= 0; state <= S_DONE;
-                    else idx <= idx + 1; end if;
+                    if idx = 3 then
+                        idx <= 0;
+                        if cfg = 7 then state <= S_DONE;
+                        else cfg <= cfg + 1; state <= S_CFG; end if;
+                    else
+                        idx <= idx + 1;
+                    end if;
 
                 when S_DONE =>
                     tag <= T_DONE; val <= X"0000000" & "00" & ps_calib;
@@ -430,7 +462,11 @@ begin
     ps_cmd <= cmd_q;  ps_cmd_en <= cmd_en_q;
     ps_addr0 <= addr_q; ps_addr1 <= addr_q;
     ps_wr0 <= wr_q;     ps_wr1 <= wr_q;
-    ps_mask0 <= "0000"; ps_mask1 <= "0000";
+    woff <= to_integer(cfg(1 downto 0));
+    -- cfg(2) selects data_mask polarity: '0' = active-low (0 writes the byte,
+    -- the HyperRAM RWDS convention and what we assumed), '1' = active-high.
+    ps_mask0 <= "1111" when cfg(2) = '1' else "0000";
+    ps_mask1 <= ps_mask0;
 
     -- ============================= reporter + UART (27 MHz -- the KNOWN clock)
     process (clk_27mhz)
