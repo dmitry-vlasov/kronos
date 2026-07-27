@@ -1,0 +1,699 @@
+# Kronos on the Tang Nano 9K, reconsidered: 8 MB PSRAM as system memory
+
+*Design study, 2026-07-27. Supersedes the "RAM wall" verdict in
+`os-boot-and-platforms` for this board.*
+
+## Verdict
+
+**The RAM wall is gone, and it is gone by a wide margin.** The GW1NR-9C carries
+64 Mbit = **8 MB** of in-package PSRAM. The old port died at ~58 KB of BSRAM
+against a ≥64 KB floor; the new figure is 130x the floor and 4.5x the 1792 KB
+that the OneChipBook actually boots the interactive OS in. It is also just
+enough for the native C bootstrap, which needed 7.5 MB in the VM for `clink`
+over 10 modules.
+
+The wall that replaces it is **logic, not memory**: the full OneChipBook M3b
+feature set is 10,329 Cyclone LCs and the 9K has 8,640 logic units. A
+serial-console configuration fits; VGA/HDMI text on top of it probably does not
+without shrinking something first.
+
+And there is an unexpected upside. The Kronos data cache has a **one-word cache
+line**, so the OneChipBook pays a full ~596 ns SDRAM round trip for every single
+missed word. PSRAM is burst-oriented — you cannot read fewer than 16 bytes — so
+a controller that simply *keeps* the burst it was forced to fetch gives the
+design its first taste of spatial locality for free. On paper the 9K's memory
+system is faster than the OneChipBook's, not slower.
+
+---
+
+## 1. What is actually on the chip
+
+Verified against the installed Gowin IDE (`V1.9.9.03 Education`) and this repo's
+own build reports — not from memory.
+
+**FPGA** — GW1NR-LV9QN88PC6/I5, from `impl/pnr/tang_nano_kronos.rpt.txt`:
+
+| Resource | Total |
+|---|---|
+| Logic (LUT4 + ALU + ROM16 + SSRAM) | 8,640 |
+| Register (FF) | 6,480 |
+| CLS | 4,320 |
+| BSRAM | 26 blocks x 18,432 b = 468 Kbit |
+| DSP (MULT18X18) | ample; the old build used 5 |
+| PLL | 2 |
+
+**PSRAM** — from `IDE/ipcore/PSRAM_HS/doc/psramhs.html`:
+
+> The IP supports W955D8MKY-6I, PSRAM is included in the following FPGA:
+> … **GW1NR-LV9QN88P**, GW1NR-UV9QN88P … **(capacity: 64Mb)** …
+
+So: a Winbond HyperRAM-class x8 device, `-6I` = 6 ns = **166 MHz max memory
+clock**, 64 Mbit total, physically **two 4 MB x8 dies**. Two IP variants ship:
+`PSRAM_HS` (one user port) and `PSRAM_HS_2CH` (two independent user ports, one
+per die). **We use 2CH** — resolved 2026-07-27 against the dialog and
+`PSRAM_HS_2CH/data/PSRAM_TOP.v`; derivation in `PSRAM_IP_SETUP.md` §3, design
+consequences in §2.3 below.
+
+Confirmed settings: `DQ_WIDTH = 8` per channel (fixed by the device),
+`PSRAM_WIDTH = 8`, hence `CS_WIDTH = 1` and `MASK_WIDTH = 4`;
+`ADDR_WIDTH = 21` per channel, counting **16-bit words** over 4 MB.
+
+User-side contract per channel (`PSRAM_TOP.v`), which is all we need to design
+against — the 2CH core exposes two of these, suffixed `0` and `1`:
+
+```
+clk, memory_clk, pll_lock, rst_n          -- clocks in (shared)
+addr[20:0], cmd, cmd_en                   -- one command per burst
+wr_data[31:0]                             -- 4*DQ_WIDTH = 32 bits/beat
+rd_data[31:0], rd_data_valid
+data_mask[3:0]                            -- byte enables: no read-modify-write
+init_calib                                -- calibration done (one per channel)
+clk_out
+```
+
+Three properties matter enormously and all are good news:
+
+* **The beat is exactly one Kronos word.** `4 * DQ_WIDTH = 32` bits, and
+  `data_mask[3:0]` is exactly that word's four byte enables.
+* **`data_mask` exists**, so a partial word write is masked in hardware. No
+  read-modify-write path, no partial-write hazard.
+* **No refresh FSM.** HyperRAM refreshes itself; the controller absorbs it as
+  occasional extra latency (that is what "fixed latency" mode is for). The
+  entire `T_REFI` machinery in `sdram_controller.vhdl` disappears.
+
+The IP body (`psram_code.v`) is **encrypted**. Consequences in §6.
+
+---
+
+## 2. The memory architecture — where the real design work is
+
+### 2.1 The observation that drives everything
+
+`src/DataCacheFM.vhdl` instantiates its data array as:
+
+```vhdl
+cache_data : entity work.BlockRam
+    generic map (ADDR_W => cache_hash_bits, DATA_W => 32)   -- 8, 32
+```
+
+Two ways x 256 sets x **32 bits**. The cache line *is one word*. There is no
+refill burst anywhere in the design — `sdram_controller.vhdl` turns each miss
+into one ACTIVE + one BL=2 16-bit burst, measured at 12.8 cycles/access, which
+at 21.477 MHz is **~596 ns to move four bytes**.
+
+PSRAM cannot do that even if you ask it to. The minimum transaction is a
+16- or 32-byte burst. So the wrapper is *handed* 4-8 words on every miss whether
+it wants them or not.
+
+**Therefore: keep the burst.** A small fully-associative burst buffer in the
+PSRAM wrapper turns the mandatory over-fetch into a spatial-locality cache that
+`DataCacheFM` never had. Instruction fetch and stack traffic are the most
+sequential streams in the machine, and today every consecutive word of them is a
+separate 596 ns round trip.
+
+This is the highest-value idea in the port, and it costs no change to
+`DataCacheFM` at all — which matters, because that file is where two vendors'
+worth of block-RAM hazards were finally beaten and it should not be reopened
+casually.
+
+### 2.2 `psram_controller.vhdl` — a drop-in for `sdram_controller.vhdl`
+
+The cache's memory port is a plain single-word Wishbone master
+(`adr_o / dat_i / dat_o / we_o / cyc_o / stb_o / ack_i / err_i`), and
+`sdram_controller` is only 249 LCs of that interface. The new module presents
+**the identical slave port**, so `OneChipBook.vhdl`'s arbitration, the disk DMA
+path, and the out-of-range logic are untouched.
+
+```
+        Wishbone (CPU clock domain)          |        PSRAM IP (memory domain)
+  ------------------------------------------ | ---------------------------------
+  wb_adr/dat/we/stb/cyc/ack                  |  addr, cmd, cmd_en, wr_data,
+        |                                    |  rd_data, rd_data_valid, data_mask
+        v                                    |
+  +-------------------+   async handshake    |   +---------------------+
+  | burst buffers     |<-------------------->|   | Gowin PSRAM_HS_2CH  |
+  | N x (tag + 32 B)  |   (2-deep FIFO or    |   | (encrypted)         |
+  +-------------------+    req/ack pair)     |   +---------------------+
+        |                                    |
+   hit -> ack in 1 cycle, no transaction     |
+```
+
+Behaviour:
+
+* `ready` stays low until `init_calib`; the reset sequencer holds the CPU and
+  the SD boot loader off until then. (`sdram_controller` already has a `ready`
+  output for exactly this, so the top level does not change.)
+* **Read miss** — issue the burst, latch all of it into a buffer entry with its
+  tag, return the addressed word, `ack`.
+* **Read hit in a buffer** — `ack` in one cycle, no PSRAM transaction.
+* **Write** — masked write to PSRAM via `data_mask`, *and* update any buffer
+  entry holding that address (or invalidate it; updating is only a few gates
+  more and keeps the buffer warm through the write-back flushes that the
+  write-back cache generates in bursts).
+* Buffer count: start at **2**, so the instruction stream and the data stream do
+  not evict each other — the cache presents both ports on one Wishbone master,
+  so they interleave. Each entry is 32 B = 256 FF; two entries ≈ 512 FF of 6,480
+  (8%). Four entries would be better and cost 16%; make it a generic and measure.
+
+### 2.3 Two channels, and what to do with them
+
+The `PSRAM_HS_2CH` core resolves to **two independent memory controllers**, each
+owning one 4 MB x8 die, each with its own `cmd/addr/wr_data/rd_data/init_calib`.
+This is a better fit than it first looks:
+
+* Each channel's beat is `4 x DQ_WIDTH = 32 bits` — **exactly one Kronos word**,
+  with a 4-bit `data_mask` that is exactly that word's byte enables. The
+  alternative (one channel at Dq Width 16, both dies in lockstep) gives 64-bit
+  beats and puts a mux in the hot path forever. See `PSRAM_IP_SETUP.md` §3.
+* `ready` becomes `init_calib0 and init_calib1`.
+
+Channel selection, in two stages:
+
+1. **Bring-up — linear split.** The top word-address bit picks the channel; each
+   channel gets its own burst buffer. Flat 8 MB, trivial decode, nothing clever
+   to debug while the OS is still not booting.
+2. **Phase 4 — burst interleave.** Make the channel selector a *low* address bit
+   above the burst offset, so consecutive bursts alternate dies. A sequential
+   stream then keeps two refills in flight and sequential bandwidth roughly
+   doubles. This is a change to one address slice, which is exactly why it
+   belongs in the measured-experiment phase and not in bring-up.
+
+The linear split also leaves an obvious third option if arbitration turns out to
+hurt: today `OneChipBook.vhdl` arbitrates the CPU against the SD disk DMA onto a
+single memory controller, and they stall each other. With interleaving both can
+be in flight at once. Worth measuring before building.
+
+### 2.4 Expected memory performance
+
+**Why the memory clock is 166 MHz.** The IP dialog accepts 50–250 MHz, but that
+range belongs to the *IP* — one core serves every device in its support list.
+The binding number is the part: `W955D8MKY-**6I**`, where `-6` is the 6 ns speed
+grade = **166 MHz**. Above that is overclocking the PSRAM die, which is a poor
+trade for a machine that has to boot an OS at temperature.
+
+Nor do we want to go *lower*, which is the less obvious half. The CA phase and
+the initial latency are counted in **memory clocks**, so halving the clock
+doubles miss latency in nanoseconds — and this design is latency-bound, not
+bandwidth-bound: a one-word cache line (§2.1) means the CPU stalls on the *first*
+word of every miss, not on the burst. 166 MHz is the rated maximum and the
+latency-optimal choice at the same time.
+
+Per-channel arithmetic at 166 MHz (6.02 ns). One x8 channel moves **2 bytes per
+memory clock** (DDR), and the user beat is 32 bits per `clk_x1` where
+`clk_x1 = memory_clk / 2` = 83 MHz → 12 ns per 4-byte beat:
+
+| | |
+|---|---|
+| CA phase | 3 clk = 18 ns |
+| initial latency | 6 clk (variable) / 12 clk (fixed) = 36–72 ns |
+| first 32-bit word | +1 beat = 12 ns |
+| **latency to first word** | **~66–102 ns** |
+| rest of a 32-byte burst | 7 more beats = 84 ns |
+| **total, 32 bytes, one channel** | **~150–186 ns** |
+
+against the OneChipBook's **~596 ns for 4 bytes**. So:
+
+* **latency to the first word: ~6–9x better** — this is the number that matters,
+  because it is what the stalled CPU actually waits for;
+* **bandwidth: ~25–30x better** per channel (~5–6 ns/byte against ~150), and
+  interleaving the two channels (§2.3) roughly doubles the sequential figure.
+
+All before the Gowin controller's own pipeline overhead, which is unknown
+because the IP is encrypted.
+
+> **Correction (2026-07-27):** an earlier revision of this table claimed
+> ~100–140 ns for 32 bytes and 30–45x bandwidth. That mistakenly counted 4
+> bytes/clock — the figure for *both* channels — against a burst that in the
+> bring-up configuration is served by **one**. Corrected above. The
+> latency-to-first-word conclusion is unchanged, and it is the one the design
+> rests on.
+
+This does **not** translate into a 40x dhrystone number — the 2-way cache
+already absorbs most accesses, and `perf-variance-is-cache-conflicts` is
+emphatic that miss *count* dominates and that no perf claim survives fewer than
+8 runs. The realistic claim is narrower and still worth having:
+
+* miss *cost* falls by roughly 5–8x;
+* miss *count* falls too, by whatever the burst buffer catches — and against a
+  one-word line, on sequential code, that should be a lot.
+
+**Treat all of this as a hypothesis to be measured, not a result.** §7 phase 1
+measures it directly before any of it is believed.
+
+---
+
+## 3. Address space
+
+8 MB = 2 Mi words → **`address_size = 21`** (down from 23). `ram-32mb-extension`
+established that this is one generic plus a few hard-coded widths, and that the
+I/O page rides the top of the space automatically:
+
+| | 23-bit (OneChipBook) | 21-bit (Tang Nano 9K) |
+|---|---|---|
+| I/O page (`rg_io` truncated) | `0x7FF000` | `0x1FF000` |
+| `RAM_TOP` | `0x7F0000` (31.75 MB) | `0x1FE000` |
+| usable RAM | 31.75 MB | **7.97 MB** |
+| `sel_iopage` test | `adr(22 downto 12)` | `adr(20 downto 12)` |
+
+`RAM_TOP = 0x1FE000` rather than `0x1FF000` deliberately: `memory_top()` sizes
+RAM by writing a block top and reading it back, so there must be at least one
+page above `RAM_TOP` that is neither RAM nor the I/O page, or the probe never
+terminates. This is the same failure mode that printed `0080h` forever on the
+first OneChipBook VGA build.
+
+Note `RAM_TOP` must be a multiple of 64 Ki words — `memory_top()` fills a 64 K
+block before probing its top. `0x1FE000` is not; **use `0x1F0000`** (7.75 MB) and
+accept the 240 KB gap, exactly as the OneChipBook does. Then `sel_oor` covers
+`0x1F0000`–`0x1FEFFF` and the probe terminates cleanly.
+
+---
+
+## 4. Resource budget — the honest part
+
+M3b on the EP1C12, from `output_files/kronos_onechip_m3b.fit.rpt`:
+
+| Block | LCs | Memory bits | Keep on the 9K? |
+|---|---:|---:|---|
+| `Kronos:cpu` | 5,179 | 117,248 | yes |
+| — of which 3x `lpm_mult` | (947) | 0 | → Gowin **DSP**, frees ~950 |
+| — of which `DataStorage:cache` | (2,980) | (43,520) | yes |
+| — of which `Microcode:rom` | (79) | (73,728) | yes |
+| `sd_disk_controller` (incl. `sd_reader` 534) | 2,144 | 0 | yes — **biggest lever** |
+| `vga_console` (incl. `font_rom`) | 800 | 90,368 | **drop** |
+| `ps2_keyboard` | 409 | 0 | **drop** |
+| `sdram_controller` | 249 | 0 | → `psram_controller` |
+| `perf_report` | 149 | 0 | keep (it is how you measure §2.4) |
+| `dl11_console` | 127 | 0 | yes |
+| `suspend_ctrl` | 73 | 0 | drop for now |
+| top-level glue | 1,198 | — | yes |
+| **total** | **10,329 / 12,060 (86%)** | **207,616 / 239,616 (87%)** | |
+
+Budget for a serial-console 9K build:
+
+```
+  CPU core, less the multipliers        ~4,230   (5,179 - 947 -> DSP)
+  sd_disk_controller                     2,144
+  dl11_console                             127
+  perf_report                              149
+  Gowin PSRAM IP            MEASURED     1,124   (1,062 LUT + 62 ALU)
+  psram_controller wrapper                ~250
+  top-level glue                          ~800
+  ------------------------------------------------
+                                        ~8,824  of 8,640   (102%)
+```
+
+**The IP cost is now measured, not estimated, and it landed at the top of the
+estimated 800–1,200 band.** From the generated core's own synthesis report
+(`src/psram_ip/.../psram_memory_interface_hs_2ch_syn_resource.html`):
+**1,062 LUT + 62 ALU + 684 REG + 2 BSRAM.**
+
+Registers and BSRAM are comfortable — 684 FF against 6,480, with the CPU's
+~1,900 and `sd_disk_controller`'s 1,252 still leaving headroom, and 2 BSRAM of
+26. **Logic is the problem**, and the estimate has moved from ~95% to ~102%.
+
+That is **too close to call from arithmetic**, and now it is over the line rather
+than under it. Two cross-checks:
+
+* The old Tang build — CPU + both caches + serial + LCD, no SDRAM controller, no
+  SD, no VGA — came to **5,050 / 8,640 (59%)** with 1,108 FF and 19/26 BSRAM.
+  That is consistent with ~4,230 + glue, so the CPU estimate is sound.
+* Cyclone LC and Gowin logic-unit counts are not the same currency. Gowin's ALU
+  cells carry arithmetic more densely than Cyclone LEs, which should help.
+
+**The relief valve is `sd_disk_controller` at 2,144 LCs and 1,252 registers with
+zero memory bits.** It deliberately has no 512-byte sector buffer ("SPI is
+host-clocked"), so that register count is partition tables and DMA state living
+in flip-flops. On a chip with 468 Kbit of BSRAM going spare, moving that state
+into block RAM is the obvious win and could plausibly return 1,000+ logic units
+— which is the difference between "fits" and "does not".
+
+**With the IP measured, this is no longer a contingency — it is the plan.** The
+budget above overshoots by ~185 units; slimming `sd_disk_controller` is the only
+identified source of that magnitude that does not cost a feature. Phase 0 says
+how much is actually needed.
+
+BSRAM is comfortable either way: the CPU needs 117,248 bits ≈ 7–10 Gowin blocks
+of 26 (Gowin packs odd widths less efficiently than M4Ks), and dropping the VGA
+console removes 90,368 bits and 26 M4Ks' worth of pressure.
+
+**Conclusion: serial-console + SD + PSRAM fits, tightly. HDMI text on top does
+not, until `sd_disk_controller` is slimmed.** Which is why phase 0 below is a
+synthesis experiment, not code.
+
+> **Scope decision (2026-07-27):** build the serial-console machine first. No
+> HDMI, no on-board LCD, no PS/2 — console in and out over the USB-C bridge on
+> pins 17/18. This is not a downgrade of the goal: the entire native C bootstrap
+> on the OneChipBook was driven over a serial console, so a serial-only Kronos
+> is a fully usable one. Display is revisited after phase 4 with real numbers in
+> hand.
+
+---
+
+## 4b. PHASE 0 RESULT — measured 2026-07-27
+
+**It fits — with the 5.0 direct-mapped cache, not the OneChipBook 2-way one.**
+
+Full place-and-route of `src/phase0_fit.vhdl` (CPU + 2-way-less cache + SD disk
+controller + DL11 + perf_report + the generated PSRAM IP), via
+`phase0_fit_dm.tcl`:
+
+| Resource | Used | Limit | |
+|---|---:|---:|---|
+| **Logic** | **6,851** | 8,640 | **80%** |
+| — LUT / ALU / SSRAM | 5,522 / 525 / 134 | | |
+| Register | 2,866 | 6,771 | 43% |
+| **CLS** | **3,789** | 4,320 | **88%** ← the binding one |
+| BSRAM (2 SDPX9B + 5 DPB + 5 pROM) | 12 | 26 | 47% |
+| DSP (MULT18X18) | 3 | | 15% |
+| PLL | 0 | 2 | both still free |
+
+Not included: `psram_controller` (~250 logic + ~512 FF for two 32-byte buffer
+entries). Headroom is ~1,790 logic units but only ~531 CLS, so **CLS is the real
+budget from here on**, not the logic count.
+
+### The finding that matters: the 2-way cache does not survive Gowin
+
+Same entity, same wrapper, same toolchain, `address_size = 21`:
+
+| DataCache | Logic | FF | BSRAM |
+|---|---:|---:|---:|
+| `5.0/cpu/DataCacheFM.vhdl` (direct-mapped) | **636** | 361 | 5 |
+| `onechipbook_kronos/src/DataCacheFM.vhdl` (2-way) | **9,414** | 4,244 | 7 |
+
+A **14.8x** blow-up. On Altera the same rewrite was free — its own comment says
+*"Costs nothing: 2 x 256x16 tags = 2 M4Ks and 2 x 256x32 data = 4 M4Ks, the same
+6 the direct-mapped 512x32 pair used"* — and the Altera fit report agrees at
+873 LC. With the 2-way cache the whole design is **15,412 logic (178%)**; with
+the direct-mapped one it is 6,851 (80%). Nothing else moves the needle remotely
+as much.
+
+The cause is *not* RAM inference — that was checked and ruled out. `BlockRam`
+infers into BSRAM at every width the cache uses (256x26, 256x32, 512x41, 512x64
+all map cleanly), and all of the 2-way build's arrays did infer. The 9,414 is
+fabric logic and 4,244 flip-flops in DataCacheFM's own RTL. Root-causing which
+construct GowinSynthesis mishandles is deferred; the immediate answer is to
+build on the direct-mapped cache.
+
+**This has a real performance consequence and it should not be glossed over.**
+`perf-variance-is-cache-conflicts` records that 2-way associativity is exactly
+what tamed the OneChipBook: it lifted the floor 8,741 -> 11,135 dhrystones and
+cut the spread from 29% to 10%, and only then did the 25.77 MHz clock bump
+become a win instead of a net loss. A direct-mapped 9K inherits the conflict-miss
+behaviour that caused all of that. The counterweight is that this board has
+something the OneChipBook never had — the burst buffer (§2.2), which gives the
+one-word line spatial locality for free. Whether that compensates is a phase-4
+measurement, not an assumption. ~1,790 logic units of headroom leaves room to
+revisit a Gowin-friendly 2-way later.
+
+### Gowin-specific defects found and fixed along the way
+
+Each of these silently breaks the build; all are fixed in `src/`:
+
+1. **`ALU` is a Gowin fabric primitive.** Gowin's ALU cell takes a generic
+   `ALU_MODE`, and the encrypted PSRAM IP instantiates it. A VHDL entity named
+   `ALU` in `work` shadows it, and the IP degrades to a black box with
+   `ERROR (EX4639) : Unit 'alu' does not have a generic named 'ALU_MODE'`.
+   Fixed by `src/KronosALU.vhdl` + `src/Kronos.vhdl` (rename-only forks).
+2. **Gowin DPB has no read-first mode.** True dual-port BSRAM implements only
+   `WRITE_MODE` 2'b00 (output held) and 2'b01 (write-through). The natural
+   read-first VHDL template infers 2'b10 and PnR rejects it outright. See
+   `src/BlockRam.vhdl` — and note this makes sim, Cyclone and Gowin **three
+   different** same-port RDW behaviours.
+3. **`Decode`'s 3-entry microcode return stack gets RAM-extracted**, read-first,
+   and hits the same wall. A `syn_ramstyle => "registers"` attribute did *not*
+   stop it; explicit case statements did. See `src/Decode.vhdl`.
+4. **`gw_sh` will not start on a modern Linux** — Gowin's bundled libfreetype
+   lacks `FT_Done_MM_Var`, which the system libfontconfig needs. Run it with
+   `LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libfreetype.so.6`.
+
+### Estimates that were wrong, and why
+
+The §4 paper budget said ~102% and was wrong in both directions at once:
+
+* **The CPU is *cheaper* on Gowin than the Cyclone-LC arithmetic predicted.**
+  The ALU is 732 logic against 1,800 Cyclone LCs, and the three multipliers map
+  to real `MULT18X18` DSP blocks. Microcode infers cleanly to 5 pROM blocks at
+  **0** LUTs.
+* **But the 2-way cache costs 14.8x**, which swamped all of it.
+
+The lesson is the one this project keeps relearning: Cyclone LCs and Gowin logic
+units are not the same currency, and no amount of arithmetic substitutes for
+running the tool. Everything above came from measurement, and three of my
+intermediate hypotheses (Microcode not inferring, 26-bit RAMs not mapping, wide
+RAMs not mapping) were measured and **disproved** before the real cause showed up.
+
+## 4a. The console — will UART work?
+
+Short answer: the risky half is already solved, and on this board the *easy* half
+is easier than it was on the OneChipBook.
+
+What the old Tang port actually had: `SerialPort.vhdl` as a **TX-only mirror** of
+the console write at `0x7F000`, with the real console going straight into the
+LCD text buffer. `STATUS.md` on that branch records that both UART-decoding
+approaches were *abandoned*. So **transmit was exercised, receive was never
+brought up on this board.** That is the honest starting position.
+
+What we bring instead: `onechipbook_kronos/src/dl11_console.vhdl`, 127 LCs of
+vendor-neutral VHDL, a complete bidirectional DL11 — RCSR/RBUF/XCSR/XBUF, rx
+interrupt, `BAUD_DIV` generic. This is the console the entire native C bootstrap
+was driven through, so its receive path is proven at length, just not on Gowin.
+
+Two specifics carry over usefully:
+
+* It already contains the **8-sample glitch filter** on rx. That filter exists
+  because on the OneChipBook the console *fed itself* through TX→RX crosstalk on
+  adjacent DB9 pins and emitted endless prompts (`onechipbook-uart-pinout`). The
+  Tang Nano 9K has none of that physical layer — pins 17/18 go to the on-board
+  USB bridge, no DB9, no level shifting, no ground hunting — so the failure mode
+  should not recur, and the filter is there regardless.
+* `BAUD_DIV` is just `CLK_HZ / baud`: **469** for 57600 at 27 MHz, **234** for
+  115200. The old Tang docs quote 115200 for the USB bridge; the OneChipBook OS
+  side has been running 57600. Start at 57600 to match the known-good host
+  tooling in `vm/uart/`, raise it once the console is up.
+
+Remaining risk is small and specific: Gowin's IO timing on pins 17/18, and
+whether the BL616 bridge enumerates cleanly under load. Both surface immediately
+in phase 1, because the PSRAM soak test reports over this same UART — which is
+deliberate. **The console gets proven by the memory test before the CPU depends
+on it.**
+
+## 5. Clocking
+
+The 2CH core's clock chain is visible in the unencrypted `PSRAM_TOP.v` and
+settles this without guessing:
+
+```verilog
+DHCEN  u_dhcen_clk_x2p (.CLKIN(memory_clk), .CE(stop), .CLKOUT(clk_x2));
+CLKDIV clkdiv (.HCLKIN(clk_x2), ..., .CLKOUT(clk_x1));  defparam clkdiv.DIV_MODE="2";
+assign clk_out = clk_x1;
+```
+
+So `clk_x2 = memory_clk`, `clk_x1 = memory_clk / 2`, and **the user-side clock
+`clk_out` is `memory_clk / 2` = 83 MHz** at our 166 MHz. That is consistent with
+the data path: x8 DDR moves 16 bits per memory clock, and `4 * DQ_WIDTH = 32`
+bits per user beat = two memory clocks. The board oscillator is 27 MHz, which is
+not a divisor of 83.
+
+> An earlier revision guessed 41.5 MHz from a `CLK_RATIO` of 4. The RTL says the
+> divider is fixed at 2, and the IP dialog **offers no CLK Ratio field at all**
+> for this device (confirmed 2026-07-27) — which is the same fact from the other
+> side. 83 MHz it is, and there is nothing to select.
+
+There are two ways out and only one of them is safe:
+
+* **Single domain** — run the CPU at the PSRAM user clock. Zero CDC, but that
+  now means asking the Kronos core to close timing at **83 MHz** on a GW1N `-6`.
+  The old port ran at 27 MHz and the OneChipBook tops out at 25.77 MHz. Not
+  credible.
+* **Two domains** — CPU on 27 MHz, PSRAM user side on 83 MHz, an async handshake
+  or 2-deep FIFO in the wrapper. Costs a few cycles per miss, which the burst
+  buffer largely hides.
+
+The 83 MHz figure makes the CDC **mandatory rather than optional**, and it
+carries a design consequence: keep the 83 MHz side *thin*. Burst beats arrive
+back-to-back at 83 MHz, so that domain does nothing but shovel them into a FIFO.
+The tagged burst buffer and its hit comparators (§2.2) live on the **27 MHz**
+side, where they are easy to close.
+
+**Write the wrapper with the CDC from day one**, even if the first build happens
+to be single-domain. Then CPU frequency and memory frequency become independent
+knobs, and the §7 phase-1 test can sweep both. `perf-variance-is-cache-conflicts`
+already recorded the cost of treating the clock as a free win: on the
+direct-mapped cache the clock bump was a *net loss*.
+
+One PLL generates `memory_clk`; the second is free for a future pixel clock.
+
+---
+
+## 6. Risks, ranked
+
+1. **Fit (§4).** ~95% of the logic before anything goes wrong. *Mitigation:
+   phase 0 — synthesize the stripped configuration before writing feature code.*
+2. **The PSRAM IP is encrypted and cannot be simulated.** GHDL will never see
+   `psram_code.v`. This is precisely the `GowinBlockRam` trap that cost the last
+   port months: *"prefer inferred BSRAM over hand-wired vendor primitives;
+   `*_sim` stubs hide bugs in the real wrappers."* Here the stub is unavoidable,
+   so the mitigation has to be on hardware:
+   * write a behavioural VHDL `psram_model` of the **user-side contract only**
+     (cmd/addr/burst/`rd_data_valid`/`init_calib`), with configurable latency;
+   * **harden it deliberately**, per `sdram-open-row` — an unhardened model "would
+     have accepted ANY version of it";
+   * and gate everything behind a standalone hardware soak test (§7 phase 1).
+   The PHY and calibration layers are hardware-verifiable only. Accept that and
+   plan the measurement instead of pretending the sim covers it.
+3. **Gowin BSRAM read latency.** `src/BlockRam.vhdl` documents *"Read latency is
+   1 cycle (outdata UNREGISTERED)"* and the whole cache timing rests on it.
+   `tang-nano-9k` records Gowin pROM/BSRAM at **2 cycles**. Gowin BSRAM does have
+   a bypass/normal read mode that is 1 cycle — but this must be *verified*, not
+   assumed, and it is exactly where the last port broke (`stb_mem_d1`).
+4. **Gowin BSRAM read-during-write is undefined** — the identical defect to
+   Cyclone M4K. The current `DataCacheFM` is already hardened against it (the
+   `MARK` state, which never writes a tag during `CACHE`), so this should carry
+   over intact. Do not re-derive it; port the file as-is.
+5. **Stale pin constraints.** Two `tangnano9k.cst` copies exist on
+   `tang-nano-9k-port` and they disagree. The `Kronos2/src` copy assigns HDMI
+   TMDS to pins 33–40, which **collides with the TF slot on 36–39**. The
+   `tang_nano_kronos/src` copy (restored here as
+   `reference/tangnano9k_old.cst`) has the whole HDMI block commented out with a
+   bank-voltage note, and is the one to trust: its SD pins are the ones the
+   working SD-boot build used. Display is out of scope for now, so this only
+   matters later — but **re-derive TMDS pins from Sipeed's reference, not from
+   the Kronos2 `.cst`.**
+
+   Verified-good from `reference/`: `clk_27mhz`=52, `led[5:0]`=10,11,13,14,15,16
+   (LVCMOS18), `uart_txd`=17 / `uart_rxd`=18 (LVCMOS33, to the on-board USB
+   bridge), TF slot `sd_clk`=36 / `sd_mosi`=37 / `sd_cs`=38 / `sd_miso`=39
+   (LVCMOS33). Note bank 2 was set to 1.8 V for the on-board LCD; with the LCD
+   dropped that constraint can be revisited.
+6. **Low memory clocks may not calibrate.** If Gowin only validates the IP near
+   166 MHz, the tempting "108 MHz = 4x27, no CDC" configuration may simply not
+   come up. The soak test should sweep memory clock, which is why it comes first.
+
+---
+
+## 7. Plan
+
+Each phase ends in a **measurement**, not an opinion. That is the doctrine this
+project earned the hard way (`capture-dont-infer`, and the LED diagnostic builds
+that root-caused the Cyclone bring-up).
+
+**Phase 0 — does it fit?** ✅ **DONE 2026-07-27 — PASSES at 80% logic / 88% CLS.**
+`src/phase0_fit.vhdl` + `phase0_fit_dm.tcl`. Full results, the four Gowin
+defects it flushed out, and the 2-way-cache finding are in §4b.
+*Gate met — but only with the direct-mapped cache, and CLS (88%) is now the
+binding budget rather than the logic count.*
+
+**Phase 1 — is the PSRAM real?** *(standalone bitstream, no CPU)*
+Walking-1s, address-in-address, and pseudorandom patterns across all 8 MB — both
+channels — with a cycle counter, reporting over the USB-C serial. Sweep memory
+clock; sweep `Shift Delay` if the default misbehaves. (`CLK_RATIO` is not a knob:
+the user clock is hardwired to `memory_clk / 2`.)
+
+Three things this must settle beyond "does it retain bits", because each is
+currently *derived* and each would silently corrupt or slow the CPU if wrong:
+
+* **Address stride** — does consecutive `addr` step 2 bytes (16-bit words, as
+  derived in `PSRAM_IP_SETUP.md` §3) or 4? The address-in-address pattern shows
+  it immediately.
+* **Burst alignment** — does a burst begin at `addr` (critical-word-first, free)
+  or at the aligned boundary? Issue reads at successive offsets inside one burst
+  and compare time-to-first-word. This decides whether burst size is latency-free
+  or latency-bearing, and therefore whether 64 B is ever worth considering.
+* **Channel independence** — can both channels have a command in flight at once?
+  This is the premise of the phase-4 interleave (§2.3).
+*Gate: 8 MB verified clean, and a measured ns/burst figure to replace the
+estimates in §2.4.*
+
+**Phase 2 — `psram_controller.vhdl`.** Wishbone slave identical to
+`sdram_controller`, CDC, burst buffers, `data_mask` writes, `ready` from
+`init_calib`. Behavioural `psram_model` + testbench, hardened. Then a
+CPU-less bus-master testbench replaying a captured Kronos access trace.
+*Gate: sim clean, and the burst-buffer hit rate reported on the replayed trace —
+that number is the whole justification for §2.2.*
+
+**Phase 3 — boot.** `address_size = 21`, `RAM_TOP = 0x1F0000`, SD boot loader
+into PSRAM word 0 after `init_calib`, `dl11_console` on the BL616 USB-serial
+(pins 17/18 — no DB9, no crosstalk, none of the `onechipbook-uart-pinout` saga).
+Same `card.img` from `mkcard.py`.
+*Gate: `Loaded OK`, then a `username:` prompt, then a shell over USB-C.*
+
+**Phase 4 — measure, then decide.** `perf_report` + `dry`, **≥8 runs** before any
+claim (`perf-variance-is-cache-conflicts`). Compare against the OneChipBook's
+15,060 best / 14,976 mean. Then choose: chase the clock, widen the buffers, or
+spend the remaining logic on HDMI.
+
+---
+
+## 8. To resolve in the IDE
+
+**Resolved 2026-07-27** (see `PSRAM_IP_SETUP.md` §3 for the derivation):
+
+1. ~~One x8 channel or two?~~ → **Two**, via `PSRAM_HS_2CH`. Dq Width 8 per
+   channel, `CS_WIDTH = 1`, `MASK_WIDTH = 4`. The core exposes **two fully
+   independent user ports**, not one wide bus — see §2.3.
+2. ~~`ADDR_WIDTH` semantics~~ → 21 bits per channel counting **16-bit words**
+   over 4 MB (`2^21 x 2 B x 2 ch = 8 MB`). Kronos word address maps to `addr`
+   shifted left one, `addr[0] = 0` — **derived, and phase 1 must confirm the
+   stride before the CPU depends on it.**
+
+3. ~~Legal `CLK_RATIO` values~~ → **no such option exists** for this device. The
+   user clock is fixed at `memory_clk / 2` = **83 MHz**. `Initial Latency` is
+   likewise fixed at **6** memory clocks (= 36 ns at 166 MHz), confirming the
+   §2.4 arithmetic rather than leaving it assumed.
+4. ~~`Burst Mode` options~~ → 16/32/64/128 offered; **32 chosen** = 8 Kronos
+   words per burst-buffer entry (`burst_num = 8` in the generated params). Trade
+   table in `PSRAM_IP_SETUP.md` §4a; revisit after phase 2 measures hit rate.
+5. ~~`Fixed Latency Enable`~~ → generated as `"Fixed"` with `Initial_Latency = 6`,
+   i.e. **72 ns per access**, deterministic. ~1 CPU cycle at 27 MHz more than
+   variable latency would cost; revisit in phase 4.
+6. ~~The generated instance's own logic cost~~ → **1,062 LUT + 62 ALU + 684 REG
+   + 2 BSRAM.** Folded into the §4 budget, which it pushes to ~102%.
+
+**§8 is closed.** The IP is generated at
+`src/psram_ip/psram_memory_interface_hs_2ch/`, module
+`PSRAM_Memory_Interface_HS_2CH_Top`, with `SIMULATION=false` as required.
+
+### 8a. New questions the generated IP raised
+
+* **Actual capacity.** The `.ipc` names `MEMORY_TYPE=W955D8MBYA`, not the
+  `W955D8MKY-6I` the IP doc advertised. With `ADDR_WIDTH = 21` the density is
+  either 4 MB/channel (16-bit word addressing → 8 MB total, matching Gowin's
+  documented 64 Mb) or 8 MB/channel (32-bit word addressing → **16 MB total**).
+  The documented capacity says the former and the plan assumes it. Phase 1
+  settles it with an aliasing probe — write at 0 and at the 4 MB boundary and see
+  whether they collide. **If it is 16 MB, that is free memory and
+  `address_size` becomes 22.** Do not plan on it; do measure it.
+* **`DISABLE_IO=true`.** The IP does not instantiate the pad buffers, so the top
+  level must declare the `O_psram_*` / `IO_psram_*` ports itself (per the
+  generated `_tmp.v` template). Whether the `.cst` also needs `IO_LOC` lines for
+  them — the pins are internally bonded — surfaces immediately at place time.
+* **The two channels are not PHY-symmetric.** `psram_param.v` sets
+  `C0_Reverse_Clk="false" / C0_Diff_Clk="false"` but
+  `C1_Reverse_Clk="true" / C1_Diff_Clk="true"`. Internal to the IP and nothing to
+  configure, but a useful diagnostic: **if channel 1 misbehaves while channel 0
+  is clean, suspect this rather than our logic.**
+* **`shift_delay = 232`** is the generated calibration default — the value to
+  sweep first if the phase-1 soak test is dirty.
+
+### 8b. Synthesis warnings worth remembering
+
+The IP synthesises with latches inferred inside it (`ns_memsync[5:0]`,
+`flag_d[1:0]`) and several *"simulation mismatch possible"* notes — undriven
+`recalib`, undriven `Cs_n`/`STEN[0]` on `psram_init`, an unconnected `freeze`
+port. None are ours to fix. They do underline §6.2: **the `.vo` netlist is not a
+trustworthy simulation model**, which is exactly why the plan verifies against a
+behavioural model of the user-side contract and gates on hardware.
+
+---
+
+## 9. Footnote: the Tang Nano 20K
+
+The GW2AR-18 has 20,736 logic units — 2.4x the 9K — plus 8 MB of *conventional*
+SDRAM on ordinary IOs, which `sdram_controller.vhdl` would drive nearly
+unmodified, *and* the same 64 Mbit PSRAM. The entire M3b feature set including
+VGA and PS/2 would fit with room to spare, and none of §4 or §6.2 would apply.
+
+`tang9k-card-design` records that there is no 20K on hand. Noted only so the
+trade is explicit: the 9K port's difficulty is almost entirely the 8,640-unit
+logic budget and the encrypted PSRAM IP, and both of those are purchasable
+problems.

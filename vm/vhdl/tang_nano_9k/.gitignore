@@ -1,0 +1,8 @@
+# Gowin build products. `impl/` is already covered by the repo-root .gitignore;
+# these are the IP generator's regenerable outputs.
+#
+# KEPT (they are effectively source -- regenerating them needs a GUI session,
+# see doc/PSRAM_IP_SETUP.md): the encrypted core .v, the .ipc config, the
+# instantiation template _tmp.v, and psram_param.v.
+src/psram_ip/**/*.vo
+src/psram_ip/**/temp/
