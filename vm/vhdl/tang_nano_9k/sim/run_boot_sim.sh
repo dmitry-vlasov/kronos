@@ -25,4 +25,4 @@ ghdl -a $STD $W $S/sd_reader_turbo.vhdl $SRC/sd_disk_controller.vhdl \
                 $SRC/dl11_console.vhdl $S/sd_model_xd0.vhdl \
                 ../src/TangNano9K.vhdl tb_kronos9k.vhdl
 echo "-- run $STOP --"
-ghdl -r $STD $W tb_kronos9k $STOP 2>&1 | grep -aE "CONSOLE|LED |failure|error" | head -200
+ghdl -r $STD $W tb_kronos9k $STOP 2>&1 | grep -aE "CONSOLE|txd_edges|failure|error" | tail -40

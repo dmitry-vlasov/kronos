@@ -26,6 +26,7 @@ architecture tb of tb_kronos9k is
     signal rwds : std_logic_vector(1 downto 0);
     signal ck, ckn, csn, prstn : std_logic_vector(1 downto 0);
     signal done : boolean := false;
+    signal tx_edges : integer := 0;
 begin
     clk27 <= not clk27 after 18.5 ns when not done else '0';
     rxd   <= '1';
@@ -69,10 +70,21 @@ begin
         end loop;
     end process;
 
+    -- INSTRUMENT VALIDATION. Every run so far has reported zero console lines,
+    -- including the known-good 2-way control -- which means I have never seen
+    -- this monitor decode anything and cannot tell "the design is silent" from
+    -- "the monitor is broken". Count raw txd edges: if the DL11 is transmitting
+    -- at all, this moves.
+    edges : process (txd)
+    begin
+        if txd'event then tx_edges <= tx_edges + 1; end if;
+    end process;
+
     watch : process
     begin
         wait for 5 ms;
-        report "LED calib=" & std_logic'image(led(0))
+        report "txd_edges=" & integer'image(tx_edges)
+             & " LED calib=" & std_logic'image(led(0))
              & " boot=" & std_logic'image(led(1))
              & " fail=" & std_logic'image(led(2))
              & " halt=" & std_logic'image(led(5));
