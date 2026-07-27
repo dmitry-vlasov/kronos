@@ -44,9 +44,35 @@ use ieee.numeric_std.all;
 -- TAG=XXXXXXXX. That is deliberate: it proves the console before the CPU
 -- depends on it.
 --
--- TIMING: the whole FSM runs in the IP's clk_out domain (~82.9 MHz), not at
--- 27 MHz. Measured fmax 86.899 MHz against an 82.929 MHz constraint -- only
--- ~4.8% margin, so RE-CHECK TIMING when T2..T5 are added.
+-- CLOCKING -- and the reason the first hardware run produced unreadable
+-- output. The test FSM runs in the IP's clk_out domain. The REPORTER AND UART
+-- DO NOT: they run on the 27 MHz board oscillator, which is the only frequency
+-- on this chip that is known rather than inferred.
+--
+-- The first build derived the baud divider from an ASSUMED clk_out of
+-- 82.93 MHz (memory_clk/2, per CLKDIV DIV_MODE="2" in PSRAM_TOP.v, and per the
+-- Gowin timing report). Hardware disagreed: the first byte came back as 0x1E,
+-- which is exactly what 'C' (0x43) becomes when the transmitter runs at half
+-- the receiver's baud. So clk_out is ~41.5 MHz, not 82.9 -- either memory_clk
+-- is 165.86 and clk_out is /4, or the PLL is delivering 82.93 and clk_out is
+-- /2. Those differ by whether the PSRAM runs at half its intended speed, which
+-- would double every latency figure in doc/DESIGN.md section 2.4.
+--
+-- So this build MEASURES both clocks instead of trusting either. A divide-by-
+-- 2048 tick from each is counted against exactly 27,000,000 cycles of the
+-- board oscillator and reported as FRQM (memory_clk) and FRQP (clk_out), in
+-- units of Hz/2048. Single-bit clock crossings only. The three cases are
+-- cleanly distinguishable:
+--
+--   FRQM      FRQP      meaning
+--   0001 3C59 0000 9E2C  PLL 165.9 MHz, clk_out = /2  -- what the tool claims
+--   0001 3C59 0000 4F16  PLL 165.9 MHz, clk_out = /4  -- hypothesis A
+--   0000 9E2C 0000 4F16  PLL  82.9 MHz, clk_out = /2  -- hypothesis B, and the
+--                                                       PSRAM is running at
+--                                                       HALF its intended
+--                                                       speed, which doubles
+--                                                       every latency figure
+--                                                       in section 2.4.
 -- ============================================================================
 
 entity psram_soak is
@@ -101,108 +127,91 @@ architecture rtl of psram_soak is
         );
     end component;
 
-    -- Gowin rPLL: 27 MHz in -> 166 MHz memory clock.
-    -- FBDIV/IDIV: fout = fin * (FBDIV+1) / (IDIV+1). 27 * 43 / 7 = 165.86 MHz,
-    -- the closest achievable to the W955D8MBYA -6 grade's 166 MHz ceiling
-    -- WITHOUT exceeding it (27*49/8 = 165.375 is further off; 27*37/6 = 166.5
-    -- would be over). ODIV is set so the VCO lands in the legal 400-1200 MHz
-    -- band: 165.86 * 4 = 663.4 MHz.
     -- Declared to mirror IDE/bin/prim_syn.vhd exactly (same names, same order).
     component rPLL
         generic (
-            FCLKIN : string := "100.0";
-            DEVICE : string := "GW1N-4";
-            DYN_IDIV_SEL : string := "false";
-            IDIV_SEL : integer := 0;            -- divide by IDIV_SEL+1
-            DYN_FBDIV_SEL : string := "false";
-            FBDIV_SEL : integer := 0;           -- multiply by FBDIV_SEL+1
-            DYN_ODIV_SEL : string := "false";
-            ODIV_SEL : integer := 8;            -- literal VCO multiplier
-            PSDA_SEL : string := "0000";
-            DYN_DA_EN : string := "false";
+            FCLKIN : string := "100.0"; DEVICE : string := "GW1N-4";
+            DYN_IDIV_SEL : string := "false"; IDIV_SEL : integer := 0;
+            DYN_FBDIV_SEL : string := "false"; FBDIV_SEL : integer := 0;
+            DYN_ODIV_SEL : string := "false"; ODIV_SEL : integer := 8;
+            PSDA_SEL : string := "0000"; DYN_DA_EN : string := "false";
             DUTYDA_SEL : string := "1000";
-            CLKOUT_FT_DIR : bit := '1';
-            CLKOUTP_FT_DIR : bit := '1';
-            CLKOUT_DLY_STEP : integer := 0;
-            CLKOUTP_DLY_STEP : integer := 0;
-            CLKOUTD3_SRC : string := "CLKOUT";
-            CLKFB_SEL : string := "internal";
-            CLKOUT_BYPASS : string := "false";
-            CLKOUTP_BYPASS : string := "false";
-            CLKOUTD_BYPASS : string := "false";
-            CLKOUTD_SRC : string := "CLKOUT";
-            DYN_SDIV_SEL : integer := 2
-        );
+            CLKOUT_FT_DIR : bit := '1'; CLKOUTP_FT_DIR : bit := '1';
+            CLKOUT_DLY_STEP : integer := 0; CLKOUTP_DLY_STEP : integer := 0;
+            CLKOUTD3_SRC : string := "CLKOUT"; CLKFB_SEL : string := "internal";
+            CLKOUT_BYPASS : string := "false"; CLKOUTP_BYPASS : string := "false";
+            CLKOUTD_BYPASS : string := "false"; CLKOUTD_SRC : string := "CLKOUT";
+            DYN_SDIV_SEL : integer := 2);
         port (
-            CLKIN   : in  std_logic;
-            CLKFB   : in  std_logic := '0';
-            IDSEL   : in  std_logic_vector(5 downto 0);
-            FBDSEL  : in  std_logic_vector(5 downto 0);
-            ODSEL   : in  std_logic_vector(5 downto 0);
-            RESET   : in  std_logic := '0';
-            RESET_P : in  std_logic := '0';
-            PSDA    : in  std_logic_vector(3 downto 0);
-            FDLY    : in  std_logic_vector(3 downto 0);
-            DUTYDA  : in  std_logic_vector(3 downto 0);
-            LOCK    : out std_logic;
-            CLKOUT  : out std_logic;
-            CLKOUTD : out std_logic;
-            CLKOUTP : out std_logic;
-            CLKOUTD3: out std_logic
-        );
+            CLKIN : in std_logic; CLKFB : in std_logic := '0';
+            IDSEL, FBDSEL, ODSEL : in std_logic_vector(5 downto 0);
+            RESET : in std_logic := '0'; RESET_P : in std_logic := '0';
+            PSDA, FDLY, DUTYDA : in std_logic_vector(3 downto 0);
+            LOCK, CLKOUT, CLKOUTD, CLKOUTP, CLKOUTD3 : out std_logic);
     end component;
 
-    signal clk_sys    : std_logic;                  -- 27 MHz, control + UART
-    signal memory_clk : std_logic;                  -- ~166 MHz to the IP
-    signal pll_lock   : std_logic;
-    signal rst_n      : std_logic;
+    signal memory_clk, pll_lock, rst_n : std_logic;
+    signal ps_clk : std_logic;
 
-    -- IP user side. NOTE: `clk_out` is memory_clk/2 (~83 MHz) and is the clock
-    -- the data interface actually runs on -- see doc/DESIGN.md section 5. The
-    -- test FSM below therefore lives in the clk_out domain, and only the UART
-    -- reporting crosses back to 27 MHz.
-    signal ps_clk     : std_logic;
-    signal ps_cmd     : std_logic_vector(1 downto 0);
-    signal ps_cmd_en  : std_logic_vector(1 downto 0);
+    signal ps_cmd, ps_cmd_en  : std_logic_vector(1 downto 0);
     signal ps_addr0, ps_addr1 : std_logic_vector(20 downto 0);
     signal ps_wr0, ps_wr1     : std_logic_vector(31 downto 0);
     signal ps_rd0, ps_rd1     : std_logic_vector(31 downto 0);
-    signal ps_valid   : std_logic_vector(1 downto 0);
-    signal ps_calib   : std_logic_vector(1 downto 0);
+    signal ps_valid, ps_calib : std_logic_vector(1 downto 0);
     signal ps_mask0, ps_mask1 : std_logic_vector(3 downto 0);
+    signal calib_done         : std_logic;
 
-    signal calib_done : std_logic;
-
-    -- ------------------------------------------------------------- test FSM
-    type state_t is (S_WAIT_CALIB, S_T1_WRITE, S_T1_READ, S_T1_CAPTURE, S_T2, S_IDLE);
+    -- ---------------------------------------------------------- test FSM
+    type state_t is (S_WAIT_CALIB, S_FREQ, S_CAL, S_T1_WRITE, S_T1_READ,
+                     S_T1_CAPTURE, S_DONE, S_IDLE);
     signal state : state_t;
 
-    type tag_t is (T_CAL, T_BST, T_DONE);
+    type tag_t is (T_FRQM, T_FRQP, T_CAL, T_BST, T_DONE);
     signal tag, rep_tag : tag_t;
     signal val, rep_val : std_logic_vector(31 downto 0);
-    signal emit         : std_logic;
 
     signal cmd_q, cmd_en_q : std_logic_vector(1 downto 0) := "00";
-    signal addr_q          : std_logic_vector(20 downto 0);
-    signal wr_q            : std_logic_vector(31 downto 0);
-    signal idx             : integer range 0 to 7;
-    signal beat_cnt        : integer range 0 to 15;
-    signal err_cnt, cyc_cnt: unsigned(31 downto 0);
+    signal addr_q : std_logic_vector(20 downto 0) := (others => '0');
+    signal wr_q   : std_logic_vector(31 downto 0) := (others => '0');
+    signal idx    : integer range 0 to 7 := 0;
 
-    type rep_state_t is (R_IDLE, R_TAG, R_EQ, R_HEX, R_CR, R_LF);
-    signal rep_state : rep_state_t;
-    signal rep_i     : integer range 0 to 7;
+    -- record handshake, ps_clk -> clk_27mhz. tag/val are held stable while the
+    -- request is outstanding, so only the toggles need synchronising.
+    signal req_tog  : std_logic := '0';
+    signal ack_tog  : std_logic := '0';
+    signal req_s1, req_s2, req_s3 : std_logic := '0';
+    signal ack_s1, ack_s2, ack_s3 : std_logic := '0';
+    signal rec_pending : std_logic := '0';
 
-    signal tx_byte  : std_logic_vector(7 downto 0);
-    signal tx_stb   : std_logic;
+    -- ------------------------------------------------- frequency measurement
+    -- Divide each clock by 2048 on its own domain, then count edges of the
+    -- resulting slow tick against exactly 27,000,000 board cycles. Only a
+    -- single bit crosses, so no multi-bit CDC hazard.
+    signal mdiv : unsigned(10 downto 0) := (others => '0');
+    signal pdiv : unsigned(10 downto 0) := (others => '0');
+    signal mtick, ptick : std_logic := '0';
+    signal mt1, mt2, mt3, pt1, pt2, pt3 : std_logic := '0';
+    signal gate_ctr : unsigned(24 downto 0) := (others => '0');
+    signal mcount, pcount : unsigned(31 downto 0) := (others => '0');
+    signal mfreq,  pfreq  : unsigned(31 downto 0) := (others => '0');
+    signal freq_ready : std_logic := '0';
+
+    -- --------------------------------------------------------- reporter/UART
+    type rep_state_t is (R_IDLE, R_TAG, R_EQ, R_HEX, R_CR, R_LF, R_ACK);
+    signal rep_state : rep_state_t := R_IDLE;
+    signal rep_i     : integer range 0 to 7 := 0;
+
+    signal tx_byte  : std_logic_vector(7 downto 0) := (others => '0');
+    signal tx_stb   : std_logic := '0';
     signal tx_ready : std_logic;
-    signal tx_sr    : std_logic_vector(9 downto 0);
-    signal tx_bits  : integer range 0 to 10;
-    signal tx_div   : integer range 0 to 2047;
+    signal tx_sr    : std_logic_vector(9 downto 0) := (others => '1');
+    signal tx_bits  : integer range 0 to 10 := 0;
+    signal tx_div   : integer range 0 to 1023 := 0;
 
-    -- ps_clk is memory_clk/2 = 165.857/2 = 82.93 MHz
-    constant PS_CLK_HZ    : integer := 82928000;
-    constant PS_BAUD_DIV  : integer := PS_CLK_HZ / 57600;   -- 1439
+    -- 27 MHz / 57600 = 468.75. The UART lives here precisely BECAUSE 27 MHz is
+    -- the one frequency on this chip that is known and not inferred.
+    constant BAUD_DIV_27 : integer := 469;
+    constant GATE_CYCLES : integer := 27000000;      -- exactly 1 s
 
     function hex(n : std_logic_vector(3 downto 0)) return std_logic_vector is
         variable v : integer := to_integer(unsigned(n));
@@ -217,6 +226,8 @@ architecture rtl of psram_soak is
         variable s : s4;
     begin
         case t is
+            when T_FRQM => s := ('F','R','Q','M');
+            when T_FRQP => s := ('F','R','Q','P');
             when T_CAL  => s := ('C','A','L',' ');
             when T_BST  => s := ('B','S','T',' ');
             when T_DONE => s := ('D','O','N','E');
@@ -228,25 +239,19 @@ begin
 
     rst_n <= btn_reset;
 
-    -- 27 MHz * 43 / 7 = 165.857 MHz -- the closest achievable to the
-    -- W955D8MBYA -6 grade's 166 MHz ceiling without exceeding it.
-    -- VCO = 165.857 * ODIV_SEL(4) = 663.4 MHz, inside the legal band.
+    -- 27 MHz * 43 / 7 = 165.857 MHz. VCO = 165.857 * 4 = 663.4 MHz, in band.
     pll : rPLL
-        generic map (
-            FCLKIN => "27", DEVICE => "GW1NR-9C",
-            IDIV_SEL => 6, FBDIV_SEL => 42, ODIV_SEL => 4)
-        port map (
-            CLKIN => clk_27mhz, CLKFB => '0', RESET => '0', RESET_P => '0',
-            IDSEL => "000000", FBDSEL => "000000", ODSEL => "000000",
-            PSDA => "0000", FDLY => "0000", DUTYDA => "0000",
-            LOCK => pll_lock, CLKOUT => memory_clk,
-            CLKOUTD => open, CLKOUTP => open, CLKOUTD3 => open);
-
-    clk_sys <= clk_27mhz;
+        generic map (FCLKIN => "27", DEVICE => "GW1NR-9C",
+                     IDIV_SEL => 6, FBDIV_SEL => 42, ODIV_SEL => 4)
+        port map (CLKIN => clk_27mhz, CLKFB => '0', RESET => '0', RESET_P => '0',
+                  IDSEL => "000000", FBDSEL => "000000", ODSEL => "000000",
+                  PSDA => "0000", FDLY => "0000", DUTYDA => "0000",
+                  LOCK => pll_lock, CLKOUT => memory_clk,
+                  CLKOUTD => open, CLKOUTP => open, CLKOUTD3 => open);
 
     psram : PSRAM_Memory_Interface_HS_2CH_Top
         port map (
-            clk => clk_sys, rst_n => rst_n,
+            clk => clk_27mhz, rst_n => rst_n,
             memory_clk => memory_clk, pll_lock => pll_lock,
             O_psram_ck => O_psram_ck, O_psram_ck_n => O_psram_ck_n,
             IO_psram_rwds => IO_psram_rwds, O_psram_reset_n => O_psram_reset_n,
@@ -263,185 +268,186 @@ begin
 
     calib_done <= ps_calib(0) and ps_calib(1);
 
-    -- ================================================================ TESTS
-    -- Everything below runs in the ps_clk (~82.9 MHz) domain -- the clock the
-    -- IP's data interface actually uses. No CDC anywhere in this build; that
-    -- keeps phase 1 about the PSRAM and nothing else.
-
-    -- Report format, one record per line:  TAG=XXXXXXXX<CR><LF>
-    -- Tags are fixed 4 characters so the reporter stays a trivial FSM.
-    process (ps_clk, rst_n)
-        -- 0..7 within a 32-byte burst of 32-bit beats
-        variable beat : integer range 0 to 7;
-    begin
-        if rst_n = '0' then
-            state    <= S_WAIT_CALIB;
-            tag      <= T_CAL;
-            val      <= (others => '0');
-            emit     <= '0';
-            addr_q   <= (others => '0');
-            beat_cnt <= 0;
-            err_cnt  <= (others => '0');
-            cyc_cnt  <= (others => '0');
-            idx      <= 0;
-        elsif rising_edge(ps_clk) then
-            emit    <= '0';
-            cmd_en_q <= "00";
-
-            case state is
-
-            -- ---- T0: calibration ---------------------------------------
-            when S_WAIT_CALIB =>
-                if calib_done = '1' then
-                    tag   <= T_CAL;
-                    val   <= X"0000000" & "00" & ps_calib;
-                    emit  <= '1';
-                    state <= S_T1_WRITE;
-                    idx   <= 0;
-                end if;
-
-            -- ---- T1: burst dump ----------------------------------------
-            -- Write 8 distinct words to a burst-aligned address, read the
-            -- burst back and emit all 8 beats. This single test reveals the
-            -- IP's WRITE-DATA ALIGNMENT (undocumented -- the core is
-            -- encrypted), the beat ORDER, and whether consecutive addr values
-            -- overlap. Everything after it depends on reading this dump.
-            when S_T1_WRITE =>
-                -- one write command per beat index; wr_data presented with it
-                cmd_q     <= "11";                     -- write, both channels
-                cmd_en_q  <= "11";
-                addr_q    <= std_logic_vector(to_unsigned(idx, 21));
-                wr_q      <= X"1000000" & std_logic_vector(to_unsigned(idx, 4));
-                if idx = 7 then
-                    idx   <= 0;
-                    state <= S_T1_READ;
-                else
-                    idx   <= idx + 1;
-                end if;
-
-            when S_T1_READ =>
-                cmd_q    <= "00";                      -- read
-                cmd_en_q <= "01";                      -- channel 0 only
-                addr_q   <= std_logic_vector(to_unsigned(idx, 21));
-                state    <= S_T1_CAPTURE;
-
-            when S_T1_CAPTURE =>
-                if ps_valid(0) = '1' then
-                    tag   <= T_BST;
-                    val   <= ps_rd0;
-                    emit  <= '1';
-                    if idx = 7 then
-                        idx   <= 0;
-                        state <= S_T2;
-                    else
-                        idx   <= idx + 1;
-                        state <= S_T1_READ;
-                    end if;
-                end if;
-
-            -- ---- T2/T3/T4/T5 ------------------------------------------
-            -- Address semantics, capacity aliasing, burst alignment, channel
-            -- independence and the full-array integrity sweep. Deliberately
-            -- left until the T1 dump comes back from hardware: each of them
-            -- has to be written against the real write-data alignment and beat
-            -- order, and guessing those would just produce tests that fail for
-            -- the wrong reason.
-            when S_T2 =>
-                tag   <= T_DONE;
-                val   <= X"00000001";
-                emit  <= '1';
-                state <= S_IDLE;
-
-            when S_IDLE =>
-                null;
-
-            end case;
+    -- ============================================ clock dividers (own domains)
+    process (memory_clk) begin
+        if rising_edge(memory_clk) then
+            mdiv <= mdiv + 1;
+            if mdiv = 0 then mtick <= not mtick; end if;
         end if;
     end process;
 
-    ps_cmd    <= cmd_q;
-    ps_cmd_en <= cmd_en_q;
-    ps_addr0  <= addr_q;
-    ps_addr1  <= addr_q;
-    ps_wr0    <= wr_q;
-    ps_wr1    <= wr_q;
-    ps_mask0  <= "0000";                 -- all 4 bytes enabled
-    ps_mask1  <= "0000";
+    process (ps_clk) begin
+        if rising_edge(ps_clk) then
+            pdiv <= pdiv + 1;
+            if pdiv = 0 then ptick <= not ptick; end if;
+        end if;
+    end process;
 
-    -- ------------------------------------------------------------ reporter
-    reporter : process (ps_clk, rst_n)
+    -- ===================================== frequency counter (27 MHz domain)
+    process (clk_27mhz) begin
+        if rising_edge(clk_27mhz) then
+            mt1 <= mtick; mt2 <= mt1; mt3 <= mt2;
+            pt1 <= ptick; pt2 <= pt1; pt3 <= pt2;
+            if gate_ctr = GATE_CYCLES - 1 then
+                gate_ctr   <= (others => '0');
+                mfreq      <= mcount;
+                pfreq      <= pcount;
+                mcount     <= (others => '0');
+                pcount     <= (others => '0');
+                freq_ready <= '1';
+            else
+                gate_ctr <= gate_ctr + 1;
+                if mt3 /= mt2 then mcount <= mcount + 1; end if;
+                if pt3 /= pt2 then pcount <= pcount + 1; end if;
+            end if;
+        end if;
+    end process;
+
+    -- ================================================ test FSM (ps_clk domain)
+    process (ps_clk, rst_n)
     begin
         if rst_n = '0' then
-            rep_state <= R_IDLE;
-            rep_i     <= 0;
-            tx_stb    <= '0';
+            state   <= S_WAIT_CALIB;
+            idx     <= 0;
+            req_tog <= '0';
+            rec_pending <= '0';
+            cmd_en_q <= "00";
         elsif rising_edge(ps_clk) then
+            cmd_en_q <= "00";
+            ack_s1 <= ack_tog; ack_s2 <= ack_s1; ack_s3 <= ack_s2;
+
+            if rec_pending = '1' then
+                -- a record is in flight; wait for the reporter to acknowledge.
+                -- This back-pressure is what the first build lacked: the FSM
+                -- emitted all 8 burst beats in a few cycles while the reporter
+                -- needed ~11 character-times each, so 7 of 8 were silently lost.
+                if ack_s3 /= ack_s2 then
+                    rec_pending <= '0';
+                end if;
+            else
+                case state is
+
+                when S_WAIT_CALIB =>
+                    -- freq_ready is in the 27 MHz domain but only gates a state
+                    -- change here, and it is a level that stays high forever.
+                    if calib_done = '1' and freq_ready = '1' then
+                        state <= S_FREQ;
+                    end if;
+
+                when S_FREQ =>
+                    tag <= T_FRQM; val <= std_logic_vector(mfreq);
+                    req_tog <= not req_tog; rec_pending <= '1';
+                    state <= S_CAL;
+
+                when S_CAL =>
+                    tag <= T_FRQP; val <= std_logic_vector(pfreq);
+                    req_tog <= not req_tog; rec_pending <= '1';
+                    state <= S_T1_WRITE;
+                    idx <= 0;
+
+                when S_T1_WRITE =>
+                    cmd_q    <= "11";                  -- write
+                    cmd_en_q <= "11";
+                    addr_q   <= std_logic_vector(to_unsigned(idx, 21));
+                    wr_q     <= X"1000000" & std_logic_vector(to_unsigned(idx, 4));
+                    if idx = 7 then idx <= 0; state <= S_T1_READ;
+                    else idx <= idx + 1; end if;
+
+                when S_T1_READ =>
+                    cmd_q    <= "00";                  -- read
+                    cmd_en_q <= "01";                  -- channel 0
+                    addr_q   <= std_logic_vector(to_unsigned(idx, 21));
+                    state    <= S_T1_CAPTURE;
+
+                when S_T1_CAPTURE =>
+                    if ps_valid(0) = '1' then
+                        tag <= T_BST; val <= ps_rd0;
+                        req_tog <= not req_tog; rec_pending <= '1';
+                        if idx = 7 then idx <= 0; state <= S_DONE;
+                        else idx <= idx + 1; state <= S_T1_READ; end if;
+                    end if;
+
+                when S_DONE =>
+                    tag <= T_DONE; val <= X"0000000" & "00" & ps_calib;
+                    req_tog <= not req_tog; rec_pending <= '1';
+                    state <= S_IDLE;
+
+                when S_IDLE =>
+                    null;
+
+                end case;
+            end if;
+        end if;
+    end process;
+
+    ps_cmd <= cmd_q;  ps_cmd_en <= cmd_en_q;
+    ps_addr0 <= addr_q; ps_addr1 <= addr_q;
+    ps_wr0 <= wr_q;     ps_wr1 <= wr_q;
+    ps_mask0 <= "0000"; ps_mask1 <= "0000";
+
+    -- ============================= reporter + UART (27 MHz -- the KNOWN clock)
+    process (clk_27mhz)
+    begin
+        if rising_edge(clk_27mhz) then
             tx_stb <= '0';
+            req_s1 <= req_tog; req_s2 <= req_s1; req_s3 <= req_s2;
+
             case rep_state is
             when R_IDLE =>
-                if emit = '1' then
-                    rep_tag   <= tag;
-                    rep_val   <= val;
-                    rep_i     <= 0;
-                    rep_state <= R_TAG;
+                if req_s3 /= req_s2 then
+                    rep_tag <= tag; rep_val <= val;   -- stable while pending
+                    rep_i <= 0; rep_state <= R_TAG;
                 end if;
             when R_TAG =>
-                if tx_ready = '1' then
-                    tx_byte   <= tag_char(rep_tag, rep_i);
-                    tx_stb    <= '1';
+                -- gate on tx_stb='0' too: tx_bits does not rise until the cycle
+                -- AFTER the strobe, so testing tx_ready alone issues a second
+                -- byte that the transmitter is not yet ready to take and drops.
+                if tx_ready = '1' and tx_stb = '0' then
+                    tx_byte <= tag_char(rep_tag, rep_i); tx_stb <= '1';
                     if rep_i = 3 then rep_i <= 0; rep_state <= R_EQ;
                     else rep_i <= rep_i + 1; end if;
                 end if;
             when R_EQ =>
-                if tx_ready = '1' then
-                    tx_byte   <= X"3D";                       -- '='
-                    tx_stb    <= '1';
-                    rep_i     <= 0;
-                    rep_state <= R_HEX;
+                if tx_ready = '1' and tx_stb = '0' then
+                    tx_byte <= X"3D"; tx_stb <= '1';   -- '='
+                    rep_i <= 0; rep_state <= R_HEX;
                 end if;
             when R_HEX =>
-                if tx_ready = '1' then
+                if tx_ready = '1' and tx_stb = '0' then
                     tx_byte <= hex(rep_val(31 - 4*rep_i downto 28 - 4*rep_i));
                     tx_stb  <= '1';
                     if rep_i = 7 then rep_i <= 0; rep_state <= R_CR;
                     else rep_i <= rep_i + 1; end if;
                 end if;
             when R_CR =>
-                if tx_ready = '1' then
+                if tx_ready = '1' and tx_stb = '0' then
                     tx_byte <= X"0D"; tx_stb <= '1'; rep_state <= R_LF;
                 end if;
             when R_LF =>
-                if tx_ready = '1' then
-                    tx_byte <= X"0A"; tx_stb <= '1'; rep_state <= R_IDLE;
+                if tx_ready = '1' and tx_stb = '0' then
+                    tx_byte <= X"0A"; tx_stb <= '1'; rep_state <= R_ACK;
+                end if;
+            when R_ACK =>
+                if tx_ready = '1' and tx_stb = '0' then
+                    ack_tog   <= not ack_tog;
+                    rep_state <= R_IDLE;
                 end if;
             end case;
-        end if;
-    end process;
 
-    -- ----------------------------------------------------------- UART TX
-    -- 8N1. BAUD_DIV is computed against ps_clk (memory_clk/2), NOT the 27 MHz
-    -- input -- the whole test lives in the PSRAM domain.
-    uart : process (ps_clk, rst_n)
-    begin
-        if rst_n = '0' then
-            tx_sr    <= (others => '1');
-            tx_bits  <= 0;
-            tx_div   <= 0;
-            uart_txd <= '1';
-        elsif rising_edge(ps_clk) then
+            -- UART TX, 8N1
             if tx_bits = 0 then
                 uart_txd <= '1';
                 if tx_stb = '1' then
-                    tx_sr   <= '1' & tx_byte & '0';       -- stop, data, start
+                    tx_sr <= '1' & tx_byte & '0';      -- stop, data, start
                     tx_bits <= 10;
-                    tx_div  <= PS_BAUD_DIV - 1;
+                    tx_div  <= BAUD_DIV_27 - 1;
                 end if;
             else
                 if tx_div = 0 then
                     uart_txd <= tx_sr(0);
                     tx_sr    <= '1' & tx_sr(9 downto 1);
                     tx_bits  <= tx_bits - 1;
-                    tx_div   <= PS_BAUD_DIV - 1;
+                    tx_div   <= BAUD_DIV_27 - 1;
                 else
                     tx_div <= tx_div - 1;
                 end if;
@@ -451,10 +457,12 @@ begin
 
     tx_ready <= '1' when tx_bits = 0 else '0';
 
-    led(0) <= not ps_calib(0);          -- board LEDs are active low
+    -- Board LEDs are ACTIVE LOW: driving '0' lights them.
+    led(0) <= not ps_calib(0);
     led(1) <= not ps_calib(1);
     led(2) <= not pll_lock;
-    led(3) <= '1' when state = S_IDLE else '0';   -- lit when the run finished
-    led(5 downto 4) <= (others => '1');
+    led(3) <= '0' when state = S_IDLE else '1';   -- LIT when the run finished
+    led(4) <= not freq_ready;                     -- lit once the 1 s gate closed
+    led(5) <= '1';
 
 end architecture rtl;
