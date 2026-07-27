@@ -222,7 +222,45 @@ hurt: today `OneChipBook.vhdl` arbitrates the CPU against the SD disk DMA onto a
 single memory controller, and they stall each other. With interleaving both can
 be in flight at once. Worth measuring before building.
 
-### 2.4 Expected memory performance
+### 2.4 Memory performance — MEASURED 2026-07-27
+
+**This section's original predictions were wrong and are corrected below. The
+prediction is kept underneath, marked, because the size and direction of the
+error is itself the lesson.**
+
+| | measured | predicted |
+|---|---|---|
+| read `cmd_en` -> first data (`LAT`) | **17 cycles = 205 ns** | 66–102 ns |
+| minimum command period | **~18 cycles = ~217 ns** | — |
+| 32 bytes delivered | within that period | 150–186 ns |
+
+`LAT` is constant across every configuration tested, including ones whose data
+came back corrupted, so it is a fixed property of the PHY rather than something
+that varies with traffic. The gap between prediction and measurement is the
+Gowin controller's own pipeline — which the prediction explicitly flagged as
+unknown because the core is encrypted. It turns out to be ~100–140 ns, i.e.
+*larger than the raw HyperRAM timing it wraps*.
+
+**Two headline claims are withdrawn:**
+
+* "~25–30x the bandwidth" -> **~20x** (7.5 ns/byte vs the OneChipBook's ~149).
+* "latency to first word 6–9x better" -> **2.9x** (205 ns vs ~596 ns). This is
+  the one that matters, and it is less than half what I claimed.
+
+**That changes a conclusion, not just a number.** An isolated miss is only
+~2.9x cheaper than on the OneChipBook — and §4b forces this board onto the
+DIRECT-MAPPED cache, which takes *more* misses than the OneChipBook's 2-way.
+Those two facts together would make the 9K **slower**, not faster.
+
+What saves it is the burst: 8 words arrive inside one ~217 ns command period,
+so sequential access costs ~30 ns/word against ~596 — about **20x**. The burst
+buffer of §2.2 is therefore **load-bearing, not a free extra**. If its hit rate
+is poor this port is not worth having; if it is good the machine is comfortably
+faster than the OneChipBook. That makes the phase-2 gate — burst-buffer hit
+rate on a replayed access trace — the single most important measurement left.
+
+<details><summary>Original prediction, superseded</summary>
+
 
 **Why the memory clock is 166 MHz.** The IP dialog accepts 50–250 MHz, but that
 range belongs to the *IP* — one core serves every device in its support list.
@@ -259,6 +297,8 @@ against the OneChipBook's **~596 ns for 4 bytes**. So:
 
 All before the Gowin controller's own pipeline overhead, which is unknown
 because the IP is encrypted.
+
+</details>
 
 > **Correction (2026-07-27):** an earlier revision of this table claimed
 > ~100–140 ns for 32 bytes and 30–45x bandwidth. That mistakenly counted 4
