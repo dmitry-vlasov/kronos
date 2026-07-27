@@ -484,6 +484,40 @@ one-word line spatial locality for free. Whether that compensates is a phase-4
 measurement, not an assumption. ~1,790 logic units of headroom leaves room to
 revisit a Gowin-friendly 2-way later.
 
+### Timing at 82.93 MHz is genuinely tight — a phase-1 lesson for the controller
+
+Getting the phase-1 test FSM to close at `ps_clk` took eight iterations, and the
+bottleneck moved every time rather than going away:
+
+| attempt | worst path | slack |
+|---|---|---|
+| compare during capture | mux + compare + counter enable | −3.1 ns |
+| split compare out | 8:1 32-bit mux -> comparator | −3.1 ns |
+| register the mux output | comparator -> counter enable | −1.6 ns |
+| three-phase compare | FSM state decode | +0.003 ns |
+| register the burst-limit compare | `init_calib` -> counter reset mux | −0.3 ns |
+| MISR signature instead of compare | sticky mismatch flag enable | −0.6 ns |
+| drop the sticky flag | `t_fill` -> `val` (a subtraction in the emit mux) | −0.6 ns |
+| snapshot raw, subtract on the host | FSM state decode | **+0.032 ns** |
+
+Two things are worth carrying into `psram_controller`:
+
+* **The unsynchronised CDC was worth 6 MHz on its own.** `freq_ready` crossing
+  from 27 MHz into `ps_clk` cost −10.197 ns until it got a two-flop
+  synchroniser and the clocks were declared asynchronous in the `.sdc`. A
+  comment in the first version waved it away as "a level that stays high
+  forever"; the multi-bit `mfreq`/`pfreq` crossing beside it was a real
+  correctness bug, not just a timing one.
+* **82.93 MHz leaves no room for wide combinational work.** Anything touching a
+  32-bit compare, an 8:1 32-bit mux and a counter enable in one cycle will not
+  close. This is exactly why §5 says to keep the fast domain thin and put the
+  burst buffer's tag comparators on the 27 MHz side — phase 1 has now paid for
+  that advice empirically rather than taking it on faith.
+
+The final margin is **+0.032 ns (0.4%)**, which is inside the placer's
+run-to-run noise — rebuilds of the same source swung `ps_clk` between 65 and 83
+MHz. It closes, but it should not be treated as comfortable.
+
 ### Gowin-specific defects found and fixed along the way
 
 Each of these silently breaks the build; all are fixed in `src/`:

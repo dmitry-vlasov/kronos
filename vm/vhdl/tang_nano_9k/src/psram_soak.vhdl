@@ -162,12 +162,20 @@ architecture rtl of psram_soak is
     signal calib_done         : std_logic;
 
     -- ---------------------------------------------------------- test FSM
-    type state_t is (S_WAIT_CALIB, S_SYNC, S_FREQ, S_CAL, S_CFG, S_SETTLE,
-                     S_T1_WRITE, S_T1_GAP, S_T1_READ, S_T1_CAPTURE, S_T1_EMIT,
+    type state_t is (S_WAIT_CALIB, S_SYNC, S_FREQ, S_CAL,
+                     S_A_WR, S_A_GAP, S_A_RD4, S_A_CAP4, S_A_GAP8, S_A_RD8, S_A_CAP8,
+                     S_I_BOTH, S_I_CAPB, S_I_GAP, S_I_ONE, S_I_CAPO,
+                     S_F_WR, S_F_GAP, S_V_RD, S_V_CAP, S_V_GAP, S_T5_EMIT,
                      S_DONE, S_IDLE);
     signal state : state_t;
+    -- The FSM's own state decode became the critical path (6 levels, +0.032 ns
+    -- of slack -- inside the placer's run-to-run noise). One-hot trades a few
+    -- flip-flops, which are 78% free here, for a much shallower decode.
+    attribute syn_encoding : string;
+    attribute syn_encoding of state : signal is "onehot";
 
-    type tag_t is (T_SYNC, T_FRQM, T_FRQP, T_CAL, T_CFG, T_BST, T_RES, T_LAT, T_DONE);
+    type tag_t is (T_SYNC, T_FRQM, T_FRQP, T_LAT, T_AL4, T_AL8, T_IND,
+                   T_PAT, T_ER0, T_ER1, T_TFL, T_TVR, T_DONE);
     signal tag, rep_tag : tag_t;
     signal val, rep_val : std_logic_vector(31 downto 0);
 
@@ -183,36 +191,21 @@ architecture rtl of psram_soak is
     -- character-times per record. Capture the whole burst into a buffer first,
     -- then emit at leisure.
     type burst_t is array(0 to 7) of std_logic_vector(31 downto 0);
-    signal burst_buf : burst_t;
+    signal burst_buf  : burst_t;
     signal cap_idx   : integer range 0 to 7 := 0;
 
-    -- ------------------------------------------------------ protocol sweep
-    -- The IP's write handshake is undocumented: the core is encrypted, the
-    -- NPU reference driver that uses it is encrypted too, and the reference
-    -- designs are online-only. Two candidate unknowns remain after the first
-    -- two hardware runs, in which nothing we wrote ever landed:
-    --
-    --   * how many cycles wr_data lags cmd_en (0..3), and
-    --   * whether data_mask is active-low (0 = write the byte, the HyperRAM
-    --     RWDS convention) or active-high.
-    --
-    -- Guessing one per flash-and-capture cycle is far too slow. Sweep all
-    -- eight combinations in ONE bitstream and report the read-back for each;
-    -- whichever CFG is followed by 00010000 / 00030002 / 00050004 / 00070006
-    -- is the correct protocol.
-    signal cfg  : unsigned(2 downto 0) := (others => '0');
-    signal wcnt : integer range 0 to 11 := 0;
-    signal woff : integer range 0 to 3;
-    signal gap_len : integer range 0 to 1023;
-    signal gap_ctr : integer range 0 to 1023 := 0;
-    signal ok      : std_logic := '1';
-    -- READ LATENCY: cycles from the read cmd_en to the first rd_data_valid.
-    -- This is the number the one-word cache line actually waits on, and it is
-    -- what the burst buffer in section 2.2 has to be justified against -- so
-    -- measure it rather than continue quoting a datasheet estimate.
-    signal lat_ctr : integer range 0 to 255 := 0;
-    signal lat_val : integer range 0 to 255 := 0;
-
+    -- ================================================== phase-1 test state
+    -- The IP's user protocol is now KNOWN (doc/DESIGN.md section 2.1a), all of
+    -- it measured on this board:
+    --   write  : cmd_en 1 cycle, cmd=1, addr, and wr_data beat 0 on the SAME
+    --            cycle; beats 1..7 on consecutive cycles.
+    --   read   : cmd_en 1 cycle, cmd=0, addr; 17 cycles later rd_data_valid
+    --            pulses for 8 consecutive beats, in order from `addr`.
+    --   spacing: >= ~18 cycles between commands. The IP has no ready/busy
+    --            output, so this is the user's responsibility BY CONSTRUCTION,
+    --            and violating it corrupts data silently.
+    --   mask   : active low. addr counts 16-bit words, so one 32-byte burst
+    --            spans 16 consecutive addresses.
     -- record handshake, ps_clk -> clk_27mhz. tag/val are held stable while the
     -- request is outstanding, so only the toggles need synchronising.
     signal req_tog  : std_logic := '0';
@@ -222,17 +215,89 @@ architecture rtl of psram_soak is
     signal rec_pending : std_logic := '0';
 
     -- ------------------------------------------------- frequency measurement
-    -- Divide each clock by 2048 on its own domain, then count edges of the
-    -- resulting slow tick against exactly 27,000,000 board cycles. Only a
-    -- single bit crosses, so no multi-bit CDC hazard.
-    signal mdiv : unsigned(10 downto 0) := (others => '0');
-    signal pdiv : unsigned(10 downto 0) := (others => '0');
+    -- Divide each clock by 2048 in its own domain, count the resulting tick
+    -- against exactly 27,000,000 board cycles. Single-bit crossings only.
+    signal mdiv, pdiv   : unsigned(10 downto 0) := (others => '0');
     signal mtick, ptick : std_logic := '0';
     signal mt1, mt2, mt3, pt1, pt2, pt3 : std_logic := '0';
     signal gate_ctr : unsigned(24 downto 0) := (others => '0');
     signal mcount, pcount : unsigned(31 downto 0) := (others => '0');
     signal mfreq,  pfreq  : unsigned(31 downto 0) := (others => '0');
     signal freq_ready : std_logic := '0';
+    -- freq_ready and mfreq/pfreq are produced in the 27 MHz domain and consumed
+    -- in the ps_clk FSM. The first version read them directly, with a comment
+    -- waving it away as "a level that stays high forever". That was wrong twice:
+    -- mfreq/pfreq are 32-bit MULTI-BIT crossings that could be sampled mid
+    -- update, and the unconstrained path cost -10.197 ns of slack and held
+    -- ps_clk to 67.4 MHz against an 82.93 MHz requirement.
+    -- Fix: the counter FREEZES after its first one-second gate, so the values
+    -- are static long before anything reads them, and freq_ready crosses
+    -- through a two-flop synchroniser.
+    signal frdy_s1, frdy_s2 : std_logic := '0';
+
+    constant CMD_PERIOD : integer := 24;      -- 18 measured minimum, margin added
+    constant N_BURSTS   : integer := 131072;  -- 2**21 addresses / 16 per burst
+
+    signal wcnt    : integer range 0 to 7 := 0;
+    -- Comparing against expect() in one cycle put the critical path at
+    -- pat -> invert 32 bits -> compare -> increment err, for -1.5 ns of slack.
+    -- Register the expected value and compare on the following cycle instead;
+    -- 16 cycles per burst instead of 8 is free next to a 24-cycle command
+    -- period. calib_r likewise breaks init_calib -> FSM condition.
+    -- VERIFY BY SIGNATURE, not by buffer-and-compare.
+    -- The compare-based version fought timing for five iterations: mux+compare
+    -- was -3.1 ns, compare+counter-CE -1.6 ns, and splitting into three phases
+    -- only got to +0.003 ns before the next edit swung it back to 71 MHz. The
+    -- design was marginal and each fix moved the bottleneck rather than
+    -- removing it.
+    --
+    -- A MISR removes it: expect() is pure wiring plus one inversion level, the
+    -- difference is one XOR level, and folding it into a rotating signature is
+    -- one more. Three levels total, no 8:1 mux, no wide counter enable, no
+    -- second pass. sig ends at zero if and only if every beat matched; the
+    -- rotation makes cancelling errors effectively impossible.
+    signal sig0, sig1 : std_logic_vector(31 downto 0) := (others => '0');
+
+
+    signal calib_r : std_logic := '0';
+    -- bidx -> "is this the last burst?" -> state -> cyc_lo reset closed at
+    -- +0.003 ns, i.e. with no margin worth having. bidx is stable for the whole
+    -- CMD_PERIOD gap before either GAP state tests it, so a one-cycle-stale
+    -- registered flag is safe and takes the 17-bit compare off the path.
+    signal bidx_last : std_logic := '0';
+    signal gap_ctr : integer range 0 to 1023 := 0;
+    signal ok      : std_logic := '1';
+    signal lat_ctr : integer range 0 to 255 := 0;
+    signal lat_val : integer range 0 to 255 := 0;
+
+    signal bidx    : unsigned(17 downto 0) := (others => '0');   -- burst index
+    signal pat     : std_logic := '0';                           -- 0 = A, 1 = ~A
+    -- Free-running: every reset of this counter added a mux, and the last one
+    -- put init_calib -> cyc_lo on the critical path. Snapshot it at the phase
+    -- boundaries instead and let the host subtract.
+    signal cyc_lo  : unsigned(31 downto 0) := (others => '0');
+    signal t_beg, t_fill, t_ver : unsigned(31 downto 0) := (others => '0');
+    signal align0, align8 : std_logic_vector(31 downto 0) := (others => '0');
+    signal ind_both, ind_one : integer range 0 to 255 := 0;
+    signal emit_i  : integer range 0 to 15 := 0;
+
+    -- base address of the current burst: 16 halfwords per burst
+    function base_of(b : unsigned) return std_logic_vector is
+    begin
+        return std_logic_vector(resize(b(16 downto 0) & "0000", 21));
+    end function;
+
+    -- address-in-address payload: beat i of the burst at base carries the base
+    -- and its own index, so a wrong address reads back as a wrong value.
+    function expect(b : unsigned; i : integer; invert : std_logic)
+        return std_logic_vector is
+        variable v : std_logic_vector(31 downto 0);
+    begin
+        v := X"00" & base_of(b) & std_logic_vector(to_unsigned(i, 3));
+        if invert = '1' then v := not v; end if;
+        return v;
+    end function;
+
 
     -- --------------------------------------------------------- reporter/UART
     type rep_state_t is (R_IDLE, R_TAG, R_EQ, R_HEX, R_CR, R_LF, R_ACK);
@@ -265,13 +330,17 @@ architecture rtl of psram_soak is
     begin
         case t is
             when T_SYNC => s := ('U','U','U','U');
-            when T_CFG  => s := ('C','F','G',' ');
-            when T_RES  => s := ('R','E','S',' ');
-            when T_LAT  => s := ('L','A','T',' ');
             when T_FRQM => s := ('F','R','Q','M');
             when T_FRQP => s := ('F','R','Q','P');
-            when T_CAL  => s := ('C','A','L',' ');
-            when T_BST  => s := ('B','S','T',' ');
+            when T_LAT  => s := ('L','A','T',' ');
+            when T_AL4  => s := ('A','L','4',' ');   -- read at addr 4
+            when T_AL8  => s := ('A','L','8',' ');   -- read at addr 8
+            when T_IND  => s := ('I','N','D',' ');   -- both<<16 | one
+            when T_PAT  => s := ('P','A','T',' ');   -- 0 = addr-in-addr, 1 = ~
+            when T_ER0  => s := ('E','R','0',' ');
+            when T_ER1  => s := ('E','R','1',' ');
+            when T_TFL  => s := ('T','F','L',' ');   -- fill cycles
+            when T_TVR  => s := ('T','V','R',' ');   -- verify cycles
             when T_DONE => s := ('D','O','N','E');
         end case;
         return std_logic_vector(to_unsigned(character'pos(s(i)), 8));
@@ -330,13 +399,17 @@ begin
         if rising_edge(clk_27mhz) then
             mt1 <= mtick; mt2 <= mt1; mt3 <= mt2;
             pt1 <= ptick; pt2 <= pt1; pt3 <= pt2;
-            if gate_ctr = GATE_CYCLES - 1 then
+            if gate_ctr = GATE_CYCLES - 1 and freq_ready = '0' then
+                -- measure ONCE, then freeze: makes the 32-bit values static
+                -- before the other domain ever looks at them
                 gate_ctr   <= (others => '0');
                 mfreq      <= mcount;
                 pfreq      <= pcount;
                 mcount     <= (others => '0');
                 pcount     <= (others => '0');
                 freq_ready <= '1';
+            elsif freq_ready = '1' then
+                null;
             else
                 gate_ctr <= gate_ctr + 1;
                 if mt3 /= mt2 then mcount <= mcount + 1; end if;
@@ -349,38 +422,29 @@ begin
     process (ps_clk, rst_n)
     begin
         if rst_n = '0' then
-            state   <= S_WAIT_CALIB;
-            idx     <= 0;
-            req_tog <= '0';
-            rec_pending <= '0';
-            cmd_en_q <= "00";
+            state <= S_WAIT_CALIB;
+            req_tog <= '0'; rec_pending <= '0'; cmd_en_q <= "00";
+            bidx <= (others => '0'); pat <= '0';
+            sig0 <= (others => '0'); sig1 <= (others => '0');
         elsif rising_edge(ps_clk) then
             cmd_en_q <= "00";
             ack_s1 <= ack_tog; ack_s2 <= ack_s1; ack_s3 <= ack_s2;
+            frdy_s1 <= freq_ready; frdy_s2 <= frdy_s1;
+            calib_r <= calib_done;
+            if bidx = N_BURSTS - 1 then bidx_last <= '1'; else bidx_last <= '0'; end if;
+            cyc_lo <= cyc_lo + 1;
 
             if rec_pending = '1' then
-                -- a record is in flight; wait for the reporter to acknowledge.
-                -- This back-pressure is what the first build lacked: the FSM
-                -- emitted all 8 burst beats in a few cycles while the reporter
-                -- needed ~11 character-times each, so 7 of 8 were silently lost.
-                if ack_s3 /= ack_s2 then
-                    rec_pending <= '0';
-                end if;
+                if ack_s3 /= ack_s2 then rec_pending <= '0'; end if;
             else
                 case state is
 
                 when S_WAIT_CALIB =>
-                    -- freq_ready is in the 27 MHz domain but only gates a state
-                    -- change here, and it is a level that stays high forever.
-                    if calib_done = '1' and freq_ready = '1' then
+                    if calib_r = '1' and frdy_s2 = '1' then
                         state <= S_SYNC;
                     end if;
 
                 when S_SYNC =>
-                    -- Four 0x55 bytes. 'U' alternates every bit, so it is the
-                    -- classic baud-calibration character: if the host sees
-                    -- 'UUUU' the line rate is right, and if it sees anything
-                    -- else the received value gives the ratio directly.
                     tag <= T_SYNC; val <= X"55555555";
                     req_tog <= not req_tog; rec_pending <= '1';
                     state <= S_FREQ;
@@ -393,105 +457,213 @@ begin
                 when S_CAL =>
                     tag <= T_FRQP; val <= std_logic_vector(pfreq);
                     req_tog <= not req_tog; rec_pending <= '1';
-                    state <= S_CFG;
-                    idx <= 0; cfg <= (others => '0');
+                    bidx <= (others => '0'); wcnt <= 0;
+                    state <= S_A_WR;
 
-                when S_CFG =>
-                    tag <= T_CFG;
-                    -- self-describing: woff in bits 19:16, gap in bits 15:0
-                    val <= X"000" & std_logic_vector(to_unsigned(woff, 4)) &
-                           std_logic_vector(to_unsigned(gap_len, 16));
-                    req_tog <= not req_tog; rec_pending <= '1';
-                    wcnt <= 0; gap_ctr <= 0; ok <= '1';
-                    state <= S_SETTLE;
+                -- ============================ T3: burst alignment
+                -- Write ONE known burst at address 0 (halfwords 0..15), then
+                -- read at address 4 and at address 8, both INSIDE that burst.
+                -- If a burst starts at `addr`, the first beat read at 4 is
+                -- halfwords 4,5 = 00050004. If bursts snap to the aligned
+                -- boundary it is halfwords 0,1 = 00010000 instead -- and then
+                -- burst size is latency-bearing, which decides whether 64-byte
+                -- bursts could ever be worth considering (PSRAM_IP_SETUP 4a).
+                when S_A_WR =>
+                    cmd_q <= "11"; addr_q <= (others => '0');
+                    if wcnt = 0 then cmd_en_q <= "11"; end if;
+                    wr_q <= std_logic_vector(to_unsigned(2*wcnt + 1, 16)) &
+                            std_logic_vector(to_unsigned(2*wcnt, 16));
+                    if wcnt = 7 then wcnt <= 0; gap_ctr <= 0; state <= S_A_GAP;
+                    else wcnt <= wcnt + 1; end if;
 
-                when S_SETTLE =>
-                    -- always leave the bus quiet before a write, so the only
-                    -- variable under test is the write-to-read spacing
-                    if gap_ctr = 1023 then gap_ctr <= 0; state <= S_T1_WRITE;
+                when S_A_GAP =>
+                    if gap_ctr = CMD_PERIOD then gap_ctr <= 0; state <= S_A_RD4;
                     else gap_ctr <= gap_ctr + 1; end if;
 
-                when S_T1_WRITE =>
-                    -- ONE burst-write command, then 8 data beats, delayed by
-                    -- `woff` cycles relative to cmd_en. Each beat carries its
-                    -- two HALFWORD indices so any rotation is visible at once.
-                    cmd_q  <= "11";
-                    addr_q <= (others => '0');
-                    if wcnt = 0 then
-                        cmd_en_q <= "11";
-                    end if;
-                    if wcnt >= woff then
-                        wr_q <= std_logic_vector(to_unsigned(2*(wcnt-woff) + 1, 16)) &
-                                std_logic_vector(to_unsigned(2*(wcnt-woff), 16));
-                    else
-                        wr_q <= (others => '0');
-                    end if;
-                    if wcnt = 7 + woff then
-                        wcnt <= 0; gap_ctr <= 0; state <= S_T1_GAP;
-                    else
-                        wcnt <= wcnt + 1;
-                    end if;
+                when S_A_RD4 =>
+                    cmd_q <= "00"; cmd_en_q <= "01";
+                    addr_q <= std_logic_vector(to_unsigned(4, 21));
+                    cap_idx <= 0; lat_ctr <= 0; state <= S_A_CAP4;
 
-                when S_T1_GAP =>
-                    -- let the write burst actually finish on the wire
-                    if gap_ctr = gap_len then gap_ctr <= 0; state <= S_T1_READ;
-                    else gap_ctr <= gap_ctr + 1; end if;
-
-                when S_T1_READ =>
-                    cmd_q    <= "00";                     -- read
-                    cmd_en_q <= "01";                     -- channel 0
-                    addr_q   <= (others => '0');
-                    cap_idx  <= 0; lat_ctr <= 0;
-                    state    <= S_T1_CAPTURE;
-
-                when S_T1_CAPTURE =>
+                when S_A_CAP4 =>
                     if ps_valid(0) = '0' and cap_idx = 0 then
                         lat_ctr <= lat_ctr + 1;
                     end if;
                     if ps_valid(0) = '1' then
-                        if cap_idx = 0 then lat_val <= lat_ctr; end if;
-                        burst_buf(cap_idx) <= ps_rd0;
-                        if ps_rd0 /= (std_logic_vector(to_unsigned(2*cap_idx+1,16)) &
-                                      std_logic_vector(to_unsigned(2*cap_idx,16))) then
-                            ok <= '0';
+                        if cap_idx = 0 then
+                            align0 <= ps_rd0; lat_val <= lat_ctr;
                         end if;
                         if cap_idx = 7 then
-                            cap_idx <= 0; idx <= 0; state <= S_T1_EMIT;
-                        else
-                            cap_idx <= cap_idx + 1;
-                        end if;
+                            cap_idx <= 0; gap_ctr <= 0; state <= S_A_GAP8;
+                        else cap_idx <= cap_idx + 1; end if;
                     end if;
 
-                when S_T1_EMIT =>
-                    -- one verdict plus two beats per configuration
-                    if idx = 0 then
-                        tag <= T_RES; val <= X"0000000" & "000" & ok;
-                    elsif idx = 1 then
-                        tag <= T_LAT;
-                        val <= std_logic_vector(to_unsigned(lat_val, 32));
-                    else
-                        tag <= T_BST; val <= burst_buf(idx - 2);
+                when S_A_GAP8 =>
+                    if gap_ctr = CMD_PERIOD then gap_ctr <= 0; state <= S_A_RD8;
+                    else gap_ctr <= gap_ctr + 1; end if;
+
+                when S_A_RD8 =>
+                    cmd_q <= "00"; cmd_en_q <= "01";
+                    addr_q <= std_logic_vector(to_unsigned(8, 21));
+                    cap_idx <= 0; state <= S_A_CAP8;
+
+                when S_A_CAP8 =>
+                    if ps_valid(0) = '1' then
+                        if cap_idx = 0 then align8 <= ps_rd0; end if;
+                        if cap_idx = 7 then
+                            cap_idx <= 0; gap_ctr <= 0; ind_both <= 0;
+                            state <= S_I_BOTH;
+                        else cap_idx <= cap_idx + 1; end if;
                     end if;
+
+                -- ============================ T4: channel independence
+                -- Command BOTH channels in the same cycle and time to the last
+                -- beat; then command channel 0 alone and time that. If the two
+                -- are equal the channels really are independent, which is the
+                -- premise of the phase-4 burst interleave (section 2.3).
+                when S_I_BOTH =>
+                    cmd_q <= "00"; cmd_en_q <= "11";
+                    addr_q <= (others => '0');
+                    cap_idx <= 0; lat_ctr <= 0; state <= S_I_CAPB;
+
+                when S_I_CAPB =>
+                    lat_ctr <= lat_ctr + 1;
+                    if ps_valid(0) = '1' then
+                        if cap_idx = 7 then
+                            ind_both <= lat_ctr; cap_idx <= 0;
+                            gap_ctr <= 0; state <= S_I_GAP;
+                        else cap_idx <= cap_idx + 1; end if;
+                    end if;
+
+                when S_I_GAP =>
+                    if gap_ctr = CMD_PERIOD then gap_ctr <= 0; state <= S_I_ONE;
+                    else gap_ctr <= gap_ctr + 1; end if;
+
+                when S_I_ONE =>
+                    cmd_q <= "00"; cmd_en_q <= "01";
+                    addr_q <= (others => '0');
+                    cap_idx <= 0; lat_ctr <= 0; state <= S_I_CAPO;
+
+                when S_I_CAPO =>
+                    lat_ctr <= lat_ctr + 1;
+                    if ps_valid(0) = '1' then
+                        if cap_idx = 7 then
+                            ind_one <= lat_ctr; cap_idx <= 0;
+                            bidx <= (others => '0'); wcnt <= 0; pat <= '0';
+                            t_beg <= cyc_lo;
+                            sig0 <= (others => '0'); sig1 <= (others => '0');
+                            t_beg <= cyc_lo;
+                            state <= S_F_WR;
+                        else cap_idx <= cap_idx + 1; end if;
+                    end if;
+
+                -- ============================ T5: full-array integrity
+                -- Address-in-address over ALL 2**21 addresses of BOTH channels,
+                -- then the complement, so stuck-at faults that the first
+                -- pattern happens to match are still caught. This is also the
+                -- capacity/aliasing test: if the upper half aliased onto the
+                -- lower, the read-back would carry the wrong base address and
+                -- count as an error.
+                when S_F_WR =>
+                    cmd_q <= "11"; addr_q <= base_of(bidx);
+                    if wcnt = 0 then cmd_en_q <= "11"; end if;
+                    wr_q <= expect(bidx, wcnt, pat);
+                    if wcnt = 7 then wcnt <= 0; gap_ctr <= 0; state <= S_F_GAP;
+                    else wcnt <= wcnt + 1; end if;
+
+                when S_F_GAP =>
+                    if gap_ctr = CMD_PERIOD then
+                        gap_ctr <= 0;
+                        if bidx_last = '1' then
+                            t_fill <= cyc_lo;
+                            bidx <= (others => '0');
+                            state <= S_V_RD;
+                        else
+                            bidx <= bidx + 1; state <= S_F_WR;
+                        end if;
+                    else gap_ctr <= gap_ctr + 1; end if;
+
+                when S_V_RD =>
+                    cmd_q <= "00"; cmd_en_q <= "11";     -- read both channels
+                    addr_q <= base_of(bidx);
+                    cap_idx <= 0; state <= S_V_CAP;
+
+                -- Capture is the ONLY thing racing the beats, so it does
+                -- nothing but store. Comparing here as well -- two 32-bit
+                -- compares against a computed expected value, feeding two
+                -- counters, every cycle -- put ps_clk at 67.5 MHz against an
+                -- 82.93 MHz requirement. Split into a dumb capture and a
+                -- leisurely compare and both paths are short.
+                when S_V_CAP =>
+                    if ps_valid(0) = '1' then
+                        sig0 <= (sig0(30 downto 0) & sig0(31))
+                                xor ps_rd0 xor expect(bidx, cap_idx, pat);
+                        sig1 <= (sig1(30 downto 0) & sig1(31))
+                                xor ps_rd1 xor expect(bidx, cap_idx, pat);
+                        -- no sticky mismatch flag: a 32-bit compare feeding a
+                        -- flip-flop enable was the last -0.64 ns path, and the
+                        -- signature already answers pass/fail on its own.
+                        if cap_idx = 7 then
+                            cap_idx <= 0; gap_ctr <= 0; state <= S_V_GAP;
+                        else cap_idx <= cap_idx + 1; end if;
+                    end if;
+
+                when S_V_GAP =>
+                    if gap_ctr = 3 then
+                        gap_ctr <= 0;
+                        if bidx_last = '1' then
+                            t_ver <= cyc_lo;
+                            bidx  <= (others => '0');
+                            emit_i <= 0;
+                            state <= S_T5_EMIT;
+                        else
+                            bidx <= bidx + 1; state <= S_V_RD;
+                        end if;
+                    else gap_ctr <= gap_ctr + 1; end if;
+
+                when S_T5_EMIT =>
+                    case emit_i is
+                        when 0 => tag <= T_LAT;
+                                  val <= std_logic_vector(to_unsigned(lat_val, 32));
+                        when 1 => tag <= T_AL4; val <= align0;
+                        when 2 => tag <= T_AL8; val <= align8;
+                        when 3 => tag <= T_IND;
+                                  val <= std_logic_vector(to_unsigned(ind_both, 16)) &
+                                         std_logic_vector(to_unsigned(ind_one, 16));
+                        when 4 => tag <= T_PAT;
+                                  val <= X"0000000" & "000" & pat;
+                        when 5 => tag <= T_ER0; val <= sig0;   -- must be 0
+                        when 6 => tag <= T_ER1; val <= sig1;   -- must be 0
+                        -- raw snapshots; the host subtracts. Doing the
+                        -- subtraction here put t_fill -> val on the critical
+                        -- path, which is absurd for a number nobody reads for
+                        -- another 200 microseconds.
+                        when 7 => tag <= T_TFL; val <= std_logic_vector(t_fill);
+                        when others => tag <= T_TVR; val <= std_logic_vector(t_ver);
+                    end case;
                     req_tog <= not req_tog; rec_pending <= '1';
-                    if idx = 3 then
-                        idx <= 0; ok <= '1';
-                        if cfg = 7 then state <= S_DONE;
-                        else cfg <= cfg + 1; state <= S_CFG; end if;
-                    else
-                        idx <= idx + 1;
-                    end if;
+                    if emit_i = 8 then
+                        emit_i <= 0;
+                        if pat = '0' then
+                            pat <= '1';
+                            bidx <= (others => '0'); wcnt <= 0;
+                            sig0 <= (others => '0'); sig1 <= (others => '0');
+                            t_beg <= cyc_lo;
+                            state <= S_F_WR;
+                        else
+                            state <= S_DONE;
+                        end if;
+                    else emit_i <= emit_i + 1; end if;
 
                 when S_DONE =>
-                    tag <= T_DONE; val <= X"0000000" & "00" & ps_calib;
+                    tag <= T_DONE; val <= X"0000000" & "000" & calib_r;
                     req_tog <= not req_tog; rec_pending <= '1';
                     state <= S_IDLE;
 
                 when S_IDLE =>
-                    -- restart roughly twice a second so a capture started at
-                    -- any moment sees a full report
                     rerun_ctr <= rerun_ctr + 1;
                     if rerun_ctr = 0 then
-                        state <= S_SYNC;
+                        pat <= '0'; state <= S_SYNC;
                     end if;
 
                 end case;
@@ -499,26 +671,11 @@ begin
         end if;
     end process;
 
+
     ps_cmd <= cmd_q;  ps_cmd_en <= cmd_en_q;
     ps_addr0 <= addr_q; ps_addr1 <= addr_q;
     ps_wr0 <= wr_q;     ps_wr1 <= wr_q;
-    -- SWEEP AXIS CHANGED after the first sweep came back. data_mask polarity
-    -- is NOT the variable: cfg 0 vs 4 and 1 vs 5 were byte-identical, so the
-    -- mask was being ignored entirely -- no write was reaching the array in any
-    -- configuration. What did move the read-back was `woff`, and woff also
-    -- shifts WHEN THE READ COMMAND IS ISSUED (read fired 8+woff cycles after
-    -- the write command). The IP exposes no ready/busy output, so nothing
-    -- stopped that read from colliding with a write burst still in flight --
-    -- CA + latency + 8 beats on the wire. Sweep the SPACING instead.
-    -- woff = 0 is PROVEN: wr_data must accompany cmd_en on the same cycle.
-    -- Now bisect the minimum command spacing, which 8 fails and 32 passes.
-    -- This number goes straight into psram_controller as a hard requirement.
-    woff <= 0;
-    -- finer bisect: 8 fails and 12 passes, so step one cycle at a time
-    with cfg select gap_len <=
-         8 when "000",   9 when "001",  10 when "010",  11 when "011",
-        12 when "100",  13 when "101",  14 when "110",  16 when others;
-    ps_mask0 <= "0000";                  -- active-low, proven irrelevant so far
+    ps_mask0 <= "0000";                  -- active low: writes all 4 bytes
     ps_mask1 <= "0000";
 
     -- ============================= reporter + UART (27 MHz -- the KNOWN clock)
