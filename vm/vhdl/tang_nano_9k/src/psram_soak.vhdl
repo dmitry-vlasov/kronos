@@ -162,11 +162,11 @@ architecture rtl of psram_soak is
     signal calib_done         : std_logic;
 
     -- ---------------------------------------------------------- test FSM
-    type state_t is (S_WAIT_CALIB, S_FREQ, S_CAL, S_T1_WRITE, S_T1_READ,
+    type state_t is (S_WAIT_CALIB, S_SYNC, S_FREQ, S_CAL, S_T1_WRITE, S_T1_READ,
                      S_T1_CAPTURE, S_DONE, S_IDLE);
     signal state : state_t;
 
-    type tag_t is (T_FRQM, T_FRQP, T_CAL, T_BST, T_DONE);
+    type tag_t is (T_SYNC, T_FRQM, T_FRQP, T_CAL, T_BST, T_DONE);
     signal tag, rep_tag : tag_t;
     signal val, rep_val : std_logic_vector(31 downto 0);
 
@@ -174,6 +174,10 @@ architecture rtl of psram_soak is
     signal addr_q : std_logic_vector(20 downto 0) := (others => '0');
     signal wr_q   : std_logic_vector(31 downto 0) := (others => '0');
     signal idx    : integer range 0 to 7 := 0;
+    -- The first build reported once and then idled forever, which made it
+    -- almost impossible to capture: you had to press reset inside a three
+    -- second window with the port already open. It now loops.
+    signal rerun_ctr : unsigned(25 downto 0) := (others => '0');
 
     -- record handshake, ps_clk -> clk_27mhz. tag/val are held stable while the
     -- request is outstanding, so only the toggles need synchronising.
@@ -226,6 +230,7 @@ architecture rtl of psram_soak is
         variable s : s4;
     begin
         case t is
+            when T_SYNC => s := ('U','U','U','U');
             when T_FRQM => s := ('F','R','Q','M');
             when T_FRQP => s := ('F','R','Q','P');
             when T_CAL  => s := ('C','A','L',' ');
@@ -331,8 +336,17 @@ begin
                     -- freq_ready is in the 27 MHz domain but only gates a state
                     -- change here, and it is a level that stays high forever.
                     if calib_done = '1' and freq_ready = '1' then
-                        state <= S_FREQ;
+                        state <= S_SYNC;
                     end if;
+
+                when S_SYNC =>
+                    -- Four 0x55 bytes. 'U' alternates every bit, so it is the
+                    -- classic baud-calibration character: if the host sees
+                    -- 'UUUU' the line rate is right, and if it sees anything
+                    -- else the received value gives the ratio directly.
+                    tag <= T_SYNC; val <= X"55555555";
+                    req_tog <= not req_tog; rec_pending <= '1';
+                    state <= S_FREQ;
 
                 when S_FREQ =>
                     tag <= T_FRQM; val <= std_logic_vector(mfreq);
@@ -373,7 +387,12 @@ begin
                     state <= S_IDLE;
 
                 when S_IDLE =>
-                    null;
+                    -- restart roughly twice a second so a capture started at
+                    -- any moment sees a full report
+                    rerun_ctr <= rerun_ctr + 1;
+                    if rerun_ctr = 0 then
+                        state <= S_SYNC;
+                    end if;
 
                 end case;
             end if;
