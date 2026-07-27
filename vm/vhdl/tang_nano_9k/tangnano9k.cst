@@ -1,0 +1,39 @@
+// Kronos on Tang Nano 9K -- GW1NR-LV9QN88PC6/I5
+// Pins from reference/tangnano9k_old.cst, whose SD assignment the working
+// SD-boot build actually used. The embedded PSRAM pins are internally bonded
+// and deliberately not constrained.
+
+IO_LOC "clk_27mhz" 52;
+IO_PORT "clk_27mhz" IO_TYPE=LVCMOS33 PULL_MODE=UP;
+
+IO_LOC "btn_reset" 3;
+IO_PORT "btn_reset" IO_TYPE=LVCMOS18 PULL_MODE=UP;
+
+IO_LOC "led[0]" 10;
+IO_PORT "led[0]" IO_TYPE=LVCMOS18 DRIVE=8;
+IO_LOC "led[1]" 11;
+IO_PORT "led[1]" IO_TYPE=LVCMOS18 DRIVE=8;
+IO_LOC "led[2]" 13;
+IO_PORT "led[2]" IO_TYPE=LVCMOS18 DRIVE=8;
+IO_LOC "led[3]" 14;
+IO_PORT "led[3]" IO_TYPE=LVCMOS18 DRIVE=8;
+IO_LOC "led[4]" 15;
+IO_PORT "led[4]" IO_TYPE=LVCMOS18 DRIVE=8;
+IO_LOC "led[5]" 16;
+IO_PORT "led[5]" IO_TYPE=LVCMOS18 DRIVE=8;
+
+// on-board USB-C serial bridge
+IO_LOC "uart_txd" 17;
+IO_PORT "uart_txd" IO_TYPE=LVCMOS33;
+IO_LOC "uart_rxd" 18;
+IO_PORT "uart_rxd" IO_TYPE=LVCMOS33;
+
+// TF card, SPI mode
+IO_LOC "sd_clk"  36;
+IO_PORT "sd_clk"  IO_TYPE=LVCMOS33 DRIVE=8;
+IO_LOC "sd_mosi" 37;
+IO_PORT "sd_mosi" IO_TYPE=LVCMOS33 DRIVE=8 PULL_MODE=UP;
+IO_LOC "sd_cs"   38;
+IO_PORT "sd_cs"   IO_TYPE=LVCMOS33 DRIVE=8 PULL_MODE=UP;
+IO_LOC "sd_miso" 39;
+IO_PORT "sd_miso" IO_TYPE=LVCMOS33 PULL_MODE=UP;
