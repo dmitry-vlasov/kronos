@@ -1,23 +1,22 @@
 -- ===========================================================================
--- CACHE-BYPASS variant of ../../5.0/cpu/DataCacheFM.vhdl. GENERATED -- do not
--- edit; regenerate with make_bypass.py.
+-- TRUE CACHE BYPASS of ../../5.0/cpu/DataCacheFM.vhdl. GENERATED -- do not edit.
 --
--- cache_hit0/1 are forced low, so every access misses and goes straight to
--- memory. The cache becomes a pass-through: correct, slower, and with none of
--- its tag/valid/dirty machinery able to influence the result.
+-- Forces BOTH cache_en0/1 AND cache_hit0/1 low. Disabling only the HIT is a
+-- HALF bypass and is a documented trap in this project: this cache is
+-- write-back (it has a FLUSH state), so with hits suppressed but enables left
+-- alone it still ALLOCATES lines, and a dirty line can still be written back to
+-- a garbage address -- silently corrupting memory. The OneChipBook hit exactly
+-- this: "the iter-9 bypass was only HALF a bypass ... an undefined
+-- read-during-write can make the FSM think a line is dirty and FLUSH garbage to
+-- a garbage ADDRESS".
 --
--- WHY: the machine boots as far as PSRAM calibration, SD read and CPU release,
--- then runs indefinitely without writing one byte to the console -- on hardware
--- AND in simulation, with txd provably static. This variant splits the search
--- space in half:
+-- With the enables low nothing is ever allocated, so nothing can ever be
+-- flushed, and every access goes straight to memory. That is a real
+-- pass-through.
 --
---   boots with bypass  -> the cache is the culprit
---   still silent       -> the cache is RULED OUT, and the fault is in the CPU,
---                         the boot data, or the memory path underneath
---
--- This is exactly how the OneChipBook was unblocked: it first ran on real
--- silicon only with the cache bypassed, which is what isolated the Cyclone M4K
--- read-during-write defect. Same instrument, same reason.
+--   boots  -> the cache is the culprit
+--   silent -> the cache is RULED OUT; look at the CPU, the boot data, or the
+--             memory path underneath
 -- ===========================================================================
 
 library ieee;
@@ -260,13 +259,11 @@ begin
     collision <= '1' when a0_bus1(va_cache_hash) = a1_bus1(va_cache_hash) and
         (rd0_state = CACHE or d0_ready1 = '0') else '0';
 
-    cache_en0 <= (tlb_off and not a0_bus1(31)) or (tlb_hit0 and tlb_data0(tlb_tag_ce));
-    cache_en1 <= tlb_off or (tlb_hit1 and tlb_data1(tlb_tag_ce));
+    cache_en0 <= '0';   -- TRUE BYPASS: never allocate, so never flush
+    cache_en1 <= '0';   -- TRUE BYPASS: never allocate, so never flush
 
-    cache_hit0 <= '0';   -- BYPASS: every access misses
-    -- was: cache_hit0 <= cache_en0 and do0_keys(cache_valid) when do0_keys(cache_key) = di0_keys(cache_key) else '0';
-    cache_hit1 <= '0';   -- BYPASS: every access misses
-    -- was: cache_hit1 <= cache_en1 and do1_keys(cache_valid) and not collision when do1_keys(cache_key) = di1_keys(cache_key) else '0';
+    cache_hit0 <= '0';
+    cache_hit1 <= '0';
 
     we0 <= ack_any and cache_en0 when rd0_state = READ else '0';
     we1 <= ack_any and cache_en1 when rd1_state = READ else '0';
