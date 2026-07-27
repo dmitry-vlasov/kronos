@@ -3,6 +3,35 @@
 *Design study, 2026-07-27. Supersedes the "RAM wall" verdict in
 `os-boot-and-platforms` for this board.*
 
+## IT RUNS (2026-07-27)
+
+    0d 0a 37 39 33 36 4b 42 20 6d 65 6d 6f 72 79 0d 0a
+             "7936KB memory"
+
+The real Excelsior booter, executing on a Tang Nano 9K out of the in-package
+PSRAM, over the on-board USB-C serial console. **7936 KB is exact**:
+`RAM_TOP = 0x1F0000` = 2,031,616 words x 4 B = 8,126,464 B = 7936 KB.
+
+That one line validates most of this document at once:
+
+* the CPU is executing real OS code;
+* `memory_top()` wrote and read back the **whole 7.75 MB** through the burst
+  buffer and write-combining -- a full-array integrity test, passed, by the OS
+  itself rather than by a test bitstream;
+* the out-of-range logic stopped the probe at exactly the right address, so the
+  21-bit map and RAM_TOP (section 3) are right;
+* the DL11 console works at the right baud.
+
+**Caveat: this is with the CACHE TRULY BYPASSED** (`src/DataCacheFM_bypass.vhdl`
+forces both `cache_en0/1` and `cache_hit0/1` low). With the cache in the path
+the CPU never wrote a single byte, on hardware or in simulation. So the memory
+system is sound and the cache is the remaining blocker -- which is a much
+better position than it sounds, because everything underneath it is now proven
+on silicon.
+
+Progress stops after this line, with `cpu_halted` set, so the next question is
+what happens between sizing memory and loading the OS from disk.
+
 ## Verdict
 
 **The RAM wall is gone, and it is gone by a wide margin.** The GW1NR-9C carries
