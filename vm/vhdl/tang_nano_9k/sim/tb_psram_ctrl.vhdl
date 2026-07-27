@@ -71,7 +71,7 @@ begin
 
     stim : process
         variable got : std_logic_vector(31 downto 0);
-        variable t_miss, t_hit : integer := 0;
+        variable t_miss, t_hit, t_wr : integer := 0;
 
         procedure wb_write(a : integer; d : std_logic_vector(31 downto 0)) is
         begin
@@ -80,6 +80,22 @@ begin
             wb_adr   <= std_logic_vector(to_unsigned(a, ADDR_BITS));
             wb_dat_i <= d; wb_we <= '1'; wb_stb <= '1'; wb_cyc <= '1';
             loop wait until rising_edge(clk); exit when wb_ack = '1'; end loop;
+            wb_stb <= '0'; wb_cyc <= '0'; wb_we <= '0';
+        end procedure;
+
+        procedure wb_write_t(a : integer; d : std_logic_vector(31 downto 0);
+                             cyc : out integer) is
+            variable n : integer := 0;
+        begin
+            wait until rising_edge(clk);
+            while wb_ack /= '0' loop wait until rising_edge(clk); end loop;
+            wb_adr <= std_logic_vector(to_unsigned(a, ADDR_BITS));
+            wb_dat_i <= d; wb_we <= '1'; wb_stb <= '1'; wb_cyc <= '1';
+            loop
+                wait until rising_edge(clk); n := n + 1;
+                exit when wb_ack = '1';
+            end loop;
+            cyc := n;
             wb_stb <= '0'; wb_cyc <= '0'; wb_we <= '0';
         end procedure;
 
@@ -171,9 +187,15 @@ begin
         wb_write(16#800#, payload(16#800#));
         wb_read_t(16#900#, got, t_miss);        -- cold burst: a real miss
         wb_read_t(16#901#, got, t_hit);         -- same burst: must be a hit
+        -- Writes matter more than I assumed: the boot trace is 98% writes
+        -- while the disk DMA loads the OS image, and this controller serves
+        -- NO write hits -- every store is a full masked burst to the device.
+        wb_write_t(16#A00#, payload(16#A00#), t_wr);
         report "MISS cost = " & integer'image(t_miss) & " CPU cycles ("
              & integer'image(t_miss * 37) & " ns at 27 MHz), HIT cost = "
-             & integer'image(t_hit) & " cycles";
+             & integer'image(t_hit) & " cycles, WRITE cost = "
+             & integer'image(t_wr) & " cycles ("
+             & integer'image(t_wr * 37) & " ns)";
 
         report "stat_req=" & integer'image(to_integer(unsigned(s_req)))
              & " stat_hit=" & integer'image(to_integer(unsigned(s_hit)));

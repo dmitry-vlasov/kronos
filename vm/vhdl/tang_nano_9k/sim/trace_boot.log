@@ -1,0 +1,12 @@
+  injected trace monitor
+  stripped print_trace from the 5.0 direct-mapped cache
+../../5.0/cpu/KronosTypes.vhdl:46:13:warning: declaration of "i" hides variable "i" [-Whide]
+        for i in bits'range loop
+            ^
+../../onechipbook_kronos/sim/sd_model_xd0.vhdl:38:30:warning: declaration of "fname" hides generic "FNAME" [-Whide]
+    impure function load_img(fname : string) return img_t is
+                             ^
+../../onechipbook_kronos/sim/tb_onechip.vhdl:199:25:warning: declaration of "k" hides variable "k" [-Whide]
+                    for k in 0 to 47 loop
+                        ^
+-- boot run --stop-time=500ms (this is the slow part) --
