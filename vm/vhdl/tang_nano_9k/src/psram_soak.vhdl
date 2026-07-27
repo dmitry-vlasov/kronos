@@ -167,7 +167,7 @@ architecture rtl of psram_soak is
                      S_DONE, S_IDLE);
     signal state : state_t;
 
-    type tag_t is (T_SYNC, T_FRQM, T_FRQP, T_CAL, T_CFG, T_BST, T_DONE);
+    type tag_t is (T_SYNC, T_FRQM, T_FRQP, T_CAL, T_CFG, T_BST, T_RES, T_DONE);
     signal tag, rep_tag : tag_t;
     signal val, rep_val : std_logic_vector(31 downto 0);
 
@@ -205,6 +205,7 @@ architecture rtl of psram_soak is
     signal woff : integer range 0 to 3;
     signal gap_len : integer range 0 to 1023;
     signal gap_ctr : integer range 0 to 1023 := 0;
+    signal ok      : std_logic := '1';
 
     -- record handshake, ps_clk -> clk_27mhz. tag/val are held stable while the
     -- request is outstanding, so only the toggles need synchronising.
@@ -259,6 +260,7 @@ architecture rtl of psram_soak is
         case t is
             when T_SYNC => s := ('U','U','U','U');
             when T_CFG  => s := ('C','F','G',' ');
+            when T_RES  => s := ('R','E','S',' ');
             when T_FRQM => s := ('F','R','Q','M');
             when T_FRQP => s := ('F','R','Q','P');
             when T_CAL  => s := ('C','A','L',' ');
@@ -393,7 +395,7 @@ begin
                     val <= X"000" & std_logic_vector(to_unsigned(woff, 4)) &
                            std_logic_vector(to_unsigned(gap_len, 16));
                     req_tog <= not req_tog; rec_pending <= '1';
-                    wcnt <= 0; gap_ctr <= 0;
+                    wcnt <= 0; gap_ctr <= 0; ok <= '1';
                     state <= S_SETTLE;
 
                 when S_SETTLE =>
@@ -438,6 +440,10 @@ begin
                 when S_T1_CAPTURE =>
                     if ps_valid(0) = '1' then
                         burst_buf(cap_idx) <= ps_rd0;
+                        if ps_rd0 /= (std_logic_vector(to_unsigned(2*cap_idx+1,16)) &
+                                      std_logic_vector(to_unsigned(2*cap_idx,16))) then
+                            ok <= '0';
+                        end if;
                         if cap_idx = 7 then
                             cap_idx <= 0; idx <= 0; state <= S_T1_EMIT;
                         else
@@ -446,11 +452,15 @@ begin
                     end if;
 
                 when S_T1_EMIT =>
-                    -- four beats per configuration keeps the sweep readable
-                    tag <= T_BST; val <= burst_buf(idx);
+                    -- one verdict plus two beats per configuration
+                    if idx = 0 then
+                        tag <= T_RES; val <= X"0000000" & "000" & ok;
+                    else
+                        tag <= T_BST; val <= burst_buf(idx - 1);
+                    end if;
                     req_tog <= not req_tog; rec_pending <= '1';
-                    if idx = 3 then
-                        idx <= 0;
+                    if idx = 2 then
+                        idx <= 0; ok <= '1';
                         if cfg = 7 then state <= S_DONE;
                         else cfg <= cfg + 1; state <= S_CFG; end if;
                     else
@@ -486,11 +496,13 @@ begin
     -- the write command). The IP exposes no ready/busy output, so nothing
     -- stopped that read from colliding with a write burst still in flight --
     -- CA + latency + 8 beats on the wire. Sweep the SPACING instead.
-    woff    <= 0 when cfg(2) = '0' else 1;
-    gap_len <=   8 when cfg(1 downto 0) = "00" else
-                32 when cfg(1 downto 0) = "01" else
-               128 when cfg(1 downto 0) = "10" else
-               512;
+    -- woff = 0 is PROVEN: wr_data must accompany cmd_en on the same cycle.
+    -- Now bisect the minimum command spacing, which 8 fails and 32 passes.
+    -- This number goes straight into psram_controller as a hard requirement.
+    woff <= 0;
+    with cfg select gap_len <=
+         8 when "000",  12 when "001",  16 when "010",  20 when "011",
+        24 when "100",  28 when "101",  32 when "110",  40 when others;
     ps_mask0 <= "0000";                  -- active-low, proven irrelevant so far
     ps_mask1 <= "0000";
 

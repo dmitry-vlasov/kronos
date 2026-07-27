@@ -116,6 +116,36 @@ This is the highest-value idea in the port, and it costs no change to
 worth of block-RAM hazards were finally beaten and it should not be reopened
 casually.
 
+### 2.1a The IP's user protocol — MEASURED 2026-07-27
+
+None of this is documented: the core is encrypted, Gowin's own reference driver
+that uses it is encrypted too, and the reference designs are online-only links.
+It was determined on hardware by sweeping candidates in a single bitstream
+(`src/psram_soak.vhdl`), which is the only way it could be.
+
+**Write burst.** Assert `cmd_en` for one cycle with `cmd = 1` and `addr`, and
+present the FIRST `wr_data` beat on that same cycle. The remaining 7 beats
+follow on consecutive cycles. Presenting the data one cycle late shifts the
+entire burst by one beat — the read-back becomes `00000000` followed by beats
+0..6 — so the alignment is exact, not approximate.
+
+**Read burst.** Assert `cmd_en` for one cycle with `cmd = 0` and `addr`.
+`rd_data_valid` then pulses for 8 consecutive beats, in order, starting at the
+commanded address with no rotation.
+
+**`data_mask` is active LOW** — `"0000"` writes all four bytes. This is the
+HyperRAM RWDS convention. (Polarity turned out to be unobservable until the
+spacing below was right: with commands colliding, `"0000"` and `"1111"` gave
+byte-identical results because no write was landing either way.)
+
+**COMMAND SPACING IS THE USER'S RESPONSIBILITY.** The IP exposes **no `ready`
+and no `busy` output** — check the port list. Nothing stops you issuing a
+command while the PHY still has CA + latency + 8 beats to go on the wire, and
+if you do, the transaction is silently corrupted rather than delayed. Measured:
+a write-to-read gap of 8 cycles fails, 32 cycles works. **`psram_controller`
+must therefore enforce a minimum command period by construction**, which is a
+design requirement, not a tuning parameter.
+
 ### 2.2 `psram_controller.vhdl` — a drop-in for `sdram_controller.vhdl`
 
 The cache's memory port is a plain single-word Wishbone master
