@@ -315,11 +315,16 @@ begin
     -- ------------------------------------------------ LEDs (active low)
     -- The board's only other instrument. Keep them meaning the same things the
     -- soak test used, so a dark board is still diagnosable without a terminal.
-    led(0) <= not mem_ready;      -- PSRAM calibrated
-    led(1) <= not boot_done;      -- boot sector loaded from the card
-    led(2) <= boot_fail;          -- card init or read failed
-    led(3) <= not disk_busy;
-    led(4) <= not dl11_tx_stb;    -- console traffic
-    led(5) <= cpu_halted;
+    -- ALL SIX are active low, so every one of these must be inverted. led(2)
+    -- and led(5) were not, which would have lit the FAILURE lamp whenever there
+    -- was no failure -- a lying instrument during bring-up, which this project
+    -- has already paid for once (onechipbook-uart-pinout: the probe that
+    -- suppressed the bug it was measuring).
+    led(0) <= not mem_ready;      -- lit: PSRAM calibrated
+    led(1) <= not boot_done;      -- lit: boot sector loaded from the card
+    led(2) <= not boot_fail;      -- lit: card init or read FAILED
+    led(3) <= not disk_busy;      -- lit: disk transfer in progress
+    led(4) <= not dl11_tx_stb;    -- flickers: console traffic
+    led(5) <= not cpu_halted;     -- lit: CPU halted
 
 end architecture Behaviour;
