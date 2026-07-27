@@ -129,6 +129,12 @@ architecture Behaviour of TangNano9K is
 
     signal memory_clk, pll_lock : std_logic;
 
+    -- OneChipBook holds the disk controller in reset until the memory
+    -- controller is ready (disk_reset <= reset or not sdc_ready). Without it
+    -- the boot DMA can start before the PSRAM has calibrated.
+    signal disk_reset : std_logic;
+    signal disk_stb, dl11_stb : std_logic;
+
     signal tick : std_logic := '0';
     signal tick_ctr : integer range 0 to TICK_DIV-1 := 0;
 
@@ -281,16 +287,23 @@ begin
             IO_psram_dq => IO_psram_dq, IO_psram_rwds => IO_psram_rwds);
 
     -- ------------------------------------------------ disk
+    disk_reset <= reset or (not mem_ready) or (not pll_lock);
+    -- Named signals rather than expressions in the port maps: VHDL-93 forbids
+    -- the latter (GowinSynthesis accepted them, GHDL correctly did not), and
+    -- OneChipBook uses exactly these two names.
+    disk_stb   <= sel_disk and cpu_cyc and cpu_stb and not io_ack;
+    dl11_stb   <= sel_dl11 and cpu_cyc and cpu_stb and not io_ack;
+
     disk : entity work.sd_disk_controller
         generic map (CLK_DIV => SD_CLK_DIV, BOOT_SECTORS => BOOT_SECTORS,
                      DISK_4KB => DISK_4KB, DISK1_4KB => DISK1_4KB,
                      CLK_HZ => CLK_HZ, RTC_YEAR => RTC_YEAR,
                      RTC_MONTH => RTC_MONTH, RTC_DAY => RTC_DAY)
         port map (
-            clk => clk, reset => reset,
+            clk => clk, reset => disk_reset,
             reg_adr => cpu_adr(2 downto 0), reg_dat_i => cpu_dat_o,
             reg_dat_o => dsk_rdata,
-            reg_stb => sel_disk and cpu_cyc and cpu_stb and not io_ack,
+            reg_stb => disk_stb,
             reg_we => cpu_we,
             dma_adr => dma_adr, dma_dat => dma_dat, dma_stb => dma_stb,
             dma_we => dma_we, dma_ack => dma_ack,
@@ -304,7 +317,7 @@ begin
             clk => clk, reset => reset,
             reg_adr => cpu_adr(1 downto 0), reg_dat_i => cpu_dat_o,
             reg_dat_o => dl11_rdata,
-            reg_stb => sel_dl11 and cpu_cyc and cpu_stb and not io_ack,
+            reg_stb => dl11_stb,
             reg_we => cpu_we,
             rx_irq => dl11_rx_irq, tx_irq => dl11_tx_irq,
             uart_txd => uart_txd, uart_rxd => uart_rxd,
