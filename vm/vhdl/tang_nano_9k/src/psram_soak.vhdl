@@ -162,8 +162,9 @@ architecture rtl of psram_soak is
     signal calib_done         : std_logic;
 
     -- ---------------------------------------------------------- test FSM
-    type state_t is (S_WAIT_CALIB, S_SYNC, S_FREQ, S_CAL, S_CFG, S_T1_WRITE,
-                     S_T1_READ, S_T1_CAPTURE, S_T1_EMIT, S_DONE, S_IDLE);
+    type state_t is (S_WAIT_CALIB, S_SYNC, S_FREQ, S_CAL, S_CFG, S_SETTLE,
+                     S_T1_WRITE, S_T1_GAP, S_T1_READ, S_T1_CAPTURE, S_T1_EMIT,
+                     S_DONE, S_IDLE);
     signal state : state_t;
 
     type tag_t is (T_SYNC, T_FRQM, T_FRQP, T_CAL, T_CFG, T_BST, T_DONE);
@@ -202,6 +203,8 @@ architecture rtl of psram_soak is
     signal cfg  : unsigned(2 downto 0) := (others => '0');
     signal wcnt : integer range 0 to 11 := 0;
     signal woff : integer range 0 to 3;
+    signal gap_len : integer range 0 to 1023;
+    signal gap_ctr : integer range 0 to 1023 := 0;
 
     -- record handshake, ps_clk -> clk_27mhz. tag/val are held stable while the
     -- request is outstanding, so only the toggles need synchronising.
@@ -386,10 +389,18 @@ begin
 
                 when S_CFG =>
                     tag <= T_CFG;
-                    val <= X"0000000" & '0' & std_logic_vector(cfg);
+                    -- self-describing: woff in bits 19:16, gap in bits 15:0
+                    val <= X"000" & std_logic_vector(to_unsigned(woff, 4)) &
+                           std_logic_vector(to_unsigned(gap_len, 16));
                     req_tog <= not req_tog; rec_pending <= '1';
-                    wcnt <= 0;
-                    state <= S_T1_WRITE;
+                    wcnt <= 0; gap_ctr <= 0;
+                    state <= S_SETTLE;
+
+                when S_SETTLE =>
+                    -- always leave the bus quiet before a write, so the only
+                    -- variable under test is the write-to-read spacing
+                    if gap_ctr = 1023 then gap_ctr <= 0; state <= S_T1_WRITE;
+                    else gap_ctr <= gap_ctr + 1; end if;
 
                 when S_T1_WRITE =>
                     -- ONE burst-write command, then 8 data beats, delayed by
@@ -407,10 +418,15 @@ begin
                         wr_q <= (others => '0');
                     end if;
                     if wcnt = 7 + woff then
-                        wcnt <= 0; state <= S_T1_READ;
+                        wcnt <= 0; gap_ctr <= 0; state <= S_T1_GAP;
                     else
                         wcnt <= wcnt + 1;
                     end if;
+
+                when S_T1_GAP =>
+                    -- let the write burst actually finish on the wire
+                    if gap_ctr = gap_len then gap_ctr <= 0; state <= S_T1_READ;
+                    else gap_ctr <= gap_ctr + 1; end if;
 
                 when S_T1_READ =>
                     cmd_q    <= "00";                     -- read
@@ -462,11 +478,21 @@ begin
     ps_cmd <= cmd_q;  ps_cmd_en <= cmd_en_q;
     ps_addr0 <= addr_q; ps_addr1 <= addr_q;
     ps_wr0 <= wr_q;     ps_wr1 <= wr_q;
-    woff <= to_integer(cfg(1 downto 0));
-    -- cfg(2) selects data_mask polarity: '0' = active-low (0 writes the byte,
-    -- the HyperRAM RWDS convention and what we assumed), '1' = active-high.
-    ps_mask0 <= "1111" when cfg(2) = '1' else "0000";
-    ps_mask1 <= ps_mask0;
+    -- SWEEP AXIS CHANGED after the first sweep came back. data_mask polarity
+    -- is NOT the variable: cfg 0 vs 4 and 1 vs 5 were byte-identical, so the
+    -- mask was being ignored entirely -- no write was reaching the array in any
+    -- configuration. What did move the read-back was `woff`, and woff also
+    -- shifts WHEN THE READ COMMAND IS ISSUED (read fired 8+woff cycles after
+    -- the write command). The IP exposes no ready/busy output, so nothing
+    -- stopped that read from colliding with a write burst still in flight --
+    -- CA + latency + 8 beats on the wire. Sweep the SPACING instead.
+    woff    <= 0 when cfg(2) = '0' else 1;
+    gap_len <=   8 when cfg(1 downto 0) = "00" else
+                32 when cfg(1 downto 0) = "01" else
+               128 when cfg(1 downto 0) = "10" else
+               512;
+    ps_mask0 <= "0000";                  -- active-low, proven irrelevant so far
+    ps_mask1 <= "0000";
 
     -- ============================= reporter + UART (27 MHz -- the KNOWN clock)
     process (clk_27mhz)
