@@ -15,6 +15,9 @@
 #   0  baseline        the real controller                    must PASS
 #   1  no-buffer       hit detection disabled                 must FAIL (hit count)
 #   2  stale-buffer    write hit does not update the buffer   must FAIL (coherence)
+#   5  no-word-valid   read hit ignores the per-word valid bit must FAIL (a
+#                      write-allocated entry holds garbage in the words nobody
+#                      wrote; serving those is silent corruption)
 #   3  fast-commands   MIN_PERIOD below the measured minimum  must FAIL (model corrupts)
 #   4  wrong-channel   channel picked by the wrong addr bit   must FAIL (aliasing)
 #
@@ -55,7 +58,7 @@ echo "== psram_controller negative controls =="
 
 run_case "0 baseline" "$SRC/psram_controller.vhdl" PASS || bad=1
 
-sed 's/if v(i) = .1. and tags(i) = t then return i; end if;/if false then return i; end if;/' \
+sed "s/if used(i) = '1' and tags(i) = t then return i; end if;/if false then return i; end if;/" \
     $SRC/psram_controller.vhdl > /tmp/pc_nobuf.vhdl
 run_case "1 no-buffer" /tmp/pc_nobuf.vhdl FAIL || bad=1
 
@@ -87,6 +90,15 @@ fi
 sed 's/ch      <= q_addr(ADDR_BITS-1);/ch      <= q_addr(4);/' \
     $SRC/psram_controller.vhdl > /tmp/pc_chan.vhdl
 run_case "4 wrong-channel" /tmp/pc_chan.vhdl FAIL || bad=1
+
+# Write-combining allocates an entry WITHOUT a fill read, so the words nobody
+# wrote hold garbage. Only the per-word valid bit stops a later read being
+# served that garbage -- exactly the silent-corruption shape this project has
+# been bitten by twice. If the suite cannot catch its removal, it is not
+# testing the thing that makes write-combining safe.
+sed "s/elsif idx >= 0 and buf_val(idx)(w) = '1' then/elsif idx >= 0 then/" \
+    $SRC/psram_controller.vhdl > /tmp/pc_noval.vhdl
+run_case "5 no-word-valid" /tmp/pc_noval.vhdl FAIL || bad=1
 
 echo
 if [ $bad -eq 0 ]; then

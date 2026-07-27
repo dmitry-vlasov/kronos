@@ -169,11 +169,14 @@ whole margin, exactly as §2.4 predicted it would have to.
 
 **Three findings that change the design rather than confirm it:**
 
-* **Write-combining is worth another ~2.5x** (2.26x -> 5.84x). The controller as
-  built serves READ hits only, so every store is its own masked burst. Absorbing
-  writes with per-word dirty bits and flushing each dirty entry as ONE masked
-  burst captures locality that is currently discarded. This is the single
-  largest improvement available and it is not implemented.
+* ~~**Write-combining is worth another ~2.5x**~~ — **IMPLEMENTED 2026-07-27.**
+  Each buffer entry now carries per-word valid and dirty bits: a write hit is
+  absorbed with no bus traffic, a write miss allocates without a fill read
+  (the flush masks off words nobody wrote), and a dirty entry flushes as ONE
+  masked burst. **Confirmed against the RTL, not just modelled:**
+  `tb_psram_replay` runs 40,000 real trace accesses through the actual
+  controller and reports 34,984 hits — 87.46%, matching the policy model to the
+  access.
 * **`BUF_ENTRIES = 2` is exactly right, and not arbitrary.** Under
   write-combining 1 entry gives 6.8% hit / 487 ns, 2 gives 87.3% / 129 ns, and
   3 or more add nothing. The read and write streams interleave, so each needs
@@ -182,6 +185,12 @@ whole margin, exactly as §2.4 predicted it would have to.
   phase 1's finding that bursts are critical-word-first — so burst size costs
   nothing in latency — this settles the question left open in
   `PSRAM_IP_SETUP.md` §4a in favour of regenerating the IP at 64 B.
+
+**Per-beat `data_mask` is measured, not assumed** (soak test T6, 2026-07-27):
+writing pattern A over a burst then rewriting it with the mask open on beat 3
+only read back `AAAA0002 / BBBB0003 / AAAA0004`. Exactly one beat changed. The
+whole flush design rests on this, and it was the last unverified assumption in
+the controller.
 
 **Caveat on the trace, stated plainly:** the run reached its 500 ms limit
 without printing `Loaded OK`, so this is the boot loader, the SD image load and

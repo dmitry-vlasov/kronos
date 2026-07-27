@@ -162,13 +162,34 @@ begin
         wb_read (16#204#, got);
         check("write-hit coherence", got, payload(16#999#));
 
-        -- 4. Second channel: the top address bit selects it, and it must be
-        --    independent storage rather than an alias of channel 0.
+        -- 4. Second channel. With write-combining the store is absorbed by the
+        --    buffer and a read hits it again, so the channel bit never reaches
+        --    the device and a wrong-channel bug hides completely -- the
+        --    negative-control suite caught exactly that. EVICT between write
+        --    and read so the data really has to round-trip through memory.
         wb_write(2**(ADDR_BITS-1) + 16#100#, payload(16#ABC#));
+        wb_write(16#1000#, payload(16#1000#));      -- evict
+        wb_write(16#1100#, payload(16#1100#));      -- evict
         wb_read (2**(ADDR_BITS-1) + 16#100#, got);
-        check("channel 1", got, payload(16#ABC#));
+        check("channel 1 through memory", got, payload(16#ABC#));
         wb_read (16#100#, got);
         check("channel 0 not aliased", got, payload(16#100#));
+
+        -- 4b. PER-WORD VALID. A write miss allocates WITHOUT a fill read, so
+        --     every word nobody wrote holds garbage. Reading one of those must
+        --     fetch from memory, not hand back buffer contents. Without this
+        --     the whole write-combining design is a silent-corruption engine.
+        for i in 0 to 7 loop                        -- lay down known memory
+            wb_write(16#600# + i, payload(16#600# + i));
+        end loop;
+        wb_write(16#1200#, payload(16#1200#));      -- evict -> flush to memory
+        wb_write(16#1300#, payload(16#1300#));      -- evict
+        wb_write(16#603#, payload(16#EEE#));        -- write miss: allocates,
+                                                    -- only word 3 valid
+        wb_read (16#605#, got);                     -- word 5 was never written
+        check("per-word valid", got, payload(16#605#));
+        wb_read (16#603#, got);
+        check("written word survives", got, payload(16#EEE#));
 
         -- 5. Evict: with BUF_ENTRIES=2, touching three bursts must push the
         --    first out, and re-reading it must still return correct data.

@@ -45,25 +45,45 @@ use ieee.numeric_std.all;
 --     CPU domain.
 --
 -- ---------------------------------------------------------------------------
--- ONE UNVERIFIED ASSUMPTION -- READ THIS BEFORE PHASE 3
+-- WRITE-COMBINING (phase 2)
 --
--- A Kronos word write is 4 bytes but the IP always writes a 32-byte burst, so a
--- single-word store drives 8 beats with data_mask masking off the 7 beats we do
--- not want. Phase 1 proved data_mask is active low, but ONLY with every beat
--- carrying the same value -- PER-BEAT masking was never exercised on hardware.
--- It is the natural reading and matches HyperRAM's RWDS behaviour, but it is an
--- assumption, and if it is wrong every store corrupts 28 neighbouring bytes.
--- Set WRITE_RMW to fall back to read-modify-write, which uses only measured
--- behaviour. VERIFY THIS ON HARDWARE BEFORE TRUSTING A BOOT.
+-- The first version served READ hits only, so every store became its own
+-- masked burst. The boot trace says that throws away most of the locality
+-- available: 852,180 real accesses, 54% of them writes, and absorbing the
+-- writes takes the design from 2.26x the OneChipBook to 4.60x at 32 B or
+-- 5.84x at 64 B (doc/DESIGN.md section 2.0a).
+--
+-- So each buffer entry now carries per-word VALID and DIRTY bits:
+--   write hit   update the word, mark it valid+dirty, ack. No bus traffic.
+--   write miss  allocate WITHOUT a fill read -- the eventual flush masks off
+--               the words that were never written -- mark one word, ack.
+--   read hit    only if that WORD is valid; a partial entry must still fetch.
+--   flush       one masked burst carrying every dirty word of the entry.
+--
+-- Per-word valid is what keeps this honest: a write-allocated entry holds
+-- garbage in the words nobody wrote, and serving those to a read would be
+-- silent corruption of exactly the kind this project has been bitten by twice.
+--
+-- ---------------------------------------------------------------------------
+-- ASSUMPTION NOW MEASURED (was: unverified)
+--
+-- PER-BEAT data_mask WORKS -- measured on the board 2026-07-27 by soak test T6.
+-- Writing pattern A over a burst, then rewriting it with pattern B and the mask
+-- open on beat 3 only, read back AAAA0002 / BBBB0003 / AAAA0004: exactly one
+-- beat changed. The whole flush design rests on this, so it is worth stating
+-- that it is now a measurement and no longer an assumption.
 -- ============================================================================
 
 entity psram_controller is
     generic (
         ADDR_BITS   : integer := 21;   -- Kronos WORD address (8 MB)
-        BUF_ENTRIES : integer := 2;    -- burst buffers per channel
+        -- 2 is not arbitrary: on the boot trace 1 entry gives 6.8% hit / 487 ns,
+        -- 2 gives 87.3% / 129 ns, and 3+ add nothing. The read and write streams
+        -- interleave, so each needs an entry.
+        BUF_ENTRIES : integer := 2;
+        WORDS_BURST : integer := 8;    -- 8 = 32 B burst, 16 = 64 B
         READ_LAT    : integer := 17;   -- measured
-        MIN_PERIOD  : integer := 24;   -- 18 measured; margin for PVT
-        WRITE_RMW   : boolean := false -- true = never rely on per-beat masking
+        MIN_PERIOD  : integer := 24    -- 18 measured; margin for PVT
     );
     port (
         clk        : in  std_logic;    -- CPU clock (27 MHz)
@@ -126,16 +146,21 @@ architecture rtl of psram_controller is
         );
     end component;
 
-    constant WORDS_PER_BURST : integer := 8;
+    constant WORDS_PER_BURST : integer := WORDS_BURST;
 
-    subtype tag_t is std_logic_vector(ADDR_BITS-1 downto 3);
+    constant OFS_BITS : integer := 3 + (WORDS_BURST/16);   -- 3 for 8, 4 for 16
+    subtype tag_t is std_logic_vector(ADDR_BITS-1 downto OFS_BITS);
     type    line_t is array (0 to WORDS_PER_BURST-1) of std_logic_vector(31 downto 0);
     type    lines_t is array (0 to BUF_ENTRIES-1) of line_t;
     type    tags_t  is array (0 to BUF_ENTRIES-1) of tag_t;
 
     signal buf_line  : lines_t;
     signal buf_tag   : tags_t;
-    signal buf_val   : std_logic_vector(BUF_ENTRIES-1 downto 0) := (others => '0');
+    type    wmask_t is array (0 to BUF_ENTRIES-1)
+            of std_logic_vector(WORDS_PER_BURST-1 downto 0);
+    signal buf_used  : std_logic_vector(BUF_ENTRIES-1 downto 0) := (others => '0');
+    signal buf_val   : wmask_t := (others => (others => '0'));  -- per WORD
+    signal buf_drt   : wmask_t := (others => (others => '0'));
     signal victim    : integer range 0 to BUF_ENTRIES-1 := 0;
 
     signal ps_clk    : std_logic;
@@ -158,13 +183,20 @@ architecture rtl of psram_controller is
     signal don_s     : std_logic_vector(2 downto 0) := "000";
 
     signal q_addr    : std_logic_vector(ADDR_BITS-1 downto 0) := (others => '0');
-    signal q_we      : std_logic := '0';
-    signal q_dat     : std_logic_vector(31 downto 0) := (others => '0');
-    signal q_beat    : integer range 0 to WORDS_PER_BURST-1 := 0;
+    signal q_op      : std_logic := '0';   -- '0' read burst, '1' masked flush
+    signal q_line    : line_t;
+    signal q_dmask   : std_logic_vector(WORDS_PER_BURST-1 downto 0)
+                       := (others => '0');
 
     signal fill      : line_t;                    -- captured burst, fast domain
 
-    type cpu_state_t is (C_IDLE, C_REQ, C_WAIT, C_FILL);
+    type cpu_state_t is (C_IDLE, C_REQ, C_WAIT, C_FILL, C_ALLOC);
+    signal cur_e   : integer range 0 to BUF_ENTRIES-1 := 0;
+    signal cur_w   : integer range 0 to WORDS_PER_BURST-1 := 0;
+    signal cur_we  : std_logic := '0';
+    signal cur_t   : tag_t;
+    signal cur_d   : std_logic_vector(31 downto 0) := (others => '0');
+    signal need_fill : boolean := false;
     signal cstate    : cpu_state_t := C_IDLE;
     -- A Wishbone master holds stb until it SEES ack, so stb is still high for
     -- one cycle after we assert it. Without this guard the slave treats that
@@ -186,13 +218,18 @@ architecture rtl of psram_controller is
 
     signal n_req, n_hit : unsigned(31 downto 0) := (others => '0');
 
-    function hit_index(t : tag_t; tags : tags_t; v : std_logic_vector)
+    function hit_index(t : tag_t; tags : tags_t; used : std_logic_vector)
         return integer is
     begin
         for i in 0 to BUF_ENTRIES-1 loop
-            if v(i) = '1' and tags(i) = t then return i; end if;
+            if used(i) = '1' and tags(i) = t then return i; end if;
         end loop;
         return -1;
+    end function;
+
+    function any_dirty(m : std_logic_vector) return boolean is
+    begin
+        return m /= (m'range => '0');
     end function;
 
 begin
@@ -221,9 +258,10 @@ begin
 
     -- ==================================================== CPU clock domain
     cpu : process (clk)
-        variable t   : tag_t;
-        variable idx : integer;
-        variable w   : integer;
+        variable t    : tag_t;
+        variable idx  : integer;
+        variable w    : integer;
+        variable vic  : integer;
     begin
         if rising_edge(clk) then
             calib_cpu <= calib_cpu(1 downto 0) & (calib0 and calib1);
@@ -232,40 +270,71 @@ begin
             acked     <= '0';
 
             if reset = '1' then
-                cstate  <= C_IDLE;
-                buf_val <= (others => '0');
-                victim  <= 0;
-                n_req   <= (others => '0');
-                n_hit   <= (others => '0');
+                cstate   <= C_IDLE;
+                buf_used <= (others => '0');
+                buf_val  <= (others => (others => '0'));
+                buf_drt  <= (others => (others => '0'));
+                victim   <= 0;
+                n_req    <= (others => '0');
+                n_hit    <= (others => '0');
             else
-                t := wb_adr(ADDR_BITS-1 downto 3);
-                w := to_integer(unsigned(wb_adr(2 downto 0)));
+                t := wb_adr(ADDR_BITS-1 downto OFS_BITS);
+                w := to_integer(unsigned(wb_adr(OFS_BITS-1 downto 0)));
 
                 case cstate is
                 when C_IDLE =>
                     if wb_cyc = '1' and wb_stb = '1' and calib_cpu(2) = '1'
                        and acked = '0' then
                         n_req <= n_req + 1;
-                        idx := hit_index(t, buf_tag, buf_val);
-                        if wb_we = '0' and idx >= 0 then
-                            -- READ HIT: the whole point of the module
-                            n_hit    <= n_hit + 1;
+                        idx := hit_index(t, buf_tag, buf_used);
+
+                        if idx >= 0 and wb_we = '1' then
+                            -- WRITE HIT: absorbed, no bus traffic at all
+                            n_hit <= n_hit + 1;
+                            buf_line(idx)(w) <= wb_dat_i;
+                            buf_val(idx)(w)  <= '1';
+                            buf_drt(idx)(w)  <= '1';
+                            wb_ack <= '1'; acked <= '1';
+
+                        elsif idx >= 0 and buf_val(idx)(w) = '1' then
+                            -- READ HIT: only if THIS WORD is valid. A
+                            -- write-allocated entry holds garbage in the words
+                            -- nobody wrote, and serving those would be silent
+                            -- corruption.
+                            n_hit <= n_hit + 1;
                             wb_dat_o <= buf_line(idx)(w);
-                            wb_ack   <= '1';
-                            acked    <= '1';
+                            wb_ack <= '1'; acked <= '1';
+
                         else
-                            q_addr <= wb_adr;
-                            q_we   <= wb_we;
-                            q_dat  <= wb_dat_i;
-                            q_beat <= w;
-                            if wb_we = '1' and idx >= 0 then
-                                -- WRITE HIT: keep the buffer coherent. Stores
-                                -- go to memory either way (no write-allocate,
-                                -- matching DataCacheFM's own policy), but a
-                                -- stale buffer would hand the CPU old data.
-                                buf_line(idx)(w) <= wb_dat_i;
+                            -- Miss. Pick the entry to use and flush it first if
+                            -- it holds stores that have not reached memory.
+                            if idx >= 0 then vic := idx; else vic := victim; end if;
+                            cur_e  <= vic;
+                            cur_w  <= w;
+                            cur_we <= wb_we;
+                            cur_t  <= t;
+                            cur_d  <= wb_dat_i;
+                            if buf_used(vic) = '1' and any_dirty(buf_drt(vic)) then
+                                q_op     <= '1';
+                                q_addr   <= buf_tag(vic) & (OFS_BITS-1 downto 0 => '0');
+                                q_line   <= buf_line(vic);
+                                q_dmask  <= buf_drt(vic);
+                                need_fill <= (wb_we = '0');
+                                cstate   <= C_REQ;
+                            elsif wb_we = '1' then
+                                -- write miss, nothing to flush: allocate with
+                                -- no fill read; the flush will mask the rest
+                                buf_tag(vic)  <= t;
+                                buf_used(vic) <= '1';
+                                buf_val(vic)  <= (others => '0');
+                                buf_drt(vic)  <= (others => '0');
+                                cstate <= C_ALLOC;
+                            else
+                                q_op   <= '0';
+                                q_addr <= t & (OFS_BITS-1 downto 0 => '0');
+                                need_fill <= false;
+                                cstate <= C_REQ;
                             end if;
-                            cstate <= C_REQ;
                         end if;
                     end if;
 
@@ -275,21 +344,48 @@ begin
 
                 when C_WAIT =>
                     if don_s(2) /= don_s(1) then
-                        cstate <= C_FILL;
+                        if q_op = '1' then
+                            -- flush finished: the entry is clean now
+                            buf_drt(cur_e) <= (others => '0');
+                            if need_fill then
+                                q_op   <= '0';
+                                q_addr <= cur_t & (OFS_BITS-1 downto 0 => '0');
+                                need_fill <= false;
+                                cstate <= C_REQ;
+                            elsif cur_we = '1' then
+                                buf_tag(cur_e)  <= cur_t;
+                                buf_used(cur_e) <= '1';
+                                buf_val(cur_e)  <= (others => '0');
+                                cstate <= C_ALLOC;
+                            else
+                                cstate <= C_FILL;
+                            end if;
+                        else
+                            cstate <= C_FILL;
+                        end if;
                     end if;
 
                 when C_FILL =>
-                    wb_ack <= '1';        -- ack with the fill, not a cycle later
-                    acked  <= '1';
-                    if q_we = '0' then
-                        -- allocate the burst we were forced to fetch
-                        buf_line(victim) <= fill;
-                        buf_tag(victim)  <= q_addr(ADDR_BITS-1 downto 3);
-                        buf_val(victim)  <= '1';
-                        if victim = BUF_ENTRIES-1 then victim <= 0;
-                        else victim <= victim + 1; end if;
-                        wb_dat_o <= fill(q_beat);
-                    end if;
+                    buf_line(cur_e) <= fill;
+                    buf_tag(cur_e)  <= cur_t;
+                    buf_used(cur_e) <= '1';
+                    buf_val(cur_e)  <= (others => '1');
+                    buf_drt(cur_e)  <= (others => '0');
+                    if cur_e = BUF_ENTRIES-1 then victim <= 0;
+                    else victim <= cur_e + 1; end if;
+                    wb_dat_o <= fill(cur_w);
+                    wb_ack   <= '1'; acked <= '1';
+                    cstate   <= C_IDLE;
+
+                when C_ALLOC =>
+                    -- write miss completed without any read: the whole point of
+                    -- write-combining
+                    buf_line(cur_e)(cur_w) <= cur_d;
+                    buf_val(cur_e)(cur_w)  <= '1';
+                    buf_drt(cur_e)(cur_w)  <= '1';
+                    if cur_e = BUF_ENTRIES-1 then victim <= 0;
+                    else victim <= cur_e + 1; end if;
+                    wb_ack <= '1'; acked <= '1';
                     cstate <= C_IDLE;
                 end case;
             end if;
@@ -312,7 +408,8 @@ begin
                 if req_pend = '1' then
                     req_pend <= '0';
                     ch      <= q_addr(ADDR_BITS-1);
-                    ps_addr <= q_addr(ADDR_BITS-2 downto 3) & "0000";
+                    ps_addr <= q_addr(ADDR_BITS-2 downto OFS_BITS)
+                               & (OFS_BITS downto 0 => '0');
                     beat    <= 0;
                     pstate  <= P_CMD;
                 end if;
@@ -321,11 +418,11 @@ begin
                 -- cmd_en and write beat 0 go out together -- measured, and
                 -- being one cycle late shifts the entire burst.
                 ps_cmd_en <= (1 => ch, 0 => not ch);
-                ps_cmd    <= (others => q_we);
-                if q_we = '1' then
-                    ps_wr <= q_dat;
-                    if beat = q_beat then ps_mask <= "0000";
-                    else                  ps_mask <= "1111"; end if;
+                ps_cmd    <= (others => q_op);
+                if q_op = '1' then
+                    ps_wr <= q_line(0);
+                    if q_dmask(0) = '1' then ps_mask <= "0000";
+                    else                     ps_mask <= "1111"; end if;
                     pstate <= P_WBEAT;
                 else
                     ps_mask <= "1111";
@@ -334,9 +431,11 @@ begin
                 beat <= 1;
 
             when P_WBEAT =>
-                ps_wr <= q_dat;
-                if beat = q_beat then ps_mask <= "0000";
-                else                  ps_mask <= "1111"; end if;
+                -- One masked burst carrying every dirty word of the entry.
+                -- Per-beat masking is measured (soak test T6), not assumed.
+                ps_wr <= q_line(beat);
+                if q_dmask(beat) = '1' then ps_mask <= "0000";
+                else                        ps_mask <= "1111"; end if;
                 if beat = WORDS_PER_BURST-1 then
                     don_tog <= not don_tog;      -- see P_RCAP
                     gapc <= 0; pstate <= P_GAP;
