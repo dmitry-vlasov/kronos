@@ -153,13 +153,15 @@ Regeneration is a ~5-minute GUI trip, and phase 2's gate — burst-buffer hit ra
 on a replayed access trace — is exactly the measurement that decides whether 64
 is worth it.
 
-> **Unknown, and it matters: does a burst start at `addr`, or at the aligned
-> burst boundary?** If it starts at `addr`, we get critical-word-first for free
-> and burst size costs nothing in first-word latency. If it aligns, a request
-> landing mid-burst waits up to 7 extra beats at 32 B — and up to 31 at 128 B,
-> which would make the large sizes actively harmful. Phase 1 measures this
-> directly: issue reads at successive offsets within one burst and compare
-> time-to-first-word.
+> **RESOLVED 2026-07-27 — a burst starts at `addr`.** Reading at address 4
+> inside a burst written at 0 returns `00050004` (halfwords 4,5) and at address
+> 8 returns `00090008`. So **critical-word-first comes for free** and burst size
+> costs nothing in latency to the word the CPU is waiting for.
+>
+> That removes the worst objection to the larger sizes. The case for 32 B is now
+> purely channel occupancy and flip-flop cost, both of which still hold — but
+> **64 B is a live option for phase 2**, not a dead one, and worth revisiting
+> once the burst-buffer hit rate is known.
 
 ## 5. What to send me
 

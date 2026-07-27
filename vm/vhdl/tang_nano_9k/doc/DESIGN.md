@@ -116,6 +116,39 @@ This is the highest-value idea in the port, and it costs no change to
 worth of block-RAM hazards were finally beaten and it should not be reopened
 casually.
 
+### 2.0 PHASE 1 RESULT — the 8 MB is real and sound (2026-07-27)
+
+Every phase-1 gate met, on hardware, repeatably:
+
+| test | measured | meaning |
+|---|---|---|
+| `ER0` / `ER1` | **`00000000`** both patterns, both channels | **8 MB verified clean** |
+| `AL4` / `AL8` | `00050004` / `00090008` | a burst starts at `addr` — **critical-word-first, free** |
+| `IND` | `0018` / `0018` | both-channel time == one-channel time — **channels independent** |
+| `LAT` | 17 cycles = **205 ns** | read latency, fixed |
+| min command period | 18 cycles = **217 ns** | see §2.1a |
+| `TFL` / `TVR` | ~4.2M / ~3.9M cycles | ~80 MB/s per channel at a conservative 24-cycle period |
+
+The integrity sweep is a rotating signature over every beat of both channels
+across all 2^21 addresses, run with address-in-address and then its complement.
+It ends at zero, which also closes the capacity question on its own: if the
+upper half aliased onto the lower, a read-back would carry the wrong base
+address and the signature could not come out zero.
+
+**Two results change decisions rather than just confirming them:**
+
+* **Critical-word-first is free.** A burst begins at the commanded address, not
+  at a 32-byte boundary, so burst size costs nothing in latency to the word the
+  CPU is actually waiting for. The objection to 64-byte bursts was never about
+  latency — it is purely channel occupancy and buffer flip-flops
+  (`PSRAM_IP_SETUP.md` §4a), which makes 64 B a live option for phase 2 rather
+  than a dead one.
+* **The two channels are genuinely independent.** Commanding both in the same
+  cycle costs exactly what commanding one costs, so the phase-4 burst
+  interleave (§2.3) rests on a measured fact rather than an assumption. At the
+  18-cycle minimum period that is ~147 MB/s per channel and ~295 MB/s
+  aggregate, against the OneChipBook's ~6.7 MB/s.
+
 ### 2.1a The IP's user protocol — MEASURED 2026-07-27
 
 None of this is documented: the core is encrypted, Gowin's own reference driver
@@ -704,7 +737,9 @@ defects it flushed out, and the 2-way-cache finding are in §4b.
 *Gate met — but only with the direct-mapped cache, and CLS (88%) is now the
 binding budget rather than the logic count.*
 
-**Phase 1 — is the PSRAM real?** *(standalone bitstream, no CPU)*
+**Phase 1 — is the PSRAM real?** ✅ **DONE 2026-07-27 — ALL GATES PASSED.**
+Results in §2.0, protocol in §2.1a, the timing fight in §4b.
+*(standalone bitstream, no CPU)*
 Walking-1s, address-in-address, and pseudorandom patterns across all 8 MB — both
 channels — with a cycle counter, reporting over the USB-C serial. Sweep memory
 clock; sweep `Shift Delay` if the default misbehaves. (`CLK_RATIO` is not a knob:
