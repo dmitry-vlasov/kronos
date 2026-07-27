@@ -36,7 +36,8 @@ SRC=../src
 run_case () {
     local name="$1" ctrl="$2" expect="$3"
     rm -rf work_chk && mkdir work_chk
-    ghdl -a $STD --workdir=work_chk psram_model.vhdl "$ctrl" tb_psram_ctrl.vhdl \
+    ghdl -a $STD --workdir=work_chk psram_model.vhdl $SRC/BlockRamDC.vhdl \
+        "$ctrl" tb_psram_ctrl.vhdl \
         > /dev/null 2>&1 || { echo "  $name: ANALYSIS ERROR"; return 1; }
     if timeout 600 ghdl -r $STD --workdir=work_chk tb_psram_ctrl \
             --stop-time=3ms 2>&1 | grep -q "tb_psram_ctrl: PASS"; then
@@ -62,7 +63,10 @@ sed "s/if used(i) = '1' and tags(i) = t then return i; end if;/if false then ret
     $SRC/psram_controller.vhdl > /tmp/pc_nobuf.vhdl
 run_case "1 no-buffer" /tmp/pc_nobuf.vhdl FAIL || bad=1
 
-sed 's/^ *buf_line(idx)(w) <= wb_dat_i;/                                null;/' \
+# The write hit now stores straight into BSRAM, so the old mutation (deleting a
+# buf_line assignment) no longer has a target. Suppress the write enable
+# instead: the buffer then reports a hit and hands back stale data.
+sed "s/br_wea <= wb_we;                 -- write hit stores immediately/br_wea <= '0';/" \
     $SRC/psram_controller.vhdl > /tmp/pc_stale.vhdl
 run_case "2 stale-buffer" /tmp/pc_stale.vhdl FAIL || bad=1
 

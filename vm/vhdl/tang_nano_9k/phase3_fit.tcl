@@ -41,10 +41,12 @@ add_file -type vhdl $OCB/perf_report.vhdl
 add_file -type verilog src/psram_ip/psram_memory_interface_hs_2ch/psram_memory_interface_hs_2ch.v
 
 # --- probe top and pins --------------------------------------------------
+add_file -type vhdl src/BlockRamDC.vhdl
 add_file -type vhdl src/psram_controller.vhdl
 add_file -type vhdl src/phase3_fit.vhdl
 
 
+add_file -type cst  phase0_fit.cst
 set_option -top_module phase3_fit
 set_option -output_base_name phase3_fit
 set_option -vhdl_std vhd2008

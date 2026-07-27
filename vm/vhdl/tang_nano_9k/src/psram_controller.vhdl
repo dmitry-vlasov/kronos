@@ -150,11 +150,18 @@ architecture rtl of psram_controller is
 
     constant OFS_BITS : integer := 3 + (WORDS_BURST/16);   -- 3 for 8, 4 for 16
     subtype tag_t is std_logic_vector(ADDR_BITS-1 downto OFS_BITS);
-    type    line_t is array (0 to WORDS_PER_BURST-1) of std_logic_vector(31 downto 0);
-    type    lines_t is array (0 to BUF_ENTRIES-1) of line_t;
     type    tags_t  is array (0 to BUF_ENTRIES-1) of tag_t;
 
-    signal buf_line  : lines_t;
+    -- Burst-buffer DATA lives in one BSRAM block, not in registers. As
+    -- registers -- buf_line + q_line + fill, each indexed by entry AND word --
+    -- it cost ~2,448 logic units and put the phase-3 fit at 106% of the
+    -- device. See src/BlockRamDC.vhdl.
+    constant BRAM_AW : integer := 5;      -- covers 2 entries x 16 words
+    signal br_aa, br_ab : std_logic_vector(BRAM_AW-1 downto 0) := (others => '0');
+    signal br_wea, br_web : std_logic := '0';
+    signal br_dia, br_doa : std_logic_vector(31 downto 0);
+    signal br_dib, br_dob : std_logic_vector(31 downto 0);
+
     signal buf_tag   : tags_t;
     type    wmask_t is array (0 to BUF_ENTRIES-1)
             of std_logic_vector(WORDS_PER_BURST-1 downto 0);
@@ -184,13 +191,12 @@ architecture rtl of psram_controller is
 
     signal q_addr    : std_logic_vector(ADDR_BITS-1 downto 0) := (others => '0');
     signal q_op      : std_logic := '0';   -- '0' read burst, '1' masked flush
-    signal q_line    : line_t;
+    signal q_ent     : integer range 0 to BUF_ENTRIES-1 := 0;
     signal q_dmask   : std_logic_vector(WORDS_PER_BURST-1 downto 0)
                        := (others => '0');
 
-    signal fill      : line_t;                    -- captured burst, fast domain
 
-    type cpu_state_t is (C_IDLE, C_REQ, C_WAIT, C_FILL, C_ALLOC);
+    type cpu_state_t is (C_IDLE, C_RDHIT, C_REQ, C_WAIT, C_FILL, C_ALLOC);
     signal cur_e   : integer range 0 to BUF_ENTRIES-1 := 0;
     signal cur_w   : integer range 0 to WORDS_PER_BURST-1 := 0;
     signal cur_we  : std_logic := '0';
@@ -203,7 +209,7 @@ architecture rtl of psram_controller is
     -- cycle as a fresh request and runs every transaction twice.
     signal acked     : std_logic := '0';
 
-    type ps_state_t is (P_IDLE, P_CMD, P_WBEAT, P_RWAIT, P_RCAP, P_GAP);
+    type ps_state_t is (P_IDLE, P_PRE, P_PRE2, P_CMD, P_WBEAT, P_RWAIT, P_RCAP, P_GAP);
     signal pstate    : ps_state_t := P_IDLE;
     signal beat      : integer range 0 to WORDS_PER_BURST-1 := 0;
     signal gapc      : integer range 0 to 63 := 0;
@@ -227,6 +233,12 @@ architecture rtl of psram_controller is
         return -1;
     end function;
 
+    -- BSRAM address of (entry, word)
+    function slot(e : integer; w : integer) return std_logic_vector is
+    begin
+        return std_logic_vector(to_unsigned(e * WORDS_PER_BURST + w, 5));
+    end function;
+
     function any_dirty(m : std_logic_vector) return boolean is
     begin
         return m /= (m'range => '0');
@@ -235,6 +247,45 @@ architecture rtl of psram_controller is
 begin
 
     rst_n_i <= not reset;
+
+    -- BSRAM port A is driven COMBINATIONALLY. br_aa as a registered signal
+    -- meant the RAM sampled the PREVIOUS cycle's address, so every hit and
+    -- every fill returned a neighbouring word -- the two failures this
+    -- refactor produced first time out. Presenting the address in the same
+    -- cycle the CPU decides keeps a hit at 3 cycles instead of 4.
+    porta_comb : process (cstate, wb_adr, wb_dat_i, wb_we, wb_stb, wb_cyc,
+                          buf_tag, buf_used, cur_e, cur_w, cur_d, calib_cpu, acked)
+        variable t   : tag_t;
+        variable w   : integer;
+        variable idx : integer;
+    begin
+        t   := wb_adr(ADDR_BITS-1 downto OFS_BITS);
+        w   := to_integer(unsigned(wb_adr(OFS_BITS-1 downto 0)));
+        idx := hit_index(t, buf_tag, buf_used);
+        br_aa  <= slot(cur_e, cur_w);
+        br_dia <= cur_d;
+        br_wea <= '0';
+        case cstate is
+        when C_IDLE =>
+            if wb_cyc = '1' and wb_stb = '1' and calib_cpu(2) = '1'
+               and acked = '0' and idx >= 0 then
+                br_aa  <= slot(idx, w);
+                br_dia <= wb_dat_i;
+                br_wea <= wb_we;                 -- write hit stores immediately
+            end if;
+        when C_ALLOC =>
+            br_wea <= '1';                       -- write miss: the one word
+        when others =>
+            null;
+        end case;
+    end process;
+
+    lines : entity work.BlockRamDC
+        generic map (ADDR_W => BRAM_AW, DATA_W => 32)
+        port map (clka => clk,    ena => '1', wea => br_wea,
+                  aa => br_aa, dia => br_dia, doa => br_doa,
+                  clkb => ps_clk, enb => '1', web => br_web,
+                  ab => br_ab, dib => br_dib, dob => br_dob);
 
     ip : PSRAM_Memory_Interface_HS_2CH_Top
         port map (
@@ -291,19 +342,19 @@ begin
                         if idx >= 0 and wb_we = '1' then
                             -- WRITE HIT: absorbed, no bus traffic at all
                             n_hit <= n_hit + 1;
-                            buf_line(idx)(w) <= wb_dat_i;
-                            buf_val(idx)(w)  <= '1';
-                            buf_drt(idx)(w)  <= '1';
+                            buf_val(idx)(w) <= '1';
+                            buf_drt(idx)(w) <= '1';
                             wb_ack <= '1'; acked <= '1';
 
                         elsif idx >= 0 and buf_val(idx)(w) = '1' then
                             -- READ HIT: only if THIS WORD is valid. A
                             -- write-allocated entry holds garbage in the words
                             -- nobody wrote, and serving those would be silent
-                            -- corruption.
-                            n_hit <= n_hit + 1;
-                            wb_dat_o <= buf_line(idx)(w);
-                            wb_ack <= '1'; acked <= '1';
+                            -- corruption. Costs one extra cycle now that the
+                            -- data is in BSRAM -- 3 cycles instead of 2, which
+                            -- is nothing beside a 592 ns miss.
+                            n_hit  <= n_hit + 1;
+                            cstate <= C_RDHIT;
 
                         else
                             -- Miss. Pick the entry to use and flush it first if
@@ -317,13 +368,14 @@ begin
                             if buf_used(vic) = '1' and any_dirty(buf_drt(vic)) then
                                 q_op     <= '1';
                                 q_addr   <= buf_tag(vic) & (OFS_BITS-1 downto 0 => '0');
-                                q_line   <= buf_line(vic);
+                                q_ent    <= vic;
                                 q_dmask  <= buf_drt(vic);
                                 need_fill <= (wb_we = '0');
                                 cstate   <= C_REQ;
                             elsif wb_we = '1' then
                                 -- write miss, nothing to flush: allocate with
                                 -- no fill read; the flush will mask the rest
+                                q_ent <= vic;
                                 buf_tag(vic)  <= t;
                                 buf_used(vic) <= '1';
                                 buf_val(vic)  <= (others => '0');
@@ -332,11 +384,18 @@ begin
                             else
                                 q_op   <= '0';
                                 q_addr <= t & (OFS_BITS-1 downto 0 => '0');
+                                q_ent  <= vic;
                                 need_fill <= false;
                                 cstate <= C_REQ;
                             end if;
                         end if;
                     end if;
+
+                when C_RDHIT =>
+                    -- BSRAM read latency
+                    wb_dat_o <= br_doa;
+                    wb_ack   <= '1'; acked <= '1';
+                    cstate   <= C_IDLE;
 
                 when C_REQ =>
                     req_tog <= not req_tog;
@@ -350,6 +409,7 @@ begin
                             if need_fill then
                                 q_op   <= '0';
                                 q_addr <= cur_t & (OFS_BITS-1 downto 0 => '0');
+                                q_ent  <= cur_e;
                                 need_fill <= false;
                                 cstate <= C_REQ;
                             elsif cur_we = '1' then
@@ -366,21 +426,18 @@ begin
                     end if;
 
                 when C_FILL =>
-                    buf_line(cur_e) <= fill;
+                    -- the fast side already wrote the burst into BSRAM
                     buf_tag(cur_e)  <= cur_t;
                     buf_used(cur_e) <= '1';
                     buf_val(cur_e)  <= (others => '1');
                     buf_drt(cur_e)  <= (others => '0');
                     if cur_e = BUF_ENTRIES-1 then victim <= 0;
                     else victim <= cur_e + 1; end if;
-                    wb_dat_o <= fill(cur_w);
-                    wb_ack   <= '1'; acked <= '1';
-                    cstate   <= C_IDLE;
+                    cstate <= C_RDHIT;      -- one cycle, then ack with the word
 
                 when C_ALLOC =>
                     -- write miss completed without any read: the whole point of
                     -- write-combining
-                    buf_line(cur_e)(cur_w) <= cur_d;
                     buf_val(cur_e)(cur_w)  <= '1';
                     buf_drt(cur_e)(cur_w)  <= '1';
                     if cur_e = BUF_ENTRIES-1 then victim <= 0;
@@ -399,6 +456,7 @@ begin
         if rising_edge(ps_clk) then
             req_s      <= req_s(1 downto 0) & req_tog;
             ps_cmd_en  <= "00";
+            br_web     <= '0';
             if req_s(2) /= req_s(1) then
                 req_pend <= '1';
             end if;
@@ -411,31 +469,54 @@ begin
                     ps_addr <= q_addr(ADDR_BITS-2 downto OFS_BITS)
                                & (OFS_BITS downto 0 => '0');
                     beat    <= 0;
-                    pstate  <= P_CMD;
+                    if q_op = '1' then
+                        br_ab  <= slot(q_ent, 0);   -- pre-read flush word 0
+                        pstate <= P_PRE;
+                    else
+                        pstate <= P_CMD;
+                    end if;
                 end if;
+
+            when P_PRE =>
+                -- br_ab is registered, so the RAM only samples slot 0 on THIS
+                -- edge; its data appears next cycle. One more stage, which is
+                -- free -- it happens before the command goes out.
+                br_ab  <= slot(q_ent, 1);
+                pstate <= P_PRE2;
+
+            when P_PRE2 =>
+                -- word 0 must already be on ps_wr when cmd_en goes out: the IP
+                -- samples the first beat on the SAME cycle as the command
+                -- (phase 1, measured).
+                ps_cmd_en <= (1 => ch, 0 => not ch);
+                ps_cmd    <= (others => '1');
+                ps_wr     <= br_dob;
+                if q_dmask(0) = '1' then ps_mask <= "0000";
+                else                     ps_mask <= "1111"; end if;
+                br_ab  <= slot(q_ent, 2);
+                beat   <= 1;
+                pstate <= P_WBEAT;
 
             when P_CMD =>
                 -- cmd_en and write beat 0 go out together -- measured, and
                 -- being one cycle late shifts the entire burst.
                 ps_cmd_en <= (1 => ch, 0 => not ch);
-                ps_cmd    <= (others => q_op);
-                if q_op = '1' then
-                    ps_wr <= q_line(0);
-                    if q_dmask(0) = '1' then ps_mask <= "0000";
-                    else                     ps_mask <= "1111"; end if;
-                    pstate <= P_WBEAT;
-                else
-                    ps_mask <= "1111";
-                    pstate  <= P_RWAIT;
-                end if;
-                beat <= 1;
+                ps_cmd    <= (others => '0');
+                ps_mask   <= "1111";
+                pstate    <= P_RWAIT;
+                beat      <= 1;
 
             when P_WBEAT =>
                 -- One masked burst carrying every dirty word of the entry.
                 -- Per-beat masking is measured (soak test T6), not assumed.
-                ps_wr <= q_line(beat);
+                -- br_dob is the word whose address went out last cycle, so the
+                -- read runs one ahead of the beat being driven.
+                ps_wr <= br_dob;
                 if q_dmask(beat) = '1' then ps_mask <= "0000";
                 else                        ps_mask <= "1111"; end if;
+                if beat + 2 <= WORDS_PER_BURST-1 then
+                    br_ab <= slot(q_ent, beat + 2);
+                end if;
                 if beat = WORDS_PER_BURST-1 then
                     don_tog <= not don_tog;      -- see P_RCAP
                     gapc <= 0; pstate <= P_GAP;
@@ -445,15 +526,18 @@ begin
 
             when P_RWAIT =>
                 if (ch = '0' and rv0 = '1') or (ch = '1' and rv1 = '1') then
-                    if ch = '0' then fill(0) <= rd0; else fill(0) <= rd1; end if;
-                    beat <= 1;
+                    br_ab  <= slot(q_ent, 0);
+                    if ch = '0' then br_dib <= rd0; else br_dib <= rd1; end if;
+                    br_web <= '1';
+                    beat   <= 1;
                     pstate  <= P_RCAP;
                 end if;
 
             when P_RCAP =>
                 if (ch = '0' and rv0 = '1') or (ch = '1' and rv1 = '1') then
-                    if ch = '0' then fill(beat) <= rd0;
-                    else             fill(beat) <= rd1; end if;
+                    br_ab  <= slot(q_ent, beat);
+                    if ch = '0' then br_dib <= rd0; else br_dib <= rd1; end if;
+                    br_web <= '1';
                     if beat = WORDS_PER_BURST-1 then
                         -- Answer the CPU NOW. The original version served the
                         -- MIN_PERIOD gap before signalling done, which put 24
