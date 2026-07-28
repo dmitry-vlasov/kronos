@@ -111,6 +111,20 @@ def apply_line(fd, baud):
     termios.tcsetattr(fd, termios.TCSANOW, a)
 
 
+
+def send_slow(fd, payload, gap=0.006):
+    """Write a command one byte at a time.
+
+    The board drops serial input while it is busy with its own console or disk
+    I/O, so a burst written in one go loses its leading characters -- "cp
+    kc.cod /bin/kc.cod" arrived as "n/kc.cod". A few milliseconds between
+    characters is enough, and it is what vm/uart/dhrytime.py already does.
+    """
+    for b in payload:
+        os.write(fd, bytes([b]))
+        time.sleep(gap)
+
+
 def paired_bit_check(data):
     """Detect a 2x-oversampled capture (see the module docstring)."""
     if len(data) < 8:
@@ -288,7 +302,7 @@ def main():
                 next_guard = now + 0.5
 
             if not sent_plain and now - started >= args.send_delay:
-                os.write(fd, args.send.encode() + b'\r')
+                send_slow(fd, args.send.encode() + b'\r')
                 sent_plain = True
 
             watch = [fd] + ([sys.stdin.fileno()] if interactive else [])
@@ -306,7 +320,15 @@ def main():
                 next_note += 15.0
 
             if fd in r:
-                chunk = os.read(fd, 65536)
+                # select() can report readable and the read still return EAGAIN
+                # on a non-blocking tty -- treat it as "nothing yet", not a
+                # crash.
+                try:
+                    chunk = os.read(fd, 65536)
+                except BlockingIOError:
+                    chunk = b''
+                except OSError:
+                    break
                 if chunk:
                     last_rx = time.time()
                     buf.extend(chunk)
@@ -321,12 +343,16 @@ def main():
                     for i, (pat, payload) in enumerate(list(pending)):
                         if pat in bytes(buf[-200:]).lower():
                             time.sleep(0.15)          # let the prompt settle
-                            os.write(fd, payload)
+                            send_slow(fd, payload)
                             pending.pop(i)
                             break
 
             if interactive and sys.stdin.fileno() in r:
-                keys = os.read(sys.stdin.fileno(), 1024)
+                try:
+                    keys = os.read(sys.stdin.fileno(), 1024)
+                except BlockingIOError:
+                    keys = b''
+                    continue
                 if not keys or quit_byte in keys:
                     break
                 for _ in range(keys.count(INTR)):
