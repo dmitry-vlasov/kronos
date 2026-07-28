@@ -9,7 +9,10 @@
     ./console.py --capture 90             # log only, no keyboard
     ./console.py --decode /tmp/kronos_boot.log     # analyse an old capture
 
-Ctrl-] quits.
+TO QUIT: **Ctrl-]**  (or three fast Ctrl-C presses). Ctrl-C alone cannot quit:
+raw mode is the whole point -- every key must reach the board -- so 03h is
+forwarded to the OS as a break instead of raising SIGINT here. If a session is
+ever killed outright and your shell is left in raw mode, `stty sane` fixes it.
 
 WHY THIS EXISTS RATHER THAN `stty` + `cat`
 ------------------------------------------
@@ -57,7 +60,15 @@ import tty
 BAUDS = {9600: termios.B9600, 19200: termios.B19200, 38400: termios.B38400,
          57600: termios.B57600, 115200: termios.B115200, 230400: termios.B230400}
 
+# Ctrl-] quits, the telnet convention. Ctrl-C cannot: raw mode exists precisely
+# so that every key reaches the board, which means 03h is forwarded as a break
+# rather than raising SIGINT. But Ctrl-C is what everyone reaches for first, so
+# THREE of them in quick succession is accepted as an escape hatch -- a single
+# one still goes to the OS, which is where it belongs.
 QUIT = 0x1D        # Ctrl-]
+INTR = 0x03        # Ctrl-C
+PANIC_N = 3        # consecutive Ctrl-C presses that mean "let me out"
+PANIC_WINDOW = 2.0 # seconds
 DEL, BS = 0x7f, 0x08
 
 
@@ -176,8 +187,9 @@ def main():
             print('programmed; the CPU is held in reset for ~5 s\n')
 
         if interactive:
-            print('--- attached to %s at %d 8N1.  Ctrl-] quits. ---'
-                  % (args.port, args.baud))
+            print('--- attached to %s at %d 8N1. ---' % (args.port, args.baud))
+            print('--- TO QUIT: Ctrl-]   (or press Ctrl-C three times fast)')
+            print('--- a single Ctrl-C is sent to the OS, not to this program')
             print('--- Enter sends CR, Backspace sends ^H, ESC aborts a line.')
             print('--- Type briskly: the login prompt times out after 4 s'
                   ' between keys.\n')
@@ -230,6 +242,14 @@ def main():
             if interactive and sys.stdin.fileno() in r:
                 keys = os.read(sys.stdin.fileno(), 1024)
                 if not keys or QUIT in keys:
+                    break
+                for _ in range(keys.count(INTR)):
+                    intr_times.append(time.time())
+                intr_times = [t for t in intr_times
+                              if time.time() - t < PANIC_WINDOW]
+                if len(intr_times) >= PANIC_N:
+                    print('\r\n--- three Ctrl-C: detaching (Ctrl-] is the'
+                          ' proper way) ---')
                     break
                 # A Linux terminal sends DEL for the Backspace key; the OS
                 # wants ^H (Keyboard.back = 010c).
