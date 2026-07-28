@@ -132,6 +132,7 @@ int VM::Pop()
 
 void VM::RestoreAStack()
 {
+    memtrace::in_spill = true;
     int i = mem[--S];
     if (i > AStackSize)
     {
@@ -140,15 +141,18 @@ void VM::RestoreAStack()
     }
     while (i-- > 0)
         Push(mem[--S]);
+    memtrace::in_spill = false;
 }
 
 
 void VM::SaveAStack()
 {
+    memtrace::in_spill = true;
     int i = S;
     while (sp != 0) mem[S++] = Pop();
     mem[S] = S - i;
     S++;
+    memtrace::in_spill = false;
 }
 
 
@@ -168,6 +172,7 @@ void VM::Mark(int x, bool Extern)
 
 void VM::SaveRegisters()
 {
+    memtrace::in_spill = true;
     mem[1] = P;
     SaveAStack();
     mem[P + 0] = G;
@@ -175,11 +180,13 @@ void VM::SaveRegisters()
     mem[P + 2] = PC;
     mem[P + 3] = M;
     mem[P + 4] = S;
+    memtrace::in_spill = false;
 }
 
 
 void VM::RestoreRegisters()
 {
+    memtrace::in_spill = true;
     mem[0] = P;
     G = mem[P];
     F = mem[G];
@@ -191,6 +198,7 @@ void VM::RestoreRegisters()
     H  = mem[P+5];
     H -= AStackSize + 1;
     RestoreAStack();
+    memtrace::in_spill = false;
 }
 
 

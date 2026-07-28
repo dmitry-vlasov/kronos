@@ -36,6 +36,7 @@ namespace memtrace
     size_t    mask = 0;
     size_t    pos  = 0;
     unsigned  last_fetch_word = ~0u;
+    bool      in_spill = false;
     static const char* path = nullptr;
 
     void dump()

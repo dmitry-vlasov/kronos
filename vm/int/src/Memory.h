@@ -32,17 +32,24 @@ class IGD480;
 // is convenient, since the hardware fetches through its own cache port too.
 namespace memtrace
 {
-    enum { RD = 0u, WR = 1u, FETCH = 2u };
+    enum { RD = 0u, WR = 1u, FETCH = 2u, SPILL = 3u };
     extern unsigned* ring;          // null unless tracing is on
     extern size_t    mask;          // capacity - 1 (capacity is a power of 2)
     extern size_t    pos;
     extern unsigned  last_fetch_word;
+    // Set while the VM is spilling or refilling the 15-entry register A-stack
+    // (SaveAStack/RestoreAStack/SaveRegisters/RestoreRegisters). Those bursts
+    // are the price of having a register stack top at all, and quantifying
+    // them is the only way to judge whether a deeper or lazier one is worth
+    // building.
+    extern bool      in_spill;
     void init();                    // called once from MEMORY's constructor
     void dump();
 
     inline void put(unsigned word_addr, unsigned kind)
     {
         if (ring == nullptr) return;            // one predictable branch
+        if (in_spill && kind != FETCH) kind = SPILL;
         ring[pos++ & mask] = (word_addr & 0x3FFFFFFFu) | (kind << 30);
     }
 }
