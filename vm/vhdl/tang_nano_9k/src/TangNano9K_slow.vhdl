@@ -45,8 +45,13 @@ entity TangNano9K_slow is
         RTC_YEAR     : integer := 2017;      -- Time.pack rejects anything later
         RTC_MONTH    : integer := 7;
         RTC_DAY      : integer := 27;
-        BOOT_DELAY_S : integer := 5;  -- hold the CPU after reset, so a capture
-                                      -- can be opened before it speaks
+        -- Hold the CPU after reset so a capture can be opened before the
+        -- board speaks. FIFTEEN seconds, not five: programming re-enumerates
+        -- the FT2232, and ModemManager then probes it and reconfigures the
+        -- port -- a race that silently leaves the host reading at the wrong
+        -- rate. The host needs several seconds to wait that out and force the
+        -- divisor back, and it must finish before the first character.
+        BOOT_DELAY_S : integer := 15;
         -- Top of RAM in 64K-word blocks. 31 = 0x1F0000 = 7.75 MB, the hardware
         -- value; see RAM_TOP below for why it must be a 64K multiple.
         --
@@ -327,12 +332,16 @@ begin
     dma_ack   <= mem_ack and granted_dma;
 
     mem : entity work.psram_controller
-        -- BUF_ENTRIES 2 -> 4: MEASURED on a real dhrystone trace (16.7M
-        -- accesses from vm/int/trace_dry.py), deepening the burst buffer is
-        -- the largest single win available -- with 2048-word cache and 64 B
-        -- bursts the model puts the three together at 3.4x less memory stall
-        -- time. BRAM_AW in psram_controller derives from this.
-        generic map (ADDR_BITS => ADDR_BITS, BUF_ENTRIES => 4,
+        -- BUF_ENTRIES stays at 2 for now. Four entries is worth real time on
+        -- the dhrystone trace, but it pushed CLS to 94% and cost the FAST
+        -- build its ps_clk closure (82.45 against 82.926 required) -- and the
+        -- slow build that would have absorbed it emits corrupt data on
+        -- hardware, because the PSRAM IP is generated for a 166 MHz memory
+        -- clock and the slow variant runs it at 120. So: take the 8 KB cache
+        -- (1.60x on its own, and it closes timing at full speed) and leave the
+        -- buffer until either the IP is regenerated for 120 MHz or the
+        -- burst-buffer critical path is pipelined.
+        generic map (ADDR_BITS => ADDR_BITS, BUF_ENTRIES => 2,
                      -- BURST SIZE: 8 = 32 B (src/psram_ip), 16 = 64 B
                      -- (src/psram_ip2). Both are generated, both pass the full
                      -- test suite, and switching is three lines: this generic,

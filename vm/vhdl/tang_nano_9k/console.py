@@ -57,8 +57,12 @@ import termios
 import time
 import tty
 
-BAUDS = {9600: termios.B9600, 19200: termios.B19200, 38400: termios.B38400,
-         57600: termios.B57600, 115200: termios.B115200, 230400: termios.B230400}
+# 28800 is here for diagnosis: if a capture shows the 2x-oversampling signature
+# at 57600, reading at 28800 tells you whether the BOARD is transmitting at half
+# rate (it decodes cleanly) or something else is wrong (it does not).
+BAUDS = {9600: termios.B9600, 14400: termios.B14400, 19200: termios.B19200,
+         28800: termios.B28800, 38400: termios.B38400, 57600: termios.B57600,
+         115200: termios.B115200, 230400: termios.B230400}
 
 # Ctrl-] quits, the telnet convention. Ctrl-C cannot: raw mode exists precisely
 # so that every key reaches the board, which means 03h is forwarded as a break
@@ -73,7 +77,28 @@ DEL, BS = 0x7f, 0x08
 
 
 def apply_line(fd, baud):
-    """8N1, raw, no flow control, non-blocking reads."""
+    """8N1, raw, no flow control, non-blocking reads.
+
+    Applies a DIFFERENT speed first, then the wanted one. That is not
+    superstition: if another process (ModemManager, probing the FT2232 after
+    programming re-enumerates it) opens the port, sets its own rate and closes
+    again, the ftdi_sio hardware divisor can be left where IT put it while this
+    tty's termios still reports ours. Re-setting the same value is then a no-op
+    to the driver -- nothing is reprogrammed -- and the port keeps receiving at
+    the other rate. That is exactly the failure this tool kept detecting as
+    "2x oversampled" while its own speed guard, reading termios, saw nothing
+    wrong. Forcing an actual change guarantees the divisor is rewritten.
+    """
+    # Set a DIFFERENT speed first, then the wanted one. Re-applying an
+    # unchanged value is a no-op to ftdi_sio -- the divisor is not rewritten --
+    # so after something else (ModemManager, probing the FT2232 that
+    # programming just re-enumerated) has moved it, asking for the same rate
+    # again changes nothing. Forcing a real change rewrites it.
+    if baud != 9600:
+        b = termios.tcgetattr(fd)
+        b[4] = b[5] = termios.B9600
+        termios.tcsetattr(fd, termios.TCSANOW, b)
+
     a = termios.tcgetattr(fd)
     a[0] = termios.IGNBRK
     a[1] = 0
@@ -199,7 +224,32 @@ def main():
             if r.returncode != 0:
                 print('PROGRAMMING FAILED', file=sys.stderr)
                 return 1
-            print('programmed; the CPU is held in reset for ~5 s\n')
+            # RE-ASSERT THE LINE, REPEATEDLY, NOW.
+            #
+            # Programming re-enumerates the FT2232, so ModemManager probes the
+            # device and reprograms the port AFTER apply_line() ran above. The
+            # damage is invisible to the periodic guard below: MM leaves this
+            # tty's termios reading 57600 while the ftdi_sio divisor is at its
+            # rate, and re-setting an unchanged value is a no-op to the driver.
+            # The result is a capture at exactly twice the board's rate --
+            # which is what this tool kept detecting and blaming on the board.
+            #
+            # This is safe here and nowhere else: BOOT_DELAY_S holds the CPU in
+            # reset for ~5 s after programming, so the board is silent and
+            # forcing the divisor cannot corrupt a byte in flight.
+            # Programming re-enumerates the FT2232, and ModemManager then
+            # probes the device and reconfigures the port -- AFTER apply_line()
+            # ran. Whether it wins is a race, which is why the same command
+            # gave clean text one run and a 2x-oversampled capture the next.
+            # Wait for the churn to settle, THEN force the divisor. This is
+            # only safe because BOOT_DELAY_S holds the CPU in reset meanwhile,
+            # so nothing is being transmitted -- and it is why that hold needs
+            # to be longer than this wait.
+            print('waiting for USB re-enumeration to settle...')
+            for _ in range(12):
+                time.sleep(0.5)
+                apply_line(fd, args.baud)
+            print('line forced to %d; the CPU runs shortly\n' % args.baud)
 
         if interactive:
             print('--- attached to %s at %d 8N1. ---' % (args.port, args.baud))
