@@ -1,0 +1,259 @@
+#!/usr/bin/env python3
+"""Two-way Kronos console for the Tang Nano 9K -- and it defends the port.
+
+    ./console.py                          # attach interactively (57600, ttyUSB1)
+    ./console.py --flash impl/pnr/kronos9k_fixed.fs
+                                          # program, then attach -- one process
+                                          # owns the port throughout
+    ./console.py --login guest            # auto-answer the username: prompt
+    ./console.py --capture 90             # log only, no keyboard
+    ./console.py --decode /tmp/kronos_boot.log     # analyse an old capture
+
+Ctrl-] quits.
+
+WHY THIS EXISTS RATHER THAN `stty` + `cat`
+------------------------------------------
+ModemManager runs on this machine, and programming the board re-enumerates the
+FT2232, so MM re-probes the device and reconfigures the port -- landing in the
+gap between `stty` exiting and `cat` opening it. The result is a capture sampled
+at twice the board's rate, which reads as a broken board:
+
+    e6 80 98 80 7e 98 f8 98 ...     every byte has b0 = 0 and bits in pairs
+
+That signature is arithmetic, not opinion: b0 always 0, then b1=b2, b3=b4,
+b5=b6, is what a receiver at exactly twice the sender's rate produces. It cost
+two sessions and was once dismissed as "not half-rate". So this tool sets the
+line in the same process that reads it, holds the port open, re-asserts the
+settings while running, and REPORTS if it catches something changing them.
+
+Permanent fix, one time:
+
+    echo 'ATTRS{idVendor}=="0403", ATTRS{idProduct}=="6010", ENV{ID_MM_DEVICE_IGNORE}="1"' \\
+      | sudo tee /etc/udev/rules.d/99-tangnano-no-mm.rules
+    sudo udevadm control --reload-rules && sudo udevadm trigger
+
+WHAT THE OS EXPECTS FROM THE KEYBOARD  (excelsior/src/sys/util/major/login.m,
+sys/lib/Keyboard.d)
+-----------------------------------------------------------------------------
+  * Enter is CR (0Dh)          -- readstr loops `UNTIL ch = ASCII.CR`
+  * Backspace is ^H (08h)      -- `key.back = 010c`; a Linux terminal sends DEL
+                                  (7Fh) for that key, so it is translated here
+  * ESC (1Bh) ABORTS the line
+  * there is a FOUR SECOND inter-key timeout (`key.wait(4000)`). Pause longer
+    than that mid-word and the read aborts and rolls the screen -- which looks
+    like a rejected login but is a timeout. --login sends the whole line at
+    once and cannot trip it.
+  * an account whose password field is empty logs straight in (`u.pass=""`)
+"""
+import argparse
+import os
+import select
+import subprocess
+import sys
+import termios
+import time
+import tty
+
+BAUDS = {9600: termios.B9600, 19200: termios.B19200, 38400: termios.B38400,
+         57600: termios.B57600, 115200: termios.B115200, 230400: termios.B230400}
+
+QUIT = 0x1D        # Ctrl-]
+DEL, BS = 0x7f, 0x08
+
+
+def apply_line(fd, baud):
+    """8N1, raw, no flow control, non-blocking reads."""
+    a = termios.tcgetattr(fd)
+    a[0] = termios.IGNBRK
+    a[1] = 0
+    a[2] = termios.CLOCAL | termios.CREAD | termios.CS8
+    a[3] = 0
+    a[4] = a[5] = BAUDS[baud]
+    a[6] = list(a[6])
+    a[6][termios.VMIN] = 0
+    a[6][termios.VTIME] = 0
+    termios.tcsetattr(fd, termios.TCSANOW, a)
+
+
+def paired_bit_check(data):
+    """Detect a 2x-oversampled capture (see the module docstring)."""
+    if len(data) < 8:
+        return None
+    ok = all((b & 1) == 0
+             and ((b >> 1) & 1) == ((b >> 2) & 1)
+             and ((b >> 3) & 1) == ((b >> 4) & 1)
+             and ((b >> 5) & 1) == ((b >> 6) & 1)
+             for b in data)
+    return 2 if ok else None
+
+
+def redecode_2x(data):
+    """Undo 2x oversampling. BEST EFFORT AND USUALLY PARTIAL: the receiver
+    reports bytes, not timing, so the idle gaps between transmitted bytes are
+    not in the capture. Enough survives to confirm the diagnosis; re-capture
+    rather than reading this as the message."""
+    bits = []
+    for b in data:
+        bits.append(0)
+        bits.extend((b >> i) & 1 for i in range(8))
+        bits.append(1)
+    best = b''
+    score = lambda s: sum(1 for c in s if 32 <= c < 127 or c in (10, 13))
+    for phase in (0, 1):
+        half, out, i = bits[phase::2], bytearray(), 0
+        while i < len(half) - 9:
+            if half[i] == 0 and half[i + 9] == 1:
+                out.append(sum(half[i + 1 + k] << k for k in range(8)))
+                i += 10
+            else:
+                i += 1
+        if score(out) > score(best):
+            best = bytes(out)
+    return best
+
+
+def printable(data):
+    return ''.join(chr(c) if 32 <= c < 127 or c in (10, 13) else '.' for c in data)
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument('--port', default=os.environ.get('PORT', '/dev/ttyUSB1'))
+    p.add_argument('--baud', type=int, default=57600, choices=sorted(BAUDS))
+    p.add_argument('--log', default='/tmp/kronos_boot.log')
+    p.add_argument('--flash', metavar='BITSTREAM',
+                   help='program this bitstream with the port already open')
+    p.add_argument('--flash-mode', choices=('sram', 'flash'), default='sram')
+    p.add_argument('--login', metavar='NAME',
+                   help='send NAME when the username: prompt appears')
+    p.add_argument('--password', metavar='PASS',
+                   help='send PASS when a password: prompt appears')
+    p.add_argument('--send', metavar='TEXT',
+                   help='send TEXT (plus CR) once, after --send-delay')
+    p.add_argument('--send-delay', type=float, default=1.0)
+    p.add_argument('--capture', type=float, metavar='SECONDS',
+                   help='log for SECONDS and exit; do not take the keyboard')
+    p.add_argument('--decode', metavar='FILE', help='analyse an old capture')
+    args = p.parse_args()
+
+    if args.decode:
+        data = open(args.decode, 'rb').read()
+        print('--- as captured (%d bytes) ---' % len(data))
+        print(printable(data))
+        if paired_bit_check(data) == 2:
+            print('\n*** 2x OVERSAMPLED: the host read at twice the board rate.')
+            print('    Re-capture with this tool; the recovery below is partial')
+            print('    because the idle gaps between bytes were never recorded.')
+            print(printable(redecode_2x(data)))
+        return 0
+
+    interactive = args.capture is None and sys.stdin.isatty()
+
+    fd = os.open(args.port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+    saved_stdin = None
+    buf, stolen = bytearray(), 0
+    pending = []                      # [(pattern, bytes_to_send), ...]
+    if args.login:
+        pending.append((b'username:', args.login.encode() + b'\r'))
+    if args.password:
+        pending.append((b'password:', args.password.encode() + b'\r'))
+
+    try:
+        apply_line(fd, args.baud)
+        want = BAUDS[args.baud]
+
+        if args.flash:
+            cmd = ['openFPGALoader', '-b', 'tangnano9k']
+            if args.flash_mode == 'flash':
+                cmd.append('-f')
+            cmd.append(args.flash)
+            print('programming %s (%s) with the port held open...'
+                  % (args.flash, args.flash_mode))
+            r = subprocess.run(cmd, stdout=subprocess.DEVNULL)
+            if r.returncode != 0:
+                print('PROGRAMMING FAILED', file=sys.stderr)
+                return 1
+            print('programmed; the CPU is held in reset for ~5 s\n')
+
+        if interactive:
+            print('--- attached to %s at %d 8N1.  Ctrl-] quits. ---'
+                  % (args.port, args.baud))
+            print('--- Enter sends CR, Backspace sends ^H, ESC aborts a line.')
+            print('--- Type briskly: the login prompt times out after 4 s'
+                  ' between keys.\n')
+            saved_stdin = termios.tcgetattr(sys.stdin.fileno())
+            tty.setraw(sys.stdin.fileno())
+        else:
+            print('capturing %gs on %s at %d -> %s\n'
+                  % (args.capture, args.port, args.baud, args.log))
+
+        deadline = None if interactive else time.time() + args.capture
+        sent_plain = args.send is None
+        started, next_guard = time.time(), 0.0
+
+        while deadline is None or time.time() < deadline:
+            now = time.time()
+            if now >= next_guard:
+                # Catch another process changing the line under us, rather than
+                # assuming it did or did not.
+                if termios.tcgetattr(fd)[5] != want:
+                    stolen += 1
+                    apply_line(fd, args.baud)
+                next_guard = now + 0.5
+
+            if not sent_plain and now - started >= args.send_delay:
+                os.write(fd, args.send.encode() + b'\r')
+                sent_plain = True
+
+            watch = [fd] + ([sys.stdin.fileno()] if interactive else [])
+            r, _, _ = select.select(watch, [], [], 0.2)
+
+            if fd in r:
+                chunk = os.read(fd, 65536)
+                if chunk:
+                    buf.extend(chunk)
+                    if interactive:
+                        # Pass bytes through untouched so the OS's ANSI escapes
+                        # render in the user's terminal.
+                        os.write(sys.stdout.fileno(), chunk)
+                    else:
+                        sys.stdout.write(printable(chunk))
+                        sys.stdout.flush()
+                    # Auto-answers: match against the tail of everything seen.
+                    for i, (pat, payload) in enumerate(list(pending)):
+                        if pat in bytes(buf[-200:]).lower():
+                            time.sleep(0.15)          # let the prompt settle
+                            os.write(fd, payload)
+                            pending.pop(i)
+                            break
+
+            if interactive and sys.stdin.fileno() in r:
+                keys = os.read(sys.stdin.fileno(), 1024)
+                if not keys or QUIT in keys:
+                    break
+                # A Linux terminal sends DEL for the Backspace key; the OS
+                # wants ^H (Keyboard.back = 010c).
+                os.write(fd, keys.replace(bytes([DEL]), bytes([BS])))
+    finally:
+        if saved_stdin is not None:
+            termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, saved_stdin)
+        os.close(fd)
+
+    if buf:
+        open(args.log, 'wb').write(bytes(buf))
+    print('\n\n=== %d bytes -> %s ===' % (len(buf), args.log))
+    if stolen:
+        print('*** another process changed the port speed %d time(s) during'
+              ' this session -- see the udev rule in this file\'s header ***'
+              % stolen)
+    if buf and paired_bit_check(buf) == 2:
+        print('*** this capture is 2x oversampled -- the host was reading at'
+              ' twice the board rate ***')
+    elif not buf:
+        print('nothing received. LED0 = PSRAM calibrated, LED1 = boot sector'
+              ' loaded, LED2 = SD failed.')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
