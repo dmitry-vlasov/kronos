@@ -73,6 +73,17 @@ sub("    signal store_ok0   : std_logic;",
     signal snoop_pend  : std_logic;   -- ...once the memory write is acked
     signal snoop_di    : std_logic_vector(31 downto 0);
 
+    -- The other half of coherence: an instruction refill looks in the DATA
+    -- cache first. The booter stores the OS image long before any of it is
+    -- fetched, so those stores are never snooped (nothing is in the
+    -- instruction cache yet to snoop against) and the new code sits DIRTY in
+    -- the data cache while memory holds the old word. Without this the first
+    -- fetch of freshly loaded code reads memory and gets the stale value --
+    -- which on hardware is "Loaded OK" and then silence.
+    signal dsnoop_keys : std_logic_vector(31 downto 0);
+    signal dsnoop_data : std_logic_vector(31 downto 0);
+    signal dsnoop_hit  : std_logic;
+
     signal store_ok0   : std_logic;""")
 
 # ------------------------------------------------------------- the arrays
@@ -98,7 +109,7 @@ sub("""    cache_keys : entity work.BlockRam
 \tport map (
 \t    clock => clock,
 \t    en0   => '1',
-\t    en1   => '0',
+\t    en1   => '1',
 \t    we0   => we0key,
 \t    we1   => '0',
 \t    a0    => cache_hash0,
@@ -106,7 +117,7 @@ sub("""    cache_keys : entity work.BlockRam
             di0   => di0_keys,
             di1   => di1_keys,
             do0   => do0_keys,
-            do1   => open);
+            do1   => dsnoop_keys);
 
     -- INSTRUCTION tags. Port 1 serves the fetch unit. Port 0 is the snoop: it
     -- reads at cache_hash0 every cycle -- the same address port 0 is working
@@ -146,7 +157,7 @@ sub("""    cache_data : entity work.BlockRam
 \tport map (
 \t    clock => clock,
 \t    en0   => '1',
-\t    en1   => '0',
+\t    en1   => '1',
 \t    we0   => we0dat,
 \t    we1   => '0',
 \t    a0    => cache_hash0,
@@ -154,7 +165,7 @@ sub("""    cache_data : entity work.BlockRam
 \t    di0   => di0_data,
 \t    di1   => di1_data,
 \t    do0   => do0_data,
-\t    do1   => open);
+\t    do1   => dsnoop_data);
 
     data_i : entity work.BlockRam
         generic map (ADDR_W => cache_hash_bits, DATA_W => 32)
@@ -186,7 +197,15 @@ sub("""    cache_data : entity work.BlockRam
     -- stale word this is here to remove.
     snoop_wr <= '1' when snoop_pend = '1' and rd0_state = WRITE
                          and ack_any = '1' else '0';
-    snoop_di <= (others => '0');""")
+    snoop_di <= (others => '0');
+
+    -- The data cache holds this instruction line AND has not written it back
+    -- yet, so memory is stale and only this copy is right. Same geometry, so
+    -- cache_hash1 indexes both arrays and di1_keys is the tag to compare.
+    dsnoop_hit <= '1' when dsnoop_keys(cache_valid) = '1'
+                           and dsnoop_keys(cache_dirty) = '1'
+                           and dsnoop_keys(cache_key) = di1_keys(cache_key)
+                  else '0';""")
 
 # ------------------------------------------------- write through on a hit
 # The store must go to memory instead of being absorbed, and its data line must
@@ -215,6 +234,37 @@ sub("""                elsif a0_write1 = '1' and (tlb_hit0 = '0' or tlb_data0(tl
                     -- only update dirty, valid, key and error
                     rd0_state <= IDLE;
                     do0_rg_error <= not tlb_hit0;""")
+
+# An instruction refill served from the data cache: complete immediately, and
+# allocate the DIRTY word rather than what memory would have returned.
+sub("""                elsif do1_keys(cache_dirty) = '1' and cache_en1 = '1' then
+                    rd1_state <= FLUSH;""",
+    """                elsif dsnoop_hit = '1' and cache_en1 = '1'
+                       and do1_keys(cache_dirty) = '0' then
+                    -- Served from the data cache. No bus cycle at all: the
+                    -- word is already beside us, and going to memory would
+                    -- return the stale one.
+                    rd1_state <= IDLE;
+                    do1_rg_data <= dsnoop_data;
+                    do1_rg_error <= '0';
+                elsif do1_keys(cache_dirty) = '1' and cache_en1 = '1' then
+                    rd1_state <= FLUSH;""")
+
+sub("""    di1_data <= dat_i;""",
+    """    -- Refill data: from the data cache when it has the only current copy,
+    -- otherwise from memory.
+    di1_data <= dsnoop_data when dsnoop_hit = '1' and rd1_state = CACHE
+                else dat_i;""")
+
+sub("""    we1 <= ack_any and cache_en1 when rd1_state = READ else '0';""",
+    """    we1 <= ack_any and cache_en1 when rd1_state = READ else
+           dsnoop_hit and cache_en1 when rd1_state = CACHE
+                                         and cache_hit1 = '0'
+                                         and do1_keys(cache_dirty) = '0'
+           else '0';""")
+
+sub("""    di1_keys(cache_valid) <= ack_i;""",
+    """    di1_keys(cache_valid) <= ack_i when rd1_state = READ else '1';""")
 
 sub("""    di0_keys(cache_valid) <= ack_i when rd0_state = READ else tlb_hit0 and tlb_data0(tlb_tag_ce) and a0_write1;""",
     """    -- A snooped store invalidates its own data line as well: the value is

@@ -88,6 +88,13 @@ architecture test of tb_datacache_dm is
     -- DRIVER to a resolved signal, which does not overwrite it but resolves
     -- against it -- every read then comes back 'X' and unrelated checks fail.
     constant CODE : std_logic_vector(31 downto 0) := x"000002BB";
+    -- A word that is STORED first and only then fetched -- the order the OS
+    -- actually uses when it loads a program and jumps to it, and the one that
+    -- the first split-cache attempt failed on hardware.
+    -- Low 9 bits must differ from SRC/DST/CODE: the folded `mem` model indexes
+    -- on a(8:0) plus bit 16, so 0x3BB would alias onto SRC's 0x1BB and the
+    -- test would silently be reading the wrong word.
+    constant CODE2 : std_logic_vector(31 downto 0) := x"000000C7";
 
     -- Memory is FOLDED to 1024 words: the cache index (bits 8:0) plus bit 16,
     -- the only bit in which SRC and DST differ. A flat 0x40000-word array would
@@ -113,6 +120,7 @@ architecture test of tb_datacache_dm is
         m(idx(SRC)) := x"000000A0";     -- the value the boot trace expects
         m(idx(DST)) := x"DEAD0000";
         m(idx(CODE)) := x"11112222";
+        m(idx(CODE2)) := x"0BAD0BAD";     -- the STALE value in memory
         return m;
     end function;
 
@@ -401,6 +409,29 @@ begin
         report "OBSERVED fetch of CODE after a data store: " & hexs(v);
         check(v = x"CAFEF00D",
               "SPLIT-CACHE COHERENCE: the fetch side sees the data store");
+
+        -- 10. LOAD-THEN-EXECUTE. The booter stores code into memory long
+        --     before any of it is fetched, so the store is never snooped --
+        --     there is nothing in the instruction cache to snoop against yet.
+        --     The word sits DIRTY in the data cache while memory holds the old
+        --     one. A fetch must still see the new value, which means the
+        --     instruction refill has to look in the data cache. Without that,
+        --     hardware printed "Loaded OK" and stopped.
+        store0(CODE2, x"C0DE0001");
+        tick; tick; tick;
+
+        a1_bus  <= CODE2;
+        a1_read <= '1';
+        tick;
+        while stall = '1' loop tick; end loop;
+        tick;
+        while stall = '1' loop tick; end loop;
+        v := d1_out;
+        a1_read <= '0';
+        report "OBSERVED fetch of freshly stored CODE2: " & hexs(v)
+             & "  (memory still holds " & hexs(mem(idx(CODE2))) & ")";
+        check(v = x"C0DE0001",
+              "LOAD-THEN-EXECUTE: a fetch sees code that is still dirty in the data cache");
 
         report "=== errors: " & integer'image(errors) & " ===";
         assert errors = 0

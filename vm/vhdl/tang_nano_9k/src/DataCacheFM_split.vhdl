@@ -209,6 +209,17 @@ architecture Variant1 of DataCache is
     signal snoop_pend  : std_logic;   -- ...once the memory write is acked
     signal snoop_di    : std_logic_vector(31 downto 0);
 
+    -- The other half of coherence: an instruction refill looks in the DATA
+    -- cache first. The booter stores the OS image long before any of it is
+    -- fetched, so those stores are never snooped (nothing is in the
+    -- instruction cache yet to snoop against) and the new code sits DIRTY in
+    -- the data cache while memory holds the old word. Without this the first
+    -- fetch of freshly loaded code reads memory and gets the stale value --
+    -- which on hardware is "Loaded OK" and then silence.
+    signal dsnoop_keys : std_logic_vector(31 downto 0);
+    signal dsnoop_data : std_logic_vector(31 downto 0);
+    signal dsnoop_hit  : std_logic;
+
     signal store_ok0   : std_logic;   -- cacheable store to a mapped page
     signal absorb0     : std_logic;   -- write the store into its line NOW
     signal we0         : std_logic;
@@ -244,7 +255,7 @@ begin
 	port map (
 	    clock => clock,
 	    en0   => '1',
-	    en1   => '0',
+	    en1   => '1',
 	    we0   => we0key,
 	    we1   => '0',
 	    a0    => cache_hash0,
@@ -252,7 +263,7 @@ begin
             di0   => di0_keys,
             di1   => di1_keys,
             do0   => do0_keys,
-            do1   => open);
+            do1   => dsnoop_keys);
 
     -- INSTRUCTION tags. Port 1 serves the fetch unit. Port 0 is the snoop: it
     -- reads at cache_hash0 every cycle -- the same address port 0 is working
@@ -278,7 +289,7 @@ begin
 	port map (
 	    clock => clock,
 	    en0   => '1',
-	    en1   => '0',
+	    en1   => '1',
 	    we0   => we0dat,
 	    we1   => '0',
 	    a0    => cache_hash0,
@@ -286,7 +297,7 @@ begin
 	    di0   => di0_data,
 	    di1   => di1_data,
 	    do0   => do0_data,
-	    do1   => open);
+	    do1   => dsnoop_data);
 
     data_i : entity work.BlockRam
         generic map (ADDR_W => cache_hash_bits, DATA_W => 32)
@@ -319,6 +330,14 @@ begin
     snoop_wr <= '1' when snoop_pend = '1' and rd0_state = WRITE
                          and ack_any = '1' else '0';
     snoop_di <= (others => '0');
+
+    -- The data cache holds this instruction line AND has not written it back
+    -- yet, so memory is stale and only this copy is right. Same geometry, so
+    -- cache_hash1 indexes both arrays and di1_keys is the tag to compare.
+    dsnoop_hit <= '1' when dsnoop_keys(cache_valid) = '1'
+                           and dsnoop_keys(cache_dirty) = '1'
+                           and dsnoop_keys(cache_key) = di1_keys(cache_key)
+                  else '0';
 
     tlb0 : entity work.BlockRam
 	port map (
@@ -412,7 +431,11 @@ begin
     cache_hit1 <= cache_en1 and do1_keys(cache_valid) and not collision when do1_keys(cache_key) = di1_keys(cache_key) else '0';
 
     we0 <= ack_any and cache_en0 when rd0_state = READ else '0';
-    we1 <= ack_any and cache_en1 when rd1_state = READ else '0';
+    we1 <= ack_any and cache_en1 when rd1_state = READ else
+           dsnoop_hit and cache_en1 when rd1_state = CACHE
+                                         and cache_hit1 = '0'
+                                         and do1_keys(cache_dirty) = '0'
+           else '0';
 
     -- ---- STORE ABSORB, DEFERRED UNTIL THE OUTCOME IS KNOWN --------------
     -- Was: we0dat <= we0 or (a0_write and not stall) -- write the store into
@@ -475,14 +498,17 @@ begin
     di0_keys(cache_valid) <= ack_i when rd0_state = READ else
                              '0' when snoop_hit = '1' else
                              tlb_hit0 and tlb_data0(tlb_tag_ce) and a0_write1;
-    di1_keys(cache_valid) <= ack_i;
+    di1_keys(cache_valid) <= ack_i when rd1_state = READ else '1';
     di0_keys(cache_dirty) <= '0' when rd0_state = READ else di0_keys(cache_valid);
     di1_keys(cache_dirty) <= '0';
     -- d0_in1, not d0_in: the absorb now happens one or more cycles after the
     -- CPU issued the store, so it must use the LATCHED store data. d0_in1 is
     -- held for the whole stalled access, which is exactly the window needed.
     di0_data <= dat_i when rd0_state = READ else d0_in1;
-    di1_data <= dat_i;
+    -- Refill data: from the data cache when it has the only current copy,
+    -- otherwise from memory.
+    di1_data <= dsnoop_data when dsnoop_hit = '1' and rd1_state = CACHE
+                else dat_i;
     d0_out <= do0_data when rd0_state = CACHE else do0_rg_data;
     d1_out <= do1_data when rd1_state = CACHE else do1_rg_data;
     d0_error <= do0_rg_error;
@@ -644,6 +670,14 @@ begin
                     rd1_state <= IDLE;
                 elsif rd or wr or collision = '1' then
                     null;
+                elsif dsnoop_hit = '1' and cache_en1 = '1'
+                       and do1_keys(cache_dirty) = '0' then
+                    -- Served from the data cache. No bus cycle at all: the
+                    -- word is already beside us, and going to memory would
+                    -- return the stale one.
+                    rd1_state <= IDLE;
+                    do1_rg_data <= dsnoop_data;
+                    do1_rg_error <= '0';
                 elsif do1_keys(cache_dirty) = '1' and cache_en1 = '1' then
                     rd1_state <= FLUSH;
                     ae_o1 := true;

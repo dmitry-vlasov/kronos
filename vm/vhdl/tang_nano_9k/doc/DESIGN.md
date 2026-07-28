@@ -79,7 +79,42 @@ is flat, because the burst buffer absorbs the conflict misses that caused it.
 `guest` on the identical bitstream -- a 25% difference from the environment, not
 the hardware. Both baseline and result above are `sys`.
 
-### SPLIT I/D CACHE: built and FLASHED -- boots, then dies on freshly loaded code
+### SPLIT I/D CACHE: WORKS, and its value is TIMING not hit rate
+
+Coherence needed BOTH directions, and the second one is what the first attempt
+missed:
+
+* **store into a line the instruction cache holds** -> write the store through
+  to memory instead of absorbing it, invalidate the data line, and invalidate
+  the instruction line only on the memory write's ACK;
+* **fetch a line the data cache holds DIRTY** -> the instruction refill reads
+  the data cache's tags and takes the word from `data_d` instead of memory. The
+  ports were already free. This is the case the OS actually exercises: the
+  booter stores the whole OS image long before any of it is fetched, so nothing
+  snoops those stores -- there is nothing in the instruction cache yet to snoop
+  against -- and without this the first fetch of new code reads stale memory.
+  On hardware that was `Loaded OK` and then silence.
+
+`sim/tb_datacache_dm.vhdl` now covers both orders, 13 checks, all passing. On
+hardware it boots, mounts `/usr1`, and runs.
+
+| | dhrystones | fit | clk_27mhz | logic levels |
+|---|---:|---|---:|---:|
+| unified 2048 | 19,867 (n=9) | 86% / 93% CLS | 27.14 | 16 |
+| **split 2048 + 2048** | **20,009 (n=9)** | 87% / 91% CLS | **29.32** | **13** |
+
+**+0.7% on dhrystone -- inside the noise.** The third memory-side change in a
+row to measure as nothing, which settles the question: after the 8 KB cache,
+memory stall is no longer a meaningful share of runtime. Modelled memory-stall
+reductions stopped converting into speed some time ago.
+
+**But it buys 8% of clock headroom**, by taking the collision and forwarding
+logic off the critical path -- three logic levels. That is now the only lever
+left with evidence behind it: the CPU domain closes at 29.32 MHz against a
+27 MHz requirement, and CLK_HZ is a generic from which BAUD_DIV and TICK_DIV
+both derive, so raising it is a contained change plus a PLL output.
+
+### SPLIT I/D CACHE: first attempts (invalidate-only, then one-directional)
 
 Second attempt, with coherence by **write-through on a snoop hit**: a store that
 hits a line the instruction cache holds goes to memory instead of being
