@@ -146,7 +146,14 @@ PY
 # the stock 5.0 cache -- i.e. A/Bs the FIX against the bypass reference rather
 # than the bug. The bypass leg is unchanged either way, which is what makes the
 # comparison meaningful: it is the configuration that provably runs on hardware.
-if [ "${CACHE:-stock}" = "fixed" ]; then
+if [ "${CACHE:-stock}" = "split" ]; then
+    # The SPLIT instruction/data cache (src/mk_datacache_split.py), with
+    # coherence by write-through on a snoop hit. Generated at the sim RAM_TOP
+    # boundary like the others.
+    echo "-- cached leg: SPLIT I/D cache --"
+    (cd .. && python3 src/mk_datacache_split.py 2 sim/DataCacheFM_split_sim.vhdl)
+    CACHED_SRC=DataCacheFM_split_sim.vhdl
+elif [ "${CACHE:-stock}" = "fixed" ]; then
     echo "-- cached leg: src/DataCacheFM_dm_fixed.vhdl (deferred store absorb) --"
     # Regenerated at the SIM boundary (RAM_TOP_BLK = 2), because the cache's
     # non-cacheable region must match the top level's RAM_TOP -- and the

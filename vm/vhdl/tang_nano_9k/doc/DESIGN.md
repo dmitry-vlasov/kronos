@@ -79,7 +79,52 @@ is flat, because the burst buffer absorbs the conflict misses that caused it.
 `guest` on the identical bitstream -- a 25% difference from the environment, not
 the hardware. Both baseline and result above are `sys`.
 
-### SPLIT I/D CACHE: built, and blocked by write-back coherence
+### SPLIT I/D CACHE: built and FLASHED -- boots, then dies on freshly loaded code
+
+Second attempt, with coherence by **write-through on a snoop hit**: a store that
+hits a line the instruction cache holds goes to memory instead of being
+absorbed, its data line is invalidated, and the instruction line is invalidated
+**on the memory write's ack** (invalidating earlier lets the fetch port refill
+from memory that is not updated yet, reinstating the stale word).
+
+Everything short of the real machine said yes:
+
+| | result |
+|---|---|
+| `tb_datacache_dm`, 12 checks incl. coherence | **all pass** |
+| boot simulation, CPU stream vs bypass | **no divergence**, prints `512KB memory` |
+| fit | **84% logic, 89% CLS** (unified: 86% / 93%) |
+| timing | **28.27 MHz, 12 logic levels** (unified: 27.14 MHz, 16) |
+
+The split is *cheaper and faster to close* than the unified cache, because
+single-ported arrays take the collision and forwarding logic off the critical
+path -- four logic levels of it.
+
+**On hardware it prints `7936KB memory`, `Loaded OK`, and stops.** Exactly when
+the OS begins executing the code it has just loaded.
+
+**The hole, and it is in the design not the code:** write-through-on-snoop-hit
+only covers a store to a line the instruction cache ALREADY HOLDS. The booter
+loads the OS image into memory long before any of it is fetched, so those
+stores are absorbed into the write-back data cache and never snooped -- there is
+nothing in the instruction cache to snoop against yet. When the CPU finally
+jumps there, the instruction side misses, reads MEMORY, and gets the stale word
+while the real one sits dirty in the data cache.
+
+Note the simulation did not catch this: the testbench shrinks RAM to 512 KB, so
+it never gets far enough into OS startup to execute freshly loaded code.
+
+**Write-through data was measured and is not the answer**: 0.12x, eight times
+WORSE than today, because 29% of accesses are stores and every one would go to
+memory.
+
+**What remains is an instruction refill that snoops the data cache.** The ports
+for it are already free: in the split, `keys_d` port 1 and `data_d` port 1 are
+both idle. On an instruction miss, check the data tags at that index and, if
+the line is there and dirty, take the word from `data_d` instead of memory (or
+force it out first). That is the next attempt.
+
+### SPLIT I/D CACHE: first attempt, blocked by write-back coherence
 
 The split itself is easy and it works. Everything in `DataCacheFM` is already
 per-port -- `rd0_state`/`rd1_state`, the hit logic, the write enables -- only
