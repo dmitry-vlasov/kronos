@@ -60,6 +60,25 @@ b5=b6), which is what 2x oversampling produces and nothing else does. Use
 `console.py`, which sets the line in the same process that reads it; it also
 detects that signature and says so.
 
+## PERFORMANCE: 8 KB CACHE CONFIRMED ON HARDWARE -- 19,867 dhrystones (2026-07-28)
+
+Nine runs on the board, logged in as `sys`:
+
+    19762  19762  19841  19841  19920  19920  19920  19920  19920
+    mean 19,867   spread 0.8%
+
+against **16,891** for the same board with the 2 KB cache -- **+17.6%**, and
+**736 dhrystones/MHz** where the OneChipBook's best was 584. On a
+direct-mapped cache, against its 2-way.
+
+The 0.8% spread is worth as much as the mean. `perf-variance-is-cache-conflicts`
+records the OneChipBook's direct-mapped cache swinging 29% run to run; this one
+is flat, because the burst buffer absorbs the conflict misses that caused it.
+
+**Benchmark under the SAME ACCOUNT.** `dry` gives 19,867 as `sys` and 14,925 as
+`guest` on the identical bitstream -- a 25% difference from the environment, not
+the hardware. Both baseline and result above are `sys`.
+
 ## PERFORMANCE: WHAT THE BENCHMARK ACTUALLY WANTS (2026-07-28)
 
 `dry` on hardware: **16,891 dhrystones/s at 27 MHz = 626/MHz**, against the
