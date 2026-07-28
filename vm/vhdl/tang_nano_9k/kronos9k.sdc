@@ -6,6 +6,10 @@
 // the auto-derived names do not exist when this file is parsed.
 
 create_clock -name clk_27mhz -period 37.037 -waveform {0 18.518} [get_ports {clk_27mhz}]
+// The CPU no longer runs on the crystal: it runs on cpu_clk, 30.0 MHz from
+// the second PLL. Constrain THAT, or the tool analyses the CPU domain against
+// the 27 MHz input and reports slack the machine does not have.
+create_clock -name cpu_clk -period 33.333 [get_nets {cpu_clk}]
 create_clock -name mem_clk -period 6.029 [get_nets {memory_clk}]
 create_clock -name ps_clk  -period 12.059 [get_nets {mem/ps_clk}]
 
@@ -14,4 +18,4 @@ create_clock -name ps_clk  -period 12.059 [get_nets {mem/ps_clk}]
 // payload registers are held stable for the whole transaction. Without this the
 // tool analyses those crossings as real paths -- in the phase-1 soak test one
 // unsynchronised crossing alone cost 10 ns of slack.
-set_clock_groups -asynchronous -group [get_clocks {clk_27mhz}] -group [get_clocks {mem_clk ps_clk}]
+set_clock_groups -asynchronous -group [get_clocks {clk_27mhz cpu_clk}] -group [get_clocks {mem_clk ps_clk}]

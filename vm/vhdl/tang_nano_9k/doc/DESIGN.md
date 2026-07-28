@@ -79,6 +79,51 @@ is flat, because the burst buffer absorbs the conflict misses that caused it.
 `guest` on the identical bitstream -- a 25% difference from the environment, not
 the hardware. Both baseline and result above are `sys`.
 
+## 22,255 DHRYSTONES -- 30 MHz CPU CLOCK (2026-07-28)
+
+The whole day's progression, every figure measured on the board as `sys`:
+
+| build | dhrystones | note |
+|---|---:|---|
+| 2 KB unified cache (the cache fix) | 16,891 | where the day started |
+| 8 KB unified cache | 19,867 | +17.6%, all of it from cache size |
+| 8 KB + 8 KB split I/D | 20,009 | +0.7%, noise -- but it bought TIMING |
+| **split at 30 MHz** | **22,255** | **+11.2%, and 1.32x over the start** |
+
+**742 dhrystones/MHz**, against the OneChipBook's 584 -- and 12.7 DMIPS, on a
+direct-mapped cache against its 2-way.
+
+### How the clock became possible
+
+The CPU used to run straight off the 27 MHz crystal. Raising it needed two
+things: a critical path short enough, and a PLL output.
+
+The split cache supplied the first, and this is its real payoff -- it closes at
+29.32 MHz where the unified cache closed at 27.14, because single-ported arrays
+take the collision and forwarding logic off the path. The dhrystone gain from
+splitting was noise; the timing gain was the point.
+
+The second PLL supplies the clock. **The reachable set is coarse and it is
+worth writing down**: the phase detector needs `FCLKIN/(IDIV+1) >= 3 MHz`, so
+with a 27 MHz input only `IDIV+1 <= 9` is legal, and the frequencies just above
+27 are **30.000, 30.375, 30.857, 31.5, 32.4, 33.0, 33.75**. There is nothing in
+between. 29.25 was tried first and rejected outright (`PA2078`, PFD 2.25 MHz).
+
+30.0 MHz = 27 x 10/9, PFD 3.0 MHz, VCO 480 MHz. It closes at **30.56 MHz
+achieved**, 16 logic levels.
+
+`CLK_HZ` is a generic that `BAUD_DIV` and `TICK_DIV` both derive from, so the
+console stayed at 57600 and the OS tick at 50 Hz with no other edit -- which is
+exactly why that invariant was written into the top level in the first place.
+
+### What is left
+
+The next PLL step is 30.375 MHz (+1.25%), then 30.857 (+2.9%). The build has
+0.56 MHz of margin at 30.0, so 30.375 is plausible and 30.857 probably is not
+without shortening the path again. Beyond that the path itself has to change:
+it is 16 logic levels from the cache data RAM through `z_bus` into the
+address/ALU chain.
+
 ### SPLIT I/D CACHE: WORKS, and its value is TIMING not hit rate
 
 Coherence needed BOTH directions, and the second one is what the first attempt

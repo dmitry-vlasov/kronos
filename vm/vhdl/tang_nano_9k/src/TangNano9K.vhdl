@@ -31,7 +31,21 @@ entity TangNano9K is
         -- Every time-derived constant is computed from this, so changing the
         -- clock cannot silently leave the UART or the OS's 50 Hz tick
         -- calibrated for the old frequency.
-        CLK_HZ       : integer := 27000000;
+        -- 30.0 MHz, from the second PLL, NOT the bare crystal.
+        --
+        -- The reachable set is coarse: the PLL's phase detector needs
+        -- FCLKIN/(IDIV+1) >= 3 MHz, so with a 27 MHz input only IDIV+1 <= 9 is
+        -- legal, and the frequencies just above 27 are 30.000, 30.375, 30.857,
+        -- 31.5 ... 29.25 was tried first and rejected outright (PA2078: PFD
+        -- 2.25 MHz).
+        -- Everything time-derived below follows from this one number, which is
+        -- the whole reason the clock can be changed at all: BAUD_DIV and
+        -- TICK_DIV recompute, so the console stays at 57600 and the OS tick at
+        -- 50 Hz. The split I/D cache is what makes this reachable -- it closes
+        -- at 29.32 MHz where the unified cache closed at 27.14, because
+        -- single-ported arrays take the collision and forwarding logic off the
+        -- critical path.
+        CLK_HZ       : integer := 30000000;
         SD_CLK_DIV   : integer := 64;        -- SPI = clk/(2*DIV)
         BOOT_SECTORS : integer := 8;
         DISK_4KB     : integer := 197;
@@ -148,6 +162,7 @@ architecture Behaviour of TangNano9K is
     end component;
 
     signal memory_clk, pll_lock : std_logic;
+    signal cpu_clk, cpu_pll_lock : std_logic;
 
     -- OneChipBook holds the disk controller in reset until the memory
     -- controller is ready (disk_reset <= reset or not sdc_ready). Without it
@@ -162,7 +177,22 @@ architecture Behaviour of TangNano9K is
 
 begin
 
-    clk <= clk_27mhz;
+    clk <= cpu_clk;
+
+    -- CPU clock PLL: 27 * (9+1)/(8+1) = 30.0 MHz, VCO 480 MHz (400-1200 is
+    -- the legal range) and PFD 3.0 MHz (3 MHz is the minimum). Separate from
+    -- the memory PLL because that one is fixed at 166 MHz by the PSRAM IP; the
+    -- device has two.
+    cpu_pll : rPLL
+        generic map (FCLKIN => "27", DEVICE => "GW1NR-9C",
+                     -- 27 * 10/9 = 30.0 MHz, PFD 3.0 MHz, VCO 480 MHz
+                     IDIV_SEL => 8, FBDIV_SEL => 9, ODIV_SEL => 16)
+        port map (CLKIN => clk_27mhz, CLKFB => '0',
+                  IDSEL => "111111", FBDSEL => "111111", ODSEL => "111111",
+                  RESET => '0', RESET_P => '0',
+                  PSDA => "0000", FDLY => "0000", DUTYDA => "0000",
+                  LOCK => cpu_pll_lock, CLKOUT => cpu_clk,
+                  CLKOUTD => open, CLKOUTP => open, CLKOUTD3 => open);
 
     -- The PSRAM IP needs its own ~166 MHz memory clock; its user side then runs
     -- at half that. Wiring memory_clk to the 27 MHz oscillator -- which the fit
@@ -202,7 +232,7 @@ begin
     -- makes the window impossible to miss: flash, start the capture, THEN the
     -- machine runs.
     cpu_reset <= reset or (not boot_done) or (not mem_ready)
-                 or (not pll_lock) or hold_cpu;
+                 or (not pll_lock) or (not cpu_pll_lock) or hold_cpu;
 
     hold : process (clk)
     begin
