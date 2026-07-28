@@ -55,3 +55,19 @@ vm/pcc-host/**/*.pccerr
 vm/pcc-host/**/*.asmerr
 vm/pcc-host/**/*.cpperr
 vm/pcc-host/**/*.i
+
+# --- tang_nano_9k simulation: generated sources, streams and logs ---
+# The A/B harness (sim/ab_cpu_stream.sh) regenerates its cache variants on
+# every run and its CPU-side streams reach hundreds of MB, so none of it
+# belongs in the tree. The GENERATORS are committed; their output is not.
+vm/vhdl/tang_nano_9k/sim/cpu_stream_*.txt
+vm/vhdl/tang_nano_9k/sim/rdw_stream_*.txt
+vm/vhdl/tang_nano_9k/sim/stock_*_stream.txt
+vm/vhdl/tang_nano_9k/sim/DataCacheFM_ab_*.vhdl
+vm/vhdl/tang_nano_9k/sim/DataCacheFM_dm_fixed_sim.vhdl
+vm/vhdl/tang_nano_9k/sim/cache_rdw_*.vhdl
+vm/vhdl/tang_nano_9k/sim/KronosTypes_notrace.vhdl
+vm/vhdl/tang_nano_9k/sim/ab_*.log
+vm/vhdl/tang_nano_9k/sim/rdw_*.log
+vm/vhdl/tang_nano_9k/sim/boot_bypass.log
+vm/vhdl/tang_nano_9k/sim/work*/

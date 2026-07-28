@@ -29,8 +29,228 @@ system is sound and the cache is the remaining blocker -- which is a much
 better position than it sounds, because everything underneath it is now proven
 on silicon.
 
-Progress stops after this line, with `cpu_halted` set, so the next question is
-what happens between sizing memory and loading the OS from disk.
+Progress stopped after this line, with `cpu_halted` set. **Superseded the next
+day**: with the cache bug fixed the machine boots all the way to a shell — see
+the section immediately below.
+
+## 🎉 THE CACHED MACHINE BOOTS THE OS AND IS INTERACTIVE (2026-07-28)
+
+On hardware, with `src/DataCacheFM_dm_fixed.vhdl` in the path:
+
+```
+7936KB memory
+Loaded OK
+"/dev/xd2" [ctool] mounted at "/usr1"
+username: guest
+00:04 /> ls
+usr1/  usr/  tmp/  sys/  sym/  ref/  mnt3/  mnt2/  mnt1/  mnt/  lib/
+ipr/   fnt/  etc/  doc/  dev/  def/  bin/   arch/  apps/  profile.@
+```
+
+The whole machine -- CPU, data cache, 8 MB PSRAM, SD disk, DL11 console --
+running the real Excelsior OS on a GW1NR-9C, keyboard and all. The bypass build
+never got past the first line.
+
+**A footnote that cost two sessions: the "garbage console" was never the board.**
+ModemManager re-probes the FT2232 whenever programming re-enumerates it, and it
+reconfigures the port in the window between `stty` exiting and `cat` opening it.
+The captures that resulted were sampled at exactly twice the board's rate --
+recognisable because every byte has b0 = 0 with its bits in pairs (b1=b2, b3=b4,
+b5=b6), which is what 2x oversampling produces and nothing else does. Use
+`console.py`, which sets the line in the same process that reads it; it also
+detects that signature and says so.
+
+## THE CACHE BUG, FOUND (2026-07-28)
+
+**The cache corrupted memory, the mechanism is understood, and the fix is
+`src/DataCacheFM_dm_fixed.vhdl` — now CONFIRMED ON HARDWARE (see above).**
+Everything in this section is how it was found, in simulation.
+
+### What was actually wrong with the observation
+
+Two things had to be corrected before any of this was visible.
+
+* **"Silent in simulation" was never evidence.** The booter prints its first
+  line only after `memory_top()` has written and read back all of RAM, and at
+  27 MHz sizing 7.75 MB takes about **2.4 simulated seconds** — days of GHDL.
+  Every run so far stopped at 400–1200 ms, so *silence is what a healthy run
+  looks like too*, in both configurations. `RAM_TOP_BLK` is now a generic and
+  the testbench sizes 512 KB, which reaches the first console line in 63 ms —
+  and the bypassed machine duly prints `512KB memory` there.
+* **The simulation was spending its time printing.** `5.0/cpu/KronosTypes.vhdl`
+  ships `trace := true`, which arms the `print_trace` processes; they produced
+  17 MB of formatted hex in three minutes, and every run threw it away through
+  a `grep` having already paid for it. The A/B script now compiles a copy with
+  the constant flipped.
+
+### The measurement that found it
+
+`sim/ab_cpu_stream.sh` runs the cached and the truly-bypassed machine
+concurrently and taps **port 0 of the cache** — one line per pipeline advance,
+`R addr` / `D value` / `W addr value`. That stream is architecturally
+determined: it depends on the program and on the values the CPU sees, not on
+how long an access takes. So the two must be identical until the cache returns
+something wrong, and the first differing line *is* the failure — no capture
+window, no LEDs, no UART decode in the loop.
+
+They agree for **196,655 events**, and then:
+
+```
+    196655  bypass: R 000001BB      cached: R 000001BB
+    196656  bypass: D 000000A0      cached: D 00000000     <-- wrong value
+```
+
+The surrounding traffic is a block copy: read `0x1B8`, write `0x101B8`, read
+`0x1B9`, write `0x101B9`… Source and destination differ by `0x10000`, and the
+index is the low 9 bits, so **every** source word collides with its destination
+word in the same set. The copy evicts on every single word, which is why this
+pattern finds the bug so reliably.
+
+### The mechanism
+
+The 5.0 cache writes a store's data into `cache_data` in the cycle the CPU
+presents it:
+
+```vhdl
+we0dat <= we0 or (a0_write and not stall);
+```
+
+That is one cycle **before** the tag comparison, which happens in state `CACHE`.
+So the resident line's data is destroyed before the FSM knows whether the store
+hit it. If the victim was dirty, the write-back that follows reads a line whose
+data is already the new store's, and sends the **wrong data to the right
+address** — corrupting a word the program never wrote. In the boot trace that
+word is the *source* of the copy, which is why it later reads back as 0.
+
+`sim/tb_datacache_dm.vhdl` isolates it in 940 ns:
+
+```
+store SRC = 5555AAAA        (hit, absorbed, line now dirty)
+store DST = 12345678        (same set, different tag -> evicts SRC)
+-> write-back: adr = 000001BB  dat = 12345678     <-- SRC clobbered
+```
+
+This is the same defect class the OneChipBook hit and fixed by rewriting its
+cache around a `MARK` state (§4b explains why the 9K cannot inherit that file:
+9,414 logic units on Gowin against 636).
+
+### The fix
+
+Absorb the store only once the outcome is known — hit, or clean victim, or
+after the dirty victim has been flushed — and take the data from `d0_in1`, the
+latched copy, since the CPU has been stalled for cycles by then. Generated by
+`src/mk_datacache_dm.py` so the fork cannot drift from its 5.0 parent.
+
+Two traps on the way, each of which cost a build and each of which diverged
+from the reference at architectural event **37**:
+
+* **`'U'` for the whole of early boot.** Writing the absorb enable as an `and`
+  chain over `tlb_hit0` and the TLB's cacheable bit made it undefined until the
+  OS sets up translation — the 5.0 cache never resets `base`. The stock code
+  was immune by accident, because it drove `we0dat` from `a0_write`, a clean
+  CPU strobe. The conditions are now explicit `= '1'` comparisons.
+* **Absorbing into the wrong line.** `cache_hash0` switches to the *next*
+  access the moment `d0_ready_i` rises, and in the 5.0 design a store that hit
+  an already-dirty line was "ready" in that very cycle. The fix therefore also
+  needs **`cache_ready0 <= cache_hit0 and not a0_write1`** — a store is never
+  ready in `CACHE` — which is precisely what the OneChipBook cache does. Its
+  flush branch then needs `cache_hit0 = '0'` added, since store hits used to be
+  caught by the ready branch before ever reaching that test.
+
+### Second bug, found by the same run: nothing was non-cacheable
+
+With the store bug fixed the machine got far enough to talk, and said:
+
+```
+    1024KB memory                 <- the bypassed machine says 512KB
+    illegal SYSTEM.BOOT file
+```
+
+`memory_top()` sizes RAM by storing *past* the top of it and reading back,
+expecting a mismatch — the top level answers out-of-range reads with zero and
+drops the writes. Under write-back the cache absorbed that store and answered
+the read from the line it had just written, so the probe matched and sizing ran
+straight past the end of memory. The machine was then told it has twice the RAM
+it has, and the boot failed downstream.
+
+The 5.0 cache has no notion of a non-cacheable region at all. The OneChipBook's
+copy grew one (`mem_cacheable0`) for exactly this reason and calls it mandatory
+under write-back; the fork now has it too, with the boundary as a constant that
+**must track the top level's `RAM_TOP_BLK`** — `mk_datacache_dm.py` takes it as
+an argument so the simulation build (which sizes 512 KB) and the hardware build
+(7.75 MB) each get a matching cache.
+
+### Status
+
+| | result |
+|---|---|
+| `tb_datacache_dm` against the stock cache | **fails** — write-back carries the colliding store's data |
+| `tb_datacache_dm` against the fix | **passes**, all 10 checks |
+| full boot, cached vs bypass | **`512KB memory`, correct, at 53.7 ms against the bypass's 63.2 ms** |
+
+The cached machine reaches the same console line in **18% less simulated
+time** — the first performance number this cache has ever produced, and the
+first time it has said anything at all.
+
+### Still open: one diverging word
+
+The CPU-side streams now agree for 391,754 events — past the store-absorb bug
+at 196,656 — and then differ once:
+
+```
+    391754  R 0000FFC4
+    391755  bypass: D 00010000     cached: D 1AA12426
+```
+
+**The cached value is the one the CPU last wrote**: the only port-0 write to
+`0000FFC4` in either stream is `W 0000FFC4 1AA12426` at event 195,138. So the
+cache is returning what was stored, and it is the *bypassed* machine whose
+memory changed underneath it between those two events, with no CPU store in
+between. Runtime DMA is ruled out — `sd_disk_controller` DMAs to memory only
+while `booting`, and io2 hands runtime words to the CPU through the DATA
+register — so this points outside the cache's tag/data logic, at the memory
+path (`psram_controller`'s write-combining being the obvious suspect), and it
+wants its own measurement rather than another cache change.
+
+Note also that a 512 KB machine is not expected to complete a boot: the
+OneChipBook reproduced a boot failure at 512 KB that vanished at 1 MB. The
+cached leg's `illegal SYSTEM.BOOT file` after correct sizing is consistent with
+that, and a fair end-to-end comparison needs a larger `RAM_TOP_BLK` and the
+sizing time that comes with it.
+| Gowin fit with the fix | **86% logic, 91% CLS** (bypass build: 83% / 88%) |
+| On hardware | **not yet flashed** |
+
+### Which bitstream to flash
+
+Both fixed builds close timing:
+
+| build | `clk_27mhz` (need 27) | `ps_clk` | logic / CLS |
+|---|---|---|---|
+| `kronos9k_nocache` (bypass, runs on hardware) | 32.39 | 84.30 / 82.93 ✅ | 83% / 88% |
+| `kronos9k` (stock cache) | 28.12 | 84.73 / 82.93 ✅ | 86% / 92% |
+| **`kronos9k_fixed`** | 28.19 | 83.83 / 82.93 ✅ | 87% / 92% |
+| **`kronos9k_fixed_slow`** | 28.87 | 61.63 / 60.00 ✅ | 87% / 92% |
+
+Flash `kronos9k_fixed.fs` first — it is the full-speed configuration. Keep
+`kronos9k_fixed_slow.fs` as the fallback: it runs the memory at 120 MHz instead
+of 166, where the binding path has 2.7% margin instead of 1.1%, and the 120 MHz
+point is already known to *calibrate* on this board (LED0 lit).
+
+**Do not read too much into 1.1% of margin.** The binding path in every build
+here is inside `psram_controller` — `init_calib` → `rd_data_valid` → the burst
+buffer's write enable and address — and at ~92% CLS its result moves with
+placement: an intermediate version of this same cache fix, using *fewer*
+resources than the stock cached build, landed that path at **73.1 MHz**, and a
+rebuild reproduced it exactly. Gowin's fit is deterministic, so that was not
+noise — but it does mean an unrelated edit can swing this path by 10 MHz.
+Giving it a pipeline stage would end the whole business and is the right next
+piece of work on the controller; it is not a rider on a cache fix.
+
+`src/TangNano9K_slow.vhdl` is now GENERATED from the main top level by
+`src/mk_slow_top.py`. The hand-copied version had already drifted: it predated
+`BOOT_DELAY_S`, so the slow bitstream lacked the CPU hold that makes a serial
+capture impossible to miss — the very trap that made the fast build look
+intermittent.
 
 ## Verdict
 

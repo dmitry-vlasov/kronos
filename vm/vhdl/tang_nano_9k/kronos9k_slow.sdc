@@ -1,0 +1,17 @@
+// Kronos on Tang Nano 9K.
+//
+// Without an .sdc the tool invents a 50 MHz constraint for clk_27mhz and
+// analyses nothing else -- an empty timing report reads exactly like "no
+// violations". Name the PLL output and the IP's clk_out explicitly, because
+// the auto-derived names do not exist when this file is parsed.
+
+create_clock -name clk_27mhz -period 37.037 -waveform {0 18.518} [get_ports {clk_27mhz}]
+create_clock -name mem_clk -period 8.333 [get_nets {memory_clk}]
+create_clock -name ps_clk  -period 16.667 [get_nets {mem/ps_clk}]
+
+// The CPU domain and the PSRAM user domain are unrelated. Everything crossing
+// between them goes through psram_controller's req/ack toggle handshake, whose
+// payload registers are held stable for the whole transaction. Without this the
+// tool analyses those crossings as real paths -- in the phase-1 soak test one
+// unsynchronised crossing alone cost 10 ns of slack.
+set_clock_groups -asynchronous -group [get_clocks {clk_27mhz}] -group [get_clocks {mem_clk ps_clk}]
