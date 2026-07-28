@@ -22,6 +22,17 @@ PARENT = os.path.join(HERE, '..', '..', '5.0', 'cpu', 'DataCacheFM.vhdl')
 # level's RAM_TOP_BLK -- see the cacheable gate below -- and simulation shrinks
 # it so that memory sizing finishes in minutes rather than days.
 TOP_BLK = int(sys.argv[1]) if len(sys.argv) > 1 else 31
+
+# Cache index bits: 9 = 512 words (2 KB, as originally built), 11 = 2048 words
+# (8 KB). MEASURED on a real dhrystone trace (vm/int/trace_dry.py, 16.7M
+# accesses, 12.9 KB working set): 512 -> 2048 words cuts the miss rate from
+# 14.78% to 9.96% and memory stall time by 1.60x. 4096 words gains a further
+# 0.3% and is NOT USABLE anyway -- the index must stay strictly inside the
+# 12-bit page offset or `va_df` becomes a null range and the virtually-indexed,
+# physically-tagged scheme loses its no-aliasing property. So 11 is both the
+# sweet spot and the ceiling.
+HASH_BITS = int(os.environ.get('CACHE_HASH_BITS', '11'))
+assert 9 <= HASH_BITS <= 11, 'index must stay inside the 12-bit page offset'
 OUT = sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, 'DataCacheFM_dm_fixed.vhdl')
 
 src = open(PARENT).read().replace('\r\n', '\n').split('\n')
@@ -72,6 +83,25 @@ sub("    cache_en0 <= (tlb_off and not a0_bus1(31)) or (tlb_hit0 and tlb_data0(t
     mem_cacheable0 <= '0' when a0_bus1(20 downto 16) >=
                                conv_std_logic_vector(ram_top_blk, 5)
                       else '1';""")
+
+sub('    constant cache_hash_bits : integer := 9;',
+    '    constant cache_hash_bits : integer := %d;' % HASH_BITS)
+
+# The cache RAMs are instantiated with NO generic map, so they take BlockRam's
+# default depth of 2**9. Widening the index without widening them would index
+# 2048 sets into a 512-entry RAM -- silent aliasing. The TLB instances are
+# deliberately left alone: tlb_hash_bits is unchanged.
+sub('''    cache_keys : entity work.BlockRam
+	port map (''',
+    '''    cache_keys : entity work.BlockRam
+        generic map (ADDR_W => cache_hash_bits, DATA_W => 32)
+	port map (''')
+
+sub('''    cache_data : entity work.BlockRam
+	port map (''',
+    '''    cache_data : entity work.BlockRam
+        generic map (ADDR_W => cache_hash_bits, DATA_W => 32)
+	port map (''')
 
 sub('    signal we0         : std_logic;',
     '''    signal store_ok0   : std_logic;   -- cacheable store to a mapped page

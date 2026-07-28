@@ -126,7 +126,7 @@ architecture Variant1 of DataCache is
     type STATE_TYPE is (IDLE, CACHE, FLUSH, WRITE, READ);
 
     constant page_offs_bits  : integer := 12;
-    constant cache_hash_bits : integer := 9;
+    constant cache_hash_bits : integer := 11;
     constant tlb_hash_bits   : integer := 9;
 
     -- Offset inside a page:
@@ -223,6 +223,7 @@ begin
 
 
     cache_keys : entity work.BlockRam
+        generic map (ADDR_W => cache_hash_bits, DATA_W => 32)
 	port map (
 	    clock => clock,
 	    en0   => '1',
@@ -237,6 +238,7 @@ begin
             do1   => do1_keys);
 
     cache_data : entity work.BlockRam
+        generic map (ADDR_W => cache_hash_bits, DATA_W => 32)
 	port map (
 	    clock => clock,
 	    en0   => '1',

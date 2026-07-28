@@ -60,6 +60,72 @@ b5=b6), which is what 2x oversampling produces and nothing else does. Use
 `console.py`, which sets the line in the same process that reads it; it also
 detects that signature and says so.
 
+## PERFORMANCE: WHAT THE BENCHMARK ACTUALLY WANTS (2026-07-28)
+
+`dry` on hardware: **16,891 dhrystones/s at 27 MHz = 626/MHz**, against the
+OneChipBook's best of 15,060 at 25.77 MHz = 584/MHz. Faster in absolute terms
+and ~7% better per clock, on a DIRECT-MAPPED cache against its 2-way.
+
+### First, the trace we had was the wrong trace
+
+Every cache decision here was being made against a BOOT trace, and a boot
+streams once through 512 KB: 131,083 distinct words, touched and never reused.
+Its misses are capacity misses, so modelling an 8x larger cache on it moved the
+miss rate by **0.00%**. It could not answer the question at all.
+
+`vm/int/trace_dry.py` fixes that: the VM now records memory accesses into a
+ring buffer (`KRONOS_MEMTRACE`) and dumps the last N when stopped, so a run
+that boots, logs in, runs `dry` and quits leaves the BENCHMARK in the ring.
+16.7M accesses of dhrystone look nothing like the boot:
+
+| | boot | dhrystone |
+|---|---|---|
+| distinct words | 131,083 (512 KB) | **3,306 (12.9 KB)** |
+| reuse | streamed once | heavy |
+| mix | 82% writes | 41% read / 29% write / 30% fetch |
+
+### And then the answer changes completely
+
+Modelled against the dhrystone trace, with the MEASURED burst-buffer costs:
+
+| configuration | miss % | memory stall | vs built |
+|---|---:|---:|---:|
+| **as built** 512 words (2 KB) | 14.78% | 1272 ms | 1.00x |
+| 2048 words (8 KB) | 9.96% | 794 ms | **1.60x** |
+| 4096 words (16 KB) | 9.94% | 791 ms | 1.61x |
+| 512 words, 4-word line | 6.87% | 1412 ms | 0.90x |
+| 2048 words + 64 B bursts + 4 buffer entries | 9.96% | 375 ms | **3.40x** |
+
+**Cache size is the lever, not line length.** 2048 words is the sweet spot;
+4096 adds 0.3% and is unusable anyway, because the index must stay strictly
+inside the 12-bit page offset or `va_df` becomes a null range and the
+virtually-indexed/physically-tagged scheme loses its no-aliasing property.
+
+**Longer lines lose on BOTH workloads** -- the boot trace and dhrystone, which
+are opposites. On this machine the burst buffer already supplies spatial
+locality (90.6% hit), so a longer line only promotes a 111 ns buffer hit to a
+free cache hit, while costing a whole-line refill on every miss.
+
+### Done, and awaiting hardware
+
+* cache **512 -> 2048 words** (`cache_hash_bits` 9 -> 11, generated). The cache
+  RAMs had NO generic map and so took BlockRam's default depth of 2**9 --
+  widening the index without widening them would have aliased silently.
+* burst buffer **2 -> 4 entries**. `BRAM_AW` and `slot()` had the old depth
+  hardcoded; both now derive from `BUF_ENTRIES`.
+* fit: 88% logic, 94% CLS, 66% BSRAM. The slow build closes comfortably
+  (27 MHz domain 29.04, `ps_clk` 73.63 against 60.0); the **fast build now
+  misses `ps_clk` by 0.6%** (82.45 against 82.93), so flash
+  `kronos9k_fixed_slow.fs` for this experiment.
+
+### Not done: 64-byte bursts
+
+Worth ~1.2x on its own and part of the 3.4x above, but `burst_num` is baked
+into the ENCRYPTED IP at generation time -- the wrapper does not even reference
+`psram_param.v`. It needs the Gowin IDE's IP Core Generator with
+`BURST_MODE=64` in `psram_memory_interface_hs_2ch.ipc`, then `WORDS_BURST => 16`
+in the top level.
+
 ## THE CACHE BUG, FOUND (2026-07-28)
 
 **The cache corrupted memory, the mechanism is understood, and the fix is

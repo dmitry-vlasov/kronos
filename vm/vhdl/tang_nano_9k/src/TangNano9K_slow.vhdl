@@ -327,7 +327,12 @@ begin
     dma_ack   <= mem_ack and granted_dma;
 
     mem : entity work.psram_controller
-        generic map (ADDR_BITS => ADDR_BITS, BUF_ENTRIES => 2,
+        -- BUF_ENTRIES 2 -> 4: MEASURED on a real dhrystone trace (16.7M
+        -- accesses from vm/int/trace_dry.py), deepening the burst buffer is
+        -- the largest single win available -- with 2048-word cache and 64 B
+        -- bursts the model puts the three together at 3.4x less memory stall
+        -- time. BRAM_AW in psram_controller derives from this.
+        generic map (ADDR_BITS => ADDR_BITS, BUF_ENTRIES => 4,
                      -- BURST SIZE: 8 = 32 B (src/psram_ip), 16 = 64 B
                      -- (src/psram_ip2). Both are generated, both pass the full
                      -- test suite, and switching is three lines: this generic,
@@ -413,6 +418,9 @@ begin
     led(3) <= not disk_busy;      -- lit: disk transfer in progress
     led(4) <= not dl11_tx_stb;    -- flickers: console traffic
     led(5) <= not cpu_halted;     -- lit: CPU halted
-    -- LED3 doubles as the pre-boot countdown: dark while the CPU is held.
+    -- NOTE: no LED shows the BOOT_DELAY_S hold. During it LED0 and LED1 are
+    -- already lit (PSRAM calibrated, boot sector loaded) and LED4 is dark,
+    -- because the CPU has not run yet and so nothing has reached the console.
+    -- The hold exists to widen the capture window, not to be watched.
 
 end architecture Behaviour;

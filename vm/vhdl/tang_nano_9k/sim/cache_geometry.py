@@ -33,7 +33,13 @@ A cache hit costs no memory time at all, which is the whole point of it.
 import sys
 from collections import namedtuple
 
-HIT_NS, MISS_NS, FLUSH_NS = 111.0, 629.0, 370.0
+# Per burst size, MEASURED in tb_psram_ctrl. They are NOT the same for both: a
+# 64 B burst is 16 beats, not 8, so a miss and a flush both cost more, and the
+# higher hit rate has to pay for that.
+#                 hit    miss   flush
+COST = {8:  (111.0, 629.0, 370.0),
+        16: (111.0, 703.0, 481.0)}
+
 BURST_WORDS = 8          # 32 B burst, the configuration on the board
 BUF_ENTRIES = 2
 
@@ -44,7 +50,10 @@ class BurstBuffer:
     """2-entry fully-associative burst buffer with write-combining, in front of
     the PSRAM -- the policy psram_controller implements."""
 
-    def __init__(self):
+    def __init__(self, burst=None, entries=None):
+        self.burst = burst or BURST_WORDS
+        self.entries = entries or BUF_ENTRIES
+        self.hit_ns, self.miss_ns, self.flush_ns = COST[self.burst]
         self.tags = []          # most-recently-used last
         self.dirty = set()
         self.ns = 0.0
@@ -55,21 +64,21 @@ class BurstBuffer:
             self.tags.remove(tag)
             self.tags.append(tag)
             self.hits += 1
-            self.ns += HIT_NS
+            self.ns += self.hit_ns
         else:
             self.misses += 1
-            self.ns += MISS_NS
-            if len(self.tags) >= BUF_ENTRIES:
+            self.ns += self.miss_ns
+            if len(self.tags) >= self.entries:
                 victim = self.tags.pop(0)
                 if victim in self.dirty:
                     self.dirty.discard(victim)
-                    self.ns += FLUSH_NS
+                    self.ns += self.flush_ns
             self.tags.append(tag)
         if is_write:
             self.dirty.add(tag)
 
     def access(self, word_addr, is_write):
-        self._touch(word_addr // BURST_WORDS, is_write)
+        self._touch(word_addr // self.burst, is_write)
 
 
 class Cache:
@@ -152,8 +161,8 @@ class Cache:
         way.append([tag, full if is_write else 0, full])
 
 
-def run(cfg, trace):
-    cache, buf = Cache(cfg), BurstBuffer()
+def run(cfg, trace, burst=None, entries=None):
+    cache, buf = Cache(cfg), BurstBuffer(burst, entries)
     for addr, is_write in trace:
         cache.access(addr, is_write, buf)
     return cache, buf
@@ -171,11 +180,22 @@ def main():
         if a.startswith('--slice'):
             lo, hi = (float(x) for x in a.split('=')[1].split(':'))
     trace = []
-    for ln in open(path, errors='replace'):
-        if ln[:2] == 'R ':
-            trace.append((int(ln[2:10], 16), False))
-        elif ln[:2] == 'W ':
-            trace.append((int(ln[2:10], 16), True))
+    if path.endswith('.bin'):
+        # Binary trace from the VM (vm/int/trace_dry.py): one 32-bit word per
+        # access, address in bits 0..29, kind in bits 30..31 (0 read, 1 write,
+        # 2 instruction fetch). Fetches are reads, and they go through the SAME
+        # cache on this machine -- it is unified, with the fetch unit on port 1
+        # -- so they belong in the stream.
+        import struct
+        raw = open(path, 'rb').read()
+        for x in struct.unpack('<%dI' % (len(raw) // 4), raw):
+            trace.append((x & 0x3FFFFFFF, (x >> 30) == 1))
+    else:
+        for ln in open(path, errors='replace'):
+            if ln[:2] == 'R ':
+                trace.append((int(ln[2:10], 16), False))
+            elif ln[:2] == 'W ':
+                trace.append((int(ln[2:10], 16), True))
     trace = trace[int(lo * len(trace)):int(hi * len(trace))]
     print('trace: %s [%.2f:%.2f] -- %d accesses (%.0f%% reads)\n'
           % (path, lo, hi, len(trace),

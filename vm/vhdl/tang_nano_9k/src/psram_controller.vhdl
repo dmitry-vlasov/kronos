@@ -149,6 +149,14 @@ architecture rtl of psram_controller is
         );
     end component;
 
+    function log2ceil(n : integer) return integer is
+        variable r, v : integer;
+    begin
+        r := 0; v := 1;
+        while v < n loop v := v * 2; r := r + 1; end loop;
+        return r;
+    end function;
+
     constant WORDS_PER_BURST : integer := WORDS_BURST;
 
     constant OFS_BITS : integer := 3 + (WORDS_BURST/16);   -- 3 for 8, 4 for 16
@@ -159,7 +167,11 @@ architecture rtl of psram_controller is
     -- registers -- buf_line + q_line + fill, each indexed by entry AND word --
     -- it cost ~2,448 logic units and put the phase-3 fit at 106% of the
     -- device. See src/BlockRamDC.vhdl.
-    constant BRAM_AW : integer := 5;      -- covers 2 entries x 16 words
+    -- DERIVED, not hardcoded: it must cover BUF_ENTRIES x 16 words (16 being
+    -- the largest supported burst). It was a literal 5, correct only for 2
+    -- entries -- raising BUF_ENTRIES without it would have silently aliased
+    -- entry 2 onto entry 0.
+    constant BRAM_AW : integer := 4 + log2ceil(BUF_ENTRIES);
     signal br_aa, br_ab : std_logic_vector(BRAM_AW-1 downto 0) := (others => '0');
     signal br_wea, br_web : std_logic := '0';
     signal br_dia, br_doa : std_logic_vector(31 downto 0);
@@ -239,7 +251,10 @@ architecture rtl of psram_controller is
     -- BSRAM address of (entry, word)
     function slot(e : integer; w : integer) return std_logic_vector is
     begin
-        return std_logic_vector(to_unsigned(e * WORDS_PER_BURST + w, 5));
+        -- BRAM_AW, not a literal 5: the width has to follow BUF_ENTRIES, and
+        -- a hardcoded 5 is exactly what broke the build when the buffer went
+        -- from 2 entries to 4.
+        return std_logic_vector(to_unsigned(e * WORDS_PER_BURST + w, BRAM_AW));
     end function;
 
     function any_dirty(m : std_logic_vector) return boolean is

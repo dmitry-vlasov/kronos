@@ -318,7 +318,12 @@ begin
     dma_ack   <= mem_ack and granted_dma;
 
     mem : entity work.psram_controller
-        generic map (ADDR_BITS => ADDR_BITS, BUF_ENTRIES => 2,
+        -- BUF_ENTRIES 2 -> 4: MEASURED on a real dhrystone trace (16.7M
+        -- accesses from vm/int/trace_dry.py), deepening the burst buffer is
+        -- the largest single win available -- with 2048-word cache and 64 B
+        -- bursts the model puts the three together at 3.4x less memory stall
+        -- time. BRAM_AW in psram_controller derives from this.
+        generic map (ADDR_BITS => ADDR_BITS, BUF_ENTRIES => 4,
                      -- BURST SIZE: 8 = 32 B (src/psram_ip), 16 = 64 B
                      -- (src/psram_ip2). Both are generated, both pass the full
                      -- test suite, and switching is three lines: this generic,
