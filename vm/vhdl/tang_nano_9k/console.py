@@ -145,6 +145,11 @@ def main():
     p.add_argument('--capture', type=float, metavar='SECONDS',
                    help='log for SECONDS and exit; do not take the keyboard')
     p.add_argument('--decode', metavar='FILE', help='analyse an old capture')
+    # Ctrl-] is the telnet convention, but on a non-US layout the ']' key may
+    # not produce 1Dh at all, which leaves no way out except killing the
+    # process. So the key is selectable: --quit-key '^X', or a hex byte.
+    p.add_argument('--quit-key', default='^]', metavar='KEY',
+                   help="key that detaches, as ^X or a hex byte (default ^])")
     args = p.parse_args()
 
     if args.decode:
@@ -157,6 +162,16 @@ def main():
             print('    because the idle gaps between bytes were never recorded.')
             print(printable(redecode_2x(data)))
         return 0
+
+    quit_byte = QUIT
+    qk = args.quit_key.strip()
+    if len(qk) == 2 and qk[0] == '^':
+        quit_byte = ord(qk[1].upper()) ^ 0x40      # ^A -> 01h, ^] -> 1Dh
+    elif qk:
+        try:
+            quit_byte = int(qk, 16) & 0xFF
+        except ValueError:
+            print('cannot parse --quit-key %r; using ^]' % qk)
 
     interactive = args.capture is None and sys.stdin.isatty()
 
@@ -188,7 +203,8 @@ def main():
 
         if interactive:
             print('--- attached to %s at %d 8N1. ---' % (args.port, args.baud))
-            print('--- TO QUIT: Ctrl-]   (or press Ctrl-C three times fast)')
+            print('--- TO QUIT: Ctrl-%s   (or press Ctrl-C three times fast)'
+                  % chr(quit_byte ^ 0x40))
             print('--- a single Ctrl-C is sent to the OS, not to this program')
             print('--- Enter sends CR, Backspace sends ^H, ESC aborts a line.')
             print('--- Type briskly: the login prompt times out after 4 s'
@@ -241,7 +257,7 @@ def main():
 
             if interactive and sys.stdin.fileno() in r:
                 keys = os.read(sys.stdin.fileno(), 1024)
-                if not keys or QUIT in keys:
+                if not keys or quit_byte in keys:
                     break
                 for _ in range(keys.count(INTR)):
                     intr_times.append(time.time())
