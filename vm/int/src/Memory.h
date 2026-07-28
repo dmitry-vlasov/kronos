@@ -10,6 +10,45 @@
 
 class IGD480;
 
+//////////////////////////////////////////////////////////////////////////////
+// MEMORY ACCESS TRACE  (host-port addition, 2026-07-28)
+//
+// Set KRONOS_MEMTRACE=<file> and the VM records every CPU memory access into a
+// ring buffer, dumping the LAST KRONOS_MEMTRACE_N of them at exit. A ring
+// rather than a log because the interesting part is the END of a run -- boot
+// the OS, run a benchmark, quit, and what survives is the benchmark's steady
+// state rather than gigabytes of boot.
+//
+// WHY: the FPGA cache work had only one real access trace, a BOOT, and a boot
+// streams once through 512 KB. Its misses are capacity misses, so it cannot
+// evaluate cache size or associativity at all -- growing the modelled cache
+// 8x moved its miss rate not one hundredth of a percent. Judging a cache on
+// that trace would be measuring the wrong thing confidently.
+//
+// Records are 4 bytes: the word address in bits 0..29, the kind in bits 30..31
+//   0 = read (data)   1 = write (data)   2 = instruction fetch
+// Instruction fetch is tapped separately in VM.cpp, because the interpreter
+// reads code through a raw byte pointer that never touches this class -- which
+// is convenient, since the hardware fetches through its own cache port too.
+namespace memtrace
+{
+    enum { RD = 0u, WR = 1u, FETCH = 2u };
+    extern unsigned* ring;          // null unless tracing is on
+    extern size_t    mask;          // capacity - 1 (capacity is a power of 2)
+    extern size_t    pos;
+    extern unsigned  last_fetch_word;
+    void init();                    // called once from MEMORY's constructor
+    void dump();
+
+    inline void put(unsigned word_addr, unsigned kind)
+    {
+        if (ring == nullptr) return;            // one predictable branch
+        ring[pos++ & mask] = (word_addr & 0x3FFFFFFFu) | (kind << 30);
+    }
+}
+
+
+
 enum
 {
     IGD480base   = 0x1F0000,    // 8MB
@@ -96,6 +135,7 @@ inline void MEMORY::reference::operator=(int i)
 {
     if (p == null)
         return;
+    memtrace::put((unsigned)(p - mem.data), memtrace::WR);
     *p = i;
 }
 
@@ -104,6 +144,7 @@ inline void MEMORY::reference::operator=(const MEMORY::reference& source)
 {
     if (p == null)
         return;
+    memtrace::put((unsigned)(p - mem.data), memtrace::WR);
     *p = int(source);
 }
 
@@ -111,7 +152,10 @@ inline void MEMORY::reference::operator=(const MEMORY::reference& source)
 inline MEMORY::reference::operator int() const
 {
     if (p != null)
-        return *p; 
+    {
+        memtrace::put((unsigned)(p - mem.data), memtrace::RD);
+        return *p;
+    }
     else
         return 0;
 }

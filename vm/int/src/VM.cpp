@@ -669,6 +669,20 @@ void VM::Run(bool init_bDebug)
                 break;
         }
         PCs = PC;
+        // Instruction fetch tap: the interpreter reads code through a raw
+        // byte pointer, so it never passes through MEMORY::reference. Record
+        // one access per WORD, not per byte -- the hardware's InstructionFetch
+        // holds a 32-bit word and serves bytes from it, so only crossing a
+        // word boundary costs a memory access.
+        if (memtrace::ring != nullptr)
+        {
+            unsigned w = (unsigned)PC >> 2;
+            if (w != memtrace::last_fetch_word)
+            {
+                memtrace::last_fetch_word = w;
+                memtrace::put(w, memtrace::FETCH);
+            }
+        }
         IR  = code[PC++];
         _rbPC[_rbN&63]=PCs; _rbIR[_rbN&63]=IR; _rbSP[_rbN&63]=sp;
         _rbL[_rbN&63]=L; _rbS[_rbN&63]=S; _rbH[_rbN&63]=H; _rbG[_rbN&63]=G; _rbN++;
