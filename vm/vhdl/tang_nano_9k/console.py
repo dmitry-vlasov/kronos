@@ -203,6 +203,7 @@ def main():
     fd = os.open(args.port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
     saved_stdin = None
     buf, stolen = bytearray(), 0
+    intr_times = []            # timestamps of recent Ctrl-C presses
     pending = []                      # [(pattern, bytes_to_send), ...]
     if args.login:
         pending.append((b'username:', args.login.encode() + b'\r'))
