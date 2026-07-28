@@ -7,9 +7,9 @@
 
 create_clock -name clk_27mhz -period 37.037 -waveform {0 18.518} [get_ports {clk_27mhz}]
 // The CPU no longer runs on the crystal: it runs on cpu_clk, 30.0 MHz from
-// the second PLL. Constrain THAT, or the tool analyses the CPU domain against
+// the second PLL (30.857 MHz). Constrain THAT, or the tool analyses it against
 // the 27 MHz input and reports slack the machine does not have.
-create_clock -name cpu_clk -period 33.333 [get_nets {cpu_clk}]
+create_clock -name cpu_clk -period 32.407 [get_nets {cpu_clk}]
 create_clock -name mem_clk -period 6.029 [get_nets {memory_clk}]
 create_clock -name ps_clk  -period 12.059 [get_nets {mem/ps_clk}]
 

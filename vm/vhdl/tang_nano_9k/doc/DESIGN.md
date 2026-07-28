@@ -79,6 +79,33 @@ is flat, because the burst buffer absorbs the conflict misses that caused it.
 `guest` on the identical bitstream -- a 25% difference from the environment, not
 the hardware. Both baseline and result above are `sys`.
 
+## 22,803 DHRYSTONES -- 30.857 MHz, THE CLOCK CEILING (2026-07-28)
+
+| build | dhrystones | note |
+|---|---:|---|
+| 2 KB unified cache (the cache fix) | 16,891 | where the day started |
+| 8 KB unified cache | 19,867 | +17.6%, all of it from cache size |
+| 8 KB + 8 KB split I/D | 20,009 | +0.7% noise -- but it bought TIMING |
+| split at 30.0 MHz | 22,255 | +11.2% |
+| **split at 30.857 MHz** | **22,803** | **1.35x over the start** |
+
+**739 dhrystones/MHz, 13.0 DMIPS.** n=10, spread 4.6%.
+
+**30.857 MHz is the ceiling with this critical path.** 31.5 MHz was built and
+MISSED -- 29.95 achieved against 31.50 required, the achieved figure actually
+falling as the constraint rose, which is the placement sensitivity this design
+shows at >90% CLS. And the reachable set has no rungs in between: the PLL phase
+detector needs `FCLKIN/(IDIV+1) >= 3 MHz`, so from 27 MHz the steps are
+**30.000, 30.375, 30.857, 31.5**.
+
+So the clock lever is spent. Going further means shortening the path itself --
+15 logic levels from the cache data RAM through `z_bus` into the address/ALU
+chain -- which is CPU surgery, not a parameter.
+
+Note the spread widened from 0.4% at 30.0 MHz to 4.6% here (22,026 low against
+23,041 high). Worth watching: it may just be the OS's background work, or it
+may be the first sign of running near the edge.
+
 ## 22,255 DHRYSTONES -- 30 MHz CPU CLOCK (2026-07-28)
 
 The whole day's progression, every figure measured on the board as `sys`:

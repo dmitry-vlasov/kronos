@@ -45,7 +45,7 @@ entity TangNano9K is
         -- at 29.32 MHz where the unified cache closed at 27.14, because
         -- single-ported arrays take the collision and forwarding logic off the
         -- critical path.
-        CLK_HZ       : integer := 30000000;
+        CLK_HZ       : integer := 30857142;
         SD_CLK_DIV   : integer := 64;        -- SPI = clk/(2*DIV)
         BOOT_SECTORS : integer := 8;
         DISK_4KB     : integer := 197;
@@ -185,8 +185,13 @@ begin
     -- device has two.
     cpu_pll : rPLL
         generic map (FCLKIN => "27", DEVICE => "GW1NR-9C",
-                     -- 27 * 10/9 = 30.0 MHz, PFD 3.0 MHz, VCO 480 MHz
-                     IDIV_SEL => 8, FBDIV_SEL => 9, ODIV_SEL => 16)
+                     -- 27 * 8/7 = 30.857 MHz, PFD 3.857 MHz, VCO 494 MHz.
+                     -- This is the CEILING with the current critical path:
+                     -- 31.5 MHz was built and MISSED (29.95 achieved against
+                     -- 31.50 required). The reachable set is coarse -- the PLL
+                     -- phase detector needs FCLKIN/(IDIV+1) >= 3 MHz, so from
+                     -- 27 MHz the steps are 30.000, 30.375, 30.857, 31.5 ...
+                     IDIV_SEL => 6, FBDIV_SEL => 7, ODIV_SEL => 16)
         port map (CLKIN => clk_27mhz, CLKFB => '0',
                   IDSEL => "111111", FBDSEL => "111111", ODSEL => "111111",
                   RESET => '0', RESET_P => '0',
