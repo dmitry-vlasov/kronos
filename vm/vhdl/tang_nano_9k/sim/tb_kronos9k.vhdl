@@ -31,7 +31,22 @@ begin
     clk27 <= not clk27 after 18.5 ns when not done else '0';
     rxd   <= '1';
 
+    -- BOOT_DELAY_S => 0 is not cosmetic. The top level holds the CPU in reset
+    -- for BOOT_DELAY_S seconds so a hardware capture cannot miss the console
+    -- window -- but simulation inherits the same file, and 5 seconds is 135
+    -- million clocks of GHDL that no run here will ever reach. Left at its
+    -- hardware default, every simulation would show a CPU that never starts
+    -- and report it as silence, which is indistinguishable from the bug being
+    -- hunted. The hold is a hardware-observation aid; sim has no such problem.
+    -- RAM_TOP_BLK => 2 sizes 512 KB instead of 7.75 MB. memory_top() writes and
+    -- reads back every word below RAM_TOP, so the hardware value costs ~2.4
+    -- simulated seconds before the booter prints its first character -- which
+    -- is why every run here has been "silent" regardless of configuration, in
+    -- BOTH the cached and the bypassed build. 512 KB is the OneChipBook's own
+    -- reference point: it printed "512KB memory" at 155.8 ms and reached
+    -- "Loaded OK" at 352.8 ms. Same CPU, same cache, same PSRAM path.
     dut : entity work.TangNano9K
+        generic map (BOOT_DELAY_S => 0, RAM_TOP_BLK => 2)
         port map (clk_27mhz => clk27, btn_reset => rst_n, led => led,
                   uart_txd => txd, uart_rxd => rxd,
                   sd_clk => sclk, sd_mosi => mosi, sd_cs => cs, sd_miso => miso,

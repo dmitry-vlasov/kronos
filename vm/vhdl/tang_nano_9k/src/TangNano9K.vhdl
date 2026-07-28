@@ -38,7 +38,21 @@ entity TangNano9K is
         DISK1_4KB    : integer := 5210;
         RTC_YEAR     : integer := 2017;      -- Time.pack rejects anything later
         RTC_MONTH    : integer := 7;
-        RTC_DAY      : integer := 27
+        RTC_DAY      : integer := 27;
+        BOOT_DELAY_S : integer := 5;  -- hold the CPU after reset, so a capture
+                                      -- can be opened before it speaks
+        -- Top of RAM in 64K-word blocks. 31 = 0x1F0000 = 7.75 MB, the hardware
+        -- value; see RAM_TOP below for why it must be a 64K multiple.
+        --
+        -- It is a GENERIC purely so simulation can shrink it. memory_top()
+        -- writes and reads back every word below this, and at 27 MHz that is
+        -- ~2.4 SIMULATED SECONDS before the booter says anything at all -- days
+        -- of GHDL. Sizing 512 KB instead takes ~156 ms (the figure the
+        -- OneChipBook sim measured), which puts the console message, the disk
+        -- load and "Loaded OK" inside a run that finishes in minutes. The CPU,
+        -- the cache and the PSRAM path are identical either way; only how much
+        -- memory the OS is told it has changes.
+        RAM_TOP_BLK  : integer := 31
     );
     port (
         clk_27mhz : in    std_logic;
@@ -73,7 +87,8 @@ architecture Behaviour of TangNano9K is
     -- must be a 64K-word multiple because memory_top fills a 64K block first.
     -- 0x1F0000 = 2,031,616 words = 7.75 MB, leaving 0x1F0000..0x1FEFFF dead and
     -- the I/O page at 0x1FF000 (rg_io = 0xFFFFF000 truncated to 21 bits).
-    constant RAM_TOP : std_logic_vector(ADDR_BITS-1 downto 0) := "111110000000000000000";
+    constant RAM_TOP : std_logic_vector(ADDR_BITS-1 downto 0) :=
+        conv_std_logic_vector(RAM_TOP_BLK * 65536, ADDR_BITS);
 
     signal clk, reset, cpu_reset : std_logic;
     signal rst_sync : std_logic_vector(3 downto 0) := (others => '1');
@@ -133,6 +148,8 @@ architecture Behaviour of TangNano9K is
     -- controller is ready (disk_reset <= reset or not sdc_ready). Without it
     -- the boot DMA can start before the PSRAM has calibrated.
     signal disk_reset : std_logic;
+    signal hold_cpu : std_logic := '1';
+    signal hold_ctr : integer range 0 to CLK_HZ * BOOT_DELAY_S := 0;
     signal disk_stb, dl11_stb : std_logic;
 
     signal tick : std_logic := '0';
@@ -170,7 +187,34 @@ begin
     -- The CPU stays in reset until the boot sector is in memory AND the PSRAM
     -- has calibrated. Releasing it earlier would run it against a memory that
     -- is not answering yet.
-    cpu_reset <= reset or (not boot_done) or (not mem_ready) or (not pll_lock);
+    --
+    -- ...and then for BOOT_DELAY_S seconds more. The boot chain prints its
+    -- first line once and, at present, halts -- so every observation depends on
+    -- having a capture already open in a window we kept missing. One capture
+    -- caught "7936KB memory"; the empty ones that followed were a halted board
+    -- with nothing left to say, which I mistook for intermittency and spent a
+    -- build chasing as a timing problem. Holding the CPU for a few seconds
+    -- makes the window impossible to miss: flash, start the capture, THEN the
+    -- machine runs.
+    cpu_reset <= reset or (not boot_done) or (not mem_ready)
+                 or (not pll_lock) or hold_cpu;
+
+    hold : process (clk)
+    begin
+        if rising_edge(clk) then
+            if reset = '1' then
+                hold_ctr <= 0;
+                hold_cpu <= '1';
+            elsif hold_ctr >= CLK_HZ * BOOT_DELAY_S then
+                -- >= and not = ..-1, so that BOOT_DELAY_S = 0 releases
+                -- immediately instead of comparing against -1 and holding the
+                -- CPU forever. Simulation sets 0; only hardware wants the hold.
+                hold_cpu <= '0';
+            else
+                hold_ctr <= hold_ctr + 1;
+            end if;
+        end if;
+    end process;
 
     cpu : entity work.Kronos
         generic map (address_size => ADDR_BITS)
@@ -360,5 +404,9 @@ begin
     led(3) <= not disk_busy;      -- lit: disk transfer in progress
     led(4) <= not dl11_tx_stb;    -- flickers: console traffic
     led(5) <= not cpu_halted;     -- lit: CPU halted
+    -- NOTE: no LED shows the BOOT_DELAY_S hold. During it LED0 and LED1 are
+    -- already lit (PSRAM calibrated, boot sector loaded) and LED4 is dark,
+    -- because the CPU has not run yet and so nothing has reached the console.
+    -- The hold exists to widen the capture window, not to be watched.
 
 end architecture Behaviour;
