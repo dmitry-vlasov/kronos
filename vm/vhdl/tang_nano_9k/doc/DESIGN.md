@@ -79,6 +79,53 @@ is flat, because the burst buffer absorbs the conflict misses that caused it.
 `guest` on the identical bitstream -- a 25% difference from the environment, not
 the hardware. Both baseline and result above are `sys`.
 
+### SPLIT I/D CACHE: built, and blocked by write-back coherence
+
+The split itself is easy and it works. Everything in `DataCacheFM` is already
+per-port -- `rd0_state`/`rd1_state`, the hit logic, the write enables -- only
+the two RAM arrays were shared. Splitting is four arrays instead of two, plus a
+snoop that clears an instruction line when the data side writes it. It compiles,
+and every data-path test still passes.
+
+**The modelled prize is large.** On the dhrystone trace a unified 2048-word
+cache misses 3.36%; split 1024 + 1024 misses **0.05% on instructions and 0.04%
+on data**, because today code and data evict each other. Same total BSRAM.
+
+**Two design facts fell out of the measurement:**
+
+* the snoop MUST compare tags. Invalidating by index alone, which needs no
+  comparator, takes instruction misses from 0.05% to **3.12%** and throws the
+  benefit away;
+* it can afford to be slow -- only **13 invalidations fire in 16.7M accesses**.
+
+**And then the coherence check failed, for a reason invalidation cannot fix.**
+`sim/tb_datacache_dm.vhdl` now fetches a word, stores to that address, and
+fetches again. On a split cache the second fetch returns the OLD value even
+with the snoop working, because the data cache is **write-back**:
+
+    data cache : CODE -> CAFEF00D, dirty
+    memory     : CODE -> 11112222   (stale)
+    instr cache: CODE -> (invalidated)
+
+Invalidating only sends the next fetch to memory, which still holds the old
+word. This matters because **this OS loads code as data** -- io2 hands words to
+the CPU, which stores them and then executes them.
+
+Closing it needs one of:
+
+* **write through on a snoop hit** -- push that line to memory as well as
+  invalidating, so the refill finds the new value. Cheapest, and the snoop is
+  already rare enough that the cost is irrelevant;
+* an instruction refill that snoops the data cache and takes dirty data from
+  it -- correct but a second lookup port on the data tags;
+* a coarse flush of both caches at a known code-loading point (a TLB or `base`
+  write) -- cheap, but it rests on the OS always signalling, which has not been
+  established.
+
+The split is NOT in the build: the default generated cache is the verified
+unified one. What survives is the coherence test, which passes on the unified
+cache and will fail the moment a split one gets this wrong.
+
 ### The memory side is now exhausted -- 64 B bursts and 4 buffer entries buy NOTHING
 
 Built, flashed, benchmarked, reverted:

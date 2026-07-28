@@ -83,6 +83,11 @@ architecture test of tb_datacache_dm is
     -- direct-mapped, so they cannot both be resident.
     constant SRC : std_logic_vector(31 downto 0) := x"000001BB";
     constant DST : std_logic_vector(31 downto 0) := x"000101BB";
+    -- A third word, for the coherence test. It must be initialised in init_mem
+    -- like the others: driving `mem` from the stimulus process adds a SECOND
+    -- DRIVER to a resolved signal, which does not overwrite it but resolves
+    -- against it -- every read then comes back 'X' and unrelated checks fail.
+    constant CODE : std_logic_vector(31 downto 0) := x"000002BB";
 
     -- Memory is FOLDED to 1024 words: the cache index (bits 8:0) plus bit 16,
     -- the only bit in which SRC and DST differ. A flat 0x40000-word array would
@@ -107,6 +112,7 @@ architecture test of tb_datacache_dm is
     begin
         m(idx(SRC)) := x"000000A0";     -- the value the boot trace expects
         m(idx(DST)) := x"DEAD0000";
+        m(idx(CODE)) := x"11112222";
         return m;
     end function;
 
@@ -364,6 +370,37 @@ begin
         -- misses and evicts DST, so by this point memory legitimately holds
         -- DST's value. An earlier version of this test asserted the opposite
         -- and failed on a cache that was behaving correctly.)
+
+        -- 9. I/D COHERENCE -- the property the unified cache gave for free and
+        --    a split one must earn. Fetch a word through port 1 so it is
+        --    cached there, then STORE to that same address through port 0, and
+        --    fetch it again: the new value must come back. Without the snoop
+        --    the instruction side keeps the stale line, and this OS loads code
+        --    as data -- so the failure is a crash, not a slowdown.
+        a1_bus  <= CODE;
+        a1_read <= '1';
+        tick;
+        while stall = '1' loop tick; end loop;
+        tick;
+        while stall = '1' loop tick; end loop;
+        v := d1_out;
+        report "OBSERVED fetch of CODE: " & hexs(v);
+        check(v = x"11112222", "instruction fetch reads memory's value");
+
+        store0(CODE, x"CAFEF00D");       -- data side overwrites that word
+        tick; tick; tick;
+
+        a1_bus  <= CODE;
+        a1_read <= '1';
+        tick;
+        while stall = '1' loop tick; end loop;
+        tick;
+        while stall = '1' loop tick; end loop;
+        v := d1_out;
+        a1_read <= '0';
+        report "OBSERVED fetch of CODE after a data store: " & hexs(v);
+        check(v = x"CAFEF00D",
+              "SPLIT-CACHE COHERENCE: the fetch side sees the data store");
 
         report "=== errors: " & integer'image(errors) & " ===";
         assert errors = 0
