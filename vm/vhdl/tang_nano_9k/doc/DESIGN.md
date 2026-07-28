@@ -79,6 +79,44 @@ is flat, because the burst buffer absorbs the conflict misses that caused it.
 `guest` on the identical bitstream -- a 25% difference from the environment, not
 the hardware. Both baseline and result above are `sys`.
 
+### The memory side is now exhausted -- 64 B bursts and 4 buffer entries buy NOTHING
+
+Built, flashed, benchmarked, reverted:
+
+| configuration | dhrystones | fit |
+|---|---:|---|
+| 32 B burst, 2 buffer entries | **19,867** (n=9) | 86% logic, 93% CLS |
+| 64 B burst, 4 buffer entries | 19,920 (n=8) | 92% logic, 96% CLS |
+
++0.3%, inside the 0.8% spread of either set. The model predicted **2.12x** less
+memory stall for that change; given that the cache change's modelled 1.60x
+produced a measured +17.6%, it should have shown around +18%.
+
+**Why the model was wrong**, as far as can be established: it gives the burst
+buffer LRU replacement, and `psram_controller` implements ROUND ROBIN
+(`victim <= cur_e + 1`). With 2 entries those coincide; with 4 they do not.
+Re-running with round-robin drops the prediction to 1.73x -- which closes part
+of the gap and not the rest, so something else in the controller is unmodelled
+too.
+
+**The standing lesson: trust the model for the CACHE, measure the BUFFER.** A
+direct-mapped cache has no replacement policy to get wrong, which is exactly the
+part hardware confirmed (+17.6%).
+
+Reverted because the two perform identically and the simpler build costs 6% less
+logic and 3% fewer CLS -- and CLS at 96% is what blocks a Gowin-friendly 2-way
+cache and any attempt at a higher CPU clock. The 64 B IP stays in
+`src/psram_ip2`; switching is three lines.
+
+### Where the bottleneck now is
+
+The cache result implies memory was ~40% of runtime before it and is ~29% after.
+Two independent memory-side changes have now failed to move the needle, so the
+remaining time is the CPU: 27 MHz, closing with 0.5% margin, on a critical path
+that runs from the cache data RAM output through `z_bus` into the address/ALU
+chain at 16 logic levels. Going faster means shortening that path, not feeding
+it better.
+
 ## PERFORMANCE: WHAT THE BENCHMARK ACTUALLY WANTS (2026-07-28)
 
 `dry` on hardware: **16,891 dhrystones/s at 27 MHz = 626/MHz**, against the
