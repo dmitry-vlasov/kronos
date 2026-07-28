@@ -266,6 +266,13 @@ def main():
             print('capturing %gs on %s at %d -> %s\n'
                   % (args.capture, args.port, args.baud, args.log))
 
+        # Silence is a legitimate state here and it looks exactly like a hung
+        # program, so say something. The CPU is held in reset until the SD boot
+        # sector loads (cpu_reset <= ... or not boot_done), so a card that does
+        # not answer produces a board that never speaks at all.
+        last_rx = time.time()
+        next_note = 8.0
+
         deadline = None if interactive else time.time() + args.capture
         sent_plain = args.send is None
         started, next_guard = time.time(), 0.0
@@ -287,9 +294,21 @@ def main():
             watch = [fd] + ([sys.stdin.fileno()] if interactive else [])
             r, _, _ = select.select(watch, [], [], 0.2)
 
+            if not buf and time.time() - last_rx > next_note:
+                print('\r\n[nothing received after %.0fs. The CPU is held in'
+                      ' reset until the SD boot sector loads, so a silent board'
+                      ' usually means the card.'
+                      '\r\n   LED1 lit = boot sector loaded   LED2 lit = SD'
+                      ' FAILED   LED0 lit = PSRAM calibrated'
+                      '\r\n   If LED2 is lit or LED1 is dark: power-cycle the'
+                      ' board, then re-seat or re-image the card.]\r'
+                      % (time.time() - last_rx), file=sys.stderr)
+                next_note += 15.0
+
             if fd in r:
                 chunk = os.read(fd, 65536)
                 if chunk:
+                    last_rx = time.time()
                     buf.extend(chunk)
                     if interactive:
                         # Pass bytes through untouched so the OS's ANSI escapes
