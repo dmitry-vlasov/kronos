@@ -67,12 +67,24 @@ entity TangNano9K is
         -- the first byte arrives, and takes flock so a second reader cannot
         -- steal the stream either.
         --
-        -- 2 s is kept because re-powering the board re-enumerates USB, which
-        -- destroys the tty and any attached console with it -- so the host
-        -- cannot be listening across a power-cycle and always needs a moment to
-        -- re-attach. Raise it only if you must capture the boot banner itself;
-        -- the prompt is always reachable afterwards with a bare CR.
-        BOOT_DELAY_S : integer := 2;
+        -- NOW ZERO. The right question was asked: why is there a delay at all,
+        -- when the machine should just boot and sit at a login prompt? It
+        -- should, and it does. cpu_reset already waits for the things that
+        -- genuinely matter -- boot_done, mem_ready and both PLL locks -- so the
+        -- CPU cannot start against memory that is not answering. This hold was
+        -- never about correctness; it only widened a capture window, and the
+        -- capture problem is solved on the host instead (console.py holds the
+        -- port with flock and forces the divisor).
+        --
+        -- The cost of a hold is real and was being paid on every power-up: the
+        -- login prompt is silent until you type, so a long hold is
+        -- indistinguishable from a dead board, which is how this came to be
+        -- misdiagnosed repeatedly.
+        --
+        -- Raise it ONLY to capture the boot banner itself, and know what you
+        -- lose. Simulation wants 0 regardless: a 1 s hold is 31 M clocks of
+        -- GHDL.
+        BOOT_DELAY_S : integer := 0;
         -- Top of RAM in 64K-word blocks. 31 = 0x1F0000 = 7.75 MB, the hardware
         -- value; see RAM_TOP below for why it must be a 64K multiple.
         --

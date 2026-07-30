@@ -231,8 +231,11 @@ def main():
     p.add_argument('--send', metavar='TEXT',
                    help='send TEXT (plus CR) once, after --send-delay')
     p.add_argument('--send-delay', type=float, default=1.0)
+    p.add_argument('--poke', action='store_true',
+                   help='send a CR every 3s while silent (wakes a blocked SHELL,'
+                        ' but WRECKS the login prompt -- see the note in main)')
     p.add_argument('--no-poke', action='store_true',
-                   help='do not send a CR to wake a silent console')
+                   help=argparse.SUPPRESS)   # accepted, now the default
     p.add_argument('--no-lock', action='store_true',
                    help='attach even if another process already holds the port')
     p.add_argument('--capture', type=float, metavar='SECONDS',
@@ -393,21 +396,27 @@ def main():
         deadline = None if interactive else time.time() + args.capture
         sent_plain = args.send is None
         started, next_guard = time.time(), 0.0
-        # WHY A SILENT BOARD MUST BE POKED.
+        # POKING IS OFF BY DEFAULT, AND THE COMMENT THAT USED TO BE HERE WAS
+        # WRONG. It claimed "a bare CR is safe: at the login prompt it just
+        # redraws the line." It does not.
         #
-        # After "Loaded OK" the OS BLOCKS reading the console before it prints
-        # `username:`. Nothing arrives until something is sent. Meanwhile
-        # --login waits to SEE `username:` before sending. Both sides then wait
-        # for the other and the session sits there looking like dead hardware --
-        # which is exactly how a fully working board was misread as a corrupt SD
-        # card, a cache bug and a PLL that would not lock. Earlier sessions only
-        # ever got past it because a human happened to press a key.
+        # login.m's readstr() treats CR as END OF INPUT, so a bare CR submits an
+        # EMPTY username. login rejects it and calls roll(), which prints
+        # tty.state^.lines+1 newlines -- ~52 on the OS's assumed 50-line screen
+        # -- and re-prompts. Measured on hardware: ~53 newlines, a 0x0F and
+        # "username: ", 68 times in 20 seconds. Poking every 3 s therefore
+        # hammers the login prompt into an unusable scroll and the user cannot
+        # type into it at all. It made a working board worse.
         #
-        # Worse, the boot banner is transmitted ~10-15 s after power-on (the
-        # BOOT_DELAY_S hold), so attaching after reading the LEDs misses it
-        # entirely and leaves NOTHING on screen to prove the board is up.
+        # It IS genuinely useful against a blocked SHELL: after "Loaded OK" the
+        # OS blocks reading the console before printing `username:`, so nothing
+        # arrives until something is sent, while --login waits to SEE
+        # `username:` first -- a deadlock that once got misdiagnosed as a
+        # corrupt SD card, a cache bug and a PLL that would not lock. Hence
+        # --poke, opt-in, for that case only.
         #
-        # A bare CR is safe: at the login prompt it just redraws the line.
+        # For login, --login is the right tool: it sends the whole line at once
+        # and cannot trip the 4 s inter-key timeout.
         next_poke = time.time() + 2.0
         next_force = time.time() + 1.0
         ever_rx = False
@@ -448,7 +457,7 @@ def main():
 
             # Wake a console that is blocked reading, before concluding anything
             # is wrong. Only while NOTHING has ever arrived.
-            if not ever_rx and not args.no_poke and now >= next_poke:
+            if not ever_rx and args.poke and now >= next_poke:
                 os.write(fd, b'\r')
                 next_poke = now + 3.0
 
@@ -456,9 +465,10 @@ def main():
             r, _, _ = select.select(watch, [], [], 0.2)
 
             if not buf and time.time() - last_rx > next_note:
-                print('\r\n[nothing received after %.0fs -- and a CR has been'
-                      ' sent to wake it, so this is not the OS simply waiting'
-                      ' for input.'
+                print('\r\n[nothing received after %.0fs. If the board is at'
+                      ' the login prompt it is WAITING and silent by design --'
+                      ' just type. (--poke sends a CR, but that submits an EMPTY'
+                      ' username and makes login unusable; use --login NAME.)'
                       '\r\n   Read LED4 FIRST:'
                       '\r\n   LED4 lit  = the CPU is HELD IN RESET and never ran'
                       ' (PLL lock / boot / hold), not a card fault'
