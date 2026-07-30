@@ -340,7 +340,7 @@ def main():
             os.close(fd)
             return 1
     saved_stdin = None
-    buf, stolen = bytearray(), 0
+    buf = bytearray()
     intr_times = []            # timestamps of recent Ctrl-C presses
     pending = []                      # [(pattern, bytes_to_send), ...]
     if args.login:
@@ -404,95 +404,30 @@ def main():
             print('capturing %gs on %s at %d -> %s\n'
                   % (args.capture, args.port, args.baud, args.log))
 
-        # Silence is a legitimate state here and it looks exactly like a hung
-        # program, so say something. The CPU is held in reset until the SD boot
-        # sector loads (cpu_reset <= ... or not boot_done), so a card that does
-        # not answer produces a board that never speaks at all.
-        last_rx = time.time()
-        next_note = 8.0
 
         deadline = None if interactive else time.time() + args.capture
         sent_plain = args.send is None
-        started, next_guard = time.time(), 0.0
-        # POKING IS OFF BY DEFAULT, AND THE COMMENT THAT USED TO BE HERE WAS
-        # WRONG. It claimed "a bare CR is safe: at the login prompt it just
-        # redraws the line." It does not.
+        started = time.time()
+        # Scripted-run state only; the interactive path never touches these.
+        next_blind, blind_left = time.time() + 3.0, 2
+        # NO TIMERS, NO INJECTION, NO HEARTBEAT. A console types what you type
+        # and prints what arrives. Everything else this file once did to be
+        # helpful -- poking a CR to "wake" the board, sending a username blind,
+        # waiting to SEE `username:` before answering, printing advice every 15 s
+        # -- made a WORKING board look broken, and one of them (a bare CR submits
+        # an EMPTY username, so login roll()s ~52 newlines) hammered the login
+        # prompt 68 times in 20 seconds. Silence at a prompt is CORRECT: the OS
+        # is waiting for a keystroke. Just type.
         #
-        # login.m's readstr() treats CR as END OF INPUT, so a bare CR submits an
-        # EMPTY username. login rejects it and calls roll(), which prints
-        # tty.state^.lines+1 newlines -- ~52 on the OS's assumed 50-line screen
-        # -- and re-prompts. Measured on hardware: ~53 newlines, a 0x0F and
-        # "username: ", 68 times in 20 seconds. Poking every 3 s therefore
-        # hammers the login prompt into an unusable scroll and the user cannot
-        # type into it at all. It made a working board worse.
-        #
-        # It IS genuinely useful against a blocked SHELL: after "Loaded OK" the
-        # OS blocks reading the console before printing `username:`, so nothing
-        # arrives until something is sent, while --login waits to SEE
-        # `username:` first -- a deadlock that once got misdiagnosed as a
-        # corrupt SD card, a cache bug and a PLL that would not lock. Hence
-        # --poke, opt-in, for that case only.
-        #
-        # For login, --login is the right tool: it sends the whole line at once
-        # and cannot trip the 4 s inter-key timeout.
-        next_poke = time.time() + 2.0
-        next_force = time.time() + 1.0
-        # BLIND LOGIN -- send the username without waiting to SEE the prompt.
-        #
-        # With no boot delay the board prints its banner and `username: ` within
-        # a couple of seconds of power-on and then goes SILENT, waiting. Attach
-        # after that and there is nothing left to match on, so --login waits for
-        # a prompt that has already gone and the session hangs forever. That is
-        # the same deadlock as before; removing the CR poke brought it back.
-        #
-        # The answer is not a bare CR -- that submits an EMPTY username and
-        # triggers login's roll() (see the note above). Send the REAL username
-        # instead: if the board is sitting at the prompt it logs straight in, and
-        # if it is at a shell it costs one "no such entry". Twice, then stop, so
-        # a genuinely dead board is never spammed.
-        next_blind = time.time() + 3.0
-        blind_left = 2
+        # --login / --poke survive for SCRIPTED runs only (--capture/--send),
+        # where there is no human at the keyboard.
         ever_rx = False
 
         while deadline is None or time.time() < deadline:
             now = time.time()
-            if now >= next_guard:
-                # Catch another process changing the line under us, rather than
-                # assuming it did or did not.
-                if termios.tcgetattr(fd)[5] != want:
-                    stolen += 1
-                    apply_line(fd, args.baud)
-                next_guard = now + 0.5
-
-            # ...but the guard above CANNOT see the failure that matters.
-            #
-            # Re-powering the board re-enumerates the FT2232, ModemManager then
-            # probes it, reprograms the ftdi_sio divisor and closes -- AFTER
-            # apply_line() ran. It leaves this tty's termios still reporting
-            # 57600 while the hardware is at its rate, so the comparison above
-            # finds nothing wrong and we receive nothing at all. That is exactly
-            # why attaching right after a power-cycle got silence, while
-            # quitting and re-attaching worked: by the second run MM had given
-            # up. Re-applying the same value is a no-op to the driver, so the
-            # only cure is to FORCE a real change (apply_line sets a different
-            # speed first).
-            #
-            # Only while NOTHING has ever arrived: forcing the divisor while
-            # bytes are in flight would corrupt them, and if we are receiving
-            # then the rate is already right by definition.
-            if not ever_rx and now >= next_force:
-                apply_line(fd, args.baud)
-                next_force = now + 2.0
-
             if not sent_plain and now - started >= args.send_delay:
                 send_slow(fd, args.send.encode() + b'\r')
                 sent_plain = True
-
-            # Wake a console that is blocked reading, before concluding anything
-            # is wrong. Only while NOTHING has ever arrived.
-            if not ever_rx and args.poke and now >= next_poke:
-                os.write(fd, b'\r')
-                next_poke = now + 3.0
 
             # Nothing heard and a username to offer: offer it unprompted.
             # AUTOMATION ONLY -- never in an interactive session, where the
@@ -509,21 +444,6 @@ def main():
             watch = [fd] + ([sys.stdin.fileno()] if interactive else [])
             r, _, _ = select.select(watch, [], [], 0.2)
 
-            if not buf and time.time() - last_rx > next_note:
-                print('\r\n[nothing received after %.0fs. If the board is at'
-                      ' the login prompt it is WAITING and silent by design --'
-                      ' just type. (--poke sends a CR, but that submits an EMPTY'
-                      ' username and makes login unusable; use --login NAME.)'
-                      '\r\n   Read LED4 FIRST:'
-                      '\r\n   LED4 lit  = the CPU is HELD IN RESET and never ran'
-                      ' (PLL lock / boot / hold), not a card fault'
-                      '\r\n   LED5 lit  = a console byte WAS sent, so the board'
-                      ' is fine and the fault is host-side (port/baud/cable)'
-                      '\r\n   LED0 = PSRAM ok   LED1 = boot sector loaded  '
-                      ' LED2 = SD FAILED   LED3 = a disk op happened]\r'
-                      % (time.time() - last_rx), file=sys.stderr)
-                next_note += 15.0
-
             if fd in r:
                 # select() can report readable and the read still return EAGAIN
                 # on a non-blocking tty -- treat it as "nothing yet", not a
@@ -535,7 +455,6 @@ def main():
                 except OSError:
                     break
                 if chunk:
-                    last_rx = time.time()
                     ever_rx = True
                     buf.extend(chunk)
                     if interactive:
@@ -582,10 +501,6 @@ def main():
     if buf:
         open(args.log, 'wb').write(bytes(buf))
     print('\n\n=== %d bytes -> %s ===' % (len(buf), args.log))
-    if stolen:
-        print('*** another process changed the port speed %d time(s) during'
-              ' this session -- see the udev rule in this file\'s header ***'
-              % stolen)
     if buf and paired_bit_check(buf) == 2:
         print('*** this capture is 2x oversampled -- the host was reading at'
               ' twice the board rate ***')
