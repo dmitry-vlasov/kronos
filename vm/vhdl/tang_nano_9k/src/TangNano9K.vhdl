@@ -132,6 +132,13 @@ architecture Behaviour of TangNano9K is
     signal dma_dat   : std_logic_vector(31 downto 0);
     signal dma_stb, dma_we, dma_ack : std_logic;
     signal boot_done, boot_fail, disk_busy : std_logic;
+    -- DIAGNOSTIC LATCHES. dl11_tx_stb is one clock per transmitted byte -- about
+    -- 32 ns in the 174 us a byte takes at 57600 baud, a 0.02% duty cycle. As an
+    -- LED that is not dim, it is INVISIBLE, so "LED4 dark" was being read as
+    -- "the board never spoke" when it cannot show that either way. Latch it
+    -- instead: once set, it stays set, and the lamp answers the actual question
+    -- -- has the CPU ever reached the console? Same for the first disk request.
+    signal tx_seen, disk_seen : std_logic := '0';
     signal dsk_rdata : std_logic_vector(31 downto 0);
 
     signal dl11_rdata : std_logic_vector(31 downto 0);
@@ -447,15 +454,41 @@ begin
     -- was no failure -- a lying instrument during bring-up, which this project
     -- has already paid for once (onechipbook-uart-pinout: the probe that
     -- suppressed the bug it was measuring).
+    -- Latch the two events that were previously shown as invisible strobes.
+    diag : process (clk)
+    begin
+        if rising_edge(clk) then
+            if reset = '1' then
+                tx_seen   <= '0';
+                disk_seen <= '0';
+            else
+                if dl11_tx_stb = '1' then tx_seen   <= '1'; end if;
+                if disk_busy   = '1' then disk_seen <= '1'; end if;
+            end if;
+        end if;
+    end process;
+
     led(0) <= not mem_ready;      -- lit: PSRAM calibrated
     led(1) <= not boot_done;      -- lit: boot sector loaded from the card
     led(2) <= not boot_fail;      -- lit: card init or read FAILED
-    led(3) <= not disk_busy;      -- lit: disk transfer in progress
-    led(4) <= not dl11_tx_stb;    -- flickers: console traffic
-    led(5) <= not cpu_halted;     -- lit: CPU halted
-    -- NOTE: no LED shows the BOOT_DELAY_S hold. During it LED0 and LED1 are
-    -- already lit (PSRAM calibrated, boot sector loaded) and LED4 is dark,
-    -- because the CPU has not run yet and so nothing has reached the console.
-    -- The hold exists to widen the capture window, not to be watched.
+    led(3) <= not disk_seen;      -- LATCHED lit: the CPU has issued a disk op
+    led(4) <= not cpu_reset;      -- lit: THE CPU IS HELD IN RESET (not running)
+    led(5) <= not tx_seen;        -- LATCHED lit: a console byte has been SENT
+    --
+    -- WHY THESE SIX: a silent board has exactly four possible explanations and
+    -- this set separates them without a single guess. Read LED4 first.
+    --
+    --   LED4 lit                     -> the CPU never started. The hold is
+    --                                   cpu_pll_lock / mem_ready / boot_done /
+    --                                   BOOT_DELAY_S -- not the card, not the OS.
+    --   LED4 dark + LED5 lit         -> the CPU RAN and DID transmit. The fault
+    --                                   is then on the host side (port, baud,
+    --                                   cable), not on the board at all.
+    --   LED4 dark + LED5 dark + LED3 lit  -> ran, reached the disk, never spoke.
+    --   LED4 dark + LED5/LED3 dark   -> ran and got stuck before any I/O.
+    --
+    -- cpu_halted lost its lamp to make room; it is recoverable from LED3/LED5
+    -- and was never the ambiguous case. The old LED4 (dl11_tx_stb, unlatched)
+    -- could not have lit for a human eye and must not be read as evidence.
 
 end architecture Behaviour;

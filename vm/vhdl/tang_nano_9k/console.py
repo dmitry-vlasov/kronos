@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Two-way Kronos console for the Tang Nano 9K -- and it defends the port.
 
-    ./console.py                          # attach interactively (57600, ttyUSB1)
+    ./console.py                          # attach interactively (57600, auto-detected port)
     ./console.py --flash impl/pnr/kronos9k_fixed.fs
                                           # program, then attach -- one process
                                           # owns the port throughout
@@ -166,9 +166,57 @@ def printable(data):
     return ''.join(chr(c) if 32 <= c < 127 or c in (10, 13) else '.' for c in data)
 
 
+def find_serial_port():
+    """Locate the board's UART bridge under /dev/ttyUSBx without a fixed name.
+
+    Programming (or just replugging) the Tang Nano 9K re-enumerates its
+    FT2232H, and the kernel does not promise which interface lands on which
+    ttyUSB number next time -- ttyUSB1 today can be ttyUSB0 tomorrow. The
+    chip itself is stable: VID 0403 PID 6010, two interfaces, where interface
+    0 is the JTAG side openFPGALoader drives and interface 1 is the UART.
+    So instead of guessing a device node, walk /dev/ttyUSB* back to their USB
+    interface, keep the ones on that chip, and take the highest interface
+    number.
+    """
+    import glob
+    import re
+    candidates = []
+    for path in sorted(glob.glob('/sys/class/tty/ttyUSB*')):
+        name = os.path.basename(path)
+        real = os.path.realpath(os.path.join(path, 'device'))
+        # The interface number is in the path itself as the N of ":1.N" -- e.g.
+        # .../3-2.4:1.1/ttyUSB1. Reading bInterfaceNumber from the walked-up
+        # directory did NOT work here (it came back empty), which left the old
+        # version sorting on '' and picking the right port only because "ttyUSB1"
+        # sorts after "ttyUSB0". That is luck, not detection.
+        m = re.search(r':\d+\.(\d+)', real)
+        iface = int(m.group(1)) if m else -1
+        d, vendor, product = real, None, None
+        for _ in range(6):
+            vf, pf = os.path.join(d, 'idVendor'), os.path.join(d, 'idProduct')
+            if os.path.exists(vf) and os.path.exists(pf):
+                vendor = open(vf).read().strip()
+                product = open(pf).read().strip()
+                break
+            nd = os.path.dirname(d)
+            if nd == d:
+                break
+            d = nd
+        if vendor == '0403' and product == '6010':
+            candidates.append((iface, name))
+    if not candidates:
+        return None
+    # Interface 0 is the JTAG channel openFPGALoader drives; interface 1 is the
+    # UART. Highest wins.
+    candidates.sort()
+    return '/dev/' + candidates[-1][1]
+
+
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument('--port', default=os.environ.get('PORT', '/dev/ttyUSB1'))
+    p.add_argument('--port', default=os.environ.get('PORT'),
+                   help='serial device; default: auto-detect the board '
+                        '(FTDI FT2232, VID 0403 PID 6010) under /dev/ttyUSB*')
     p.add_argument('--baud', type=int, default=57600, choices=sorted(BAUDS))
     p.add_argument('--log', default='/tmp/kronos_boot.log')
     p.add_argument('--flash', metavar='BITSTREAM',
@@ -181,6 +229,8 @@ def main():
     p.add_argument('--send', metavar='TEXT',
                    help='send TEXT (plus CR) once, after --send-delay')
     p.add_argument('--send-delay', type=float, default=1.0)
+    p.add_argument('--no-poke', action='store_true',
+                   help='do not send a CR to wake a silent console')
     p.add_argument('--capture', type=float, metavar='SECONDS',
                    help='log for SECONDS and exit; do not take the keyboard')
     p.add_argument('--decode', metavar='FILE', help='analyse an old capture')
@@ -214,7 +264,20 @@ def main():
 
     interactive = args.capture is None and sys.stdin.isatty()
 
-    fd = os.open(args.port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+    if args.port is None:
+        args.port = find_serial_port()
+        if args.port is None:
+            print('no Tang Nano 9K found under /dev/ttyUSB* '
+                  '(looked for FTDI VID 0403 PID 6010) -- is it plugged in? '
+                  'pass --port explicitly to override.', file=sys.stderr)
+            return 1
+        print('auto-detected port: %s' % args.port, file=sys.stderr)
+
+    try:
+        fd = os.open(args.port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+    except OSError as e:
+        print('cannot open %s: %s' % (args.port, e), file=sys.stderr)
+        return 1
     saved_stdin = None
     buf, stolen = bytearray(), 0
     intr_times = []            # timestamps of recent Ctrl-C presses
@@ -290,6 +353,23 @@ def main():
         deadline = None if interactive else time.time() + args.capture
         sent_plain = args.send is None
         started, next_guard = time.time(), 0.0
+        # WHY A SILENT BOARD MUST BE POKED.
+        #
+        # After "Loaded OK" the OS BLOCKS reading the console before it prints
+        # `username:`. Nothing arrives until something is sent. Meanwhile
+        # --login waits to SEE `username:` before sending. Both sides then wait
+        # for the other and the session sits there looking like dead hardware --
+        # which is exactly how a fully working board was misread as a corrupt SD
+        # card, a cache bug and a PLL that would not lock. Earlier sessions only
+        # ever got past it because a human happened to press a key.
+        #
+        # Worse, the boot banner is transmitted ~10-15 s after power-on (the
+        # BOOT_DELAY_S hold), so attaching after reading the LEDs misses it
+        # entirely and leaves NOTHING on screen to prove the board is up.
+        #
+        # A bare CR is safe: at the login prompt it just redraws the line.
+        next_poke = time.time() + 2.0
+        ever_rx = False
 
         while deadline is None or time.time() < deadline:
             now = time.time()
@@ -305,17 +385,26 @@ def main():
                 send_slow(fd, args.send.encode() + b'\r')
                 sent_plain = True
 
+            # Wake a console that is blocked reading, before concluding anything
+            # is wrong. Only while NOTHING has ever arrived.
+            if not ever_rx and not args.no_poke and now >= next_poke:
+                os.write(fd, b'\r')
+                next_poke = now + 3.0
+
             watch = [fd] + ([sys.stdin.fileno()] if interactive else [])
             r, _, _ = select.select(watch, [], [], 0.2)
 
             if not buf and time.time() - last_rx > next_note:
-                print('\r\n[nothing received after %.0fs. The CPU is held in'
-                      ' reset until the SD boot sector loads, so a silent board'
-                      ' usually means the card.'
-                      '\r\n   LED1 lit = boot sector loaded   LED2 lit = SD'
-                      ' FAILED   LED0 lit = PSRAM calibrated'
-                      '\r\n   If LED2 is lit or LED1 is dark: power-cycle the'
-                      ' board, then re-seat or re-image the card.]\r'
+                print('\r\n[nothing received after %.0fs -- and a CR has been'
+                      ' sent to wake it, so this is not the OS simply waiting'
+                      ' for input.'
+                      '\r\n   Read LED4 FIRST:'
+                      '\r\n   LED4 lit  = the CPU is HELD IN RESET and never ran'
+                      ' (PLL lock / boot / hold), not a card fault'
+                      '\r\n   LED5 lit  = a console byte WAS sent, so the board'
+                      ' is fine and the fault is host-side (port/baud/cable)'
+                      '\r\n   LED0 = PSRAM ok   LED1 = boot sector loaded  '
+                      ' LED2 = SD FAILED   LED3 = a disk op happened]\r'
                       % (time.time() - last_rx), file=sys.stderr)
                 next_note += 15.0
 
@@ -331,6 +420,7 @@ def main():
                     break
                 if chunk:
                     last_rx = time.time()
+                    ever_rx = True
                     buf.extend(chunk)
                     if interactive:
                         # Pass bytes through untouched so the OS's ANSI escapes
