@@ -419,6 +419,21 @@ def main():
         # and cannot trip the 4 s inter-key timeout.
         next_poke = time.time() + 2.0
         next_force = time.time() + 1.0
+        # BLIND LOGIN -- send the username without waiting to SEE the prompt.
+        #
+        # With no boot delay the board prints its banner and `username: ` within
+        # a couple of seconds of power-on and then goes SILENT, waiting. Attach
+        # after that and there is nothing left to match on, so --login waits for
+        # a prompt that has already gone and the session hangs forever. That is
+        # the same deadlock as before; removing the CR poke brought it back.
+        #
+        # The answer is not a bare CR -- that submits an EMPTY username and
+        # triggers login's roll() (see the note above). Send the REAL username
+        # instead: if the board is sitting at the prompt it logs straight in, and
+        # if it is at a shell it costs one "no such entry". Twice, then stop, so
+        # a genuinely dead board is never spammed.
+        next_blind = time.time() + 3.0
+        blind_left = 2
         ever_rx = False
 
         while deadline is None or time.time() < deadline:
@@ -460,6 +475,16 @@ def main():
             if not ever_rx and args.poke and now >= next_poke:
                 os.write(fd, b'\r')
                 next_poke = now + 3.0
+
+            # Nothing heard and a username to offer: offer it unprompted.
+            if (pending and not ever_rx and blind_left > 0
+                    and now >= next_blind):
+                send_slow(fd, pending[0][1])
+                pending.pop(0)
+                blind_left -= 1
+                next_blind = now + 6.0
+                print('\r\n[no prompt seen -- sent the username blind, in case'
+                      ' it was printed before this attached]\r', file=sys.stderr)
 
             watch = [fd] + ([sys.stdin.fileno()] if interactive else [])
             r, _, _ = select.select(watch, [], [], 0.2)
