@@ -5,9 +5,26 @@
     ./console.py --flash impl/pnr/kronos9k_fixed.fs
                                           # program, then attach -- one process
                                           # owns the port throughout
-    ./console.py --login guest            # auto-answer the username: prompt
+    ./console.py --capture 60 --login guest   # SCRIPTED: auto-answer the prompt
     ./console.py --capture 90             # log only, no keyboard
     ./console.py --decode /tmp/kronos_boot.log     # analyse an old capture
+
+THE INTERACTIVE SESSION IS A DUMB PIPE, ON PURPOSE
+--------------------------------------------------
+Attach and type. Nothing is injected, nothing is auto-answered, nothing is sent
+that you did not type. That is not laziness -- every failure this tool has had
+came from it trying to be clever with the login prompt:
+
+  * --login waited to SEE `username:` before answering. With no boot delay that
+    prompt is printed seconds after power-on, so attaching later matched nothing
+    and the session hung forever, looking like dead hardware.
+  * A CR poke "to wake it" submits an EMPTY username; login rejects it and
+    roll()s ~52 newlines. Every 3 s that is 68 prompts in 20 s -- measured --
+    and no window left to type in.
+  * A blind username send then fought whatever the human was typing.
+
+So --login and --poke now apply to SCRIPTED runs only (--capture/--send), where
+there is no human to do the typing. Interactively they are ignored.
 
 TO QUIT: **Ctrl-]**  (or three fast Ctrl-C presses). Ctrl-C alone cannot quit:
 raw mode is the whole point -- every key must reach the board -- so 03h is
@@ -44,8 +61,7 @@ sys/lib/Keyboard.d)
   * ESC (1Bh) ABORTS the line
   * there is a FOUR SECOND inter-key timeout (`key.wait(4000)`). Pause longer
     than that mid-word and the read aborts and rolls the screen -- which looks
-    like a rejected login but is a timeout. --login sends the whole line at
-    once and cannot trip it.
+    like a rejected login but is a timeout. Type the name briskly.
   * an account whose password field is empty logs straight in (`u.pass=""`)
 """
 import argparse
@@ -225,7 +241,9 @@ def main():
                    help='program this bitstream with the port already open')
     p.add_argument('--flash-mode', choices=('sram', 'flash'), default='sram')
     p.add_argument('--login', metavar='NAME',
-                   help='send NAME when the username: prompt appears')
+                   help='SCRIPTED RUNS ONLY (--capture/--send): answer the'
+                        ' username prompt. Ignored in an interactive session,'
+                        ' where you simply type.')
     p.add_argument('--password', metavar='PASS',
                    help='send PASS when a password: prompt appears')
     p.add_argument('--send', metavar='TEXT',
@@ -477,7 +495,9 @@ def main():
                 next_poke = now + 3.0
 
             # Nothing heard and a username to offer: offer it unprompted.
-            if (pending and not ever_rx and blind_left > 0
+            # AUTOMATION ONLY -- never in an interactive session, where the
+            # human types and this would just fight them.
+            if (not interactive and pending and not ever_rx and blind_left > 0
                     and now >= next_blind):
                 send_slow(fd, pending[0][1])
                 pending.pop(0)
@@ -526,7 +546,9 @@ def main():
                         sys.stdout.write(printable(chunk))
                         sys.stdout.flush()
                     # Auto-answers: match against the tail of everything seen.
-                    for i, (pat, payload) in enumerate(list(pending)):
+                    # AUTOMATION ONLY, for the same reason as the blind send.
+                    for i, (pat, payload) in (
+                            enumerate(list(pending)) if not interactive else ()):
                         if pat in bytes(buf[-200:]).lower():
                             time.sleep(0.15)          # let the prompt settle
                             send_slow(fd, payload)

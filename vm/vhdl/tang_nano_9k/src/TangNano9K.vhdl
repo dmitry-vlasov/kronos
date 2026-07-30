@@ -67,24 +67,31 @@ entity TangNano9K is
         -- the first byte arrives, and takes flock so a second reader cannot
         -- steal the stream either.
         --
-        -- NOW ZERO. The right question was asked: why is there a delay at all,
-        -- when the machine should just boot and sit at a login prompt? It
-        -- should, and it does. cpu_reset already waits for the things that
-        -- genuinely matter -- boot_done, mem_ready and both PLL locks -- so the
-        -- CPU cannot start against memory that is not answering. This hold was
-        -- never about correctness; it only widened a capture window, and the
-        -- capture problem is solved on the host instead (console.py holds the
-        -- port with flock and forces the divisor).
+        -- 2 s. NOT the 15 s it started at, and NOT 0 -- 0 KILLS THE BOARD.
         --
-        -- The cost of a hold is real and was being paid on every power-up: the
-        -- login prompt is silent until you type, so a long hold is
-        -- indistinguishable from a dead board, which is how this came to be
-        -- misdiagnosed repeatedly.
+        -- Measured, on hardware, one variable at a time:
+        --      15 -> boots, login, dry, shell
+        --       2 -> boots and transmits
+        --       0 -> TOTAL SILENCE, not one byte, even to a login sent blind
         --
-        -- Raise it ONLY to capture the boot banner itself, and know what you
-        -- lose. Simulation wants 0 regardless: a 1 s hold is 31 M clocks of
-        -- GHDL.
-        BOOT_DELAY_S : integer := 0;
+        -- I set it to 0 arguing the hold "was never about correctness" since
+        -- cpu_reset already waits for boot_done, mem_ready and both PLL locks.
+        -- That argument was wrong twice over:
+        --
+        -- 1. `hold_ctr : integer range 0 to CLK_HZ * BOOT_DELAY_S` degenerates
+        --    to `range 0 to 0` -- a single-value range, with `hold_ctr + 1`
+        --    below it out of range. The branch is unreachable, but nothing
+        --    guarantees what GowinSynthesis builds from it.
+        -- 2. boot_done asserts on the last DMA ACK, which is NOT the same as
+        --    the boot sectors being readable: psram_controller write-combines
+        --    into a burst buffer, so a released CPU can fetch from a line the
+        --    buffer has not written back yet and execute garbage. Every
+        --    working build has been masking that race with this delay.
+        --
+        -- So the delay IS doing something, and the honest fix is to gate
+        -- cpu_reset on the memory controller being flushed rather than on a
+        -- wall-clock guess. Until that exists, 2 s stays.
+        BOOT_DELAY_S : integer := 2;
         -- Top of RAM in 64K-word blocks. 31 = 0x1F0000 = 7.75 MB, the hardware
         -- value; see RAM_TOP below for why it must be a 64K multiple.
         --
@@ -201,7 +208,11 @@ architecture Behaviour of TangNano9K is
     -- the boot DMA can start before the PSRAM has calibrated.
     signal disk_reset : std_logic;
     signal hold_cpu : std_logic := '1';
-    signal hold_ctr : integer range 0 to CLK_HZ * BOOT_DELAY_S := 0;
+    -- "+ 1" so BOOT_DELAY_S = 0 cannot produce `range 0 to 0`: a degenerate
+    -- single-value range whose increment below is out of bounds. Defensive --
+    -- 0 is not a supported setting (see BOOT_DELAY_S), but it must not be
+    -- silently mis-synthesised if someone tries it.
+    signal hold_ctr : integer range 0 to CLK_HZ * BOOT_DELAY_S + 1 := 0;
     signal disk_stb, dl11_stb : std_logic;
 
     signal tick : std_logic := '0';
