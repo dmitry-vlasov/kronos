@@ -67,31 +67,30 @@ entity TangNano9K is
         -- the first byte arrives, and takes flock so a second reader cannot
         -- steal the stream either.
         --
-        -- 2 s. NOT the 15 s it started at, and NOT 0 -- 0 KILLS THE BOARD.
+        -- BACK TO 15, THE ONLY VALUE WITH A PROVEN TRACK RECORD.
         --
-        -- Measured, on hardware, one variable at a time:
-        --      15 -> boots, login, dry, shell
-        --       2 -> boots and transmits
-        --       0 -> TOTAL SILENCE, not one byte, even to a login sent blind
+        -- I changed this three times in one session on reasoning rather than
+        -- evidence -- 15 -> 2 -> 0 -> 2 -> 15 -- and each step was defended
+        -- with a story about what the hold "must" be doing. At 2 the board
+        -- booted sometimes and hung others; at 0 it was silent. Only 15 has
+        -- ever run a full session: login, kc, dry, native compiles.
         --
-        -- I set it to 0 arguing the hold "was never about correctness" since
-        -- cpu_reset already waits for boot_done, mem_ready and both PLL locks.
-        -- That argument was wrong twice over:
+        -- What the hold actually protects is STILL NOT KNOWN. Two candidates,
+        -- neither tested:
+        --   * boot_done asserts on the last DMA ACK, which is not the same as
+        --     the boot sectors being READABLE -- psram_controller
+        --     write-combines into a burst buffer, so a CPU released too early
+        --     could fetch a line not yet written back. (Weak: a flush is
+        --     microseconds, which does not explain 2 s failing.)
+        --   * something in PSRAM calibration or PLL settling that mem_ready
+        --     and the LOCK outputs report before it is truly stable.
         --
-        -- 1. `hold_ctr : integer range 0 to CLK_HZ * BOOT_DELAY_S` degenerates
-        --    to `range 0 to 0` -- a single-value range, with `hold_ctr + 1`
-        --    below it out of range. The branch is unreachable, but nothing
-        --    guarantees what GowinSynthesis builds from it.
-        -- 2. boot_done asserts on the last DMA ACK, which is NOT the same as
-        --    the boot sectors being readable: psram_controller write-combines
-        --    into a burst buffer, so a released CPU can fetch from a line the
-        --    buffer has not written back yet and execute garbage. Every
-        --    working build has been masking that race with this delay.
-        --
-        -- So the delay IS doing something, and the honest fix is to gate
-        -- cpu_reset on the memory controller being flushed rather than on a
-        -- wall-clock guess. Until that exists, 2 s stays.
-        BOOT_DELAY_S : integer := 2;
+        -- DO NOT lower this again without an instrument that can see a board
+        -- that booted and later HUNG. The current LEDs cannot: tx_seen and
+        -- disk_seen are latched, so they stay lit from boot and look identical
+        -- whether the machine is running or dead. That blind spot is why this
+        -- kept being misread as a console bug.
+        BOOT_DELAY_S : integer := 15;
         -- Top of RAM in 64K-word blocks. 31 = 0x1F0000 = 7.75 MB, the hardware
         -- value; see RAM_TOP below for why it must be a 64K multiple.
         --
