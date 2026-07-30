@@ -49,6 +49,8 @@ sys/lib/Keyboard.d)
   * an account whose password field is empty logs straight in (`u.pass=""`)
 """
 import argparse
+import fcntl
+import glob
 import os
 import select
 import subprocess
@@ -231,6 +233,8 @@ def main():
     p.add_argument('--send-delay', type=float, default=1.0)
     p.add_argument('--no-poke', action='store_true',
                    help='do not send a CR to wake a silent console')
+    p.add_argument('--no-lock', action='store_true',
+                   help='attach even if another process already holds the port')
     p.add_argument('--capture', type=float, metavar='SECONDS',
                    help='log for SECONDS and exit; do not take the keyboard')
     p.add_argument('--decode', metavar='FILE', help='analyse an old capture')
@@ -278,6 +282,42 @@ def main():
     except OSError as e:
         print('cannot open %s: %s' % (args.port, e), file=sys.stderr)
         return 1
+
+    # REFUSE TO BE THE SECOND READER ON THIS PORT.
+    #
+    # Two processes reading one tty do not each get a copy -- the kernel hands
+    # each byte to whoever reads first, so BOTH get a random subset and neither
+    # can tell. That is not a subtle failure: an `ls` on the board printed its
+    # summary line and the filenames went to a background capture, leaving the
+    # interactive session showing a bare "4746151" and looking like a corrupted
+    # filesystem. Hours went into that. A stray CR from the second process also
+    # types into the first one's shell.
+    #
+    # flock is advisory and per-open-file, released automatically on exit, so a
+    # crashed session never leaves the port locked.
+    if not args.no_lock:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            holders = []
+            for pd in glob.glob('/proc/[0-9]*'):
+                try:
+                    for f in glob.glob(pd + '/fd/*'):
+                        if os.readlink(f) == args.port:
+                            pid = os.path.basename(pd)
+                            cmd = open(pd + '/cmdline').read().replace('\0', ' ')
+                            holders.append('%s (%s)' % (pid, cmd.strip()))
+                            break
+                except OSError:
+                    continue
+            print('%s is already in use by: %s'
+                  % (args.port, ', '.join(holders) or 'another process'),
+                  file=sys.stderr)
+            print('Two readers on one tty SPLIT the bytes between them and'
+                  ' corrupt both views. Close the other session, or pass'
+                  ' --no-lock if you truly want that.', file=sys.stderr)
+            os.close(fd)
+            return 1
     saved_stdin = None
     buf, stolen = bytearray(), 0
     intr_times = []            # timestamps of recent Ctrl-C presses
