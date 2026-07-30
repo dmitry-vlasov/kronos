@@ -53,13 +53,26 @@ entity TangNano9K is
         RTC_YEAR     : integer := 2017;      -- Time.pack rejects anything later
         RTC_MONTH    : integer := 7;
         RTC_DAY      : integer := 27;
-        -- Hold the CPU after reset so a capture can be opened before the
-        -- board speaks. FIFTEEN seconds, not five: programming re-enumerates
-        -- the FT2232, and ModemManager then probes it and reconfigures the
-        -- port -- a race that silently leaves the host reading at the wrong
-        -- rate. The host needs several seconds to wait that out and force the
-        -- divisor back, and it must finish before the first character.
-        BOOT_DELAY_S : integer := 15;
+        -- Hold the CPU after reset so a capture can be opened before the board
+        -- speaks.
+        --
+        -- WAS 15 SECONDS, AND THAT WAS THE WHOLE "SLOW BOOT". The machine
+        -- itself starts in ~2-3 s (sizing 7.9 MB plus the OS load off SD); the
+        -- other fifteen were this hold, waiting out a HOST problem -- the
+        -- ModemManager probe that follows FT2232 re-enumeration and silently
+        -- leaves the host reading at the wrong divisor. Paying for that on the
+        -- board, on every power-up, forever, was the wrong place to fix it:
+        -- console.py now FORCES the divisor itself (a real speed change, since
+        -- re-applying the same value is a no-op to ftdi_sio) every 2 s until
+        -- the first byte arrives, and takes flock so a second reader cannot
+        -- steal the stream either.
+        --
+        -- 2 s is kept because re-powering the board re-enumerates USB, which
+        -- destroys the tty and any attached console with it -- so the host
+        -- cannot be listening across a power-cycle and always needs a moment to
+        -- re-attach. Raise it only if you must capture the boot banner itself;
+        -- the prompt is always reachable afterwards with a bare CR.
+        BOOT_DELAY_S : integer := 2;
         -- Top of RAM in 64K-word blocks. 31 = 0x1F0000 = 7.75 MB, the hardware
         -- value; see RAM_TOP below for why it must be a 64K multiple.
         --

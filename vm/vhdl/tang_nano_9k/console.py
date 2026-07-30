@@ -409,6 +409,7 @@ def main():
         #
         # A bare CR is safe: at the login prompt it just redraws the line.
         next_poke = time.time() + 2.0
+        next_force = time.time() + 1.0
         ever_rx = False
 
         while deadline is None or time.time() < deadline:
@@ -420,6 +421,26 @@ def main():
                     stolen += 1
                     apply_line(fd, args.baud)
                 next_guard = now + 0.5
+
+            # ...but the guard above CANNOT see the failure that matters.
+            #
+            # Re-powering the board re-enumerates the FT2232, ModemManager then
+            # probes it, reprograms the ftdi_sio divisor and closes -- AFTER
+            # apply_line() ran. It leaves this tty's termios still reporting
+            # 57600 while the hardware is at its rate, so the comparison above
+            # finds nothing wrong and we receive nothing at all. That is exactly
+            # why attaching right after a power-cycle got silence, while
+            # quitting and re-attaching worked: by the second run MM had given
+            # up. Re-applying the same value is a no-op to the driver, so the
+            # only cure is to FORCE a real change (apply_line sets a different
+            # speed first).
+            #
+            # Only while NOTHING has ever arrived: forcing the divisor while
+            # bytes are in flight would corrupt them, and if we are receiving
+            # then the rate is already right by definition.
+            if not ever_rx and now >= next_force:
+                apply_line(fd, args.baud)
+                next_force = now + 2.0
 
             if not sent_plain and now - started >= args.send_delay:
                 send_slow(fd, args.send.encode() + b'\r')
