@@ -15,10 +15,19 @@ host file  ──rxstream.py──▶  UART  ──▶  rx.cod on board  ──�
 
 | File | Runs on | What it is |
 |------|---------|-----------|
-| `rx.m`        | board | the receiver (Modula-2 source; build to `rx.cod`) |
-| `exdrive.py`  | host  | one-time installer: drives the `ex` editor to type `rx.m` onto the board |
-| `rxstream.py` | host  | streams a host file to a running `rx` and verifies the checksum |
+| `rx.m`        | board | TEXT receiver (Modula-2 source; build to `rx.cod`) |
+| `rx2.m`       | board | HEX receiver for **binary** files (`.cod` etc.) — the keyboard layer eats 0x1C, so raw binary can't go through `rx` |
+| `exdrive.py`  | host  | bootstrap-only installer: drives the `ex` editor to type `rx.m` onto the board |
+| `rxstream.py` | host  | streams a host TEXT file to a running `rx`, verifies the checksum |
+| `rx2send.py`  | host  | streams a host BINARY file to a running `rx2` (hex on the wire, 2× size), verifies the checksum |
+| `rx3.m`       | board | BULK receiver for large TEXT files (multi-MB): per chunk (≤32 KB) — `go` handshake, checksum report, host `k`/`r` keep-or-resend, then write + **`bio.flush` in the host-silent window** (async buffer writeback during a later receive was punching ~2 KB holes: disk I/O masks console interrupts) |
+| `rx3send.py`  | host  | drives `rx3`; `GAP` paces 32-byte bursts. **Sustainable input ceiling ≈ 2.4 KB/s (GAP=0.0004)** — 4.5 KB/s already stalls; effective ≈ 1.4 KB/s with handshakes (5 MB ≈ 1 h). Retries absorb residual loss |
 | `sercmd.py`   | host  | minimal console helper — send a command, capture the reply (used to run `mx`, `cc`, etc.) |
+
+**ex is only for bootstrapping `rx` itself.** Driving the editor corrupts files
+beyond ~1.5 KB (the board drops serial input during its own screen redraws —
+`rx2.m` at 2 KB came out with garbage lines). Once `rx` is installed, push any
+further text (including `rx2.m`) through `rx`, never through `ex`.
 
 All host scripts are pure Python 3 stdlib (termios), no pyserial needed.
 
