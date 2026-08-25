@@ -144,6 +144,7 @@
 # define   SSW0F   0x7F
 
 # define   RESET   0x80
+# define   QUOT    0xE3
 # define   QUIT    0x81
 # define   GETM    0x82
 # define   SETM    0x83

@@ -242,6 +242,7 @@
 
 # define   FOR1    0xB8
 # define   FOR2    0xB9
+# define   QUOT    0xE3
 # define   ENTC    0xBA
 # define   XIT     0xBB
 # define   ENTS    0xBC

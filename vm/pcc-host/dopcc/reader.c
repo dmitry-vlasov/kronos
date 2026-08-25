@@ -54,7 +54,10 @@ int mdebug;
 int odebug;
 #endif
 int verbose; /* output function names, line numbers */
-int m2calls; /* SS 28.sep.88 if set then pass args on the E-stack */
+int m2calls = 1; /* SS 28.sep.88 if set then pass args on the E-stack */
+   /* 2026 Tier-2: ON by default -- E-stack calling convention for all C
+      calls (callee spills with li 0/store, frame layout is byte-identical
+      to the old memory convention). -F restores the old convention. */
 int uflag = 1; /* default do the sethi-ullman computations */
 int asflag; /* if set then output C source lines too */
 int stkflag; /* every occurence in the command line reduce the E-stacksize by one*/
@@ -90,6 +93,10 @@ p2init( argc, argv ) char *argv[];{
 
     case 'f':  /* function calls as in Modula-2 */
      ++m2calls;  /* SS 28.sep.88 */
+     break;
+
+    case 'F':  /* 2026: old memory-passing call convention */
+     m2calls = 0;
      break;
 
     case 'O': /* don't do sethi-ullman computations  */
@@ -694,9 +701,26 @@ order(p,cook) NODE *p; {
   p2->in.op = FREE;
   goto cleanup;
 
+ case NOT:  /* 2026 P1 (from the mx study): !x as a VALUE needs no branch
+    materialization -- the Kronos NOT op is boolean-ize (Push(Pop()==0)),
+    exactly C's `!`.  Evaluate the child, emit one `not`, done.
+    CAUTION: this case is ALSO reached via the match-table `REWRITE, NOT`
+    rows (e.g. FLOAT relationals as values), where p is a BINARY logop --
+    those, and float children (-0.0 vs the raw bit test), must keep the
+    branch path below. */
+  if( p->in.op == NOT && !ISFLOAT(p->in.left->in.type) ){
+   order( p1, INTAREG );
+/* tbl */ prints( "\tnot\n" );
+   p->in.op = REG;
+   p->tn.lval = 0;
+   p->tn.rval = p1->tn.rval;
+   p1->in.op = FREE;
+   goto cleanup;
+  }
+  /* FALL THROUGH to the CCODES branch materialization */
+
  case ANDAND:
- case OROR:
- case NOT:  /* logical operators */
+ case OROR:  /* logical operators */
   /* if here, must be a logical operator for 0-1 value */
   cbranch( p, -1, m=getlab() );
   p->in.op = CCODES;

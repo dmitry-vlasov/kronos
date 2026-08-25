@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""aopt -- peephole optimizer for Kronos pcc .a output (Tier-3 round 1).
+
+Usage:  pcc file.i | aopt.py > file.a      (or: aopt.py < in.a > out.a)
+        AOPT_STATS=1 to print per-rule counts on stderr.
+
+Rules (all confined to label/branch/store-free straight-line windows):
+  R1  a PURE unit (net stack +1, never dips into pre-window stack) repeated
+      immediately -> second copy becomes `copt`
+  R2  `slw N` immediately followed by `llw N` -> `copt` + `slw N`
+      (likewise `sw X` + `lw X`)
+  R3  `jump Mx` whose next code line is the label `Mx:` -> jump deleted
+  R4  comparison op + `not` -> the inverted comparison (mx-style inversion)
+  R5  `not` + `not` -> both deleted
+  R6  `add` + `lsw 0` -> `lxw`  (indexed load in one hardware op)
+  R8  `li 0` + `equ` -> `not`   (mx comp0: x==0 is boolean-ize)
+  R9  `li 0` + add/sub/or/xor -> both deleted (identity)
+  R7  `add` + <pure value window> + `ssw 0` -> <window> + `sxw`
+      (indexed store; the window must be pure and net +1 so the two
+      address words stay untouched beneath it)
+
+The pass iterates to a fixpoint (R1 catches triples on the second sweep).
+Anything it does not fully understand it passes through untouched.
+"""
+import os
+import sys
+
+INVCMP = {'lss': 'geq', 'geq': 'lss', 'leq': 'gtr', 'gtr': 'leq',
+          'equ': 'neq', 'neq': 'equ'}
+
+# pure ops: (pops, pushes). Only these may appear inside an R1 window.
+PURE = {
+    'li': (0, 1), 'lib': (0, 1), 'liw': (0, 1),
+    'lw': (0, 1), 'lla': (0, 1), 'lga': (0, 1), 'lsta': (0, 1), 'la': (0, 1),
+    'llw': (0, 1),
+    'lsw': (1, 1), 'lsa': (1, 1), 'lxb': (2, 1), 'lxw': (2, 1),
+    'shl2': (1, 1), 'shr2': (1, 1), 'not': (1, 1), 'neg': (1, 1),
+    'add': (2, 1), 'sub': (2, 1), 'mul': (2, 1), 'div': (2, 1),
+    'and': (2, 1), 'or': (2, 1), 'xor': (2, 1), 'shl': (2, 1), 'shr': (2, 1),
+}
+MAXK = 6            # longest unit length tried for R1
+
+def toks(line):
+    """normalized token tuple of a code line (comments stripped), or None."""
+    s = line.split(';', 1)[0].strip()
+    if not s:
+        return None
+    return tuple(s.split())
+
+def is_label(t):
+    return t is not None and len(t) == 1 and t[0].endswith(':')
+
+def is_directive(t):
+    return t is not None and (t[0].startswith('.') or
+                              (len(t) > 1 and t[1].startswith('.')))
+
+def unit_ok(tt):
+    """R1 window check: all pure, never consumes pre-window stack, nets +1."""
+    net = 0
+    for t in tt:
+        op = t[0].lower()
+        if op not in PURE:
+            return False
+        pops, pushes = PURE[op]
+        if net < pops:          # would touch a value from before the window
+            return False
+        net += pushes - pops
+    return net == 1
+
+def optimize(lines, stats):
+    out = []
+    # pre-tokenize; keep raw lines for faithful output
+    T = [toks(l) for l in lines]
+    i = 0
+    n = len(lines)
+    while i < n:
+        t = T[i]
+        # R3: jump-to-next
+        if t and len(t) == 2 and t[0].lower() == 'jump':
+            j = i + 1
+            while j < n and T[j] is None:
+                j += 1
+            if j < n and is_label(T[j]) and T[j][0] == t[1] + ':':
+                stats['R3'] += 1
+                i += 1              # drop the jump, keep the label line
+                continue
+        # R8/R9: li 0 followed by equ -> not; by identity op -> both gone
+        if t and len(t) == 2 and t[0].lower() == 'li' and t[1] == '0':
+            j = i + 1
+            if j < n and T[j] is not None and len(T[j]) == 1:
+                op2 = T[j][0].lower()
+                if op2 == 'equ':
+                    stats['R8'] += 1
+                    out.append('\tnot\n')
+                    i += 2
+                    continue
+                if op2 in ('add', 'sub', 'or', 'xor'):
+                    stats['R9'] += 1
+                    i += 2
+                    continue
+        # R4/R5: comparison+not -> inverted comparison; not+not -> nothing
+        if t and len(t) == 1:
+            op = t[0].lower()
+            j = i + 1
+            if j < n and T[j] is not None and len(T[j]) == 1 \
+                    and T[j][0].lower() == 'not':
+                if op in INVCMP:
+                    stats['R4'] += 1
+                    out.append('\t%s\n' % INVCMP[op])
+                    i += 2
+                    continue
+                if op == 'not':
+                    stats['R5'] += 1
+                    i += 2
+                    continue
+        # R6: add + lsw 0 -> lxw
+        if t and t[0].lower() == 'add' and len(t) == 1:
+            j = i + 1
+            if j < n and T[j] is not None and len(T[j]) == 2 \
+                    and T[j][0].lower() == 'lsw' and T[j][1] == '0':
+                stats['R6'] += 1
+                out.append('\tlxw\n')
+                i += 2
+                continue
+            # R7: add + pure(+1) window + ssw 0 -> window + sxw
+            done7 = False
+            for k in range(1, 9):
+                if j + k >= n:
+                    break
+                w = [T[x] for x in range(j, j + k)]
+                if None in w:
+                    break
+                end = T[j + k]
+                if end is not None and len(end) == 2 \
+                        and end[0].lower() == 'ssw' and end[1] == '0' \
+                        and unit_ok(w):
+                    stats['R7'] += 1
+                    for x in range(j, j + k):
+                        out.append(lines[x])
+                    out.append('\tsxw\n')
+                    i = j + k + 1
+                    done7 = True
+                    break
+                if not (w[-1] is not None and w[-1][0].lower() in PURE):
+                    break
+            if done7:
+                continue
+        # R2: store-then-reload
+        if t and len(t) == 2 and t[0].lower() in ('slw', 'sw'):
+            j = i + 1
+            if j < n and T[j] is not None and len(T[j]) == 2:
+                ld = {'slw': 'llw', 'sw': 'lw'}[t[0].lower()]
+                if T[j][0].lower() == ld and T[j][1] == t[1]:
+                    stats['R2'] += 1
+                    out.append('\tcopt\n')
+                    out.append(lines[i])    # the store
+                    T[i] = None             # consumed
+                    i += 2                  # skip the reload
+                    continue
+        # R1: repeated pure unit
+        matched = False
+        if t and t[0].lower() in PURE:
+            for k in range(MAXK, 0, -1):
+                if i + 2 * k > n:
+                    continue
+                w1 = [T[x] for x in range(i, i + k)]
+                w2 = [T[x] for x in range(i + k, i + 2 * k)]
+                if None in w1 or None in w2 or w1 != w2:
+                    continue
+                if not unit_ok(w1):
+                    continue
+                for x in range(i, i + k):   # keep the first copy
+                    out.append(lines[x])
+                out.append('\tcopt\n')      # replace the second copy
+                stats['R1'] += 1
+                i += 2 * k
+                matched = True
+                break
+        if matched:
+            continue
+        out.append(lines[i])
+        i += 1
+    return out
+
+def main():
+    stats = {'R1': 0, 'R2': 0, 'R3': 0, 'R4': 0, 'R5': 0, 'R6': 0, 'R7': 0,
+             'R8': 0, 'R9': 0}
+    lines = sys.stdin.readlines()
+    while True:
+        before = len(lines)
+        snapshot = dict(stats)
+        lines = optimize(lines, stats)
+        if stats == snapshot and len(lines) == before:
+            break
+    sys.stdout.writelines(lines)
+    if os.environ.get('AOPT_STATS'):
+        sys.stderr.write('aopt: R1(dup)=%d R2(st-ld)=%d R3(jmp)=%d '
+                         'R4(cmp-not)=%d R5(notnot)=%d R6(lxw)=%d R7(sxw)=%d '
+                         'R8(eq0)=%d R9(id0)=%d\n'
+                         % (stats['R1'], stats['R2'], stats['R3'],
+                            stats['R4'], stats['R5'], stats['R6'], stats['R7'],
+                            stats['R8'], stats['R9']))
+
+if __name__ == '__main__':
+    main()

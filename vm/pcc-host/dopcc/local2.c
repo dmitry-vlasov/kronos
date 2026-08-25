@@ -118,6 +118,16 @@ struct hoptab { int opmask; char *opstring; } ioptab[] = {
  LS,  "rol", /* SS. 12.Feb.87  for unsigned operands */
  RS,  "shr",
  RS,  "ror", /* SS. 12.Feb.87  for unsigned operands */
+ EQ,  "equ", /* 2026: relationals AS VALUES -- the Kronos compare */
+ NE,  "neq", /* instructions leave 0/1 on the stack, so a value- */
+ LT,  "lss", /* context relational needs no branch materialization */
+ LE,  "leq",
+ GT,  "gtr",
+ GE,  "geq",
+ ULT,  "lss", /* unsigned rows mirror ccbranches[] exactly */
+ ULE,  "leq",
+ UGT,  "gtr",
+ UGE,  "geq",
  -1, ""    };
 
 hopcode( t, o ) TWORD t; {
@@ -639,7 +649,7 @@ gencall( p, cookie ) register NODE *p; {
   printf("args= %d, loc_callflag= %d, callflag= %d\n",temp,loc_callflag,callflag);
 #endif
 
- if( ccall && optflag && uflag && (loc_callflag==callflag) && (p->in.su + temp) <= stacksize+1 && temp > 1 ){ 
+ if( ccall && !m2calls && optflag && uflag && (loc_callflag==callflag) && (p->in.su + temp) <= stacksize+1 && temp > 1 ){
   temp += 1; /* 21.Oct.87 save room for # of args to, which stored using "store" */
   ++optcall;
  }
@@ -656,15 +666,24 @@ gencall( p, cookie ) register NODE *p; {
    }
  }
 
+ /* 2026 Tier-2: E-stack C call -- args must fit the register stack */
+ if( ccall && m2calls && uflag && (p->in.su + temp) > stacksize ){
+  uerror( 131,stacksize ); /* expr too complicated for modula call ... */
+  return(0);
+ }
+
  if( cookie&(INTAREG|FORCC|FORARG) && !(p->in.rall&MUSTDO) )
 /* tbl */  prints( "\tstore\n" );  /* SS. 16.sep.86 E-stack isn't empty, save it */
 
- if( ccall && temp ) /* 11.dec.86 only for C call */
+ if( ccall && temp && !m2calls ) /* 11.dec.86 only for C call */
  /* if there are args, then allocate space for proc activation record */
 /* tbl */ printf( "\tentr\t%d\n", (AUTOINIT/SZINT)+1 ); /* 6 words,23.oct.87 now 4 */
 
  if( p->in.right )  /* SS. 21.Oct.87 added optcall arg */
-  genargs( p->in.right,ccall,optcall ); /* gen. code for the args */
+  /* 2026 Tier-2: m2calls pushes args on the E-stack RIGHT-to-left (the
+     genargs optcall path), so the callee's store pops param 1 into L+5 --
+     the same frame slot the old memory convention used. */
+  genargs( p->in.right,ccall,(ccall && m2calls) ? 1 : optcall );
 
  if( optcall ){  /* SS. 21.Oct.87 another method for passing args */
 /* tbl */ prints( "\tstore\t\t;$args\n" );
@@ -679,7 +698,7 @@ gencall( p, cookie ) register NODE *p; {
  /* 30.jan.87 was used as # of args, now includes the struct ret addr */
 /*  gc_numbytes = temp;  */ 
 
- if( ccall && temp ) /* 11.dec.86 only for C call */
+ if( ccall && temp && !m2calls ) /* 11.dec.86 only for C call */
  /* if there are args, then decrement the S register: args+4,was 6 */
 /* tbl */ printf( "\tli\t%d\n\tdecs\n", temp+(AUTOINIT/SZINT)+1 );
 

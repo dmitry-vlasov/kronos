@@ -793,7 +793,7 @@ typedef  struct  instrtab INSTR;
 
 
 #define  BEG  0
-#define  END  94
+#define  END  95
 
 static INSTR instr [] = {
  
@@ -864,6 +864,7 @@ static INSTR instr [] = {
  "or",   0, 2, {OR},
  "pcop",      O_NUM, 4,  {PCOP},
  "quit",  0, 4,  {QUIT},
+ "quot",      O_NUM, 4,  {QUOT}, /* 2026: ANSI division (mode byte 0..3) */
  "reset", 0, 5,  {RESET},
  "rol",   0, 3,  {ROL},
  "ror",   0, 3,  {ROR},
@@ -1127,7 +1128,7 @@ static void fileend()
  fileev = ev + 1;
 }
 
-#define  MAINLENGTH 41
+#define  MAINLENGTH 29
 
 static char * main_proc [MAINLENGTH] = {
  " .fun  _main ",
@@ -1147,28 +1148,22 @@ static char * main_proc [MAINLENGTH] = {
  " la errno ", /* in clib */
  " .void _stargs ",
  " cx _stargs ", /* Modula function */
- " entr  5 ",  /* SS. 19.Nov.87 was 4 */
+/* 2026 Tier-2 E-stack call: _getargs is C (clib.c), rebuilt with m2calls --
+   push both args and call; its li 0/store prologue spills them. */
  " llw 7 ",  /* SS. 19.Nov.87 was 6 */
  " llw 6 ",  /* SS. 19.Nov.87 was 5 */
- " store ",
- " li 8 ",  /* SS. 19.Nov.87 was 7 */
- " decs ",
  " cx _getargs ",
 /* NB!  return value from getargs (argv) remains on E-stack and is
         passed to main as 1st parameter */
 /* " slw 4 ", */
- " entr  5 ",  /* SS. 19.Nov.87 was 4 */
-/* " llw 4 ",  argv */
+/* 2026 Tier-2 (E-stack call convention): main and exit are C, rebuilt with
+   m2calls -- argv rides the E-stack from _getargs, push argc on top and
+   call; the callee's li 0/store spills them into its frame.  Only the
+   _stargs site above stays old-style: that's the fixed Modula bridge
+   (bridge/c_run.m), not recompiled C. */
  " lw _argc_",
- " store ",
- " li 8 ", /* SS. 19.Nov.87 was 7 */
- " decs ",
- " cx main ", 
+ " cx main ",
 /* NB!  return value from main remains on E-stack and is passed to exit() */
- " entr  5 ", /* SS. 19.Nov.87 was 4 */
- " stot ",
- " li 6 ", /* SS. 19.Nov.87 was 5 */
- " decs ",
  " .void ",
  " cx exit ",
  " rtn ",

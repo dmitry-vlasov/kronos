@@ -3306,8 +3306,21 @@ memcpy(s1, s2, n)
 register char *s1, *s2;
 register int n;
 {
- register char *os1 = s1;
+ register char *os1 = s1; /* local slot 8 */
+ register int nw;  /* slot 9 -- the asm below reads llw 9! */
 
+ if (n >= 4 && !(((int)s1 | (int)s2) & 3)) { /* both word-aligned */
+  nw = n >> 2;
+  asm(" llw 5");  /* s1 (dst) as word address */
+  asm(" shr2");
+  asm(" llw 6");  /* s2 (src)   */
+  asm(" shr2");
+  asm(" llw 9");  /* nw = word count  */
+  asm(" move");  /* hardware block copy  */
+  s1 += nw << 2;
+  s2 += nw << 2;
+  n &= 3;
+ }
  while (--n >= 0)
   *s1++ = *s2++;
  return (os1);
@@ -3511,9 +3524,28 @@ char *
 strcpy(s1, s2)
 register char *s1, *s2;
 {
- register char *os1;
+ register char *os1;  /* local slot 7 */
+ register int n, nw;  /* slots 8, 9 -- the asm below reads llw 9! */
 
  os1 = s1;
+ if (!(((int)s1 | (int)s2) & 3)) { /* both word-aligned */
+  n = strlen(s2) + 1;  /* bytes to copy, incl. the NUL */
+  nw = n >> 2;   /* whole words: ONE block move */
+  if (nw) {
+   asm(" llw 5");  /* s1 (dst) ...  */
+   asm(" shr2");  /* ... as word address */
+   asm(" llw 6");  /* s2 (src) ...  */
+   asm(" shr2");
+   asm(" llw 9");  /* nw = word count  */
+   asm(" move");  /* hardware block copy */
+   s1 += nw << 2;
+   s2 += nw << 2;
+   n &= 3;
+  }
+  while (--n >= 0)  /* 0..3 tail bytes, incl. NUL */
+   *s1++ = *s2++;
+  return (os1);
+ }
  while(*s1++ = *s2++)
   ;
  return(os1);
@@ -3553,6 +3585,20 @@ register char *s;
 {
  register char *s0 = s + 1;
 
+ if (!((int)s & 3)) { /* word-aligned: scan a word at a time */
+  register int *w, x;
+
+  w = (int *)s;
+  for (;;) {
+   x = *w++;
+   if ((x - 0x01010101) & ~x & 0x80808080)
+    break;  /* this word contains a zero byte */
+  }
+  s = (char *)(w - 1); /* finish inside that word, byte-wise */
+  while (*s++ != '\0')
+   ;
+  return (s - s0);
+ }
  while (*s++ != '\0')
   ;
  return (s - s0);

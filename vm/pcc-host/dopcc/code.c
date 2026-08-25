@@ -183,15 +183,24 @@ bfcode( a, n ) int a[]; {
 
  ftlab1 = getlab();
 
- if ( m2calls && n > 1 ){ /* SS 28.sep.88 # args is > 1 */
+ if ( m2calls && n >= 8 ){ /* 2026 Tier-2: varargs (va_dcl declares 31
+   params) or huge arity -- spill the WHOLE E-stack so every pushed actual
+   lands contiguously after L+4, byte-identical to the old memory
+   convention.  Fixed-arity functions (n <= 7) instead pop params with a
+   slw chain below: no microcoded STORE burst, no count word, no li 0,
+   and the frame keeps the old size (entr M already covers params). */
 /* tbl */ printf("\tli\t0\n");   /* SS 28.sep.88 reserve room for LW4  */
 /* tbl */ printf("\tstore\n");   /* entr 1 replaced with li0 */
  }
 
 /* tbl */ printf("\tentr\tM%d\n", ftlab1); /* reserve space for locals */
 
- if ( m2calls && n == 1 )
-/* tbl */ printf("\tslw\t5\n");  /* SS 28.sep.88 store the only argument */ 
+ if ( m2calls && n >= 1 && n <= 7 ){
+  /* caller pushed args RIGHT-to-left, so param 1 is on top: pop into
+     L+5.. in declaration order.  After entr, S already covers the slots. */
+  for( i = 0; i < n; ++i )
+/* tbl */ printf("\tslw\t%d\n", 5+i );
+ }
 
 #ifdef PROFILE
  if(proflg){
@@ -904,6 +913,19 @@ optim(p) register NODE *p; {
 
  case DIV:
   if( nncon( p->in.right ) && p->in.right->tn.lval == 1 ) goto zapright;
+  /* 2026 P2 note: unsigned x/2^n -> shr is DEFERRED -- the Kronos SHR is
+     an ARITHMETIC shift (VM case 0x8C/0x8D), so it needs the logical-shift
+     masking path, which must be verified before relying on it. */
+  break;
+
+ case MOD:
+  /* 2026 P2 (mx cMOD): unsigned x % 2^n -> x & (2^n - 1).  Bitwise, so
+     it is correct regardless of shift semantics.  Signed x stays on the
+     real MOD op (negative operands differ). */
+  if( p->in.type==UNSIGNED && nncon(p->in.right) && (i=ispow2(RV(p)))>=0 ){
+   o = p->in.op = AND;
+   RV(p) = (1 << i) - 1;
+   }
   break;
 
  case EQ:

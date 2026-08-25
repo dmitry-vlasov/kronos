@@ -276,6 +276,24 @@ OPLOG, FORCC,    /* all logical instructions */
   0, RESCC,
   "ZP",   /* output compare instr. and conditional jump */
 
+OPLOG, INTAREG,   /* 2026: relational AS VALUE -- no branch dance:  */
+ STAREG, ANYFIXED, /* equ/neq/lss/leq/gtr/geq leave 0/1 on the stack */
+ STAREG, ANYFIXED,
+  0, RLEFT|RESCC,
+  "O",
+
+OPLOG, INTAREG,   /* 2026: FLOAT relational as value -- keep the old */
+ SANY, TFLOAT|TDOUBLE, /* branch materialization (fcmp lives in the   */
+ SANY, TANY,   /* CCODES/'P' path); without these rows the BITYPE */
+  REWRITE, NOT,  /* rewrite below loops to a cerror 255 on floats   */
+  "",
+
+OPLOG, INTAREG,
+ SANY, TANY,
+ SANY, TFLOAT|TDOUBLE,
+  REWRITE, NOT,
+  "",
+
 OPSIMP,  INTAREG|FORCC,   /* 12.Feb.87 removed cookie FOREFF, because */
  STAREG, ANYFIXED, /* the unneeded result must be dropped */
  STAREG, ANYFIXED,
@@ -313,10 +331,10 @@ FLD, DF(FLD),
 
 OPLEAF, DF(NAME),
 
-OPLOG, FORCC,
- SANY, TANY,
- SANY, TANY,
-  REWRITE, BITYPE,
+OPLOG, FORCC|INTAREG, /* 2026: INTAREG added so a relational AS VALUE gets */
+ SANY, TANY,   /* its children evaluated and retried against the    */
+ SANY, TANY,   /* new bare-comparison template instead of falling   */
+  REWRITE, BITYPE,  /* through to the DF(NOT) branch materialization     */
   "",
 
 OPLOG, DF(NOT),
