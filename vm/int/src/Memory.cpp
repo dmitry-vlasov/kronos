@@ -90,11 +90,59 @@ namespace memtrace
     }
 }
 
+//////////////////////////////////////////////////////////////////////////////
+// Opcode histogram -- see the header.
+namespace ophist
+{
+    unsigned long long count[256];
+    unsigned long long nrd = 0, nwr = 0;
+    bool               on = false;
+    volatile int       want_dump = 0;
+    static const char* path = nullptr;
+    static int         section = 0;
+
+    void dump()
+    {
+        if (!on) return;
+        FILE* f = fopen(path, "a");
+        if (f == nullptr) return;
+        unsigned long long total = 0;
+        for (int i = 0; i < 256; i++) total += count[i];
+        fprintf(f, "# section %d total_instr %llu data_rd %llu data_wr %llu\n",
+                section++, total, nrd, nwr);
+        for (int i = 0; i < 256; i++)
+            if (count[i]) fprintf(f, "%02X %llu\n", i, count[i]);
+        fprintf(f, "# end\n");
+        fclose(f);
+        fprintf(stderr, "[ophist] section %d: %llu instructions -> %s\n",
+                section - 1, total, path);
+        memset(count, 0, sizeof count);
+        nrd = nwr = 0;
+    }
+
+    void init()
+    {
+        path = getenv("KRONOS_OPHIST");
+        if (path == nullptr || *path == 0) return;
+        on = true;
+        FILE* f = fopen(path, "w");                // truncate any old run
+        if (f) fclose(f);
+        struct sigaction sa;
+        memset(&sa, 0, sizeof sa);
+        sa.sa_handler = [](int) { want_dump = 1; };
+        sigaction(SIGUSR1, &sa, nullptr);
+        atexit(dump);
+        fprintf(stderr, "[ophist] counting opcodes -> %s (SIGUSR1 = dump+reset)\n",
+                path);
+    }
+}
+
 MEMORY::MEMORY(int nMemorySizeBytes) :
     data(null),
     bOutOfRange(false)
 {
     memtrace::init();
+    ophist::init();
 
     nMemorySize = (nMemorySizeBytes + 3) / 4;
     

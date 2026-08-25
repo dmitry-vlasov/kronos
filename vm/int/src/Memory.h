@@ -30,6 +30,26 @@ class IGD480;
 // Instruction fetch is tapped separately in VM.cpp, because the interpreter
 // reads code through a raw byte pointer that never touches this class -- which
 // is convenient, since the hardware fetches through its own cache port too.
+
+//////////////////////////////////////////////////////////////////////////////
+// OPCODE HISTOGRAM  (host-port addition, 2026-08-25)
+//
+// Set KRONOS_OPHIST=<file> and the VM counts every executed opcode plus every
+// data read/write. SIGUSR1 appends the counts to the file and ZEROES them, so a
+// driver can bracket exactly one command: boot, log in, SIGUSR1 (discard the
+// boot), run the benchmark, SIGUSR1 (keep it). The memtrace ring answers
+// "which addresses"; this answers "which instructions, how many" -- the
+// question a code generator needs.
+namespace ophist
+{
+    extern unsigned long long count[256];   // executed opcodes, by byte
+    extern unsigned long long nrd, nwr;     // data reads / writes
+    extern bool               on;
+    extern volatile int       want_dump;    // set by SIGUSR1, served by the loop
+    void init();
+    void dump();
+}
+
 namespace memtrace
 {
     enum { RD = 0u, WR = 1u, FETCH = 2u };
@@ -42,6 +62,10 @@ namespace memtrace
 
     inline void put(unsigned word_addr, unsigned kind)
     {
+        if (ophist::on)                         // counts even with no ring
+        {
+            if (kind == WR) ophist::nwr++; else if (kind == RD) ophist::nrd++;
+        }
         if (ring == nullptr) return;            // one predictable branch
         ring[pos++ & mask] = (word_addr & 0x3FFFFFFFu) | (kind << 30);
     }

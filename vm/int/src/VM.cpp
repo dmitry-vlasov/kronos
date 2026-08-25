@@ -684,6 +684,11 @@ void VM::Run(bool init_bDebug)
             }
         }
         IR  = code[PC++];
+        if (ophist::on)
+        {
+            ophist::count[IR]++;
+            if (ophist::want_dump) { ophist::want_dump = 0; ophist::dump(); }
+        }
         _rbPC[_rbN&63]=PCs; _rbIR[_rbN&63]=IR; _rbSP[_rbN&63]=sp;
         _rbL[_rbN&63]=L; _rbS[_rbN&63]=S; _rbH[_rbN&63]=H; _rbG[_rbN&63]=G; _rbN++;
 
