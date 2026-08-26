@@ -5,6 +5,7 @@ p_common.c
 p_local2.c
 p_match.c
 p_order.c
+p_reader.c
 p_scan.c
 cpy.c
 a_asm.c
