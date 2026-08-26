@@ -1,10 +1,14 @@
 # pcc code-quality plan: closing the C-vs-Modula gap on Kronos
 
-2026-08-25. Status as of 2026-08-26: **CAMPAIGN AT NEAR-PARITY.** Board
-dhrystone 7,408 -> 14,079 best / ~13,997 mean (Modula 14,925: **gap 1.07x**,
-was 2.01x); VM 1025.8 -> 511.6 instr/iter (Modula 468.3: **1.09x**, was
-2.19x); kmm set-100000 228.8 -> ~132-136 s. Eight correctness gates green
-on VM AND hardware at every shipped stage. Full history in the entries below.
+2026-08-25. Status as of 2026-08-26 (post-ABI-correction): **CAMPAIGN
+COMPLETE ON THE SOUND ABI.** Board dhrystone 7,408 -> 12,951 (Modula
+14,925: **gap 1.16x**, was 2.01x); VM 1025.8 -> 538.7 instr/iter
+(**1.15x**, was 2.19x); kmm set-100000 228.8 -> 136.3 s.  The T2 E-stack
+convention proved UNSOUND for K&R arity mismatches and is opt-in `-f`
+only; its 1.07x/14,079 stands as the -f benchmark number for arity-clean
+programs.  Eleven correctness gates green on VM AND hardware; the
+toolchain itself now SELF-HOSTS on the machine (vm/pcc-host/rt2/).
+Full history in the entries below.
 
 ## The measured problem
 
@@ -128,6 +132,54 @@ timings + kmm. Native (on-board) port of aopt = later, once proven.
   the complete campaign progression: 1025.8 -> 835.7 -> 832.8 -> 800.7 ->
   797.7 -> 792.7 -> 791.7. All six VM gates green incl. qtest (VM quot).
   Board round (hardware quot probe + timings) pending.
+- 2026-08-26: **BOOTSTRAP CLOSED: 17/17 .o AND 17/17 .cod BYTE-IDENTICAL.**
+  The native toolchain compiled its own complete source set ON KRONOS
+  (ct/co over all 17 modules, linkc2 relink) and reproduced itself
+  exactly, modulo only the 4-byte build-timestamp words -- aopt.cod
+  included (the ported optimizer reproduces itself).  The SECOND-
+  generation (natively-relinked) toolchain then compiled qtest, which
+  passed.  Two pitfalls en route, both now encoded in the scripts:
+  (1) the native co.@ must preprocess with the SAME defines as the host
+  build (-Dkronos -DexcII everywhere; +-DKRONOS2 -DBUG4 for the pcc
+  modules via ct.@) -- without them BUG4's debug code compiles back in
+  and the .o balloons 10-30%; (2) angle includes need -I. with the
+  headers staged flat.  vmdrive.py now detects a dead VM instead of
+  spinning (an OS-session 4Ch cascade killed one sweep mid-run --
+  chunked per-session sweeps are the robust pattern).
+- 2026-08-26: **SOUND-ABI RE-MEASUREMENT + SECOND BOOTSTRAP DEPLOYED.**
+  VM: dry3 538.7 instr/iter (rd 246.3, wr 172.2) = 1.15x vs mx; board:
+  12951/12826/12943 = 1.16x vs Modula's 14925; kmm (root kmm.c slurp
+  verifier, `asm -h 24000` -- the -h flag replaces the ad-hoc asm24k
+  binary) 136.3 s / 0 FAILED.  The soundness tax vs T2 is ~6%.  All 11
+  gates green on VM and hardware, and the sound-ABI world is DEPLOYED to
+  the board at /usr1/c2 (legacy /usr1/c untouched): 17 toolchain .cod +
+  clib + headers + cc.@/co.@/cw.@ -- **`cc qtest` compiled natively ON
+  THE FPGA and passed.**  Native closure sweep (all 17 modules
+  recompiled by the native toolchain, byte-compared) running in the VM;
+  criterion: .o/.cod identical mod the 4-byte timestamp (.a text differs
+  benignly in negative-constant spelling, .i in # line markers).
+- 2026-08-26: **THE T2 E-STACK CALLING CONVENTION IS UNSOUND FOR K&R C --
+  DEFAULT REVERTED to the memory convention** (discovered by the native
+  bootstrap: the cross-built toolchain .cods all died with TRAP(4Ch)
+  E-stack over/underflow).  Root cause, proven by tests/amtest.c: a call
+  passing FEWER args than the callee's arity -- `uerror(109)` vs
+  `uerror(131,n)`, routine 1988 practice and legal K&R -- leaves the
+  T2 callee popping values the caller never pushed; enough such calls
+  and the E-stack over/underflows.  The memory convention tolerates
+  arity mismatch by construction.  (Function POINTERS, the first
+  suspect, are actually FINE under T2 -- tests/fptest.c proves it; the
+  campaign corpus simply never contained either construct.)  Changes:
+  pcc default m2calls=0 (`-f` re-enables per file, arity-clean code
+  only); asm's _main template is now DUAL (memory default, `asm -f` for
+  the E-stack one -- programs hang at startup when _main's protocol
+  doesn't match main()'s ABI); aopt R10 got a second matcher for the
+  memory-convention call shape (`entr/lsta/shl2/<dst>/store/li/decs/cx
+  strcpy/drop`), R11's pattern is convention-independent.  fptest +
+  amtest are now durable gates; tests/build_tests.sh builds the whole
+  gate suite reproducibly.  Cost of the revert per the T2 round's own
+  measurements: ~4% VM instructions, ~0 board wall-clock (T2's board
+  delta was NEGATIVE).  Re-verified: all 9 gates + dry3 green in the VM
+  on the sound ABI; corpus identity gate 50/50 for the aopt C port.
 - 2026-08-26: **R11 CLOSED ON HARDWARE -- NEAR-PARITY: dry3 =
   14079/13957/13955 (mean ~13997), i.e. C at 1.066x of Modula's 14925
   (best-vs-best 1.060x)** -- from 2.01x at campaign start. wptest +

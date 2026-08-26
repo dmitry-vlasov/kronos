@@ -106,6 +106,8 @@ extern void werror(), uerror(), cerror();
 void error ();
 
 extern void Pass1(), Pass2();
+extern int m2main;  /* asm1.c: -f selects the E-stack _main template */
+extern int heapkb;  /* asm1.c: -h overrides the _main C heap (KB) */
 
 char fname [80], ofname[80];
 extern char *malloc(), *calloc();
@@ -174,6 +176,14 @@ exit (1);
 #endif
     case 'v' :
      verbose ++;
+     break;
+    case 'f' : /* 2026: E-stack _main template (pcc -f programs) */
+     m2main = 1;
+     break;
+    case 'h' : /* 2026: C heap KB for the _main template */
+     if (!(*++argv) || sscanf(argv[0], "%d", &num) != 1)
+         error("-h : heap KB expected\n\n");
+     heapkb = num;
      break;
     case 'o' :
      if (*fname)

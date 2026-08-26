@@ -114,6 +114,12 @@ def strcpy_intrinsic(lines, stats):
             pass
     for idx, l in enumerate(lines):
         if '.dat' in l and '"' in l:
+            # a single quote on the line = a string continued with
+            # backslash-newline onto the next line (e.g. asm1.c's _main
+            # template) -- the body is NOT on this line alone; refuse it
+            # or we'd inline an empty copy.  Two quotes required.
+            if l.rfind('"') <= l.find('"'):
+                continue
             lab = l.split()[0]
             body = l[l.find('"') + 1:l.rfind('"')]
             b = decode_dat(body)
@@ -136,6 +142,65 @@ def strcpy_intrinsic(lines, stats):
     n = len(lines)
     while i < n:
         t = T[i]
+        # ---- memory-convention (default-ABI) shape, anchored at entr:
+        #   entr K / lsta Mx / shl2 / <pure dst <=4> / store / li N /
+        #   decs / cx strcpy / drop
+        okm = (t and len(t) == 2 and t[0].lower() == 'entr'
+               and i + 3 < n and T[i+1] is not None and len(T[i+1]) == 2
+               and T[i+1][0].lower() == 'lsta' and T[i+1][1] in dats
+               and T[i+2] is not None and len(T[i+2]) == 1
+               and T[i+2][0].lower() == 'shl2')
+        if okm:
+            j = i + 3
+            w = []
+            hit = False
+            while j < n and len(w) <= 4:
+                tj = T[j]
+                if tj is None:
+                    break
+                if tj == ('store',):
+                    hit = (len(w) >= 1 and unit_ok(w)
+                           and j + 4 < n
+                           and T[j+1] is not None and len(T[j+1]) == 2
+                           and T[j+1][0].lower() == 'li'
+                           and T[j+2] == ('decs',)
+                           and T[j+3] == ('cx', 'strcpy')
+                           and T[j+4] == ('drop',))
+                    break
+                w.append(tj)
+                j += 1
+            if hit:
+                lit = dats[T[i+1][1]]
+                total = len(lit) + 1
+                W = total // 4
+                tail = [(W * 4 + k, (lit + b'\0')[W * 4 + k])
+                        for k in range(total - W * 4)]
+                dst = lines[i+3:i+3+len(w)]
+                fast, end = newlab(), newlab()
+                stats['R10'] += 1
+                out.extend(dst)                 # guard copy of dst
+                out.append('\tli\t3\n')
+                out.append('\tand\n')
+                out.append('\tjcnd\t%s\n' % fast)
+                out.extend(lines[i:j+5])        # slow: the whole original site
+                out.append('\tjump\t%s\n' % end)
+                out.append('%s:\n' % fast)
+                out.extend(dst)
+                out.append(' shr2\n')
+                out.append(lines[i+1])          # lsta = src word address
+                if W > 0:
+                    out.append('\tli\t%d\n' % W)
+                    out.append('\tmove\n')
+                for off, val in tail:
+                    out.append('\tli\t0\n')
+                    out.extend(dst)
+                    out.append('\tlsa\t%d\n' % off)
+                    out.append('\tli\t%d\n' % val)
+                    out.append('\tsxb\n')
+                out.append('%s:\n' % end)
+                i = j + 5
+                continue
+        # ---- E-stack (-f) shape:
         ok = (t and len(t) == 2 and t[0].lower() == 'lsta' and t[1] in dats
               and i + 2 < n and T[i+1] is not None and len(T[i+1]) == 1
               and T[i+1][0].lower() == 'shl2')

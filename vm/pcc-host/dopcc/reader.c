@@ -54,7 +54,16 @@ int mdebug;
 int odebug;
 #endif
 int verbose; /* output function names, line numbers */
-int m2calls = 1; /* SS 28.sep.88 if set then pass args on the E-stack */
+int m2calls = 0; /* SS 28.sep.88 if set then pass args on the E-stack.
+	2026: DEFAULT OFF again.  The E-stack convention is UNSOUND for
+	1988 K&R code: a call with fewer args than the callee's arity
+	(uerror(109) vs uerror(131,n) -- routine 1988 practice, and legal
+	K&R) leaves the callee popping args the caller never pushed;
+	enough such calls and the E-stack over/underflows -> TRAP(4Ch).
+	The memory convention tolerates arity mismatch by construction.
+	Opt in per file with -f ONLY for arity-clean code (benchmarks);
+	measured cost of the memory convention: ~4% VM instructions,
+	~0 board wall-clock (T2 round, OPTIMIZATION.md). */
    /* 2026 Tier-2: ON by default -- E-stack calling convention for all C
       calls (callee spills with li 0/store, frame layout is byte-identical
       to the old memory convention). -F restores the old convention. */

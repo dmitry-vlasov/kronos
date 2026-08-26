@@ -33,6 +33,9 @@ def wait_for(rx, sec, st=0):
     e = time.time() + sec
     while time.time() < e:
         if rx.search(bytes(buf[st:]).decode('latin1')): return True
+        if p.poll() is not None:        # the VM died: stop, don't spin
+            print('VM EXITED (code %s)' % p.returncode)
+            return False
         pump(0.3)
     return False
 def send(t): os.write(m, t.encode() + b'\r')

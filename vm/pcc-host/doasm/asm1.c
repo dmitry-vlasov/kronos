@@ -1128,6 +1128,67 @@ static void fileend()
  fileev = ev + 1;
 }
 
+/* 2026: TWO _main templates, selected by `asm -f` (int m2main).
+   Default = the 1987 memory-convention protocol, matching pcc's default
+   ABI (the E-stack convention is unsound for arity-mismatched K&R calls
+   -- see reader.c m2calls).  -f emits the E-stack protocol for programs
+   whose main()/exit path was compiled with pcc -f. */
+int m2main = 0;
+int heapkb = 0;   /* asm -h <KB>: override the _main template's C heap
+                     (default 512).  Replaces the old ad-hoc `asm24k`
+                     binary: kmm + set100k needs ~24000 on the 32MB
+                     board (the verifier slurps the whole .mm file). */
+
+#define  MAINLEN_MEM 41
+
+static char * main_proc_mem [MAINLEN_MEM] = {
+ " .fun  _main ",
+ " entr  4 ",  /* SS. 19.Nov.87 was 3 */
+ " li 64 ",
+ " alloc ",
+ " shl2 ",
+ " copt ",
+ " slw 6 ",  /* cl_ptr, SS. 19.Nov.87 was 5 */
+ "  li 5 ",
+ " alloc ",
+ " shl2 ",
+ " copt ",
+ " slw 7 ",      /* program, SS. 19.Nov.87 was 6 */
+ " li 512 ",  /* host-port: 512 Kb heap (was 20 -- too small for clink's symbol table on real programs; 32MB board) */
+ " li 4 ",  /* 4 file buffers (default) */
+ " la errno ", /* in clib */
+ " .void _stargs ",
+ " cx _stargs ", /* Modula function */
+ " entr  5 ",  /* SS. 19.Nov.87 was 4 */
+ " llw 7 ",  /* SS. 19.Nov.87 was 6 */
+ " llw 6 ",  /* SS. 19.Nov.87 was 5 */
+ " store ",
+ " li 8 ",  /* SS. 19.Nov.87 was 7 */
+ " decs ",
+ " cx _getargs ",
+/* NB!  return value from getargs (argv) remains on E-stack and is
+        passed to main as 1st parameter */
+/* " slw 4 ", */
+ " entr  5 ",  /* SS. 19.Nov.87 was 4 */
+/* " llw 4 ",  argv */
+ " lw _argc_",
+ " store ",
+ " li 8 ", /* SS. 19.Nov.87 was 7 */
+ " decs ",
+ " cx main ",
+/* NB!  return value from main remains on E-stack and is passed to exit() */
+ " entr  5 ", /* SS. 19.Nov.87 was 4 */
+ " stot ",
+ " li 6 ", /* SS. 19.Nov.87 was 5 */
+ " decs ",
+ " .void ",
+ " cx exit ",
+ " rtn ",
+ " .end  _main ",
+ " .inb ",
+ " cx _main ",
+ " .ine " };
+
 #define  MAINLENGTH 29
 
 static char * main_proc [MAINLENGTH] = {
@@ -1196,10 +1257,22 @@ char msg[100];
 
  if (nmain) {
   loc = 0;
-  for (i = 0; i < MAINLENGTH; i ++) {
-   strcpy (line, main_proc [i]);
-   procline ();
-   }
+  if (m2main)
+   for (i = 0; i < MAINLENGTH; i ++) {
+    if (heapkb > 0 && strcmp (main_proc [i], " li 512 ") == 0)
+     sprintf (line, " li %d ", heapkb);
+    else
+     strcpy (line, main_proc [i]);
+    procline ();
+    }
+  else
+   for (i = 0; i < MAINLEN_MEM; i ++) {
+    if (heapkb > 0 && strcmp (main_proc_mem [i], " li 512 ") == 0)
+     sprintf (line, " li %d ", heapkb);
+    else
+     strcpy (line, main_proc_mem [i]);
+    procline ();
+    }
   }
  loc = L_INIT;
  fp = fpinit;
