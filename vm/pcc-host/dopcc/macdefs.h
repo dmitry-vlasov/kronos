@@ -32,7 +32,13 @@
 
 # define CONSZ long
 # define CONFMT "%ld"
+#if unix
 # define FCONFMT "%.18e" 
+#else
+/* ansi port: the native _doprnt mangles 18-digit precision on a 32-bit
+   float; 9 significant digits round-trip a float exactly */
+# define FCONFMT "%.9e"
+#endif
 
 /* size in which offsets are kept
 /* should be large enough to cover address space in bits

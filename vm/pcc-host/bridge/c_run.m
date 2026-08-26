@@ -5,7 +5,7 @@ IMPLEMENTATION MODULE c_run; (* h.saar 12-aug-86. (c) KRONOS *)
      host-port 2026-07. *)
 
 FROM SYSTEM    IMPORT  ADR, WORD, ADDRESS;
-FROM k_run     IMPORT  kopen,kclose,kread,kwrite,klseek,
+FROM k_run     IMPORT  kopen,kunlink,krename,FileName,kclose,kread,kwrite,klseek,
                        pind,WriteLn,Show2,Show,WrStr,
                        trace,trfp,kparm,options,
                        termstr,minfserr,errmsg,errnro,fserr,
@@ -157,8 +157,12 @@ PROCEDURE prch(c:CCH); BEGIN END prch;
 
 PROCEDURE _access(pn:PCCH; mode:INTEGER):INTEGER;
 BEGIN RETURN fail END _access;
-PROCEDURE _unlink(pn:PCCH):INTEGER;   BEGIN RETURN fail END _unlink;
-PROCEDURE _rename(pno,pnn:PCCH):INTEGER; BEGIN RETURN fail END _rename;
+PROCEDURE _unlink(pn:PCCH):INTEGER;          (* 2026-08: real unlink/rename via k_run *)
+  VAR kn: FileName;
+BEGIN CTOK(pn,kn); RETURN kunlink(kn) END _unlink;
+PROCEDURE _rename(pno,pnn:PCCH):INTEGER;
+  VAR kno,knn: FileName;
+BEGIN CTOK(pno,kno); CTOK(pnn,knn); RETURN krename(kno,knn) END _rename;
 PROCEDURE _chdir(pn:PCCH):INTEGER;    BEGIN RETURN fail END _chdir;
 PROCEDURE _mkdir(pn:PCCH):INTEGER;    BEGIN RETURN fail END _mkdir;
 PROCEDURE _rmdir(pn:PCCH):INTEGER;    BEGIN RETURN fail END _rmdir;

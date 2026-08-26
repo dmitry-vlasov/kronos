@@ -1,0 +1,46 @@
+#!/bin/bash
+# Native closure of the /c3 (ANSI) toolchain: boot the VM with ctool3.dsk,
+# compile every toolchain module ON KRONOS with the native ANSI compiler
+# (ct <module>, chunked so one VM session stays short), relink (linkc3),
+# then pull the native .o/.cod out of the volume and byte-compare them
+# with the cross-built references in rt3/build/ (modulo the 4-byte build
+# timestamp at offset 4).  Also compiles and runs the ANSI gate natively.
+#
+#   rt3/closure.sh            # full sweep
+#   CHUNKS="p_cparse p_code" rt3/closure.sh   # a subset
+set -e
+cd "$(dirname "$0")"
+RT3=$(pwd)
+S=${SCRATCH:-/tmp/rt3_closure}
+mkdir -p $S/native
+VOL=$S/ctool3.dsk
+VMD=$(readlink -f ../../int/tools/vmdrive.py)
+
+MODS=${CHUNKS:-"cpp cpy p_cparse p_code p_common p_local2 p_match p_order p_pftn p_reader p_scan p_trees a_asm a_asm1 a_asm2 lnk aopt"}
+
+./mkvol3.py --out $VOL > /dev/null
+# chunk the module list: PER modules per VM boot (default 3; the OS has
+# been seen to die -- #process cause 4Dh -- after a couple of big
+# compiles in one session, so PER=1 is the safe setting)
+PER=${PER:-3}
+# p_* modules compile with ct (-DKRONOS2 -DBUG4, as on the host); the rest with ck
+cmdfor() { case "$1" in p_*) echo "ct $1";; *) echo "ck $1";; esac; }
+set -- $MODS
+while [ $# -gt 0 ]; do
+  chunk="$(cmdfor $1)"; shift
+  [ $PER -ge 2 ] && [ $# -gt 0 ] && { chunk="$chunk;$(cmdfor $1)"; shift; }
+  [ $PER -ge 3 ] && [ $# -gt 0 ] && { chunk="$chunk;$(cmdfor $1)"; shift; }
+  echo "=== native: $chunk"
+  XD2=$VOL CMDS="cd /usr1/c3;$chunk" WAIT=400 LOG=$S/vm_$(echo $chunk | tr ' ;' '__').log \
+    python3 $VMD 2>&1 | grep -iE 'error|trap|cannot|not found' || true
+done
+if [ -z "$NOLINK" ]; then
+echo "=== native: relink + gate"
+XD2=$VOL CMDS="cd /usr1/c3;linkc3;cc anstest;anstest;cc cpptest;cpptest;cc fpnat;fpnat" WAIT=400 LOG=$S/vm_link.log \
+  python3 $VMD 2>&1 | grep -E 'FAIL|PASS|error|TRAP|cannot|^[A-G] ' || true
+fi
+
+echo "=== compare"
+python3 ../rt2/xdget.py $VOL /c3 $S/native --glob .o > /dev/null
+python3 ../rt2/xdget.py $VOL /c3 $S/native --glob .cod > /dev/null
+python3 cmpobj.py build $S/native $MODS

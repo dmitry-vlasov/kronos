@@ -106,6 +106,7 @@ char t21[ ALFSIZ ], t22[ ALFSIZ ], t23[ ALFSIZ + NCPS ];
 
 # define DROP '\376' 	/* special character not legal ASCII or EBCDIC */
 # define WARN DROP
+# define STRFY '\375'	/* ansi port: formal to be stringized (# param) */
 # define SAME 0
 # define MAXINC 12
 # define MAXFRE 14	/* max buffers of macro pushback */
@@ -129,9 +130,9 @@ char slotab[ ALFSIZ ];
 
 char buffer[ NCPS + BUFSIZ + BUFSIZ + NCPS ];
 #if kronos
-#	define symsiz 1000
+#	define symsiz 3000	/* ansi port: was 1000 */
 #else
-#	define symsiz 3000
+#	define symsiz 5000
 #endif
 
 struct symtab {
@@ -141,9 +142,9 @@ struct symtab {
 STATIC	struct symtab stab[ symsiz ];	/* SS. 04.May.87 the global var # 15 */
 
 #if kronos
-#	define SBSIZE 16000	/* SS. 13.02.87 was 36000 */
+#	define SBSIZE 60000	/* ansi port: was 16000 */
 #else
-#	define SBSIZE 36000
+#	define SBSIZE 120000
 #endif
 
 char	sbf[ SBSIZE ];
@@ -155,6 +156,9 @@ char *newp;
 char cinit;
 
 static char warnc = WARN;
+static char strfc = STRFY;	/* ansi port */
+STATIC int iftaken[MAXINC*4];	/* ansi port: #if group already had a true branch */
+STATIC int ifdepth = 0;
 int mactop, fretop;
 
 int plvl;	/* parenthesis level during scan for macro actuals */
@@ -209,6 +213,9 @@ STATIC	struct symtab *ifnloc;
 STATIC	struct symtab *ysysloc;
 STATIC	struct symtab *varloc;
 STATIC	struct symtab *lneloc;
+STATIC	struct symtab *elifloc, *errloc, *pragloc;	/* ansi port */
+char *ansiops();
+char *preexp();
 STATIC	struct symtab *ulnloc;
 STATIC	struct symtab *uflloc;
 STATIC	struct symtab *clsloc;
@@ -488,6 +495,29 @@ cotoken( p )
 		case '/':
 			for ( ;; )
 			{
+				if ( *p == '/' )	/* c99 port: line comment, up to (not including) the newline */
+				{
+					inp = p - 1;
+					dump();
+					++flslvl;
+					for ( ;; )
+					{
+						while ( *p != '\n' && *p != '\0' )
+							++p;
+						if ( *p == '\n' )
+							break;
+						if ( eob( p ) )
+						{
+							inp = p;
+							p = refill( p );
+						}
+						else
+							++p;	/* stray null byte */
+					}
+					outp = inp = p;
+					--flslvl;
+					goto again;
+				}
 				if ( *p++ == '*' )	/* comment */
 				{
 					incomm = 1;
@@ -653,11 +683,12 @@ cotoken( p )
 				* ignore formfeeds and vertical tabs
 				* which may be just before the SALT
 				*/
-				if ( *p == '\f' || *p == '\v' )
+				/* ansi port: blanks and tabs too -- `  #define' is a directive */
+				if ( *p == '\f' || *p == '\v' || *p == ' ' || *p == '\t' )
 				{
 					register char *s = p;
 
-					while ( *++s == '\f' || *s == '\v' )
+					while ( *++s == '\f' || *s == '\v' || *s == ' ' || *s == '\t' )
 						;
 					if ( *s == SALT )
 					{
@@ -1242,6 +1273,8 @@ dodef( p )		/* process '#define' */
 	passcom = sav_passcom;	/* restore to "real" value */
 	if ( psav[-1] == ' ' )	/* if token-string ended with a blank */
 		psav--;		/* then it is unnecessary - throw away */
+	if ( params )
+		psav = ansiops( oldsavch, psav );	/* ansi port: # and ## */
 	*psav++ = params;
 	*psav++ = '\0';
 	if ( ( cf = oldval ) != NULL )		/* redefinition */
@@ -1269,6 +1302,130 @@ dodef( p )		/* process '#define' */
 
 #define fasscan()	ptrtab = fastab + COFF
 #define sloscan()	ptrtab = slotab + COFF
+
+/*
+ * ansi port: pre-expansion of macro actuals, restricted to the common
+ * idiom -- an actual that is a single identifier naming an object-like
+ * macro is replaced by that macro's body (repeatedly, a few levels),
+ * unless the parameter is an operand of # in the body.  This is what
+ * makes  #define XSTR(x) STR(x)  and  #define XCAT(a,b) CAT(a,b)  work.
+ * (Reiser's cpp substitutes actuals verbatim and relies on the rescan;
+ * function-like macro calls inside actuals are still handled by the
+ * rescan, as before.)  actual[k] points just past the k-th text, which
+ * is preceded by a NUL; returns the new end of the actuals buffer.
+ */
+char *
+preexp( sp, actual, n, ca, calim )
+	struct symtab *sp;
+	char **actual;
+	int n;
+	char *ca, *calim;
+{
+	register char *cb, *ce, *s, *b;
+	register int k, lvl, len;
+	struct symtab *np;
+	char save;
+
+	for ( k = 0; k < n; ++k )
+	{
+		/* is parameter k+1 stringized anywhere in the body? */
+		s = sp->value - 1;	/* the byte before the params count */
+		b = s;
+		while ( b[-1] ) --b;	/* body start */
+		for ( ; b < s; ++b )
+			if ( b[0] == k + 1 && b[1] == STRFY ) break;
+		if ( b < s ) continue;	/* stringized: leave it verbatim */
+		for ( lvl = 0; lvl < 8; ++lvl )
+		{
+			ce = actual[k];
+			cb = ce;
+			while ( cb[-1] ) --cb;
+			while ( cb < ce && ( *cb == ' ' || *cb == '\t' ) ) ++cb;
+			while ( ce > cb && ( ce[-1] == ' ' || ce[-1] == '\t' ) ) --ce;
+			if ( cb == ce || !isid( *cb ) ) break;
+			for ( s = cb; s < ce && isid( *s ); ++s )
+				;
+			if ( s != ce ) break;	/* not a lone identifier */
+			save = *ce;
+			*ce = '\0';
+			np = lookup( cb, 0 );
+			*ce = save;
+			if ( np == sp || np == 0 || np->value == 0 ) break;
+			if ( ( np->value[-1] & 0xFF ) != 0 ) break;	/* takes params */
+			s = np->value - 1;
+			b = s;
+			while ( b[-1] ) --b;
+			len = s - b;
+			if ( ca + len + 2 >= calim )
+			{
+				pperror( "%s: actuals too long", sp->name );
+				return( ca );
+			}
+			*ca++ = '\0';
+			while ( b < s ) *ca++ = *b++;
+			actual[k] = ca;
+		}
+	}
+	return( ca );
+}
+
+/*
+ * ansi port: rewrite a stored macro body (formals already encoded as
+ * the byte pair <index> WARN) for the ANSI operators:
+ *    # formal   ->  <index> STRFY       (stringized at expansion)
+ *    a ## b     ->  ab                  (the texts abut; the rescan pastes)
+ * Text inside quotes is left alone.  Returns the new end of the body.
+ */
+char *
+ansiops( beg, end )
+	char *beg, *end;
+{
+	register char *s, *d;
+	register int c, quoc;
+	char *e;
+
+	s = d = beg;
+	quoc = 0;
+	while ( s < end )
+	{
+		c = *s;
+		if ( quoc )
+		{
+			if ( c == '\\' && s + 1 < end ) { *d++ = *s++; *d++ = *s++; continue; }
+			if ( c == quoc ) quoc = 0;
+			*d++ = *s++;
+			continue;
+		}
+		if ( c == '"' || c == '\'' )
+		{
+			quoc = c;
+			*d++ = *s++;
+			continue;
+		}
+		if ( c == '#' )
+		{
+			e = s + 1;
+			while ( e < end && *e == ' ' ) ++e;
+			if ( e < end && *e == '#' )	/* paste: drop it and the blanks */
+			{
+				++e;
+				while ( e < end && *e == ' ' ) ++e;
+				while ( d > beg && d[-1] == ' ' ) --d;
+				s = e;
+				continue;
+			}
+			if ( e + 1 < end && e[1] == WARN )	/* stringize a formal */
+			{
+				*d++ = e[0];
+				*d++ = STRFY;
+				s = e + 2;
+				continue;
+			}
+		}
+		*d++ = *s++;
+	}
+	return( d );
+}
 
 char *
 control( p )		/* find and handle preprocessor control lines */
@@ -1312,6 +1469,7 @@ control( p )		/* find and handle preprocessor control lines */
 			p = skipbl( p );
 			np = slookup( inp, p, 0 );
 			--flslvl;
+			iftaken[++ifdepth] = ( flslvl == 0 && np->value == 0 );
 			if ( flslvl == 0 && np->value == 0 )
 				++trulvl;
 			else
@@ -1326,6 +1484,7 @@ control( p )		/* find and handle preprocessor control lines */
 			p = skipbl( p );
 			np = slookup( inp, p, 0 );
 			--flslvl;
+			iftaken[++ifdepth] = ( flslvl == 0 && np->value != 0 );
 			if ( flslvl == 0 && np->value != 0 )
 				++trulvl;
 			else
@@ -1336,6 +1495,7 @@ control( p )		/* find and handle preprocessor control lines */
 		}
 		else if ( np == eifloc )	/* endif */
 		{
+			if ( ifdepth > 0 ) --ifdepth;
 			if ( flslvl )
 			{
 				if ( --flslvl == 0 )
@@ -1351,6 +1511,8 @@ control( p )		/* find and handle preprocessor control lines */
 			if ( flslvl )
 			{
 				if ( --flslvl != 0 )
+					++flslvl;
+				else if ( iftaken[ifdepth] )	/* ansi port: an #elif was true */
 					++flslvl;
 				else
 				{
@@ -1388,10 +1550,67 @@ control( p )		/* find and handle preprocessor control lines */
 			xline = lineno[ifno];
 #endif
 			if ( flslvl == 0 && yyparse() )
+			{
 				++trulvl;
+				iftaken[++ifdepth] = 1;
+			}
 			else
+			{
 				++flslvl;
+				iftaken[++ifdepth] = 0;
+			}
 			p = newp;
+		}
+		else if ( np == elifloc )	/* ansi port: elif */
+		{
+			if ( flslvl == 0 )	/* leaving a true branch */
+			{
+				if ( trulvl == 0 )
+					pperror( "If-less elif", 0 );
+				else
+				{
+					++flslvl;
+					--trulvl;
+				}
+				/* the rest of the line is skipped below */
+			}
+			else if ( flslvl == 1 && !iftaken[ifdepth] )
+			{
+				/* the enclosing context is true: evaluate */
+				newp = p;
+				--flslvl;
+				if ( yyparse() )
+				{
+					++trulvl;
+					iftaken[ifdepth] = 1;
+					sayline();
+				}
+				else
+					++flslvl;
+				p = newp;
+			}
+			/* else: nested in a false region, or a branch was taken */
+		}
+		else if ( np == errloc )	/* ansi port: error */
+		{
+			if ( flslvl == 0 )
+			{
+				register char *s;
+				char msg[200];
+				register int n = 0;
+				s = p;
+				while ( *s == ' ' || *s == '\t' ) ++s;
+				while ( *s && *s != '\n' && n < 199 )
+				{
+					if ( eob( s ) ) { s = refill( s ); continue; }
+					msg[n++] = *s++;
+				}
+				msg[n] = '\0';
+				pperror( "#error %s", msg );
+			}
+		}
+		else if ( np == pragloc )	/* ansi port: pragma -- ignored */
+		{
 		}
 		else if ( np == lneloc )	/* line */
 		{
@@ -1671,6 +1890,7 @@ subst( p, sp )
 	static char match[] = "%s: argument mismatch";
 	register char *ca, *vp;
 	int params;
+	char *astart;	/* ansi port: start of the actual being collected */
 	char *actual[MAXFRM]; /* actual[n] is text of nth actual */
 	char acttxt[BUFSIZ]; /* space for actuals */
 
@@ -1732,6 +1952,7 @@ subst( p, sp )
 			for ( plvl = 1; plvl != 0; )
 			{
 				*ca++ = '\0';
+				astart = ca;
 				for ( ;; )
 				{
 					outp = inp = p;
@@ -1764,11 +1985,19 @@ subst( p, sp )
 						{
 							*inp = ' ';
 						}
+						/* ansi port: blanks around an actual are not part of it */
+						if ( ca == astart && ( *inp == ' ' || *inp == '\t' ) )
+						{
+							++inp;
+							continue;
+						}
 						*ca++ = *inp++;
 					}
 					if ( ca > &acttxt[BUFSIZ] )
 						pperror( "%s: actuals too long", sp->name );
 				}
+				while ( ca > astart && ( ca[-1] == ' ' || ca[-1] == '\t' ) )
+					--ca;	/* ansi port: trailing blanks */
 				if ( pa >= &actual[MAXFRM] )
 					ppwarn( match, sp->name );
 				else
@@ -1802,6 +2031,7 @@ subst( p, sp )
 			*pa++ = "" + 1;	/* null string for missing actuals */
 		--flslvl;
 		fasscan();
+		ca = preexp( sp, actual, pa - actual, ca, acttxt + BUFSIZ );
 	}
 	for ( ;; )	/* push definition onto front of input stack */
 	{
@@ -1826,6 +2056,31 @@ subst( p, sp )
 				}
 				*--p = *ca;
 			}
+		}
+		else if ( *vp == strfc )	/* ansi port: insert "actual" */
+		{
+			register char *cb, *ce;
+			ca = actual[*--vp - 1];	/* points just PAST the text */
+			ce = ca;
+			cb = ca;
+			while ( cb[-1] ) --cb;		/* back to the leading NUL */
+			while ( cb < ce && ( *cb == ' ' || *cb == '\t' ) ) ++cb;
+			while ( ce > cb && ( ce[-1] == ' ' || ce[-1] == '\t' ) ) --ce;
+			if ( bob( p ) ) { outp = inp = p; p = unfill( p ); }
+			*--p = '"';
+			while ( ce > cb )
+			{
+				--ce;
+				if ( bob( p ) ) { outp = inp = p; p = unfill( p ); }
+				*--p = *ce;
+				if ( *ce == '"' || *ce == '\\' )
+				{
+					if ( bob( p ) ) { outp = inp = p; p = unfill( p ); }
+					*--p = '\\';
+				}
+			}
+			if ( bob( p ) ) { outp = inp = p; p = unfill( p ); }
+			*--p = '"';
 		}
 		else
 			break;
@@ -1918,6 +2173,7 @@ main( argc, argv )
 	while ( c = *p++ )
 		( fastab + COFF)[c] |= CB;
 	( fastab + COFF )[warnc] |= WB | SB;
+	( fastab + COFF )[strfc] |= WB | SB;	/* ansi port */
 	( fastab + COFF )['\0'] |= CB | QB | SB | WB;
 	for ( i = ALFSIZ; --i >= 0; )
 		slotab[i] = fastab[i] | SB;
@@ -1985,6 +2241,13 @@ main( argc, argv )
 					continue;
 				}
 				*prund++ = argv[i] + 2;
+				continue;
+			case 'o':	/* host-port: output file (pristine writes stdout only) */
+				if ( NULL == ( fout = fopen( argv[++i], WRITE ) ) )
+				{
+					fprintf( stderr, "\ncpp: can't create %s\n", argv[i] );
+					exit(2);
+				}
 				continue;
 			case 'I':
 				if ( nd > MAXINC - 4 )
@@ -2083,6 +2346,9 @@ main( argc, argv )
 	ifnloc = ppsym( "ifndef" );
 	ifloc = ppsym( "if" );
 	lneloc = ppsym( "line" );
+	elifloc = ppsym( "elif" );	/* ansi port */
+	errloc = ppsym( "error" );
+	pragloc = ppsym( "pragma" );
 	clsloc = ppsym( "class" );
 	idtloc = ppsym( "ident" );
 	for ( i = sizeof( macbit ) / sizeof( macbit[0] ); --i >= 0; )
@@ -2105,6 +2371,10 @@ main( argc, argv )
 # endif
 	ulnloc = stsym( "__LINE__" );
 	uflloc = stsym( "__FILE__" );
+	stsym( "__STDC__" );	/* ansi port */
+	stsym( "__func__=\"?\"" );	/* c99: no per-function name here */
+	stsym( "__DATE__=\"??? ?? ????\"" );
+	stsym( "__TIME__=\"??:??:??\"" );
 
 	tf = fnames[ifno];
 	fnames[ifno] = "command line";

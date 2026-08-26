@@ -14,13 +14,13 @@
 #define	EXTVAR	1000	/* external variables		*/
 #define	EXTFUN	1000	/* external functions		*/
 #endif
-#define JUMPLAB 500	/* jump labels in one function	*/
-#define	DATLAB	500	/* .dat & .equ labels in module	*/	
+#define JUMPLAB 4000	/* jump labels in one function (ansi port: was 500 -- metamath) */
+#define	DATLAB	4000	/* .dat & .equ labels in module (ansi port: was 500 -- metamath help texts) */	
 
 #define PRTABSIZE 256
 /* Note: only 128 is needed for Kronos 2 */
 
-#define	MAXIDENT 15	/* no. of significant symbols in names	*/
+#define	MAXIDENT 31	/* no. of significant symbols in names (ansi port: was 15 -- .o name fields are MAXIDENT+1 bytes, so the K&R world's tools/objects (bin/*.knr, crts/build) stay at 15) */
 
 #define	HDSIZE	15	/* object file header size */
 #define LHDSIZE 16	/* load file header size   */

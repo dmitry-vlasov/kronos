@@ -165,15 +165,18 @@ struct symtab {   /* SS. 16.mai 86 we must take it from Pass1 */
 
  char sclass;  /* storage class */
  char slevel;  /* scope level */
- char sflags;  /* flags for set, use, hidden, mos, etc. */
+ int sflags;  /* flags for set, use, hidden, mos, etc. */ /* ansi port: int */
  int offset;   /* offset or value */
  short dimoff; /* offset into the dimension table */
  short sizoff; /* offset into the size table */
  short suse;   /* line number of last use of the variable */
+ short sproto;  /* ansi: dimtab index of the prototype, 0 = none */
 };
 
 extern struct symtab stab[]; /* SS. 16.mai 86  help from Pass1 */
 
+# define SDECOR 0200 /* ansi: see mfile1.h */
+# define SCHARV 0400
 # define NONAME 040000
 
 # define TBUSY 01000

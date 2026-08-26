@@ -124,7 +124,17 @@ extern int GlobVar(), GlobFun(), ExtVar(), ExtFun(), Label(), DLabel();
 
 extern void error();
 
-extern FILE * fptext, * fpcode, * fpinit, * fpobj, *fpallo;
+extern FILE * fptext, * fpcode, * fpinit, * fpobj, *fpallo, *fpdefer;
+extern int pcd;
+/* ansi port: TWO-PHASE MODULE INITIALIZATION.  Procedure 0 (run by the
+   loader when the module is loaded) keeps only the allocations of the
+   global aggregates; the initializer blocks (.inb/.ine) go to a per-module
+   procedure _modinit which proc 0 registers with the runtime (_reginit);
+   _main runs them all (_runinit) before main().  Cross-module address
+   initializers (`T *p = &other_module_array[3]') were otherwise a
+   load-order lottery -- an import cycle (metamath mmdata<->mminou) made
+   them fail for sure. */
+int defer_on = 1;
 
 static FILE * fp;
 static int * pcpnt;
@@ -447,7 +457,11 @@ union {
      if (FP_buf.f == 0.0)
       putb(LI0);
      else {
-#if unix
+#if unix && defined(KRONOS_NS32000_FP)
+      /* ansi port: the 1987 cross host (NS32000) needed the exponent
+         rebased; the VM and the FPGA use plain IEEE single -- adding
+         KRONOS_BIT made every host-assembled float literal 4x too big
+         (found by tests/ansi/anstest.c: (int)7.9 == 31). */
       FP_buf.i += KRONOS_BIT;
 #endif
       putb (LIW);
@@ -625,6 +639,14 @@ static void p_dir ()
   case 'i':
    if (!strncmp(lp, "inb", 3)) {
     fp = fpinit;
+    if (defer_on) {
+     if (loc & L_INIT)
+      uerror(".inb/.alb conflict");
+     loc |= L_INIT;
+     fp = fpdefer;
+     pcpnt = & pcd;
+     return;
+     }
    initbegin:
     if (loc & L_INIT)
      uerror(".inb/.alb conflict");
@@ -1139,7 +1161,7 @@ int heapkb = 0;   /* asm -h <KB>: override the _main template's C heap
                      binary: kmm + set100k needs ~24000 on the 32MB
                      board (the verifier slurps the whole .mm file). */
 
-#define  MAINLEN_MEM 41
+#define  MAINLEN_MEM 43
 
 static char * main_proc_mem [MAINLEN_MEM] = {
  " .fun  _main ",
@@ -1159,6 +1181,8 @@ static char * main_proc_mem [MAINLEN_MEM] = {
  " la errno ", /* in clib */
  " .void _stargs ",
  " cx _stargs ", /* Modula function */
+ " .void ",
+ " cx _runinit ", /* ansi port: the registered module initializers */
  " entr  5 ",  /* SS. 19.Nov.87 was 4 */
  " llw 7 ",  /* SS. 19.Nov.87 was 6 */
  " llw 6 ",  /* SS. 19.Nov.87 was 5 */
@@ -1189,7 +1213,7 @@ static char * main_proc_mem [MAINLEN_MEM] = {
  " cx _main ",
  " .ine " };
 
-#define  MAINLENGTH 29
+#define  MAINLENGTH 31
 
 static char * main_proc [MAINLENGTH] = {
  " .fun  _main ",
@@ -1209,6 +1233,8 @@ static char * main_proc [MAINLENGTH] = {
  " la errno ", /* in clib */
  " .void _stargs ",
  " cx _stargs ", /* Modula function */
+ " .void ",
+ " cx _runinit ", /* ansi port: the registered module initializers */
 /* 2026 Tier-2 E-stack call: _getargs is C (clib.c), rebuilt with m2calls --
    push both args and call; its li 0/store prologue spills them. */
  " llw 7 ",  /* SS. 19.Nov.87 was 6 */
@@ -1254,6 +1280,35 @@ char msg[100];
   }
 
  if (nerrors) return;
+
+ if (pcd > 0) {  /* ansi port: the deferred initializers -> _modinit, registered from proc 0 */
+  char cbuf[512];
+  int fd, n, k;
+  defer_on = 0;
+  loc = 0;
+  strcpy (line, " .sfn _modinit "); procline ();
+  strcpy (line, " entr 1 "); procline ();
+  fp = fpcode;
+  pcpnt = & pc;
+  fflush (fpdefer);
+  fd = fileno (fpdefer);
+  lseek (fd, 0L, 0);
+  while ((n = read (fd, cbuf, sizeof cbuf)) > 0)
+   for (k = 0; k < n; k ++)
+    putb (cbuf[k]);
+  strcpy (line, " rtn "); procline ();
+  strcpy (line, " .end _modinit "); procline ();
+  strcpy (line, " .inb "); procline ();
+  strcpy (line, " entr 5 "); procline ();
+  strcpy (line, " lpc _modinit "); procline ();
+  strcpy (line, " stot "); procline ();
+  strcpy (line, " li 6 "); procline ();
+  strcpy (line, " decs "); procline ();
+  strcpy (line, " .void "); procline ();
+  strcpy (line, " cx _reginit "); procline ();
+  strcpy (line, " .ine "); procline ();
+  }
+ defer_on = 0;  /* the _main template's own .inb stays in proc 0 */
 
  if (nmain) {
   loc = 0;

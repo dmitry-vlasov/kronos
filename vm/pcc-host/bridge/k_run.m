@@ -159,11 +159,31 @@ END klseek;
 PROCEDURE kunlink(pn: FileName): INTEGER;
 BEGIN
   BIO.unlink(pn);
-  IF BIO.done THEN RETURN ok ELSE RETURN fail END;
+  IF BIO.done THEN RETURN ok END;
+  IF errnro # NIL THEN errnro^ := BIO.error END;
+  RETURN fail
 END kunlink;
 
+(* 2026-08: rename = link the open file under the new name, unlink the old
+   one; an existing target is replaced (ANSI semantics) *)
 PROCEDURE krename(pno,pnn: FileName): INTEGER;
-BEGIN RETURN fail END krename;
+  VAR f: BIO.FILE;
+BEGIN
+  BIO.open(f, pno, "r");
+  IF NOT BIO.done THEN
+    IF errnro # NIL THEN errnro^ := BIO.error END; RETURN fail
+  END;
+  BIO.unlink(pnn);
+  BIO.link(f, pnn, "");
+  IF NOT BIO.done THEN
+    IF errnro # NIL THEN errnro^ := BIO.error END; BIO.close(f); RETURN fail
+  END;
+  BIO.close(f);
+  BIO.unlink(pno);
+  IF BIO.done THEN RETURN ok END;
+  IF errnro # NIL THEN errnro^ := BIO.error END;
+  RETURN fail
+END krename;
 
 PROCEDURE kchd(pn: FileName): INTEGER;
 BEGIN RETURN fail END kchd;

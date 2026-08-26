@@ -28,15 +28,19 @@ $CC -I. libr.c  -o "$OUT/libr"
 $CC -I. c.c     -o "$OUT/c"
 echo "  -> asm clink libr c"
 
-stage "docpp: C preprocessor"
+stage "docpp: C preprocessor (ANSI: #elif #error #pragma # ## __STDC__)"
 cd "$ROOT/docpp"
-$CC -Dkronos -DexcII -I. cpp.c cpy.c -o "$OUT/cpp"
+# -funsigned-char: cpp indexes its class tables with chars >= 0200 (the
+# formal markers WARN/STRFY), as on Kronos where char is unsigned
+$CC -funsigned-char -Dkronos -DexcII -I. cpp.c cpy.c -o "$OUT/cpp"
 echo "  -> cpp"
 
-stage "dopcc: the C compiler proper"
+stage "dopcc: the C compiler proper (ANSI C89 front end, see ANSI-FRONTEND.md)"
 cd "$ROOT/dopcc"
+# cparse.c is the hand-written recursive-descent parser that replaced the
+# yacc cgram.c (kept in the tree for reference only)
 $CC -DKRONOS2 -DBUG4 -I. \
-    cgram.c code.c local2.c common.c match.c order.c \
+    cparse.c code.c local2.c common.c match.c order.c \
     reader.c trees.c pftn.c scan.c -o "$OUT/pcc"
 echo "  -> pcc"
 

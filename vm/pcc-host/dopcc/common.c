@@ -328,9 +328,28 @@ msgterm(){
 }
 
 
+/* ansi: messages added after the pccerr.msg file was generated */
+static char *ansimsg[] = {
+ "too few arguments to function %s",       /* 132 */
+ "too many arguments to function %s",      /* 133 */
+ "prototype mismatch for function %s",     /* 134 */
+ "parameter name omitted",                 /* 135 */
+ "arithmetic on void pointer",             /* 136 */
+ "declaration after statement",            /* 137 */
+ "bad parameter declaration",              /* 138 */
+ "too many parameters (limit %d)",         /* 139 */
+ };
+# define ANSIMSG0 132
+# define ANSIMSGN 8
+
 char *
 msgget (code, message) int code; char *message; {
  register int beg, end, num, temp;
+
+ if( code >= ANSIMSG0 && code < ANSIMSG0+ANSIMSGN ){
+  strcpy( message, ansimsg[code-ANSIMSG0] );
+  return( message );
+  }
 
  if (nofile) {
   sprintf(message, "# %d", code);
@@ -368,7 +387,7 @@ where(c){ /* print location of error  */
 
 
  /* VARARGS1 */
-uerror( code, a )  { /* nonfatal error message */
+uerror( code, a ) long a; { /* nonfatal error message -- ansi port: long a: a %s arg is a pointer (64-bit host) */
  /* the routine where is different for pass 1 and pass 2;
  /*  it tells where the error took place */
 char msgbuf[80];
@@ -387,7 +406,7 @@ char msgbuf[80];
 
 
  /* VARARGS1 */
-cerror( code, a, b, c ) { /* compiler error: die */
+cerror( code, a, b, c ) long a, b, c; { /* compiler error: die */
 char msgbuf[80];
  where('c');
  if( nerrors && nerrors <= 30 ){ /* give the compiler the benefit of the doubt */
@@ -409,7 +428,7 @@ int Wflag = 0;    /* Non-zero means do not print warnings */
 
 
  /* VARARGS1 */
-werror( code, a, b ) {  /* warning */
+werror( code, a, b ) long a, b; {  /* warning */
 char msgbuf[80];
 
  ++nwarnings;  /* SS. 29.dec.86  count warnings too */

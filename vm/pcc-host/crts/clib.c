@@ -186,6 +186,9 @@ void _cleanup();
 
 void exit(v)
 {
+#ifdef ANSICLIB
+ _atexit_run();	/* ansi port: the atexit() handlers, last registered first */
+#endif
  _cleanup();
  _exit(v);
 }
@@ -254,6 +257,21 @@ static struct store * allocp;  /*search ptr*/
 static struct store * alloct;  /*arena top*/
 static struct store allocx;  /* for realloc */
 
+#ifdef MTRACE
+/* walk the arena chain: "W <blocks> <busy>" -- a busy block turning idle
+   without a free() call is a clobbered header (mtrace_check.py) */
+static void _mtwalk()
+{
+ register struct store *p; int n = 0, b = 0;
+ if (allocs == 0) return;
+ for (p = allocs; ; p = p->ptr) {
+  n++; if (testbusy(*p)) b++;
+  if (p == alloct || p->ptr <= p || n > 100000) break;
+ }
+ fprintf(stderr, "W %d %d\n", n, b);
+}
+#endif
+
 char *
 malloc(nw)
 unsigned nw;
@@ -271,6 +289,9 @@ unsigned nw;
   sbusy(allocs[0]);
   sbusy(allocs[1]);
  }
+#ifdef MTRACE
+ _mtwalk();
+#endif
  nw = ((nw - 1 + sizeof(struct store)*2)/sizeof(struct store)) * sizeof(struct store);
  assert(allocp>=allocs && allocp<=alloct);
 /* assert(allock()); */
@@ -328,6 +349,9 @@ found:
  }
  p->ptr = allocp;
  sbusy(*p);
+#ifdef MTRACE
+ fprintf(stderr, "M %u %lx\n", nw, (long)(char *)(p+1));
+#endif
 
  return((char *)(p+1));
 }
@@ -340,9 +364,28 @@ char *ap;
 {
  register struct store *p;
 
+#ifdef MTRACE
+ _mtwalk();
+ if (ap != 0 && allocs != 0 && ap < (char *)allocs)	/* static area: show what it is */
+  fprintf(stderr, "F %lx [%lx %lx %lx %lx]\n", (long)ap, ((long *)ap)[0], ((long *)ap)[1], ((long *)ap)[2], ((long *)ap)[3]);
+ else
+  fprintf(stderr, "F %lx\n", (long)ap);
+#endif
+#ifdef ANSICLIB
+ if (ap == 0) return;	/* ansi: free(NULL) is a no-op */
+#endif
  p = ((struct store *)ap)-1;
 
+#ifdef ANSICLIB
+ /* ansi: a pointer from outside the arena is reported, not fatal */
+ if (!(p>=allocs[1].ptr&&p<=alloct)) {
+  fprintf(stderr, "free: pointer %lx outside the arena %lx..%lx ignored\n",
+   (long)ap, (long)allocs[1].ptr, (long)alloct);
+  return;
+ }
+#else
  assert(p>=allocs[1].ptr&&p<=alloct);
+#endif
 /* assert(allock()); */
  allocp = p;
  assert(testbusy(*p));
@@ -359,6 +402,12 @@ unsigned  nbytes;
  unsigned short   ons;
  unsigned short   ns;
 
+#ifdef MTRACE
+ fprintf(stderr, "R %lx %u\n", (long)p, nbytes);
+#endif
+#ifdef ANSICLIB
+ if (p == 0) return(malloc(nbytes));	/* ansi: realloc(NULL, n) is malloc(n) */
+#endif
  xp = (struct store *)p;
  ns = (nbytes + sizeof(struct store) - 1)/sizeof(struct store);
  ons = xp[-1].ptr - xp;
@@ -3827,6 +3876,7 @@ register int c;
  return(c);
 }
 
+#ifndef ANSICLIB	/* ansi port: ansi.c supplies strtod/atof (the 1988 ones return 0 natively) */
 /* atof.c  */
 
 /*
@@ -4013,6 +4063,7 @@ register char *p;
  }
  return (neg_val ? -fl_val : fl_val); /* apply sign */
 }
+#endif /* !ANSICLIB */
 /* atoi.c  */
 
 #define ATOI
@@ -4057,6 +4108,7 @@ char * p;
  return ((long) atoi(p));
 }
 
+#ifndef ANSICLIB	/* ansi port: ansi.c supplies strtod/atof (the 1988 ones return 0 natively) */
 /* strtod.c  */
 
 /*
@@ -4245,6 +4297,7 @@ register char *p;
  }
  return (neg_val ? -fl_val : fl_val); /* apply sign */
 }
+#endif /* !ANSICLIB */
 
 #undef STRTOD
 #define STRTOD 0
@@ -4863,3 +4916,7 @@ rand() {
 
  return (randx = (randx * 32719 + 3) % 32749);
 }
+
+#ifdef ANSICLIB
+#include "ansi.c"	/* ansi port: the C89 functions the 1988 library lacked */
+#endif

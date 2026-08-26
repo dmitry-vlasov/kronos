@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include "preCompiled.h"
 #include "Disks.h"
 #include "Memory.h"
@@ -35,10 +36,29 @@ ULONG __stdcall ThreadProc(void* pParam)
 static dword lnFF[64]; // enough for width=1920
 
 
+int g_watch_addr = -1;
+void (*g_watch_hook)(int addr, int oldv, int newv) = 0;
+static VM* g_watch_vm = 0;
+static void watch_trampoline(int a, int o, int n) { if (g_watch_vm) g_watch_vm->WatchHit(a, o, n); }
+
+void VM::WatchHit(int a, int o, int n)
+{
+    static int hits = 0;
+    if (++hits > 40) return;
+    printf("\nWATCH %06X: %08X -> %08X\n", a, o, n);
+    ShowRegisters();
+    printf("\ncode[PC-12..PC+3]:");
+    for (int k = -12; k < 4; k++) printf(" %02X", code[PC + k]);
+    printf("\n");
+}
+
 VM::VM(int nMemorySizeBytes, SioMouse* mouse, Console* con) : 
     mem(nMemorySizeBytes),
     igd(&mem, mouse, con)
 {
+    // KRONOS_WATCH=<hex word address>: trace writes to one memory word
+    g_watch_vm = this;
+    if (getenv("KRONOS_WATCH")) { g_watch_addr = (int)strtol(getenv("KRONOS_WATCH"), 0, 16); g_watch_hook = watch_trampoline; }
     F = 0;
     G = 0;
     L = 0;

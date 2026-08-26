@@ -55,6 +55,8 @@ extern char *scnames();
 # define SREF 020
 # define SNONUNIQ 040
 # define STAG 0100
+# define SDECOR 0200 /* ansi: block-scope static whose name must be decorated (clashes) */
+# define SCHARV 0400 /* ansi: scalar declared char (stored as a word) */
 
 # ifndef FIXDEF
 # define FIXDEF(p)
@@ -77,11 +79,12 @@ struct symtab {
 
  char sclass;  /* storage class */
  char slevel;  /* scope level */
- char sflags;  /* flags for set, use, hidden, mos, etc. */
+ int sflags;  /* flags for set, use, hidden, mos, etc. */ /* ansi port: int */
  int offset;  /* offset or value */
  short dimoff; /* offset into the dimension table */
  short sizoff; /* offset into the size table */
  short suse;  /* line number of last use of the variable */
+ short sproto; /* ansi: dimtab index of the prototype, 0 = none */
  };
 
 
@@ -200,6 +203,7 @@ extern NODE
  *talloc(),
  *optim(),
  *strargs(),
+ *argcast(),  /* ansi: trees.c */
  *clocal();
 
 void prints ();
@@ -225,6 +229,7 @@ double atof();
 # define CHARCAST(x) (unsigned char)(x)
 # endif
 
+# define MAXPARAM 64 /* ansi: max parameters in a prototype */
 # define BCSZ 100 /* size of the table to save break and continue labels */
 #if unix
 # define SYMTSZ 20000  /* host-port: was 1300 -- clib.c overflows it (no guard) -> cerror(214) */
@@ -232,10 +237,10 @@ double atof();
 # define PARAMSZ 1000  /* host-port: was 150 */
 # define SWITSZ 2000  /* host-port: was 500 */
 #else
-# define SYMTSZ 800  /* SS 03.Mar.89 was 500;  */
-# define DIMTABSZ 1000  /* SS 03.Mar.89 was 800  */
-# define PARAMSZ 100
-# define SWITSZ 300  /* SS 03.Mar.89 was 150  */
+# define SYMTSZ 6000  /* native: pristine 800 overflows on clib.c (cerror 214); fits Kronos RAM */
+# define DIMTABSZ 12000  /* native: was 1000; ansi prototypes live here too (2+3n words each) */
+# define PARAMSZ 500  /* native: was 100 */
+# define SWITSZ 1000  /* native: was 300 */
 #endif
 
 /* special interfaces for yacc alone */

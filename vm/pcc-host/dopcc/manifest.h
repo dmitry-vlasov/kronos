@@ -134,7 +134,11 @@
 # define DSIZE CAST+1
 
 /* type names, used in symbol table building */
-# define TNULL PTR    /* pointer to UNDEF */
+# define TNULL (PTR|FARG) /* empty symbol-table slot (ansi: PTR|UNDEF is now `void *') */
+# define ISVOIDP(t) ((t) == PTR) /* ansi: pointer to void */
+/* ansi: extra tokens for the recursive-descent parser */
+# define QUAL 253   /* const, volatile, signed: type qualifier words (ignored) */
+# define ELLIPSIS 254 /* ... */
 # define TVOID FTN /* function returning UNDEF (for void) */
 # define UNDEF 0
 # define FARG 1
@@ -238,7 +242,7 @@
 
 /* table sizes */
 
-# define TREESZ 500 /* SS. 11.Feb.87 was 350, space for building parse tree */
+# define TREESZ 4000 /* ansi port: was 500 -- a long && chain of calls (metamath mmwtex.c) needs more */
 
 char *calloc();    /* SS. 28.nov.86 NB! was used(scan.c) but not declared*/
 char *hash();

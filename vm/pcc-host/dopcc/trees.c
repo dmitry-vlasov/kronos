@@ -77,6 +77,8 @@ int stwart;  /* for addressing names that are structure members or names */
 int curclass;  /* current storage class */
 
 
+static int enumretry = 0;  /* ansi: see buildtree */
+
 NODE *
 buildtree( o, l, r ) register NODE *l, *r; {
  register NODE *p, *q;
@@ -209,7 +211,18 @@ buildtree( o, l, r ) register NODE *l, *r; {
 
  p = block( o, l, r, INT, 0, INT );
 
+ /* ansi: enumerations are integers.  The K&R rules stay in force where
+    they accept the operands (byte-identical code for old programs);
+    where they would reject them, retry with the enums converted to int */
+ enumretry = (l != NIL && l->in.type == ENUMTY) || (r != NIL && r->in.type == ENUMTY);
  actions = opact(p);
+ if( actions == -1 ){
+  enumretry = 0;
+  if( l != NIL && l->in.type == ENUMTY ) p->in.left = l = makety( l, INT, 0, INT );
+  if( r != NIL && r->in.type == ENUMTY ) p->in.right = r = makety( r, INT, 0, INT );
+  actions = opact(p);
+  }
+ enumretry = 0;
 
  if( actions&LVAL ){ /* check left descendent */
   if( notlval(p->in.left) ) {
@@ -456,7 +469,11 @@ buildtree( o, l, r ) register NODE *l, *r; {
 
   case CALL:
    p->in.right = r = strargs( p->in.right );
+   p->in.right = r = argcast( l, r );  /* ansi: prototype conversions */
+   goto docall;
   case UNARY CALL:
+   argcast( l, NIL );  /* ansi: check the arity of a prototyped function */
+  docall:
    if( !ISPTR(l->in.type)) 
     uerror( 102 );  /* illegal function */
    p->in.type = DECREF(l->in.type);
@@ -711,15 +728,7 @@ chkpun(p) register NODE *p; {
  }
 #endif
 
- if( t1==ENUMTY || t2==ENUMTY ) { /* check for enumerations */
-  if( logop( p->in.op ) && p->in.op != EQ && p->in.op != NE ) {
-   uerror( 105 );  /* illegal comparison of enums */
-   return;
-   }
-  if( t1==ENUMTY && t2==ENUMTY && p->in.left->fn.csiz==p->in.right->fn.csiz ) return;
-  werror( 12, opst[p->in.op] ); /* enum type clash, operator %s */
-  return;
-  }
+ if( t1==ENUMTY || t2==ENUMTY ) return; /* ansi: enumerations are integers */
 
  if( ISPTR(t1) || ISARY(t1) ) q = p->in.right;
  else q = p->in.left;
@@ -731,6 +740,7 @@ chkpun(p) register NODE *p; {
    }
   }
  else {
+  if( ISVOIDP(t1) || ISVOIDP(t2) ) return; /* ansi: void * mixes with any pointer */
   d1 = p->in.left->fn.cdim;
   d2 = p->in.right->fn.cdim;
   for( ;; ){
@@ -902,8 +912,13 @@ convert( p, f )  register NODE *p; {
 
  q = (f==CVTL)?p->in.left:p->in.right;
 
- r = block( PMCONV,
-  q, bpsize(f==CVTL?p->in.right:p->in.left), INT, 0, INT );
+ if( ISVOIDP( (f==CVTL?p->in.right:p->in.left)->in.type ) )
+  uerror( 136 );  /* ansi: arithmetic on void pointer */
+ {	/* native-port: split the call -- E-stack convention depth (131) */
+ register NODE *bp;
+ bp = bpsize(f==CVTL?p->in.right:p->in.left);
+ r = block( PMCONV, q, bp, INT, 0, INT );
+ }
 #ifndef BUG1
  if( bdebug > 1 ) printf( "end of convert():\n" );
 #endif
@@ -1028,7 +1043,9 @@ ptmatch(p)  register NODE *p; {
      break;
      }
  case COLON:
-  {  if( t1 != t2 ) 
+  {  if( ISVOIDP(t1) && ISPTR(t2) ){ t = t2; d = d2; s = s2; }  /* ansi */
+     else if( ISVOIDP(t2) && ISPTR(t1) ) ;
+     else if( t1 != t2 ) 
    uerror( 108 );  /* illegal types in : */
      break;
      }
@@ -1410,6 +1427,7 @@ opact( p )  NODE *p; {
   else if( (mt1&MINT) && (mt2&MPTR) ) return( TYPR+CVTL );
 
   }
+ if( enumretry ) return( -1 );  /* ansi: let buildtree retry with the enums as ints */
  uerror( 112, opst[o] );  /* operands of %s have incompatible types */
  return( NCVT );
  }
@@ -1533,6 +1551,12 @@ p2tree(p) register NODE *p; {
   else if( p->tn.rval >= 0 ) /* copy name from exname */
 /* MK 20.10.86 BACK to original static names  */
 
+   if( stab[p->tn.rval].sclass == STATIC && (stab[p->tn.rval].sflags & SDECOR) ){
+    char dnam[64];  /* ansi port: block-scope static, see globalname() */
+    sprintf( dnam, "%s$%d", stab[p->tn.rval].sname, stab[p->tn.rval].offset );
+    p->in.name = tstr( dnam );
+    }
+   else
    p->in.name = tstr(stab[p->tn.rval].sname);
   else {
    char temp[32];
@@ -1565,3 +1589,66 @@ p2tree(p) register NODE *p; {
  if( ty == BITYPE ) p2tree( p->in.right );
  }
 
+
+
+/*
+ * ansi: argcast -- convert the arguments of a call to a prototyped
+ * function to the parameter types, as if by assignment, and check the
+ * argument count.  l is the function designator, r the argument list
+ * (a left-deep CM tree, or NIL for a call without arguments).  Only
+ * direct calls of a named function carry a prototype (there is no room
+ * for one in a pointer type).  Returns the (rewritten) argument list.
+ */
+NODE *
+argcast( l, r ) NODE *l, *r; {
+ register struct symtab *sp;
+ register i, n, pr;
+ NODE **slot[MAXPARAM];
+ NODE *q, *np, *a;
+ int nargs;
+ TWORD t;
+
+ if( l->in.op != UNARY AND || l->in.left->in.op != NAME ) return( r );
+ if( l->in.left->tn.rval < 0 || l->in.left->tn.rval == NONAME ) return( r );
+ sp = &stab[l->in.left->tn.rval];
+ if( (pr = sp->sproto) == 0 ) return( r );
+ n = dimtab[pr];
+
+ /* find the argument slots of the left-deep CM list */
+ nargs = 0;
+ if( r != NIL ){
+  NODE *cm[MAXPARAM];
+  int k = 0;
+  for( q = r; q->in.op == CM && k < MAXPARAM; q = q->in.left ) cm[k++] = q;
+  /* q is the first argument; cm[k-1] is the innermost CM */
+  if( k == 0 ) { slot[0] = &r; nargs = 1; }
+  else {
+   slot[0] = &cm[k-1]->in.left;
+   for( i = 0; i < k && nargs < MAXPARAM-1; ++i )
+    slot[++nargs] = &cm[k-1-i]->in.right;
+   ++nargs;
+   }
+  }
+
+ if( nargs < n ) uerror( 132, sp->sname );  /* too few arguments */
+ else if( nargs > n && !dimtab[pr+1] ) uerror( 133, sp->sname );  /* too many */
+
+ for( i = 0; i < nargs && i < n; ++i ){
+  t = dimtab[pr+2+3*i];
+  a = *slot[i];
+  if( a->in.op == STARG ) continue;  /* structure by value: already handled */
+  if( t == STRTY || t == UNIONTY ) continue;
+  if( a->in.type == t ) continue;  /* nothing to convert */
+  np = block( NAME, NIL, NIL, t, dimtab[pr+3+3*i], dimtab[pr+4+3*i] );
+  np->tn.rval = NONAME;
+  np->tn.lval = 0;
+  q = buildtree( ASSIGN, np, a );
+  if( q->in.op == ASSIGN ){
+   *slot[i] = q->in.right;
+   q->in.left->in.op = FREE;
+   q->in.op = FREE;
+   }
+  else *slot[i] = q;  /* rewritten to something else: keep it whole */
+  }
+ return( r );
+ }

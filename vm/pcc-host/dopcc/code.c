@@ -141,6 +141,7 @@ efcode(){  /* code for the end of a function */
 
 
 int ftlab1;
+extern int varargfn;  /* ansi: the function being defined has a `...' prototype (cparse.c) */
 
 bfcode( a, n ) int a[]; {
 
@@ -183,7 +184,7 @@ bfcode( a, n ) int a[]; {
 
  ftlab1 = getlab();
 
- if ( m2calls && n >= 8 ){ /* 2026 Tier-2: varargs (va_dcl declares 31
+ if ( m2calls && (n >= 8 || varargfn) ){ /* 2026 Tier-2: varargs (va_dcl declares 31
    params) or huge arity -- spill the WHOLE E-stack so every pushed actual
    lands contiguously after L+4, byte-identical to the old memory
    convention.  Fixed-arity functions (n <= 7) instead pop params with a
@@ -195,7 +196,7 @@ bfcode( a, n ) int a[]; {
 
 /* tbl */ printf("\tentr\tM%d\n", ftlab1); /* reserve space for locals */
 
- if ( m2calls && n >= 1 && n <= 7 ){
+ if ( m2calls && n >= 1 && n <= 7 && !varargfn ){
   /* caller pushed args RIGHT-to-left, so param 1 is on top: pop into
      L+5.. in declaration order.  After entr, S already covers the slots. */
   for( i = 0; i < n; ++i )
@@ -229,6 +230,11 @@ bfcode( a, n ) int a[]; {
 /* tbl */  printf( "\tpcop\t%d\n", autooff/32 );
   }
  }
+
+ /* ansi: a `...' function receives an unknown number of actuals, all
+    stored by the caller from L+5 upwards -- keep the locals clear of
+    them by reserving what K&R varargs.h declared: 31 parameter words */
+ if( varargfn && n < 31 ) autooff += (31 - n) * 32;
 
  /* SS. 28.sep.88 save offset value after processing args. Used later 
    in the eobl2() to compute the correct number for "entr" instr. (we
@@ -401,7 +407,9 @@ genswitch(p,n) register struct sw *p;{
 globalname(p) register struct symtab *p; 
 {
 /* MK 20.10.86 STATIC names back to original */
-    if (p->sclass == EXTDEF || p->sclass == STATIC)
+    if (p->sclass == STATIC && (p->sflags & SDECOR))
+/* tbl */ printf("%s$%d\n", p->sname, p->offset); /* ansi port: block-scope statics are module-wide in the assembler: make a clashing name unique */
+    else if (p->sclass == EXTDEF || p->sclass == STATIC)
 /* tbl */ printf("%s\n", p->sname);
 
 }
@@ -510,7 +518,7 @@ clocal(p) NODE *p; {
   Novosibirsk: in case of "(char **) c",where c is array of char,
   the PCONV node was removed. To fix the bug we must test that the
   p->in.type is not PTR PTR char. Added "&& !ISPTR(..."  */
-  if( ISCHAR(BTYPE(m)) && !ISPTR(DECREF(m)) ){ 
+  if( ISVOIDP(m) || (ISCHAR(BTYPE(m)) && !ISPTR(DECREF(m))) ){ /* ansi: void * too */
    if( (isfpreg(l) && ischarary(stab[l->tn.stalign].stype))
          || (l->in.op==MINUS && isfpreg(l->in.left)
       && ischarary(stab[l->in.left->tn.stalign].stype)) )
@@ -536,7 +544,8 @@ clocal(p) NODE *p; {
   /* and now check all remaining situations */
 
   if( (ISCHAR(DECREF(m)) || ISCHAR(DECREF(ml)))
-   || (ischarary(DECREF(m)) || ischarary(DECREF(ml))) )
+   || (ischarary(DECREF(m)) || ischarary(DECREF(ml)))
+   || ISVOIDP(m) || ISVOIDP(ml) )  /* ansi: void * is a byte address */
     break;
 
   /* pointers,except char *, all have the same representation; 

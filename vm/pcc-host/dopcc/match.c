@@ -479,6 +479,7 @@ ttype( t, tword ) TWORD t; { /* F2 */
   do {
    t = DECREF(t);
   } while ( ISARY(t) );
+  if( t == UNDEF ) t = CHAR; /* ansi: void * has the char * representation */
    /* arrays that are left are usually only
       in structure references... */
   return( ttype( t, tword&(~TPTRTO) ) );

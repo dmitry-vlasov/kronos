@@ -89,10 +89,16 @@ MEMORY::reference MEMORY::operator[](int n)
 }
 
 
+// KRONOS_WATCH=<hex word address>: report every write that changes that word
+extern int g_watch_addr;
+extern void (*g_watch_hook)(int addr, int oldv, int newv);
+
 inline void MEMORY::reference::operator=(int i)
 {
     if (p == null)
         return;
+    if (g_watch_addr >= 0 && p == mem.data + g_watch_addr && *p != i && g_watch_hook)
+        g_watch_hook(g_watch_addr, *p, i);
     *p = i;
 }
 
@@ -101,7 +107,10 @@ inline void MEMORY::reference::operator=(const MEMORY::reference& source)
 {
     if (p == null)
         return;
-    *p = int(source);
+    int v = int(source);
+    if (g_watch_addr >= 0 && p == mem.data + g_watch_addr && *p != v && g_watch_hook)
+        g_watch_hook(g_watch_addr, *p, v);
+    *p = v;
 }
 
 

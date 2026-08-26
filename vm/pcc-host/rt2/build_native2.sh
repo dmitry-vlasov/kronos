@@ -15,6 +15,13 @@
 # toolchain module -- never -w (multi-module programs; R11 is single-
 # program only).
 set -e
+# FROZEN 2026-08-26: dopcc/ has become the ANSI front end (cparse.c,
+# prototypes, a wider struct symtab) -- rt2's pristine p_cgram/p_pftn/... can
+# no longer be mixed with it.  The /c2 world stays as built; the live
+# toolchain is rt3/ (build_native3.sh).  Set RT2_FORCE=1 to run anyway.
+if [ -z "$RT2_FORCE" ]; then
+  echo "rt2/build_native2.sh is frozen: dopcc/ is now the ANSI compiler; use rt3/build_native3.sh (RT2_FORCE=1 overrides)"; exit 1
+fi
 cd "$(dirname "$0")"
 RT2=$(pwd)
 B=$(readlink -f ../bin)

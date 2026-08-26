@@ -98,7 +98,8 @@ int nmain, st;
 
 int pc, pc0;
 
-FILE * fptext, * fpcode, * fpinit, *fpobj, *fpallo, * fopen(), * tmpfile();
+FILE * fptext, * fpcode, * fpinit, *fpobj, *fpallo, *fpdefer, * fopen(), * tmpfile();
+int pcd = 0;  /* ansi port: length of the deferred-initializer stream */
 
 int funvar;
 
@@ -220,12 +221,14 @@ exit (1);
 #ifndef DEBUG
  if ((fpcode = tmpfile()) == (FILE *) 0 ||
      (fpinit = tmpfile()) == (FILE *) 0 ||
+     (fpdefer = tmpfile()) == (FILE *) 0 ||
      (fpallo = tmpfile()) == (FILE *) 0)
   error ("Can't create temporary file\n\n");
 #else
  fpcode = fopen("tmp.1", "w+");
  fpinit = fopen("tmp.2", "w+");
  fpallo = fopen("tmp.3", "w+");
+ fpdefer = fopen("tmp.4", "w+");
  if ((fpcode == (FILE *) 0) || (fpinit == (FILE *) 0) ||
      (fpallo == (FILE *) 0))
   error("Can't create temporary file\n");
@@ -285,6 +288,7 @@ exit (1);
  fclose (fpinit);
  fclose (fpcode);
  fclose (fpallo);
+ fclose (fpdefer);
  fclose (fpobj);
 
  exit (0);

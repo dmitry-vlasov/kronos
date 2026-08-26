@@ -78,6 +78,7 @@ int profnum = 0;
 # define AR_U 4   /* union */
 # define AR_E 5   /* enum */
 # define AR_A 6   /* asm */
+# define AR_Q 7   /* ansi: type qualifier (const, volatile, signed) */
 
  /* text buffer */
 #define  LXTSZ BUFSIZ
@@ -98,7 +99,7 @@ extern int cdebug, /* SS. 02.07.86 controls comment generating  HERE */
 /* MK 22.Apr.87 */
 
 
-char ftitle [100] = "";  /* title of the file */
+char ftitle [256] = "";  /* title of the file (ansi port: was 100 -- host paths overflowed it) */
 int lineno;  /* line number of the input file */
 CONSZ lastcon; /* the last constant read by the lexical analyzer */
 
@@ -478,6 +479,24 @@ int pflag = 1; /* Do we check for portable constructions?
 
 int lxmatch;  /* character to be matched in char or string constant */
 
+/*
+ * ansi: after the closing quote of a string, skip white space (and
+ * line markers); if another string follows, return 1 so that its
+ * characters are appended to the one being read.
+ */
+lxcat(){
+ register c;
+
+ for(;;){
+  c = getchar();
+  if( c == '\n' ){ ++lineno; lxtitle(); continue; }
+  if( c == ' ' || c == '\t' || c == '\r' || c == '\f' || c == '\013' ) continue;
+  if( c == '"' ) return( 1 );
+  ungetc( c, stdin );
+  return( 0 );
+  }
+ }
+
 lxstr(ct){
  /* match a string or character constant, up to lxmatch */
 
@@ -486,6 +505,7 @@ lxstr(ct){
  register i;
 
  i=0;
+ again:
  while( (c=getchar()) != lxmatch ){
   switch( c ) {
 
@@ -533,6 +553,22 @@ lxstr(ct){
     val = '\013';
     goto mkcc;
 
+   case 'a': /* ansi */
+    val = 7;
+    goto mkcc;
+
+   case 'x': /* ansi: hex escape */
+    val = 0;
+    for(;;){
+     c = getchar();
+     if( isdigit( c ) ) val = (val<<4) + c - '0';
+     else if( c >= 'a' && c <= 'f' ) val = (val<<4) + c - 'a' + 10;
+     else if( c >= 'A' && c <= 'F' ) val = (val<<4) + c - 'A' + 10;
+     else { ungetc( c, stdin ); break; }
+     }
+    val &= 0377;
+    goto mkcc1;
+
    case '0':
    case '1':
    case '2':
@@ -577,6 +613,8 @@ lxstr(ct){
   break;
   }
  /* end of string or  char constant */
+
+ if( lxmatch == '"' && lxcat() ) goto again;  /* ansi: "abc" "def" */
 
  if( lxmatch == '"' ){
     /* the initializer gets a null byte */
@@ -697,6 +735,14 @@ yylex(){
   case A_LET:
    /* collect an identifier, check for reserved word, and return */
    lxget( lxchar, LEXLET|LEXDIG );
+   if( yytext[0] == 'L' && yytext[1] == 0 ){ /* ansi: wide literals, same as narrow here */
+    lxchar = getchar();
+    if( lxchar == '"' ){ lxmatch = '"'; return( STRING ); }
+    if( lxchar == '\'' ){
+     lxmatch = '\''; lastcon = 0; lxstr(0); yylval.intval = 0; return( ICON );
+     }
+    ungetc( lxchar, stdin );
+    }
    if( (lxchar=lxres()) > 0 ) return( lxchar ); /* reserved word */
    if( lxchar== 0 ) continue;
    id = lookup( hash(yytext),
@@ -811,15 +857,24 @@ yylex(){
       yylval.intval = 0;
 
    islong:
-    /* finally, look for trailing L or l */
-    if( (lxchar = getchar()) == 'L' || lxchar == 'l' ) yylval.intval = 1;
-    else ungetc( lxchar ,stdin);
+    /* finally, look for trailing L or l -- ansi: and U or u, in any order */
+    for(;;){
+     lxchar = getchar();
+     if( lxchar == 'L' || lxchar == 'l' ) yylval.intval |= 1;
+     else if( lxchar == 'U' || lxchar == 'u' ) yylval.intval |= 2;
+     else break;
+     }
+    ungetc( lxchar ,stdin);
     return( ICON );
     }
 
   case A_DOT:
    /* look for a dot: if followed by a digit, floating point */
    lxchar = getchar();
+   if( lxchar == '.' ){ /* ansi: ... */
+    if( getchar() != '.' ) uerror( 55, '.' );
+    return( ELLIPSIS );
+    }
    if( lxmask[lxchar+1] & LEXDIG ){
     ungetc(lxchar,stdin);
     lxget( '.', LEXDIG );
@@ -963,6 +1018,7 @@ struct lxrdope {
  "break", AR_RW, BREAK,
  "char",  AR_TY, CHAR,
  "case",  AR_RW, CASE,
+ "const", AR_Q,  1,  /* ansi */
  "continue", AR_RW, CONTINUE,
  "double", AR_TY, DOUBLE,
  "default", AR_RW, DEFAULT,
@@ -975,20 +1031,24 @@ struct lxrdope {
 /*  "fortran", AR_CL, FORTRAN,  SS. 05.sep.86 replaced with modula */
  "goto",  AR_RW, GOTO,
  "if",   AR_RW,  IF,
+ "inline", AR_Q,  3,  /* c99: ignored */
  "int",   AR_TY, INT,
  "long",  AR_TY, LONG,
  "modula", AR_CL, FORTRAN,
  "return", AR_RW, RETURN,
  "register", AR_CL, REGISTER,
+ "restrict", AR_Q, 4,  /* c99: ignored */
  "switch", AR_RW, SWITCH,
  "struct", AR_S, 0,
  "sizeof", AR_RW, SIZEOF,
  "short", AR_TY, SHORT,
+ "signed", AR_Q,  0,  /* ansi */
  "static", AR_CL, STATIC,
  "typedef", AR_CL, TYPEDEF,
  "unsigned", AR_TY, UNSIGNED,
  "union", AR_U,  0,
  "void",  AR_TY, UNDEF, /* tymerge adds FTN */
+ "volatile", AR_Q, 2,  /* ansi */
  "while", AR_RW, WHILE,
  "",  0, 0, /* to stop the search */
  };
@@ -1014,31 +1074,31 @@ lxres() {
  case 'c':
   c=3; break;
  case 'd':
-  c=6; break;
+  c=7; break;
  case 'e':
-  c=9; break;
+  c=10; break;
  case 'f':
-  c=12; break;
+  c=13; break;
  case 'g':
-  c=14; break;   /* SS. 08.sep.86  position in table is changed*/
+  c=15; break;
  case 'i':
-  c=15; break;   /* SS. 08.sep.86  position in table is changed*/
+  c=16; break;
  case 'l':
-  c=17; break;   /* SS. 08.sep.86  position in table is changed*/
- case 'm':
-  c=18; break;   /* SS. 08.sep.86  this line is added */
- case 'r':
   c=19; break;
- case 's':
+ case 'm':
+  c=20; break;
+ case 'r':
   c=21; break;
+ case 's':
+  c=24; break;
  case 't':
-  c=26; break;
- case 'u':
-  c=27; break;
- case 'v':
-  c=29; break;
- case 'w':
   c=30; break;
+ case 'u':
+  c=31; break;
+ case 'v':
+  c=33; break;
+ case 'w':
+  c=35; break;
 
  default:
   return( -1 );
@@ -1079,6 +1139,10 @@ lxres() {
     /* enums */
     stwart = SEENAME|TAGNAME;
     return( yylval.intval = ENUM );
+   case AR_Q:
+    /* ansi: const/volatile/signed -- no effect on Kronos; leave stwart alone */
+    yylval.intval = p->lxrval;
+    return( QUAL );
    case AR_A:
     /* asm */
     lxget( ' ', LEXWS );

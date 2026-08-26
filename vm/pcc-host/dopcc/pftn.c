@@ -32,6 +32,36 @@
 
 # include "mfile1.h"
 
+/*
+ * ansi port: the member lists in dimtab hold symbol-table INDICES; when
+ * clearst() rehashes an entry to another slot those indices went stale
+ * (the 1988 compiler then warned "illegal member use" and, for
+ * non-unique member names, could resolve a member through a slot that
+ * by now holds a different symbol).  Every list is remembered by
+ * dclstruct() so a moved member can be re-pointed.
+ */
+# define NMLIST 2000
+int mlist[NMLIST];
+int nmlist = 0;
+
+movemember( from, to ){
+ register i, k;
+
+ if( stab[to].sclass != MOS && stab[to].sclass != MOU && !(stab[to].sclass & FIELD) )
+  return;
+ for( i = 0; i < nmlist; ++i )
+  for( k = mlist[i]; dimtab[k] >= 0; ++k )
+   if( dimtab[k] == from ) dimtab[k] = to;
+ }
+
+
+/* ansi: automatic aggregate initialization support */
+static int autoid = -1;  /* the automatic being initialized, or -1 */
+static int hiddenid;   /* its hidden static twin */
+static int autoalloc;   /* the automatic still needs its storage (size was unknown) */
+static int hiddn;    /* twin name counter */
+
+
 
 extern int ischarary();   /* SS. 16.nov.86 from local.c */
 extern int globsize;
@@ -84,6 +114,7 @@ defid( q, class )  NODE *q; {
  int idp;
  TWORD type;
  TWORD stp;
+ TWORD dtype;
  int scl;
  int dsym, ddef;
  int slev, temp;
@@ -108,6 +139,7 @@ defid( q, class )  NODE *q; {
   }
 # endif
 
+ dtype = q->in.type;  /* ansi: the declared type (see the SCHARV mark below) */
  fixtype( q, class );
 
  type = q->in.type;
@@ -310,13 +342,18 @@ defid( q, class )  NODE *q; {
 # ifndef BUG1
  if( ddebug ) printf( "  new entry made\n" );
 # endif
- if( type == UNDEF )
+ if( type == UNDEF && class != TYPEDEF )  /* ansi: typedef void ok */
   uerror( 65,p->sname );   /* void type for %s */
  p->stype = type;
+ p->sproto = 0;
  p->sclass = class;
  p->slevel = blevel;
  p->offset = NOOFFSET;
  p->suse = lineno;
+ if( BTYPE(type) == INT && ISCHAR(dtype) && (class == AUTO || class == PARAM || class == REGISTER) )
+  p->sflags |= SCHARV;  /* ansi: a scalar declared char lives in a word; `&c' clears its upper bytes */
+ else
+  p->sflags &= ~SCHARV;
  if( class == STNAME || class == UNAME || class == ENAME ) {
   p->sizoff = curdim;
   dstash( 0 );  /* size */
@@ -372,6 +409,8 @@ defid( q, class )  NODE *q; {
  case EXTDEF:
   p->offset = getlab();
   if( ISFTN(type) ) curftn = idp;
+  if( class == STATIC && blevel > 0 && staticclash( p ) )
+   p->sflags |= SDECOR;  /* ansi: see globalname() */
   break;
  case ULABEL:
  case LABEL:
@@ -412,6 +451,32 @@ defid( q, class )  NODE *q; {
  if( ddebug ) printf( "  dimoff, sizoff, offset: %d, %d, %d\n", p->dimoff, p->sizoff, p->offset );
 # endif
 
+ }
+
+/*
+ * ansi: does the name of block-scope static p clash with a module-wide
+ * name -- another symbol of that name at file scope, or a block-scope
+ * static of that name emitted earlier (its entry is gone from stab by
+ * now, so those names are remembered here)?  The K&R assembler sees
+ * every static as module-wide, so such a name must be decorated.
+ */
+# define NBSTAT 512
+static char *bstat[NBSTAT];
+static int nbstat = 0;
+
+staticclash( p ) register struct symtab *p; {
+ register struct symtab *q;
+ register i, clash = 0;
+
+ for( q = stab; q < &stab[SYMTSZ]; ++q ){
+  if( q == p || q->stype == TNULL || q->sname != p->sname ) continue;
+  if( q->sclass == EXTDEF || q->sclass == STATIC || q->sclass == EXTERN
+   || q->sclass == USTATIC ) clash = 1;
+  }
+ for( i = 0; i < nbstat; ++i )
+  if( bstat[i] == p->sname ) clash = 1;
+ if( nbstat < NBSTAT ) bstat[nbstat++] = p->sname;
+ return( clash );
  }
 
 psave( i ){
@@ -569,6 +634,7 @@ dclstruct( oparam ){
  stwart = instruct = paramstk[ oparam ];
  curclass = paramstk[ oparam+1 ];
  dimtab[ szindex+1 ] = curdim;
+ if( nmlist < NMLIST ) mlist[nmlist++] = curdim;  /* ansi port: see movemember() */
  al = ALSTRUCT;
 
  high = low = 0;
@@ -662,6 +728,7 @@ ftnarg( idn ){
  stab[idn].stype = FARG;
  stab[idn].sclass = PARAM;
  psave( idn );
+ return( idn );  /* ansi: the (possibly hidden) entry */
  }
 
 talign( ty, s) register unsigned ty; register s; {
@@ -842,6 +909,20 @@ beginit(curid){
  iclass = p->sclass;
  if( curclass == EXTERN || curclass == FORTRAN ) iclass = EXTERN;
  if (iclass == UNAME || iclass == EXTERN) return;
+
+ /* ansi: an automatic aggregate is initialized through a hidden static
+    twin (built by the ordinary static-initializer code below) which
+    is block-moved into the automatic at the end (autocopy) */
+ autoid = -1;
+ if( (iclass == AUTO || iclass == REGISTER) &&
+   (ISARY(p->stype) || p->stype == STRTY || p->stype == UNIONTY) ){
+  autoid = curid;
+  autoalloc = ISARY(p->stype) && dimtab[p->dimoff] == 0;
+  hiddenid = curid = mkhidden( p );
+  p = &stab[curid];
+  iclass = STATIC;
+  }
+
  if (iclass == EXTDEF || iclass == STATIC) 
   defnam( p );
 
@@ -887,7 +968,7 @@ instk( id, t, d, s, off ) OFFSZ off; TWORD t; {
   pstk->in_d =  d ;
   pstk->in_s =  s ;
   pstk->in_n = 0;  /* number seen */
-  pstk->in_x =  t==STRTY ?dimtab[s+1] : 0 ;
+  pstk->in_x =  (t==STRTY || t==UNIONTY) ?dimtab[s+1] : 0 ;  /* ansi: unions too */
   pstk->in_off =  off;   /* offset at the beginning of this element */
   /* if t is an array, DECREF(t) can't be a field */
   /* INS_sz has size of array elements, and -size for fields */
@@ -945,10 +1026,10 @@ instk( id, t, d, s, off ) OFFSZ off; TWORD t; {
    ++d;
    continue;
    }
-  else if( t == STRTY ){
+  else if( t == STRTY || t == UNIONTY ){  /* ansi: a union initializes its first member */
    id = dimtab[pstk->in_x];
    p = &stab[id];
-   if( p->sclass != MOS && !(p->sclass&FIELD) ) 
+   if( p->sclass != MOS && p->sclass != MOU && !(p->sclass&FIELD) ) 
     cerror( 224 );  /* insane structure member list */
    t = p->stype;
    d = p->dimoff;
@@ -1066,6 +1147,65 @@ endinit(){
  inoff = 0;
  iclass = SNULL;
 
+ if( autoid >= 0 ){  /* ansi: automatic aggregate */
+  d = autoid;
+  autoid = -1;
+  autocopy( d, hiddenid );
+  }
+ }
+
+
+/* make the static twin of automatic aggregate p: same type, SHARED dimoff/sizoff */
+mkhidden( p ) register struct symtab *p; {
+ char buf[24];
+ register NODE *q;
+ register h;
+ extern char *hash();
+
+ sprintf( buf, "_$init%d", ++hiddn );
+ h = lookup( hash(buf), 0 );
+ q = block( FREE, NIL, NIL, p->stype, p->dimoff, p->sizoff );
+ q->tn.rval = h;
+ defid( q, STATIC );
+ return( h );
+ }
+
+/* block-move the initialized twin hid into automatic aid */
+autocopy( aid, hid ){
+ register struct symtab *a, *h;
+ register tsz;
+
+ a = &stab[aid];
+ h = &stab[hid];
+ bccode();
+ tsz = tsize( a->stype, a->dimoff, a->sizoff );
+ SETOFF( tsz, ALINT );
+ tsz /= 32;
+ if( tsz <= 0 ) return;
+ if( autoalloc ){  /* the size became known from the initializer */
+/* tbl */ printf( "\tli\t%d\n\talloc\n", tsz );
+  if( ischarary( a->stype ) )
+/* tbl */  prints( "\tshl2\n" );
+/* tbl */ printf( "\tslw\t%d\n", -a->offset/32 );
+  }
+ /* destination address, source address, word count, move */
+/* tbl */ printf( "\tllw\t%d\n", -a->offset/32 );
+ if( ischarary( a->stype ) )
+/* tbl */ prints( "\tshr2\n" );
+/* tbl */ prints( "\tlw\t" ); globalname( h );
+ if( ischarary( h->stype ) )
+/* tbl */ prints( "\tshr2\n" );
+/* tbl */ printf( "\tli\t%d\n\tmove\n", tsz );
+ }
+
+/* ansi: `struct s x = expr;' for an automatic: plain assignment */
+autoasg( idx, e ) NODE *e; {
+ register NODE *p;
+
+ bccode();
+ idname = idx;
+ p = buildtree( ASSIGN, buildtree( NAME, NIL, NIL ), e );
+ ecomp( p );
  }
 
 /* 
@@ -1338,6 +1478,7 @@ gotscal(){
   if (idebug) printf("type is %d\n", t);
 #endif
 
+  if( t == UNIONTY ) continue;  /* ansi: only the first member of a union */
   if( t == STRTY ){
    ix = ++pstk->in_x;
 #ifndef BUG1
@@ -1361,8 +1502,14 @@ gotscal(){
    /* put the new element onto the stack */
 
    temp = pstk->in_sz;
-   instk( pstk->in_id, (TWORD)DECREF(pstk->in_t), pstk->in_d+1, pstk->in_s,
-    pstk->in_off+n*temp );
+   {	/* native-port: split the call -- the E-stack calling convention
+	   (m2calls, depth 7) can't evaluate 5 args with embedded
+	   arithmetic in one expression (pcc error 131) */
+   register TWORD nty; register OFFSZ noff;
+   nty = (TWORD)DECREF(pstk->in_t);
+   noff = pstk->in_off + n*temp;
+   instk( pstk->in_id, nty, pstk->in_d+1, pstk->in_s, noff );
+   }
    return;
    }
 
@@ -1383,7 +1530,7 @@ ilbrace(){ /* process an initializer's left brace */
   if (idebug)
    printf("ILBRACE: t=%o %d\n", t, t);
 #endif
-  if( t!= STRTY && !ISARY(t) ) continue; /* not an aggregate */
+  if( t!= STRTY && t!= UNIONTY && !ISARY(t) ) continue; /* not an aggregate */
   if( pstk->in_fl ){ /* already associated with a { */
    if( pstk->in_n ) 
     uerror( 77 );  /* illegal { */
@@ -1963,7 +2110,15 @@ lookup( name, s) register char *name; {
   printf( "lookup( %s, %d ), stwart=%d, instruct=%d\n", name, s, stwart, instruct );
 # endif
 
- i = (int)((unsigned long)name % SYMTSZ);  /* host-port: (int)ptr truncates on 64-bit -> negative hash */
+ /* ansi port: hash the CHARACTERS, not the pointer value -- the pointer
+    hash made slot assignment (and, on a 64-bit host with ASLR, the
+    output of a latent slot-order bug) vary from run to run */
+ {
+  register char *cp = name;
+  register unsigned h = 0;
+  while( *cp ) h = h*31 + (*cp++ & 0377);
+  i = (int)((h & 077777777) % SYMTSZ);  /* keep it positive: pcc's %% is the signed Kronos MOD */
+  }
  sp = &stab[ii=i];
 
  for(;;){ /* look for name */
@@ -1974,6 +2129,8 @@ lookup( name, s) register char *name; {
    sp->sname = name;
    sp->stype = UNDEF;
    sp->sclass = SNULL;
+   sp->slevel = 0;  /* ansi: a merely scanned name belongs to no scope */
+   sp->sproto = 0;
    return( i );
    }
   if( (sp->sflags & (STAG|SMOS|SHIDDEN)) != s ) goto next;
@@ -2073,6 +2230,7 @@ clearst( lev ){ /* clear entries of internal scope  from the symbol table */
    if( (r=relook(p)) != p ){
     *r = *p;    /*  movestab( r, p ) */
     p->stype = TNULL;
+    movemember( p - stab, r - stab );  /* ansi port */
     }
    }
   next:

@@ -474,6 +474,18 @@ adrload( p ) register NODE *p; {
 /* tbl */ printf( "\tli\t%d\t%%&\n", lv );
   return;
      }
+     if( r < 0 ){ /* ansi port: a string literal subscripted in place, "ab"[i] */
+/* tbl */ printf( " lsta %s\n shl2\n", p->tn.name );
+  if( lv < 0 )
+   cerror( 288 );   /* adrload - illegal ofs */
+  if( lv ){
+   if( isitofs( lv ) )
+/* tbl */   printf( "\tlsa %d\n", lv );
+   else
+/* tbl */   printf( "\tli %d\n\tadd\n", lv );
+   }
+  return;
+     }
      if( ISAGGREGATE(stab[r].stype) ){  /* base type:ARY|STRTY|UNIONTY */
 /* tbl */ printf( "\tlw  %s\n",p->tn.name );
       if( !lv )  return;

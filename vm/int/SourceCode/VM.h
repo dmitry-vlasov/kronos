@@ -28,6 +28,8 @@ public:
     int  busyRead();
     void printf(const char* fmt, ...);
 
+public:
+    void WatchHit(int addr, int oldv, int newv);   // KRONOS_WATCH report
 private:
     int PC;
     int PCs;
