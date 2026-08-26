@@ -125,3 +125,14 @@ Unrelated to `rx` but discovered alongside it: the C runtime's low-level
 FAT (`/mnt`, the MSDOS server)** — returns garbage, then the reader hangs. Use
 `fopen`/`fread` (byte/stream I/O), which works on both. See the
 `metamath-verifier` and `uart-file-transfer` memory notes.
+
+## pushcod.sh: BINARY files of any size (2026-08-27)
+`rx2` is binary-safe but capped at 40 KB; `rx3` is chunked and fast but text
+only (the keyboard layer eats 0x1C).  `pushcod.sh DESTDIR file.cod ...` combines
+them: hex-encode on the host, push the text with `rx3`, decode on the board with
+`unhex` (`vm/uart/unhex.c`, K&R; compile once in `/usr1/c2` with `cc unhex`),
+verify byte count + sum mod 65521, delete the `.hex`.  This is how the 20 `.cod`
+of Metamath (512 KB) reached `/usr1/mm` (~25 min).  Use `GAP=0.0006`: the old
+default 0.0002 stalled every 32 KB chunk (`go` / `cs -1` forever) -- and a
+sender that gives up leaves `rx3` waiting for `k`/`r`, so send `^C` x4 before
+retrying.  `run1.py`-style one-command-per-`sercmd` still applies.
