@@ -48,6 +48,7 @@
 
 /* malloci"-s op. systeemilt korraga kysitava maluloigu yhiku pikkus */
 #define  BLOCK 512 /* SS 14.Apr.88 was (85*sizeof(struct store))  */
+#define  GROWMIN (128*1024) /* ansi port: minimum arena growth step (see malloc) */
 
 /* "_getarg"-i valjade suurused */
 #define  MAXARGS 40  /* max number of arguments */
@@ -323,11 +324,27 @@ unsigned nw;
 
    return(NULL);
   }
+#ifdef ANSICLIB
+  /* ansi port: every arena extension is preceded by a walk over ALL blocks
+     (the wrap-around search), so growing 512 bytes at a time is quadratic in
+     the heap size (Metamath's parse: 3000 statements 2 s, 10000 -> 19 s).
+     Grow in big steps while the -h arena allows it, else the exact amount. */
+  if (temp < GROWMIN) {
+   q = (struct store *)sbrk(GROWMIN);
+   if((int)q == -1) q = (struct store *)sbrk(temp); else temp = GROWMIN;
+  } else
+   q = (struct store *)sbrk(temp);
+  if((int)q == -1) {
+
+   return(NULL);
+  }
+#else
   q = (struct store *)sbrk(temp);
   if((int)q == -1) {
 
    return(NULL);
   }
+#endif
   assert(q>alloct);
   alloct->ptr = q;
   if(q!=alloct+1)
