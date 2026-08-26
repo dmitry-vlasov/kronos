@@ -1,6 +1,10 @@
 # pcc code-quality plan: closing the C-vs-Modula gap on Kronos
 
-2026-08-25. Status: Tier 1 in progress.
+2026-08-25. Status as of 2026-08-26: **CAMPAIGN AT NEAR-PARITY.** Board
+dhrystone 7,408 -> 14,079 best / ~13,997 mean (Modula 14,925: **gap 1.07x**,
+was 2.01x); VM 1025.8 -> 511.6 instr/iter (Modula 468.3: **1.09x**, was
+2.19x); kmm set-100000 228.8 -> ~132-136 s. Eight correctness gates green
+on VM AND hardware at every shipped stage. Full history in the entries below.
 
 ## The measured problem
 
@@ -124,6 +128,36 @@ timings + kmm. Native (on-board) port of aopt = later, once proven.
   the complete campaign progression: 1025.8 -> 835.7 -> 832.8 -> 800.7 ->
   797.7 -> 792.7 -> 791.7. All six VM gates green incl. qtest (VM quot).
   Board round (hardware quot probe + timings) pending.
+- 2026-08-26: **R11 CLOSED ON HARDWARE -- NEAR-PARITY: dry3 =
+  14079/13957/13955 (mean ~13997), i.e. C at 1.066x of Modula's 14925
+  (best-vs-best 1.060x)** -- from 2.01x at campaign start. wptest +
+  littest PASS on silicon. kmm/clib binaries unchanged from the R10
+  deployment (R11 is opt-in and never applied to libraries), so their
+  R10 numbers stand. CAMPAIGN GRAND TOTALS: dhrystone 7408 -> 14079
+  best (+90%), hardware gap 2.01x -> 1.07x, VM 1025.8 -> 511.6
+  instr/iter (2.19x -> 1.09x), kmm 228.8 -> ~132-136 s. The remaining
+  ~43 instr/iter vs mx is the no-CSE tail (LLW5 reload spread) -- the
+  true months-scale Tier 3.
+- 2026-08-26: **R11 MEASURED (VM): dry3 531.6 -> 511.6 instr/iter, gap
+  1.14x -> 1.093x** -- within 1 instr/iter of the ~510 projection (the
+  ~22/iter void-call ABI tax: 11 caller `drop`s + 11 callee `li 0`s).
+  Data traffic now at parity-class levels: rd 242.3 vs mx 226.0, wr
+  162.1 vs 158.8. All EIGHT VM gates green (strtest/btest/fltest/
+  umtest/qtest/littest/wptest/dry3).
+- 2026-08-26: **R11: whole-program void elision in aopt**
+  (`wholeprog_void`, opt-in via AOPT_WHOLEPROG=1 -- NEVER for
+  libraries, single-program builds only; clib keeps the value ABI).
+  dry3's K&R typeless functions all return a value nobody reads;
+  eligibility per function: not address-taken (no `lpc`), >=1 in-file
+  call site, EVERY call site is `cx F` + `drop`, EVERY `rtn` preceded
+  by `li 0`. Then both halves are deleted: the `li 0` before each
+  `rtn` and the `drop` after each call. main() is excluded by the
+  >=1-site rule. New durable gate vm/pcc-host/tests/wptest.c
+  (side-effect-only + early-return eligible; used/mixed-use functions
+  must keep the ABI) -- must be BUILT with AOPT_WHOLEPROG=1. Default
+  aopt flags produce byte-identical output (verified on all 6 prior
+  tests). Spot-check: Proc7 epilogue `ssw 0; rtn` (li 0 gone), call
+  sites `cx Proc7` with no drop.
 - 2026-08-26: **R10 CLOSED ON HARDWARE -- THE HEADLINE RESULT OF THE
   CAMPAIGN: dry3 = 13419/13473/13417 (mean ~13436, +42% in one round),
   i.e. C at 1.11x of Modula's 14925 ON THE SAME SILICON, matching the

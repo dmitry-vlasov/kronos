@@ -20,6 +20,13 @@ Rules (all confined to label/branch/store-free straight-line windows):
       bytes (the literal's length and bytes come from its own .dat line).
       Falls back to the real call for misaligned destinations at runtime,
       and to no rewrite at all for any site that doesn't match exactly.
+  R11 (ONLY with AOPT_WHOLEPROG=1 -- single-program builds, NEVER
+      libraries): whole-program void elision.  A function is "void in
+      fact" when it has at least one in-file call site, EVERY in-file
+      `cx F` is immediately followed by `drop`, every `rtn` inside F is
+      immediately preceded by `li 0`, and F's address is never taken
+      (no lpc).  Then those li 0s and drops are deleted together.
+      The >=1-call-site rule excludes main (called from _main elsewhere).
   R7  `add` + <pure value window> + `ssw 0` -> <window> + `sxw`
       (indexed store; the window must be pure and net +1 so the two
       address words stay untouched beneath it)
@@ -186,6 +193,64 @@ def strcpy_intrinsic(lines, stats):
         i += 1
     return out
 
+def wholeprog_void(lines, stats):
+    """R11: delete matched li 0/rtn + call-site drops for functions that
+    are void-in-fact across the whole file.  Opt-in (AOPT_WHOLEPROG=1)."""
+    T = [toks(l) for l in lines]
+    # function extents
+    funcs = {}
+    cur = None
+    for i, t in enumerate(T):
+        if t and len(t) >= 2 and t[0] in ('.fun', '.vfn'):
+            cur = t[1]; funcs[cur] = [i, i]
+        elif t and len(t) >= 2 and t[0] == '.end' and cur:
+            funcs[cur][1] = i; cur = None
+    # address-taken functions are ineligible
+    lpc = set()
+    for t in T:
+        if t and 'lpc' in [w.lower() for w in t]:
+            lpc.update(t[1:])
+    # call sites: name -> (count, all_dropped)
+    calls = {}
+    for i, t in enumerate(T):
+        if t and len(t) == 2 and t[0].lower() == 'cx':
+            j = i + 1
+            dropped = j < len(T) and T[j] == ('drop',)
+            c = calls.setdefault(t[1], [0, True])
+            c[0] += 1
+            c[1] = c[1] and dropped
+    elig = set()
+    for f, (a, b) in funcs.items():
+        if f in lpc or f not in calls or calls[f][0] < 1 or not calls[f][1]:
+            continue
+        rtns = [i for i in range(a, b) if T[i] == ('rtn',)]
+        if not rtns:
+            continue
+        if all(i > a and T[i-1] == ('li', '0') for i in rtns):
+            elig.add(f)
+    if not elig:
+        return lines
+    out = []
+    i = 0
+    n = len(lines)
+    fname = None
+    for i in range(n):
+        t = T[i]
+        if t and len(t) >= 2 and t[0] in ('.fun', '.vfn'):
+            fname = t[1]
+        # delete li 0 immediately before rtn inside an eligible function
+        if (fname in elig and t == ('li', '0')
+                and i + 1 < n and T[i+1] == ('rtn',)):
+            stats['R11'] += 1
+            continue
+        # delete drop immediately after cx <eligible>
+        if (t == ('drop',) and i > 0 and T[i-1] is not None
+                and len(T[i-1]) == 2 and T[i-1][0].lower() == 'cx'
+                and T[i-1][1] in elig):
+            continue
+        out.append(lines[i])
+    return out
+
 def optimize(lines, stats):
     out = []
     # pre-tokenize; keep raw lines for faithful output
@@ -303,9 +368,11 @@ def optimize(lines, stats):
 
 def main():
     stats = {'R1': 0, 'R2': 0, 'R3': 0, 'R4': 0, 'R5': 0, 'R6': 0, 'R7': 0,
-             'R8': 0, 'R9': 0, 'R10': 0}
+             'R8': 0, 'R9': 0, 'R10': 0, 'R11': 0}
     lines = sys.stdin.readlines()
     lines = strcpy_intrinsic(lines, stats)      # once, before the peepholes
+    if os.environ.get('AOPT_WHOLEPROG'):
+        lines = wholeprog_void(lines, stats)    # single-program builds only
     while True:
         before = len(lines)
         snapshot = dict(stats)
@@ -316,10 +383,12 @@ def main():
     if os.environ.get('AOPT_STATS'):
         sys.stderr.write('aopt: R1(dup)=%d R2(st-ld)=%d R3(jmp)=%d '
                          'R4(cmp-not)=%d R5(notnot)=%d R6(lxw)=%d R7(sxw)=%d '
-                         'R8(eq0)=%d R9(id0)=%d R10(strcpy-lit)=%d\n'
+                         'R8(eq0)=%d R9(id0)=%d R10(strcpy-lit)=%d '
+                         'R11(void)=%d\n'
                          % (stats['R1'], stats['R2'], stats['R3'],
                             stats['R4'], stats['R5'], stats['R6'], stats['R7'],
-                            stats['R8'], stats['R9'], stats['R10']))
+                            stats['R8'], stats['R9'], stats['R10'],
+                            stats['R11']))
 
 if __name__ == '__main__':
     main()
