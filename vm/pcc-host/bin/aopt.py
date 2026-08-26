@@ -15,6 +15,11 @@ Rules (all confined to label/branch/store-free straight-line windows):
   R6  `add` + `lsw 0` -> `lxw`  (indexed load in one hardware op)
   R8  `li 0` + `equ` -> `not`   (mx comp0: x==0 is boolean-ize)
   R9  `li 0` + add/sub/or/xor -> both deleted (identity)
+  R10 strcpy-of-LITERAL intrinsic: `lsta Mx; shl2; <pure dst>; cx strcpy;
+      drop` -> alignment-guarded inline block move + statically-known tail
+      bytes (the literal's length and bytes come from its own .dat line).
+      Falls back to the real call for misaligned destinations at runtime,
+      and to no rewrite at all for any site that doesn't match exactly.
   R7  `add` + <pure value window> + `ssw 0` -> <window> + `sxw`
       (indexed store; the window must be pure and net +1 so the two
       address words stay untouched beneath it)
@@ -66,6 +71,120 @@ def unit_ok(tt):
             return False
         net += pushes - pops
     return net == 1
+
+def decode_dat(s):
+    """decode an .a .dat string body (between quotes): \\ooo octal escapes.
+    Returns bytes, or None if an escape we don't understand appears."""
+    out = bytearray()
+    i = 0
+    while i < len(s):
+        c = s[i]
+        if c == '\\':
+            j = i + 1
+            digits = ''
+            while j < len(s) and len(digits) < 3 and s[j] in '01234567':
+                digits += s[j]; j += 1
+            if not digits:
+                return None                 # unknown escape: refuse the site
+            out.append(int(digits, 8) & 0xFF)
+            i = j
+        else:
+            out.append(ord(c) & 0xFF)
+            i += 1
+    return bytes(out)
+
+def strcpy_intrinsic(lines, stats):
+    """R10: rewrite strcpy(dst, "literal") call sites into guarded inline
+    block moves.  Pattern (T2 calling convention, statement context):
+        lsta Mx / shl2 / <pure +1 dst window, <=4 lines> / cx strcpy / drop
+    """
+    T = [toks(l) for l in lines]
+    # 1. literal table: label -> decoded bytes
+    dats = {}
+    for t in T:
+        if t and len(t) >= 2 and t[1] == '.dat':
+            # raw line: LABEL \t .dat \t "....."
+            pass
+    for idx, l in enumerate(lines):
+        if '.dat' in l and '"' in l:
+            lab = l.split()[0]
+            body = l[l.find('"') + 1:l.rfind('"')]
+            b = decode_dat(body)
+            if b is not None:
+                dats[lab] = b
+    # 2. fresh labels above anything present
+    maxlab = 0
+    for t in T:
+        if t:
+            for w in t:
+                w2 = w.rstrip(':')
+                if w2.startswith('M') and w2[1:].isdigit():
+                    maxlab = max(maxlab, int(w2[1:]))
+    nextlab = [max(maxlab + 1, 30000)]
+    def newlab():
+        nextlab[0] += 1
+        return 'M%d' % nextlab[0]
+    out = []
+    i = 0
+    n = len(lines)
+    while i < n:
+        t = T[i]
+        ok = (t and len(t) == 2 and t[0].lower() == 'lsta' and t[1] in dats
+              and i + 2 < n and T[i+1] is not None and len(T[i+1]) == 1
+              and T[i+1][0].lower() == 'shl2')
+        if ok:
+            # find the pure dst window then `cx strcpy` + `drop`
+            j = i + 2
+            w = []
+            hit = False
+            while j < n and len(w) <= 4:
+                tj = T[j]
+                if tj is None:
+                    break
+                if tj == ('cx', 'strcpy'):
+                    hit = (len(w) >= 1 and unit_ok(w)
+                           and j + 1 < n and T[j+1] == ('drop',))
+                    break
+                w.append(tj)
+                j += 1
+            if hit:
+                lit = dats[t[1]]
+                total = len(lit) + 1            # bytes incl. NUL
+                W = total // 4                  # whole words to move
+                tail = [(W * 4 + k, (lit + b'\0')[W * 4 + k])
+                        for k in range(total - W * 4)]
+                dst = lines[i+2:i+2+len(w)]     # original dst-expr text
+                fast, end = newlab(), newlab()
+                stats['R10'] += 1
+                out.extend(dst)                 # guard copy of dst
+                out.append('\tli\t3\n')
+                out.append('\tand\n')
+                out.append('\tjcnd\t%s\n' % fast)   # ==0 (false) -> fast
+                out.append(lines[i])            # slow: the original call
+                out.append(lines[i+1])
+                out.extend(dst)
+                out.append(' cx strcpy\n')
+                out.append(' drop\n')
+                out.append('\tjump\t%s\n' % end)
+                out.append('%s:\n' % fast)
+                out.extend(dst)                 # dst again
+                out.append(' shr2\n')           # as a word address
+                out.append(lines[i])            # lsta = src word address
+                if W > 0:
+                    out.append('\tli\t%d\n' % W)
+                    out.append('\tmove\n')
+                for off, val in tail:           # statically-known tail bytes
+                    out.append('\tli\t0\n')
+                    out.extend(dst)
+                    out.append('\tlsa\t%d\n' % off)
+                    out.append('\tli\t%d\n' % val)
+                    out.append('\tsxb\n')
+                out.append('%s:\n' % end)
+                i = j + 2                       # past cx strcpy + drop
+                continue
+        out.append(lines[i])
+        i += 1
+    return out
 
 def optimize(lines, stats):
     out = []
@@ -184,8 +303,9 @@ def optimize(lines, stats):
 
 def main():
     stats = {'R1': 0, 'R2': 0, 'R3': 0, 'R4': 0, 'R5': 0, 'R6': 0, 'R7': 0,
-             'R8': 0, 'R9': 0}
+             'R8': 0, 'R9': 0, 'R10': 0}
     lines = sys.stdin.readlines()
+    lines = strcpy_intrinsic(lines, stats)      # once, before the peepholes
     while True:
         before = len(lines)
         snapshot = dict(stats)
@@ -196,10 +316,10 @@ def main():
     if os.environ.get('AOPT_STATS'):
         sys.stderr.write('aopt: R1(dup)=%d R2(st-ld)=%d R3(jmp)=%d '
                          'R4(cmp-not)=%d R5(notnot)=%d R6(lxw)=%d R7(sxw)=%d '
-                         'R8(eq0)=%d R9(id0)=%d\n'
+                         'R8(eq0)=%d R9(id0)=%d R10(strcpy-lit)=%d\n'
                          % (stats['R1'], stats['R2'], stats['R3'],
                             stats['R4'], stats['R5'], stats['R6'], stats['R7'],
-                            stats['R8'], stats['R9']))
+                            stats['R8'], stats['R9'], stats['R10']))
 
 if __name__ == '__main__':
     main()

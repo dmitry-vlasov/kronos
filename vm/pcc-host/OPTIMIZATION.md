@@ -124,6 +124,36 @@ timings + kmm. Native (on-board) port of aopt = later, once proven.
   the complete campaign progression: 1025.8 -> 835.7 -> 832.8 -> 800.7 ->
   797.7 -> 792.7 -> 791.7. All six VM gates green incl. qtest (VM quot).
   Board round (hardware quot probe + timings) pending.
+- 2026-08-26: **R10 CLOSED ON HARDWARE -- THE HEADLINE RESULT OF THE
+  CAMPAIGN: dry3 = 13419/13473/13417 (mean ~13436, +42% in one round),
+  i.e. C at 1.11x of Modula's 14925 ON THE SAME SILICON, matching the
+  VM's 1.14x instruction ratio.** The instr->wall-clock correspondence
+  held because R10 REMOVES memory traffic (rd -97, wr -47 per iter)
+  rather than reshaping it. All six gates PASS on hardware incl.
+  littest; kmm 136.5 s / 0 FAILED (flat, as predicted -- no literal
+  strcpy in its hot path). CAMPAIGN GRAND TOTALS: dhrystone 7408 ->
+  13436 (+81%), hardware gap 2.01x -> 1.11x, VM 1025.8 -> 531.6
+  instr/iter (2.19x -> 1.14x), kmm 228.8 -> ~132-136 s.
+- 2026-08-26: **R10 MEASURED (VM): dry3 791.7 -> 531.6 instr/iter, gap
+  1.69x -> 1.14x** -- far beyond the ~610 projection (the full per-site
+  cost of the replaced call chain was larger than estimated). Data
+  accesses now nearly IDENTICAL to mx: rd 242.3 vs 226.0, wr 162.1 vs
+  158.8. All seven VM gates green incl. littest. C is within 14% of the
+  native Modula compiler on Modula's most favorable benchmark. Board
+  verdict pending.
+- 2026-08-26: **R10: strcpy-of-LITERAL intrinsic in aopt** (user-requested
+  "compile fixed-size string cases like Modula"). Pattern `lsta Mx; shl2;
+  <pure dst window>; cx strcpy; drop` (statement context only) rewrites to
+  an alignment-GUARDED inline: fast path = `dst;shr2; lsta; li W; move` +
+  up to 3 sxb tail stores whose byte VALUES are static (read from the
+  literal's own .dat line, octal escapes decoded); slow path = the
+  original call. dst window is pure so it's duplicated, not stack-juggled;
+  fresh labels allocated above the file's max. Host-verified: both dry3
+  sites fire (guard/move/tail exactly as designed, tail bytes correct);
+  littest's 6 statement sites fire, its value-context site correctly
+  skipped. Tests now DURABLE in vm/pcc-host/tests/ (the scratchpad wipe
+  ate the originals -- lesson learned). Expected: dry3 ~792 -> ~610
+  instr/iter (gap ~1.30x); kmm unaffected (no literal strcpy in hot code).
 - 2026-08-25: **MX ADOPTION COMPLETE -- FINAL ROUND CLOSED ON HARDWARE.**
   All 5 gates PASS on silicon, headlined by **QTEST: the FPGA microcode
   implements `quot` with ANSI truncating semantics** (-77/4 = -19,
