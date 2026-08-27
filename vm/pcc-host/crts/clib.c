@@ -48,7 +48,9 @@
 
 /* malloci"-s op. systeemilt korraga kysitava maluloigu yhiku pikkus */
 #define  BLOCK 512 /* SS 14.Apr.88 was (85*sizeof(struct store))  */
-#define  GROWMIN (128*1024) /* ansi port: minimum arena growth step (see malloc) */
+#ifndef GROWMIN         /* ansi port: minimum arena growth step (see malloc); */
+#define  GROWMIN (128*1024)  /* -DGROWMIN=512 restores the 1988 behaviour        */
+#endif
 
 /* "_getarg"-i valjade suurused */
 #define  MAXARGS 40  /* max number of arguments */
