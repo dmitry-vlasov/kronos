@@ -42,6 +42,7 @@ crts/build/
 crts/build3/
 tests/ansi/build/
 tests/ansi/mm/build/
+tests/ansi/mm/build_board/
 tests/gate_out/
 # host toolchain binaries (./build.sh); the K&R copies *.knr are rebuilt from the pre-ANSI commit
 bin/*.knr
