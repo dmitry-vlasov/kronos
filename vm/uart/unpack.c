@@ -5,7 +5,7 @@
  * archive beats pushing N files (each file costs ~25 s of console handshakes).
  */
 #include "stdio.h"
-char buf[65536];
+char buf[4096];   /* NB: a 64 KB static here traps 4Ch (E-stack) -- the .alb `alloc` is not the C heap */
 int main(argc, argv) int argc; char **argv; {
  FILE *in, *out; char name[128]; char *pfx; long len, got, n; int c, i, files;
  files = 0;

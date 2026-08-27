@@ -84,6 +84,7 @@ MEMORY::reference MEMORY::operator[](int n)
     {
 //      trace("MEMORY.OutOfRange 0x%08x\n", n);
         bOutOfRange = true;
+        if (g_oor_hook) g_oor_hook(n);   // KRONOS_OOR=1: report instead of swallowing
         return reference(null, this);
     }
 }

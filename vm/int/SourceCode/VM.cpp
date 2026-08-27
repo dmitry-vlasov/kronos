@@ -36,10 +36,19 @@ ULONG __stdcall ThreadProc(void* pParam)
 static dword lnFF[64]; // enough for width=1920
 
 
+void (*g_oor_hook)(int addr) = 0;
+static void oor_trampoline(int a);
 int g_watch_addr = -1;
 void (*g_watch_hook)(int addr, int oldv, int newv) = 0;
 static VM* g_watch_vm = 0;
 static void watch_trampoline(int a, int o, int n) { if (g_watch_vm) g_watch_vm->WatchHit(a, o, n); }
+static void oor_trampoline(int a)
+{
+    static int hits = 0;
+    if (++hits > 25) return;
+    printf("\nOUT-OF-RANGE access at %08X\n", a);
+    if (g_watch_vm) g_watch_vm->ShowRegisters();
+}
 
 void VM::WatchHit(int a, int o, int n)
 {
@@ -58,6 +67,7 @@ VM::VM(int nMemorySizeBytes, SioMouse* mouse, Console* con) :
 {
     // KRONOS_WATCH=<hex word address>: trace writes to one memory word
     g_watch_vm = this;
+    if (getenv("KRONOS_OOR")) g_oor_hook = oor_trampoline;
     if (getenv("KRONOS_WATCH")) { g_watch_addr = (int)strtol(getenv("KRONOS_WATCH"), 0, 16); g_watch_hook = watch_trampoline; }
     F = 0;
     G = 0;
