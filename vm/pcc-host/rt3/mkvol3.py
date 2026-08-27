@@ -75,7 +75,10 @@ def main():
         p = os.path.join(args.clib, name)
         if os.path.exists(p): c3.append((name, rd(p)))
     for name in ("c_run.cod", "k_run.cod", "env.cod"):
-        c3.append((name, rd(os.path.join(PH, "ktool/bin", name))))
+        # prefer the bridge next to --clib (the ANSI world's, with real
+        # unlink/rename) so the VM matches what the board actually runs
+        q = os.path.join(args.clib, name)
+        c3.append((name, rd(q if os.path.exists(q) else os.path.join(PH, "ktool/bin", name))))
     c3 += [("cc.@", CC), ("co.@", CO), ("cw.@", CW), ("ct.@", CT), ("ck.@", CK), ("linkc3.@", LINKC3)]
     # toolchain sources + their private headers, flat
     for n in sorted(os.listdir(HERE)):
