@@ -483,3 +483,35 @@ type and lists anything it cannot classify).
   small per-dereference slowdown.  The rewrite approach is enough for
   Metamath.
 - Board: /c3 + Metamath + set.mm on the OneChipBook (32 MB RAM, `-h 24000`).
+
+# Metamath on the OneChipBook (2026-08-27)
+
+Deployed over UART (`vm/uart/pushcod.sh`: hex via `rx3`, on-board `unhex`,
+checksums) into `/usr1/mm`: the 16 modules built with `HEAPKB=24000` plus the
+ANSI runtime (`clib.cod c_run.cod k_run.cod env.cod`).  Verified on the board
+(`cd /usr1/mm; metamath "read X.mm" "verify proof *" "exit"`):
+
+| database | statements | $p | verify | notes |
+|---|---|---|---|---|
+| anatomy.mm, demo0.mm | 8, 19 | 1 | 0 s | |
+| big-unifier.mm | 29 | 2 | 23 s | the unifier stress test |
+| set-3000 (425 KB) | 973 | 258 | 5.00 s | kmm: 7.2 s |
+| **set-100000 (5.2 MB)** | **35308** | **9135** | **1086 s** | ~23 min wall incl. the 5 MB read; kmm: 232 s |
+
+Two things found on the way:
+- **clib's malloc grew the arena 512 bytes at a time and walks every block
+  before each growth** -> Metamath's parse quadratic in the statements (VM:
+  set-3000 2 s, set-10000 19 s; the first set-100000 attempt on the board was
+  silent for hours).  Fixed under ANSICLIB with 128 KB growth steps (linear:
+  set-10000 13 s total).  Rewinding free()'s roving pointer was not it.
+- **The board auto-sleeps after 20 min without a PS/2 key or console output**
+  (SUSPEND_TO_RAM.md); UART input neither counts nor wakes it, so a silent
+  compute over the serial console is lost.  `sleeptime <sec>` (os_util,
+  rebuilt with mx into /usr1/c) raises it -- 36000 s set for this work; it
+  resets to 1200 s on power-cycle.
+- The set-*.mm slices carry `$( Begin/End/Skip $[ file $] $)` include markers
+  that the original Metamath resolves (kmm ignored comments): strip those
+  lines first (the user's suggestion) -- `set-3000f.mm`, `set-100000f.mm`.
+- A compute-bound C program ignores ^C on the board; only the Modula
+  receivers blocked in key.read break.  Metamath's command line takes a
+  leading `/` as a switch: quote absolute paths or cd first.
