@@ -25,7 +25,15 @@ for f in "$@"; do
   GAP=${GAP:-0.0006} CONTENT_FILE=$h DEST=$DEST/${n%.*}.hex timeout 1800 python3 $U/rx3send.py > $W/push_$n.log 2>&1
   if ! grep -q MATCH $W/push_$n.log; then echo "PUSH FAIL $n: $(tail -1 $W/push_$n.log)"; reset_board; fail=1; continue; fi
   sc 'cd /usr1/c2' 30 3 > /dev/null
-  got=$(sc "unhex $DEST/${n%.*}.hex $DEST/$n" 300 $(( $(stat -c%s $h) / 2500 + 15 )) | grep -o "unhex: [0-9]* bytes sum [0-9]*" | awk '{print $2, $5}')
+  # unhex decodes ~1 KB of hex per second on the board; give it room, and
+  # retry the LISTEN (not the transfer -- the .hex is already there) before
+  # declaring failure.  A window that is merely too short used to report BAD
+  # on a perfectly good push and cost a board reset.
+  win=$(( $(stat -c%s $h) / 800 + 30 ))
+  got=$(sc "unhex $DEST/${n%.*}.hex $DEST/$n" $((win + 120)) $win | grep -o "unhex: [0-9]* bytes sum [0-9]*" | awk '{print $2, $5}')
+  if [ -z "$got" ]; then
+    got=$(sc "" $((win + 60)) $win | grep -o "unhex: [0-9]* bytes sum [0-9]*" | awk '{print $2, $5}')
+  fi
   if [ "$got" = "$want" ]; then echo "OK   $n ($want)"; sc "rm $DEST/${n%.*}.hex" 30 3 > /dev/null; sc 'y' 30 3 > /dev/null
   else echo "BAD  $n got='$got' want='$want' (hex left on the board)"; fail=1; fi
 done
