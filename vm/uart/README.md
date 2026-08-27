@@ -136,3 +136,24 @@ of Metamath (512 KB) reached `/usr1/mm` (~25 min).  Use `GAP=0.0006`: the old
 default 0.0002 stalled every 32 KB chunk (`go` / `cs -1` forever) -- and a
 sender that gives up leaves `rx3` waiting for `k`/`r`, so send `^C` x4 before
 retrying.  `run1.py`-style one-command-per-`sercmd` still applies.
+
+## runtime.py: run + host-time + STREAM (2026-08-27)
+`mmtime.py` prints only when the run ends, so "the command never landed" looks
+exactly like "still working" -- which cost an hour when the board had gone to
+sleep and was swallowing UART input (only a PS/2 key wakes it; the VGA blanks
+via DPMS, so the screen is dark too).  `runtime.py` writes the console to `LOG`
+as it arrives and reports the split:
+
+    PORT=.. CD=/usr1/c2 PROG=kmm FILE=/usr1/mm/set100kf.mm \
+        LOG=kmm.log CAP=1200 python3 vm/uart/runtime.py
+    -> [HOST-TIMED] kmm: load 45.0 s, marker->end 136.2 s, total 181.2 s
+
+`START_RE` marks the end of the load phase (default `checking`), `END_RE` the
+finish (default `=== done|TRAP\(|out of memory|no such entry|cannot open`).
+For Metamath: `PROG=metamath FILE='"read x.mm" "exit"' START_RE='bytes were
+read' END_RE='statements;'` splits file-read from parse.
+**Before any timing session run `sleeptime 0`** (auto-sleep disabled) -- and note
+that `sleeptime` cannot read its register back, so a value you set earlier
+cannot be verified, only re-asserted.  If the board seems dead: listen 25 s
+sending nothing (a running kmm prints every 200 proofs), then send a bare CR --
+a prompt means the shell is idle and your command never landed.
