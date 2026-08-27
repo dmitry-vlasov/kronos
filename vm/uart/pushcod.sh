@@ -7,7 +7,7 @@
 # 2026-08-27), decoded on the board by `unhex` (vm/uart/unhex.c, compile once:
 # push it with rxstream.py to /usr1/c2 and `cc unhex` there) and verified by
 # byte count + sum mod 65521; the .hex is deleted afterwards.
-# Prerequisites on the board: rx3.cod in /usr1/c, unhex.cod in /usr1/c2.
+# Prerequisites on the board: rx3.cod in /usr1/c, unhex.cod + csum.cod in /usr1/c2.
 # One command per sercmd call; a failed push resets the board with ^C x4
 # (the receiver is otherwise left waiting for its k/r answer and every later
 # command line is eaten as chunk data -> endless "go / cs -1").
@@ -30,10 +30,12 @@ for f in "$@"; do
   # declaring failure.  A window that is merely too short used to report BAD
   # on a perfectly good push and cost a board reset.
   win=$(( $(stat -c%s $h) / 800 + 30 ))
-  got=$(sc "unhex $DEST/${n%.*}.hex $DEST/$n" $((win + 120)) $win | grep -o "unhex: [0-9]* bytes sum [0-9]*" | awk '{print $2, $5}')
-  if [ -z "$got" ]; then
-    got=$(sc "" $((win + 60)) $win | grep -o "unhex: [0-9]* bytes sum [0-9]*" | awk '{print $2, $5}')
-  fi
+  sc "unhex $DEST/${n%.*}.hex $DEST/$n" $((win + 120)) $win > /dev/null
+  # Verify with csum rather than by parsing unhex's console output: the console
+  # can swallow or delay that line, and a "BAD" verdict on a GOOD push is
+  # expensive -- callers then run a stale binary.  csum is retryable.
+  got=$(sc "csum $DEST/$n" 120 25 | grep -o "csum $DEST/$n [0-9]* [0-9]*" | awk '{print $3, $4}')
+  [ -z "$got" ] && got=$(sc "csum $DEST/$n" 120 40 | grep -o "csum $DEST/$n [0-9]* [0-9]*" | awk '{print $3, $4}')
   if [ "$got" = "$want" ]; then echo "OK   $n ($want)"; sc "rm $DEST/${n%.*}.hex" 30 3 > /dev/null; sc 'y' 30 3 > /dev/null
   else echo "BAD  $n got='$got' want='$want' (hex left on the board)"; fail=1; fi
 done
