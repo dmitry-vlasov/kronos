@@ -1879,8 +1879,17 @@ tmpfile()
  (void) tmpnam(tfname);
  if((p = fopen(tfname, "w+")) == NULL)
   return NULL;
+#ifndef ANSICLIB
  else
   (void) unlink(tfname);
+#endif
+ /* ansi port 2026-08-27: do NOT unlink an OPEN file.  That Unix idiom was
+    harmless only while the bridge's _unlink was a stub; with a real unlink
+    (2026-08-26) the OS frees the blocks under the open handle and the next
+    file to allocate them gets corrupted.  a_asm writes four such temporaries
+    in Pass1 and reads them back in Pass2, and crashed the board there.  The
+    file is left behind instead -- tmpnam() names are reused, so at most
+    L_tmpnam-worth of scratch files accumulate per directory. */
  return(p);
 }
 

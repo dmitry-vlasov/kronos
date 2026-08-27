@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include "preCompiled.h"
 #include "Memory.h"
 
@@ -26,6 +27,17 @@ MEMORY::MEMORY(int nMemorySizeBytes) :
     void* pIGDbitmap = ::VirtualAlloc(pReservered + IGD480bitmap*4, IGD480size * 4, MEM_COMMIT,  PAGE_READWRITE);
     assert(pIGDbitmap == pReservered  + IGD480bitmap*4);
     (void)pIGDbitmap;
+
+    // KRONOS_FILL=<hex>: prefill RAM with a pattern instead of zeros.  Fresh
+    // VM memory is zeroed, so a program that reads an uninitialised global
+    // sees 0 here and GARBAGE on the board (the Kronos loader does not zero
+    // BSS, and pcc elides all-zero static initialisers) -- a whole bug class
+    // the VM used to hide.  Fill to reproduce board behaviour.
+    if (const char* f = ::getenv("KRONOS_FILL"))
+    {
+        unsigned pat = (unsigned)::strtoul(f, 0, 16);
+        for (int i = 0; i < nMemorySize; i++) data[i] = (int)pat;
+    }
 }
 
 
