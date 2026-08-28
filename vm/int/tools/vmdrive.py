@@ -28,11 +28,20 @@ def pump(t):
             except OSError: return
             if c: buf.extend(c); lf.write(c); lf.flush()
         if p.poll() is not None: return
-def wait_for(rx, sec, st=0):
+# The OS dies now and then (`osScheduler: illegal process`, or a bare
+# `#process: N cause: [Nh]`) and reboots to the login prompt, where nothing we
+# send is ever answered.  Waiting out WAIT for every remaining command wastes
+# minutes per run, so notice it and stop.
+DEAD = re.compile(r'username:|#process:|illegal process')
+def wait_for(rx, sec, st=0, dead=None):
     rx = re.compile(rx) if isinstance(rx, str) else rx
     e = time.time() + sec
     while time.time() < e:
-        if rx.search(bytes(buf[st:]).decode('latin1')): return True
+        txt = bytes(buf[st:]).decode('latin1')   # NB: `s` is the pty slave fd
+        if rx.search(txt): return True
+        if dead is not None:
+            d = dead.search(txt)
+            if d: print('OS DIED (%s)' % d.group(0)); return False
         if p.poll() is not None:        # the VM died: stop, don't spin
             print('VM EXITED (code %s)' % p.returncode)
             return False
@@ -43,7 +52,9 @@ try:
     if not wait_for('username:', 180): print('NO LOGIN'); sys.exit(2)
     send('guest'); wait_for(PROMPT, 60)
     for c in CMDS:
-        mk = len(buf); send(c); pump(1.0); wait_for(PROMPT, WAIT, mk)
+        mk = len(buf); send(c); pump(1.0)
+        if not wait_for(PROMPT, WAIT, mk, DEAD) and DEAD.search(bytes(buf[mk:]).decode('latin1')):
+            break                       # the OS is gone; the rest would time out
     time.sleep(1.0); p.terminate()
     try: p.wait(timeout=10)
     except Exception: p.kill()

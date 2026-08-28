@@ -26,15 +26,30 @@ MODS=${CHUNKS:-"cpp cpy p_cparse p_code p_common p_local2 p_match p_order p_pftn
 # compiles in one session, so PER=1 is the safe setting)
 PER=${PER:-3}
 # p_* modules compile with ct (-DKRONOS2 -DBUG4, as on the host); the rest with ck
-cmdfor() { case "$1" in p_*) echo "ct $1";; *) echo "ck $1";; esac; }
+# ...and drop the .i/.a again: /c3 starts at ~80 directory entries and three
+# more per module took it past 130, where the OS stops resolving names
+# ("#run [26]: bad descriptor" for every program, including ones already
+# there).  Only the .o and .cod are compared, so the intermediates can go.
+# rm asks for confirmation unless it gets -q.
+cmdfor() { case "$1" in p_*) echo "ct $1;rm -q $1.i $1.a";; *) echo "ck $1;rm -q $1.i $1.a";; esac; }
 set -- $MODS
 while [ $# -gt 0 ]; do
   chunk="$(cmdfor $1)"; shift
   [ $PER -ge 2 ] && [ $# -gt 0 ] && { chunk="$chunk;$(cmdfor $1)"; shift; }
   [ $PER -ge 3 ] && [ $# -gt 0 ] && { chunk="$chunk;$(cmdfor $1)"; shift; }
   echo "=== native: $chunk"
-  XD2=$VOL CMDS="cd /usr1/c3;$chunk" WAIT=400 LOG=$S/vm_$(echo $chunk | tr ' ;' '__').log \
-    python3 $VMD 2>&1 | grep -iE 'error|trap|cannot|not found' || true
+  log=$S/vm_$(echo $chunk | tr ' ;' '__').log
+  # The OS dies (`osScheduler: illegal process`, or a bare `#process: N cause:
+  # [Nh]` and a reboot) in roughly one boot in ten
+  # (see the crash notes in board/README.md; it predates the ANSI world and is
+  # not understood).  It costs the whole boot, so retry the chunk once rather
+  # than reporting a phantom closure failure.
+  for try in 1 2; do
+    XD2=$VOL CMDS="cd /usr1/c3;$chunk" WAIT=400 LOG=$log \
+      python3 $VMD 2>&1 | grep -iE 'error|trap|cannot|not found' || true
+    grep -qE 'illegal process|#process:' $log || break
+    echo "    (OS died -- retrying $chunk)"
+  done
 done
 if [ -z "$NOLINK" ]; then
 echo "=== native: relink + gate"
