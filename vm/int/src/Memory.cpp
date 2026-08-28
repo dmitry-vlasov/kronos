@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include <cstdlib>
 #include <cstdio>
 #include <csignal>
@@ -164,6 +165,17 @@ MEMORY::MEMORY(int nMemorySizeBytes) :
     void* pIGDbitmap = ::VirtualAlloc(pReservered + IGD480bitmap*4, IGD480size * 4, MEM_COMMIT,  PAGE_READWRITE);
     assert(pIGDbitmap == pReservered  + IGD480bitmap*4);
     (void)pIGDbitmap;
+
+    // KRONOS_FILL=<hex>: prefill RAM with a pattern instead of zeros.  Fresh
+    // VM memory is zeroed, so a program that reads an uninitialised global
+    // sees 0 here and GARBAGE on the board -- a whole bug class the VM hides.
+    // (This lived only in the unbuilt SourceCode/ copy until 2026-08-27, so
+    // KRONOS_FILL was silently a no-op; ported here, the file CMake builds.)
+    if (const char* f = ::getenv("KRONOS_FILL"))
+    {
+        unsigned pat = (unsigned)::strtoul(f, 0, 16);
+        for (int i = 0; i < nMemorySize; i++) data[i] = (int)pat;
+    }
 }
 
 

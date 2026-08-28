@@ -52,3 +52,11 @@ bin/pccdbg
 !bridge/bin/*.cod
 !bridge/bin/*.sym
 !tests/corpus/*.i
+# clib variants built for the GROWMIN experiments (regenerable: DEFS=-DGROWMIN=n BUILD=... crts/build_ansi.sh)
+crts/build3_*/
+crts/build3g/
+# ...but keep the board-bootstrap evidence: binaries pulled OFF the hardware
+# and the two instrumented tools the board needs (not regenerable)
+!rt3/board/*.cod
+!rt3/board/native_o/*.o
+!rt3/board/native_cod/*.cod

@@ -1,0 +1,30 @@
+#!/bin/bash
+# Compile toolchain modules natively on the OneChipBook, using vm/uart/bcmd.py
+# (prompt-waiting, death-detecting).  Logs incrementally to $LOG.
+#   MODS="p_common p_code" [LOG=...] [PORT=/dev/ttyUSB0] bash comp_board.sh
+# Reboot the board every ~4-6 modules: the OS degrades and starts hanging at
+# BIO open()/close() (see README.md).
+set -u
+UART=$(cd "$(dirname "$0")/../../../uart" && pwd)   # vm/uart
+LOG=${LOG:-${TMPDIR:-/tmp}/comp_board.log}
+b() { CMD="$1" TMO="${2:-1800}" python3 $UART/bcmd.py; }   # bcmd.py picks PORT if unset
+: > $LOG
+b 'cd /usr1/c3' 90 >> $LOG 2>&1
+for m in ${MODS:?set MODS}; do
+  case $m in p_*) D="-DKRONOS2 -DBUG4";; *) D="";; esac
+  echo "########## $m" | tee -a $LOG
+  ok=1
+  for step in "cpp -Iknr $D -Dkronos -DexcII $m.c -o $m.i" \
+              "p_code $m.i $m.a" "aopt $m.a" "a_asm $m.a"; do
+    out=$(b "$step" ${STEP_TMO:-1800}); rc=$?
+    echo "$out" >> $LOG
+    echo "$out" | head -3
+    if [ $rc = 3 ]; then echo "!!! BOARD DIED in: $step" | tee -a $LOG; exit 9; fi
+    if [ $rc = 2 ]; then echo "!!! TIMEOUT in: $step" | tee -a $LOG; exit 8; fi
+    if echo "$out" | grep -qiE "error|cannot|no such entry"; then
+      echo "!!! ERROR in: $step" | tee -a $LOG; ok=0; break; fi
+  done
+  b "ls -l $m.o" 120 | tee -a $LOG | grep -E "rwx|bytes" | head -2
+  [ $ok = 0 ] && exit 1
+done
+echo "COMP OK" | tee -a $LOG
