@@ -8,7 +8,7 @@
 #   NORUN=1 tests/ansi/mm/build_mm.sh    # build + link only
 #
 # Env: MMSRC (default /home/dmitry/dev/metamath-exe/src), OUT (default
-# tests/ansi/mm/build), HEAPKB (asm -h for the main module, default 2000;
+# tests/ansi/mm/build), HEAPKB (asm -h for the main module, default 5900;
 # clib's malloc needs ONE contiguous arena -- see the open items).
 # Expected VM output: "All proofs in the database were verified"
 # followed (open item) by "Assertion failed: q>p&&q<alloct" at exit.
@@ -19,7 +19,11 @@ B=$PH/bin
 INC=$PH/include3
 MMSRC=${MMSRC:-/home/dmitry/dev/metamath-exe/src}
 OUT=${OUT:-$(pwd)/build}
-HEAPKB=${HEAPKB:-6000}
+# 5900, not 6000: the VM has only 7.5 MB (Memory.h reserves 8 MB up for the
+# IGD480 aperture), and since c_run imports Execute for system() the ceiling
+# for this 491 KB program sits just under 6000 KB.  The board build uses
+# HEAPKB=24000 on its 32 MB.
+HEAPKB=${HEAPKB:-5900}
 CLIBDIR=${CLIBDIR:-$PH/crts/build3}   # dir with clib.lib+clib.cod, e.g. an -DMTRACE build
 MMCMDS=${MMCMDS:-read anatomy.mm;verify proof *;exit}  # ;-separated metamath commands
 VMD=$PH/../int/tools/vmdrive.py

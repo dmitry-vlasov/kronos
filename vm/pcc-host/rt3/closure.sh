@@ -8,6 +8,7 @@
 #
 #   rt3/closure.sh            # full sweep
 #   CHUNKS="p_cparse p_code" rt3/closure.sh   # a subset
+#   CLIB=$PWD/crts/build3_65536 rt3/closure.sh   # another clib
 set -e
 cd "$(dirname "$0")"
 RT3=$(pwd)
@@ -18,7 +19,8 @@ VMD=$(readlink -f ../../int/tools/vmdrive.py)
 
 MODS=${CHUNKS:-"cpp cpy p_cparse p_code p_common p_local2 p_match p_order p_pftn p_reader p_scan p_trees a_asm a_asm1 a_asm2 lnk aopt"}
 
-./mkvol3.py --out $VOL > /dev/null
+# CLIB=<dir>: build the volume against another clib (crts/build3_65536 etc.)
+./mkvol3.py --out $VOL ${CLIB:+--clib $CLIB} > /dev/null
 # chunk the module list: PER modules per VM boot (default 3; the OS has
 # been seen to die -- #process cause 4Dh -- after a couple of big
 # compiles in one session, so PER=1 is the safe setting)

@@ -389,9 +389,10 @@ malloc's `sbrk` growth is NOT landing in the `-h` arena contiguously
 **Result: metamath-exe's own test suite runs in the VM: 30/32 pass**
 (`tests/ansi/mm/run_suite.py`; the 2 failures, issue129 and underscores,
 execute a quoted operating-system command -- `"cat file"` via `system()`,
-which the bridge does not implement).  The proof assistant works
+which the bridge did not implement).  **Since 2026-08-28 that is 32 ok, 0
+failed** -- see the `system()` section below.  The proof assistant works
 (`prove`, `minimize`, `show new_proof`), big-unifier.mm verifies with
-`-h 6000`, and a clean run frees every heap block (0 problems in the
+`-h 5900`, and a clean run frees every heap block (0 problems in the
 allocator trace).  The earlier "heap corruption at exit" was NOT clib's
 malloc and NOT non-contiguous sbrk (`_stargs` allocates one arena, `_sbrk`
 carves it contiguously -- the earlier note was wrong).
@@ -474,9 +475,36 @@ type and lists anything it cannot classify).
   exercises remove/rename; deleting an OPEN file fails with OS code 143.
 - clib: `realloc(NULL, n)` is `malloc(n)` under ANSICLIB.
 
+## `system()` -- an OS command from a C task (2026-08-28)
+
+`bridge/c_run.m`'s `_system` was a stub returning -1; `clib.c`'s `system()`
+has always just forwarded to it.  It now runs the command through
+**`Execute.run_task(name, null, "", args, TRUE)`** and waits:
+
+- `system(NULL)` -> 1 ("there is a command processor");
+- clean exit -> 0; abort/HALT -> `Execute.error` (never 0); could not start
+  (no such command) -> -1.
+- Execute takes the task name and its arguments separately, so `_system`
+  splits on the first blank.  That covers `"cat file"`, which is what C
+  programs ask for.  The full command syntax (pipes, `{}` preludes, `&`)
+  would mean importing `Shell`, and Shell drags half the OS into the import
+  list of *every* C program.
+
+Gate: `tests/ansi/systest.c` (system(NULL), `cat` of a file it wrote, a
+missing command) -> `SYSTEST: ALL PASS`.  Rebuild the bridge with the recipe
+above (four `mx` calls), then `crts/build_ansi.sh`.
+
+**Cost, and why the Metamath gate's heap moved 6000 -> 5900 KB:** importing
+Execute pulls Signals/Tasks/Lexicon/defErrors in behind it, about 50 KB of
+extra loaded code.  The VM has only 7.5 MB (`Memory.h` reserves 8 MB upward
+for the IGD480 aperture), and the old `HEAPKB=6000` for the 491 KB metamath
+sat right at that ceiling: with the new bridge it fails to start with
+`HALT(80h) no memory`.  Measured ceiling: 5950 works, 6000 does not.
+`build_mm.sh` now defaults to 5900, at which anatomy.mm and big-unifier.mm
+both still verify.  On the board (32 MB, `-h 24000`) none of this matters.
+
 ## What next
 
-- `system()` for the last two tests (an OS command from a C task).
 - The pointer-model decision for DOOM-class code: a uniform byte-address
   pointer mode in pcc (every word-pointer dereference shifts) would make
   punning/varargs code work unmodified; cost is a compiler project plus a

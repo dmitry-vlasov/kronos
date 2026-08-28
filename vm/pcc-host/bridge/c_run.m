@@ -19,6 +19,7 @@ FROM StdIO     IMPORT  WriteString;
 FROM Strings   IMPORT  copy;   (* current API: was Str1 *)
 FROM Time      IMPORT  time;   (* real OS clock -- un-stubs C time() *)
 IMPORT  low: lowLevel;
+IMPORT  exe: Execute;   (* 2026-08: real system() -- run a task and wait *)
 
 VAR    ft         : ARRAY [0..fmax] OF ADDRESS;
        d          : POINTER TO FR;
@@ -28,6 +29,9 @@ VAR    ft         : ARRAY [0..fmax] OF ADDRESS;
        pool       : ARRAY [0..fmax] OF FR;
        pid,sbrkptr: INTEGER;
        kstr       : ARRAY [0..63] OF CHAR;
+       cmdbuf     : ARRAY [0..255] OF CHAR;   (* _system: the whole command *)
+       cmdname    : ARRAY [0..63] OF CHAR;    (*   ... its first word       *)
+       cmdargs    : ARRAY [0..255] OF CHAR;   (*   ... the rest             *)
        p0         : PINT;
 
 PROCEDURE pcch(a:ADDRESS; b:INTEGER):PCCH;
@@ -166,7 +170,38 @@ BEGIN CTOK(pno,kno); CTOK(pnn,knn); RETURN krename(kno,knn) END _rename;
 PROCEDURE _chdir(pn:PCCH):INTEGER;    BEGIN RETURN fail END _chdir;
 PROCEDURE _mkdir(pn:PCCH):INTEGER;    BEGIN RETURN fail END _mkdir;
 PROCEDURE _rmdir(pn:PCCH):INTEGER;    BEGIN RETURN fail END _rmdir;
-PROCEDURE _system(cmdl:PCCH):INTEGER; BEGIN RETURN fail END _system;
+(* system(): run one command through Execute and wait for it.  The C caller
+   gets 0 on a clean exit, the trap/HALT number on an abort (never 0 then),
+   and -1 if the task could not be started at all.  system(NULL) answers
+   "yes, there is a command processor".  Execute wants the task name and its
+   arguments separately, so split on the first blank -- that covers
+   "cat file", which is what C programs ask for; the full shell syntax
+   (pipes, {} preludes, &) would need Shell, and Shell drags half the OS
+   into every C program's import list. *)
+PROCEDURE _system(cmdl:PCCH):INTEGER;
+  VAR i,j: INTEGER;
+BEGIN
+  IF cmdl=0 THEN RETURN 1 END;
+  CTOK(cmdl,cmdbuf);
+  i:=0;
+  WHILE (i<HIGH(cmdname)) & (cmdbuf[i]#0c) & (cmdbuf[i]#' ') DO
+    cmdname[i]:=cmdbuf[i]; INC(i)
+  END;
+  cmdname[i]:=0c;
+  IF i=0 THEN RETURN ok END;                 (* empty command: nothing to run *)
+  WHILE cmdbuf[i]=' ' DO INC(i) END;
+  j:=0;
+  WHILE (j<HIGH(cmdargs)) & (cmdbuf[i]#0c) DO
+    cmdargs[j]:=cmdbuf[i]; INC(i); INC(j)
+  END;
+  cmdargs[j]:=0c;
+  exe.run_task(cmdname,exe.null,"",cmdargs,TRUE);
+  IF NOT exe.done THEN RETURN fail END;
+  IF exe.cause*exe.abort#{} THEN
+    IF exe.error=0 THEN RETURN 1 ELSE RETURN exe.error END
+  END;
+  RETURN ok
+END _system;
 PROCEDURE _perror():PCCH;             BEGIN RETURN pcch(ADR(errmsg),0) END _perror;
 PROCEDURE _look(i:INTEGER);           BEGIN END _look;
 PROCEDURE _time(tloc:PINT):INTEGER;
