@@ -15,6 +15,7 @@ class VM
 {
 public:
     VM(int nMemorySizeBytes, SioMouse*, Console*);
+    void ReportBadCall(const char* what, int i, int target);
     virtual ~VM();
     void Run(bool init_bDebug = false);
 

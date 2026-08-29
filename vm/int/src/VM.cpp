@@ -107,8 +107,105 @@ inline int VM::Next4()
 }
 
 /* host-port debug: ring buffer of recent instructions, dumped on a 4Ch E-stack trap */
-static int  _rbPC[64], _rbIR[64], _rbSP[64], _rbL[64], _rbS[64], _rbH[64], _rbG[64];
+#define RBSZ 512
+static int  _rbPC[RBSZ], _rbIR[RBSZ], _rbSP[RBSZ], _rbL[RBSZ], _rbS[RBSZ], _rbH[RBSZ], _rbG[RBSZ];
 static long _rbN = 0;
+/* 0x4C is raised both by a push past AStackSize and by a pop from empty, and
+   the two mean completely different things -- record which, and where. */
+namespace kwatch {
+    int lo = 1, hi = 0;                 // disabled unless KRONOS_WATCH is set
+    int curPC = -1, curG = -1, curIR = -1, curL = -1;
+    int *memData = 0;
+    int *lastPC = 0, *lastG = 0, *lastIR = 0; int lastN = 0;
+    unsigned char *everDisk = 0;
+    int lowGuard = 0;
+    int strcatEntered = 0;
+    int traceStore = 0, traceEntry = 0;
+    int auxJ = 0, auxI = 0, auxValid = 0;
+    static long lown = 0;
+    /* A single stray store into low memory is common and legitimate (loaded OS
+       modules install their own trap vectors).  The corruption that kills the
+       machine is a contiguous RUN of words from one instruction -- a block copy
+       landing on a live module's code frame.  Report only runs. */
+    static int runStart = -1, runPrev = -2, runPC = -1, runG = -1, runLen = 0;
+    static const int RUNMIN = 8;
+    void lowhit(int addr, int val)
+    {
+        (void)val;
+        if (curPC == 0) return;   // the bootloader zeroes low memory from PC=0
+        /* a BYTE-store loop hits the same word four times before advancing,
+           so a strict addr==prev+1 test never sees a run.  Count DISTINCT
+           words and tolerate the repeats. */
+        if ((addr == runPrev || addr == runPrev + 1) && curPC == runPC && curG == runG) {
+            if (addr != runPrev) runLen++;
+        } else { runStart = addr; runPC = curPC; runG = curG; runLen = 1; }
+        runPrev = addr;
+        /* Writing your OWN heap buffer in low memory is normal and swamps the
+           log.  What matters is writing over memory that belonged to a
+           DIFFERENT module -- that is the corruption. */
+        bool foreign = false;
+        if (lastPC != 0 && runStart >= 0 && runStart < lastN)
+            foreign = (lastG[runStart] != 0 && lastG[runStart] != curG);
+        if (runLen == RUNMIN && foreign && ++lown <= 40) {
+            fprintf(stderr, "\n!!! LOW BLOCK WRITE: %d+ consecutive words from mem[%d] "
+                            "by PC=%d G=%d IR=%02X\n", RUNMIN, runStart, runPC, runG, curIR);
+            if (lastPC != 0 && runStart >= 0 && runStart < lastN) {
+                /* what did the destination hold BEFORE we scribbled on it?
+                   the loader (or the bootloader) => we are destroying a loaded
+                   module; the same program => it is just its own heap buffer. */
+                if (lastG[runStart] == -1)
+                    fprintf(stderr, "    *** destination was DISK-LOADED MODULE CODE (writer is G=%d) ***\n", curG);
+                else
+                    fprintf(stderr, "    destination previously written by PC=%d G=%d  (writer is G=%d)\n",
+                            lastPC[runStart], lastG[runStart], curG);
+            }
+            if (auxValid)
+                fprintf(stderr, "    byte-store operands: j(word base)=%d  i(byte offset)=%d"
+                                "  -> word j+i/4 = %d\n", auxJ, auxI, auxJ + auxI/4);
+            /* Walk the frame stack: mem[L]=saved G, mem[L+1]=prev L,
+               mem[L+2]=return PC.  Names the CALLER of the overrunning
+               strcat, which is the actual buggy code. */
+            fprintf(stderr, "    --- call chain (frame walk) ---\n");
+            { int fl = curL, depth = 0;
+              while (fl > 0 && fl < lastN && depth++ < 8) {
+                int sg = memData[fl], pl = memData[fl+1], rpc = memData[fl+2];
+                fprintf(stderr, "      frame L=%d: saved G=%d  return PC=%d (0x%X)\n",
+                        fl, sg, rpc & 0xFFFF, rpc);
+                if (pl <= 0 || pl >= lastN || pl == fl) break;
+                fl = pl;
+              } }
+            fprintf(stderr, "    --- last 32 instructions ---\n");
+            long lo2 = _rbN >= 32 ? _rbN - 32 : 0;
+            for (long k = lo2; k < _rbN; k++)
+                fprintf(stderr, "      PC=%d IR=%02X sp=%d G=%d L=%d S=%d H=%d\n",
+                        _rbPC[k%RBSZ], _rbIR[k%RBSZ], _rbSP[k%RBSZ], _rbG[k%RBSZ],
+                        _rbL[k%RBSZ], _rbS[k%RBSZ], _rbH[k%RBSZ]);
+            fflush(stderr);
+        }
+    }
+    static long n = 0;
+    void hit(int addr, int val)
+    {
+        if (++n > 20000) return;        // a runaway watch must not fill the disk
+        fprintf(stderr, "WATCH w mem[%d] <- %d (0x%08X)  by PC=%d G=%d IR=%02X\n",
+                addr, val, (unsigned)val, curPC, curG, curIR);
+    }
+}
+/* Point-of-use validation for calls.  CL/CX take their target from the
+   module's procedure table (mem[F+i]); when that table is corrupt the machine
+   jumps to a wild PC and only dies later, far outside the 512-instruction
+   window.  Catching the FIRST bad call puts the ring buffer right next to the
+   corrupting event. */
+static int _badCalls = 0;
+static const char* _estKind = "?";
+static int _estSP = -1;
+/* CX resolves its target through the import table below G (mem[G-n-1]); if that
+   slot is wrong we call into the wrong procedure and the callee's prologue pops
+   arguments that were never pushed.  Keep the last few resolutions. */
+#define CXSZ 24
+static int  _cxPC[CXSZ], _cxImp[CXSZ], _cxK[CXSZ], _cxJ[CXSZ], _cxFromG[CXSZ],
+            _cxToG[CXSZ], _cxProc[CXSZ], _cxToPC[CXSZ];
+static long _cxN = 0;
 
 inline
 void VM::Push(int w)
@@ -116,7 +213,7 @@ void VM::Push(int w)
     if (sp >= 0 && sp < AStackSize)
         AStack[sp++]=w;
     else
-        Ipt = 0x4C;
+        { Ipt = 0x4C; _estKind = "OVERFLOW (push at sp>=15)"; _estSP = sp; }
 }
 
 
@@ -125,7 +222,7 @@ int VM::Pop()
 {
     if (sp > 0)
         return AStack[--sp];
-    Ipt = 0x4C;
+    Ipt = 0x4C; _estKind = "UNDERFLOW (pop at sp==0)"; _estSP = sp;
     return 0;
 }
 
@@ -194,6 +291,15 @@ void VM::RestoreRegisters()
 }
 
 
+/* host-port debug: the last process switches.  `osScheduler: illegal process`
+   / `invalid P-tab!` means a descriptor in the low trap-vector table was
+   garbage when the scheduler restored it; the E-stack 0x4C that follows is
+   only the first pop executed in the bogus context. */
+#define PSSZ 24
+static int _psFrom[PSSZ], _psTo[PSSZ], _psP[PSSZ], _psW[PSSZ][6];
+static long _psN = 0;
+static int  _psBad = 0;      /* how many restores looked broken */
+
 void VM::Transfer(int p_to, int p_from)
 {
 //  trace("Transfer from %08X to %08X\n", P, mem[p_to]);
@@ -201,6 +307,18 @@ void VM::Transfer(int p_to, int p_from)
     mem[p_from] = P;
     SaveRegisters();
     P = i; 
+    { long _x = _psN++ % PSSZ;
+      _psFrom[_x]=p_from; _psTo[_x]=p_to; _psP[_x]=P;
+      for (int _w=0; _w<6; _w++) _psW[_x][_w] = mem[P+_w]; }
+    /* Report the FIRST moment a broken context is installed -- that is far
+       upstream of the trap, and names the descriptor address to watch. */
+    if (mem[P+2] == 0 && mem[P+1] == 0)
+    {
+        _psBad++;
+        fprintf(stderr, "\n!!! BAD PROCESS DESCRIPTOR at P=%d (0x%X) via vector %d: "
+                        "G=%d L=%d PC=%d M=%d S=%d H=%d\n",
+                P, P, p_to, mem[P], mem[P+1], mem[P+2], mem[P+3], mem[P+4], mem[P+5]);
+    }
     RestoreRegisters();
 }
 
@@ -609,11 +727,93 @@ end irem;
 */
 
 
+void VM::ReportBadCall(const char* what, int i, int target)
+{
+    if (target != -1 && target >= 0 && target <= 4 * mem.GetSize()) return;   // plausible byte offset
+    if (++_badCalls > 4) return;
+    fprintf(stderr, "\n!!! BAD CALL TARGET (%s): mem[F+%d] = %d (0x%08X)\n"
+                    "    G=%d F=%d L=%d S=%d H=%d  (memory = %d words)\n",
+            what, i, target, (unsigned)target, G, F, L, S, H, mem.GetSize());
+    fprintf(stderr, "    proc table mem[F..F+16]:");
+    for (int k = 0; k <= 16; k++) fprintf(stderr, " %d", (int)mem[F+k]);
+    if (kwatch::lastPC != 0) {
+        fprintf(stderr, "\n    LAST WRITER of each table word:");
+        for (int k = 0; k <= 16; k++) {
+            int a2 = F + k;
+            if (a2 >= 0 && a2 < kwatch::lastN)
+                fprintf(stderr, "\n      mem[F+%-2d] last written by PC=%d G=%d IR=%02X",
+                        k, kwatch::lastPC[a2], kwatch::lastG[a2], kwatch::lastIR[a2]);
+        }
+    }
+    if (kwatch::everDisk != 0) {
+        int nd = 0, nh = 0;
+        for (int k = 0; k <= 16; k++) { int a2 = F + k;
+            if (a2 >= 0 && a2 < kwatch::lastN) {
+                if (kwatch::everDisk[a2]) nd++;
+                if (kwatch::lastG[a2] > 0) nh++;   /* last written by a running module */
+            } }
+        fprintf(stderr, "\n    *** VERDICT: of 17 frame words, %d were DISK-LOADED module code, "
+                        "%d are now last-written by a running program ***\n", nd, nh);
+        fprintf(stderr, "    (both high => the code block was RECYCLED while its descriptor still pointed at it)\n");
+    }
+    if (kwatch::lastPC != 0 && F+0 < kwatch::lastN) {
+        int wg = kwatch::lastG[F];
+        fprintf(stderr, "\n    --- writer module G=%d: constant area as text ---", wg);
+        for (int b = -40; b <= 12; b += 4) {
+            fprintf(stderr, "\n      %+05d |", b);
+            for (int q = 0; q < 4; q++) { unsigned w = (unsigned)mem[wg+b+q];
+                for (int c = 0; c < 4; c++) { int ch = (w >> (8*c)) & 0xFF;
+                    fputc((ch >= 32 && ch < 127) ? ch : '.', stderr); } }
+            fputc('|', stderr);
+        }
+    }
+    fprintf(stderr, "\n    words at mem[G-2..G+2]:");
+    for (int k = -2; k <= 2; k++) fprintf(stderr, " %d", (int)mem[G+k]);
+    fprintf(stderr, "\n    --- last 48 instructions before the bad call ---\n");
+    long lo = _rbN >= 48 ? _rbN - 48 : 0;
+    for (long k = lo; k < _rbN; k++)
+        fprintf(stderr, "      PC=%d IR=%02X sp=%d G=%d L=%d S=%d H=%d\n",
+                _rbPC[k%RBSZ], _rbIR[k%RBSZ], _rbSP[k%RBSZ], _rbG[k%RBSZ],
+                _rbL[k%RBSZ], _rbS[k%RBSZ], _rbH[k%RBSZ]);
+    fflush(stderr);
+}
+
 void VM::Run(bool init_bDebug)
 {
     // let's don't eat 100% CPU:
     //::SetThreadPriority(::GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
 
+    if (const char* w = ::getenv("KRONOS_WATCH")) {
+        int a1, a2;
+        if (sscanf(w, "%d:%d", &a1, &a2) == 2) { kwatch::lo = a1; kwatch::hi = a2; }
+        else if (sscanf(w, "%d", &a1) == 1)    { kwatch::lo = kwatch::hi = a1; }
+        fprintf(stderr, "KRONOS_WATCH: watching mem[%d..%d]\n", kwatch::lo, kwatch::hi);
+    }
+    kwatch::memData = (int*)&mem[0];
+    if (::getenv("KRONOS_LASTW")) {
+        kwatch::lastN  = mem.GetSize();
+        kwatch::lastPC = (int*)::calloc(kwatch::lastN, sizeof(int));
+        kwatch::lastG  = (int*)::calloc(kwatch::lastN, sizeof(int));
+        kwatch::lastIR = (int*)::calloc(kwatch::lastN, sizeof(int));
+        kwatch::everDisk = (unsigned char*)::calloc(kwatch::lastN, 1);
+        fprintf(stderr, "KRONOS_LASTW: tracking the last writer of %d words\n", kwatch::lastN);
+    }
+    if (const char* tp = ::getenv("KRONOS_TRACE_COPY")) {
+        /* KRONOS_TRACE_COPY=<entry>:<store> -- byte offsets of a copy routine's
+           entry and of the byte-store in its loop.  Reports per-call copy
+           length and the Kronos frame chain, naming the caller.  For the
+           2026-08-29 clib.cod, strcat is 12360:12408 (found by parsing the
+           .cod header and matching the prologue) -- re-derive it for any
+           other build, the offsets are NOT stable. */
+        int a1, a2;
+        if (sscanf(tp, "%d:%d", &a1, &a2) == 2) { kwatch::traceEntry = a1; kwatch::traceStore = a2; }
+        fprintf(stderr, "KRONOS_TRACE_COPY: entry=%d store=%d\n", kwatch::traceEntry, kwatch::traceStore);
+    }
+    if (const char* lw = ::getenv("KRONOS_LOWWRITE")) {
+        kwatch::lowGuard = ::atoi(lw);
+        fprintf(stderr, "KRONOS_LOWWRITE: flagging writes below %d from modules above it\n",
+                kwatch::lowGuard);
+    }
     int a = 0; // used for debug monitor only
     bDebug = init_bDebug;
     Ipt = 0;
@@ -653,12 +853,53 @@ void VM::Run(bool init_bDebug)
         if (Ipt != 0)
         {
             if (Ipt == 0x4C || Ipt == 3 || Ipt == 0x49 || Ipt == 7) {
-                fprintf(stderr, "\n=== TRAP dump (Ipt=0x%02X %s) badAddr=0x%08X (%d): last instrs ===\n",
+                fprintf(stderr, "\n=== TRAP dump (Ipt=0x%02X %s) badAddr=0x%08X (%d) ===\n",
                         Ipt, Ipt==3 ? "MEM-OUT-OF-RANGE" : "ESTACK", mem.lastBadAddr, mem.lastBadAddr);
-                long _lo = _rbN>=64 ? _rbN-64 : 0;
+                if (Ipt == 0x4C)
+                    fprintf(stderr, "  E-stack fault: %s (sp=%d, AStackSize=%d)\n", _estKind, _estSP, AStackSize);
+                /* Who is this module?  A Kronos module keeps its name near the
+                   descriptor; dump words around G and F as hex + ASCII so the
+                   culprit can be named instead of guessed at. */
+                {
+                    fprintf(stderr, "  --- module id: G=%d F=%d PC=%d ---\n", G, F, PC);
+                    /* the code bytes around the fault: a fingerprint that can be
+                       matched against the .cod files to NAME the module */
+                    if (code != NULL && PC >= 48) {
+                        fprintf(stderr, "   code[PC-48..PC+16]:");
+                        for (int _i = -48; _i <= 16; _i++)
+                            fprintf(stderr, "%s%02X", (_i%16)==0?"\n     ":" ", ((byte*)code)[PC+_i]);
+                        fprintf(stderr, "\n");
+                    }
+                    fprintf(stderr, "   proc table mem[F..F+24]:");
+                    for (int _i = 0; _i <= 24; _i++) fprintf(stderr, " %d", mem[F+_i]);
+                    fprintf(stderr, "\n");
+                    for (int _b = -20; _b <= 8; _b += 4) {
+                        fprintf(stderr, "   G%+04d:", _b);
+                        for (int _i = 0; _i < 4; _i++) fprintf(stderr, " %08X", (unsigned)mem[G+_b+_i]);
+                        fprintf(stderr, "  |");
+                        for (int _i = 0; _i < 4; _i++) { unsigned w = (unsigned)mem[G+_b+_i];
+                            for (int _c = 0; _c < 4; _c++) { int ch = (w >> (8*_c)) & 0xFF;
+                                fputc((ch >= 32 && ch < 127) ? ch : '.', stderr); } }
+                        fprintf(stderr, "|\n");
+                    }
+                }
+                fprintf(stderr, "  --- last %d process switches (vector -> descriptor) ---\n", PSSZ);
+                { long _p0 = _psN>=PSSZ ? _psN-PSSZ : 0;
+                  for (long _p=_p0; _p<_psN; _p++) { long _x=_p%PSSZ;
+                    fprintf(stderr, "  SWITCH to P=%d via vec=%d (save->%d): G=%d L=%d PC=%d M=%d S=%d H=%d%s\n",
+                            _psP[_x], _psTo[_x], _psFrom[_x], _psW[_x][0], _psW[_x][1], _psW[_x][2],
+                            _psW[_x][3], _psW[_x][4], _psW[_x][5],
+                            (_psW[_x][2]==0 && _psW[_x][1]==0) ? "   <== BROKEN" : ""); } }
+                fprintf(stderr, "  --- last %d external calls (CX): from -> to ---\n", CXSZ);
+                { long _c0 = _cxN>=CXSZ ? _cxN-CXSZ : 0;
+                  for (long _c=_c0; _c<_cxN; _c++) { long _x=_c%CXSZ;
+                    fprintf(stderr, "  CX @PC=%d imp=%d k=0x%08X j=%d  G %d -> %d  proc=%d entryPC=%d\n",
+                            _cxPC[_x], _cxImp[_x], (unsigned)_cxK[_x], _cxJ[_x], _cxFromG[_x], _cxToG[_x], _cxProc[_x], _cxToPC[_x]); } }
+                fprintf(stderr, "  --- last %d instructions ---\n", RBSZ);
+                long _lo = _rbN>=RBSZ ? _rbN-RBSZ : 0;
                 for (long _k=_lo; _k<_rbN; _k++)
                     fprintf(stderr, "  PC=%d IR=%02X sp=%d G=%d L=%d S=%d H=%d\n",
-                            _rbPC[_k&63], _rbIR[_k&63], _rbSP[_k&63], _rbG[_k&63], _rbL[_k&63], _rbS[_k&63], _rbH[_k&63]);
+                            _rbPC[_k%RBSZ], _rbIR[_k%RBSZ], _rbSP[_k%RBSZ], _rbG[_k%RBSZ], _rbL[_k%RBSZ], _rbS[_k%RBSZ], _rbH[_k%RBSZ]);
             }
             Trap(Ipt);
             Ipt = 0;
@@ -689,8 +930,11 @@ void VM::Run(bool init_bDebug)
             ophist::count[IR]++;
             if (ophist::want_dump) { ophist::want_dump = 0; ophist::dump(); }
         }
-        _rbPC[_rbN&63]=PCs; _rbIR[_rbN&63]=IR; _rbSP[_rbN&63]=sp;
-        _rbL[_rbN&63]=L; _rbS[_rbN&63]=S; _rbH[_rbN&63]=H; _rbG[_rbN&63]=G; _rbN++;
+        kwatch::curPC = PCs; kwatch::curG = G; kwatch::curIR = IR; kwatch::curL = L;
+        if (kwatch::traceEntry > 0 && PCs == kwatch::traceEntry) kwatch::strcatEntered = 1;
+        { long _x = _rbN % RBSZ;
+          _rbPC[_x]=PCs; _rbIR[_x]=IR; _rbSP[_x]=sp;
+          _rbL[_x]=L; _rbS[_x]=S; _rbH[_x]=H; _rbG[_x]=G; _rbN++; }
 
 #ifdef KTRACE
         { static long _n=0;
@@ -779,6 +1023,35 @@ void VM::Run(bool init_bDebug)
                 int k = Pop(); 
                 int i = Pop(); 
                 int j = Pop();
+                kwatch::auxJ = j; kwatch::auxI = i; kwatch::auxValid = 1;
+                /* clib's strcat copy loop is the byte-store at code offset
+                   12408 (identified byte-exactly in clib.cod).  A legitimate
+                   strcat moves a filename -- tens of bytes.  A RUNAWAY one
+                   (destination not NUL-terminated, so the `while(*s1++)` walk
+                   ran past the buffer) copies thousands.  Count them and name
+                   the caller; this needs no crash to fire. */
+                if (kwatch::traceStore > 0 && PCs == kwatch::traceStore) {
+                    static int runlen = 0; static int reported = 0; static int lastI = -99;
+                    /* reset at strcat's ENTRY (offset 12360), not on contiguity:
+                       repeated appends into one growing buffer are contiguous
+                       by nature and would otherwise merge into a false alarm. */
+                    if (kwatch::strcatEntered) { runlen = 0; kwatch::strcatEntered = 0; }
+                    runlen++; lastI = i;
+                    if (runlen == 64 && reported < 12) {
+                        reported++;
+                        fprintf(stderr, "\n!!! strcat copy >=%d bytes: dest word %d (byte %d), G=%d L=%d\n",
+                                runlen, j + i/4, i, G, L);
+                        fprintf(stderr, "    --- call chain ---\n");
+                        int fl = L, depth = 0;
+                        while (fl > 0 && fl < mem.GetSize() && depth++ < 8) {
+                            int sg = mem[fl], pl = mem[fl+1], rpc = mem[fl+2];
+                            fprintf(stderr, "      L=%d saved G=%d return PC=%d\n", fl, sg, rpc & 0xFFFF);
+                            if (pl <= 0 || pl >= mem.GetSize() || pl == fl) break;
+                            fl = pl;
+                        }
+                        fflush(stderr);
+                    }
+                }
                 int s = mem[j + i / 4]; 
                 ((byte*)&s)[i % 4] = (byte)k;
                 mem[j + i / 4] = s;
@@ -1375,6 +1648,11 @@ void VM::Run(bool init_bDebug)
                     G = mem[S]; 
                     F = mem[G]; 
                     code = GetCode(F);
+                    /* an external RTN restores G from the frame; if that frame
+                       was clobbered we resume in a bogus module -- the other
+                       half of the deaths, which the CL/CX check never sees. */
+                    if (G <= 0 || G >= mem.GetSize() || F <= 0 || F >= mem.GetSize())
+                        ReportBadCall("RTN-external", 0, -1);
                 }
                 break;
             }
@@ -1389,14 +1667,33 @@ void VM::Run(bool init_bDebug)
                 }
                 else
                 {
-                    int k = mem[G - Next() - 1];
+                    int _imp = Next();
+                    int k = mem[G - _imp - 1];
                     int j = k & 0x3FFFFF; // *{0..21}
                     int i = Next(); 
+                    int _fromG = G;
                     Mark(G, true);
                     G = mem[j];
                     F = mem[G]; 
                     code = GetCode(F);
                     PC = mem[F+i];
+                    if ((PC < 0 || PC > 4 * mem.GetSize()) && _badCalls < 4) {
+                        fprintf(stderr, "\n    CX resolution: caller G=%d imp=%d -> k=0x%08X j=%d "
+                                        "mem[j]=%d (this became G)\n", _fromG, _imp, (unsigned)k, j, G);
+                        if (kwatch::lastPC != 0) {
+                            int slot = _fromG - _imp - 1;
+                            if (j >= 0 && j < kwatch::lastN)
+                                fprintf(stderr, "    mem[j] last written by PC=%d G=%d\n",
+                                        kwatch::lastPC[j], kwatch::lastG[j]);
+                            if (slot >= 0 && slot < kwatch::lastN)
+                                fprintf(stderr, "    import slot mem[%d] last written by PC=%d G=%d\n",
+                                        slot, kwatch::lastPC[slot], kwatch::lastG[slot]);
+                        }
+                    }
+                    ReportBadCall("CX", i, PC);
+                    { long _x = _cxN++ % CXSZ;
+                      _cxPC[_x]=PCs; _cxImp[_x]=_imp; _cxK[_x]=k; _cxJ[_x]=j;
+                      _cxFromG[_x]=_fromG; _cxToG[_x]=G; _cxProc[_x]=i; _cxToPC[_x]=PC; }
                 }
                 break;
 
@@ -1435,6 +1732,7 @@ void VM::Run(bool init_bDebug)
                 else
                 {
                     int i = Next(); Mark(L, false); PC = mem[F + i];
+                    ReportBadCall("CL", i, PC);
                 };
                 break;
 
@@ -2065,7 +2363,21 @@ int VM::DiskOperation(int op, int dsk, int sec, int adr, int len)
         case 1: return (int)Disks.Mount(dsk);
         case 2: return (int)Disks.Dismount(dsk);
         case 3: return Disks.GetSize4KB(dsk, (int*)&mem[adr]);
-        case 4: return Disks.Read (dsk, sec, &mem[adr], len);
+        case 4: {
+                /* A disk read writes straight into the memory array, bypassing
+                   MEMORY::reference -- so module code loaded from disk has no
+                   recorded owner.  Tag it, or the "who owned this before?"
+                   question cannot be answered for exactly the memory that
+                   matters (a loaded module's code frame). */
+                int r = Disks.Read (dsk, sec, &mem[adr], len);
+                if (kwatch::lastPC != 0) {
+                    int w0 = adr, w1 = adr + (len + 3) / 4;
+                    for (int w = w0; w < w1 && w < kwatch::lastN; w++)
+                        if (w >= 0) { kwatch::lastPC[w] = -1; kwatch::lastG[w] = -1;
+                                      if (kwatch::everDisk) kwatch::everDisk[w] = 1; }  /* -1 = DISK LOAD */
+                }
+                return r;
+        }
         case 5: return Disks.Write(dsk, sec, &mem[adr], len);
         case 6: 
                 {

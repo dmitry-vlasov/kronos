@@ -15,7 +15,11 @@ LOG = os.environ.get('LOG', '/tmp/vmdrive.log')
 WAIT = float(os.environ.get('WAIT', '90'))
 PROMPT = re.compile(r'\d\d:\d\d\s*\S*\s*[!>]')
 m, s = pty.openpty(); tty.setraw(m); tty.setraw(s)
-p = subprocess.Popen([VM] + DISKS, stdin=s, stdout=s, stderr=subprocess.DEVNULL,
+# The VM dumps a 64-instruction ring buffer to STDERR on an E-stack (0x4C) or
+# out-of-range (0x03) trap -- exactly the traps behind the a_asm2/lnk deaths.
+# It used to go to /dev/null, so every dump was lost; keep it next to the log.
+ERR = open(LOG + '.err', 'wb')
+p = subprocess.Popen([VM] + DISKS, stdin=s, stdout=s, stderr=ERR,
                      env=dict(os.environ, SDL_VIDEODRIVER='dummy'), close_fds=True)
 os.close(s)
 buf = bytearray(); lf = open(LOG, 'wb')
@@ -60,7 +64,7 @@ try:
     except Exception: p.kill()
 finally:
     if p.poll() is None: p.kill()
-    os.close(m); lf.close()
+    os.close(m); lf.close(); ERR.close()
 t = open(LOG, 'rb').read().decode('latin1')
 t = re.sub(r'\x1b\[[0-9;?]*[A-Za-z]', '', t); t = t.replace('\r', '\n')
 print('\n'.join(l.rstrip() for l in t.split('\n') if l.strip())[-2500:])

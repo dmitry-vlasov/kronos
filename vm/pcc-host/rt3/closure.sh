@@ -45,10 +45,14 @@ while [ $# -gt 0 ]; do
   # not understood).  It costs the whole boot, so retry the chunk once rather
   # than reporting a phantom closure failure.
   for try in 1 2; do
-    XD2=$VOL CMDS="cd /usr1/c3;$chunk" WAIT=400 LOG=$log \
+    # a distinct log per attempt: the retry must NOT overwrite the evidence of
+    # the death it is retrying (the VM's 0x4C ring-buffer dump lands in
+    # $log.err, and that is the only record of where the fault hit)
+    tlog=$log; [ $try -gt 1 ] && tlog=$log.try$try
+    XD2=$VOL CMDS="cd /usr1/c3;$chunk" WAIT=400 LOG=$tlog \
       python3 $VMD 2>&1 | grep -iE 'error|trap|cannot|not found' || true
-    grep -qE 'illegal process|#process:' $log || break
-    echo "    (OS died -- retrying $chunk)"
+    grep -qE 'illegal process|#process:' $tlog || break
+    echo "    (OS died -- retrying $chunk; evidence kept in $tlog{,.err})"
   done
 done
 if [ -z "$NOLINK" ]; then

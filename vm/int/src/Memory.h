@@ -82,6 +82,39 @@ enum
 };
 
 
+/* KRONOS_WATCH=<lo>:<hi> -- report every write into a word-address range.
+   Built for the `illegal process` hunt: the timer's trap vector (mem[2]) was
+   found pointing at a string buffer instead of a process descriptor, and the
+   low vector table is written rarely enough that watching it names the writer. */
+namespace kwatch {
+    extern int lo, hi;              // inclusive; lo>hi disables
+    extern int curPC, curG, curIR, curL;
+    extern int *memData;   // raw word array, for the frame walk  // updated by the interpreter each instruction
+    void hit(int addr, int val);
+    /* KRONOS_LASTW=1: remember who last wrote each word.  A log of every write
+       would drown us; this answers the only question that matters -- "who
+       clobbered this procedure table?" -- in O(1) per write. */
+    extern int *lastPC, *lastG, *lastIR;
+    extern int  lastN;
+    /* KRONOS_LOWWRITE=<boundary>: a loaded program (G above the boundary)
+       writing BELOW it is writing into the resident OS / other modules --
+       which is precisely the corruption that kills the machine.  Catch it at
+       the instant it happens instead of at the downstream bad call. */
+    extern int  lowGuard;
+    extern int  strcatEntered;
+    extern int  traceStore, traceEntry;
+    /* operands of the last byte-store (opcode 0x50): j = word base, i = byte
+       offset.  Which of the two is wrong decides between "corrupt base
+       pointer" and "word address used as a byte address". */
+    extern int  auxJ, auxI, auxValid;
+    /* everDisk[w]=1 once word w has been written by a disk read, i.e. it held
+       loaded MODULE CODE.  Never cleared -- so if a frame that is still
+       reachable through a live descriptor now reads as heap data, the block
+       was recycled underneath its owner. */
+    extern unsigned char *everDisk;
+    void lowhit(int addr, int val);
+}
+
 class MEMORY
 {
 public: // IGD480 starts at 8MB. Don't make MemorySize 8MB!
@@ -160,6 +193,13 @@ inline void MEMORY::reference::operator=(int i)
     if (p == null)
         return;
     memtrace::put((unsigned)(p - mem.data), memtrace::WR);
+    { int _a = (int)(p - mem.data);
+      if (_a >= kwatch::lo && _a <= kwatch::hi) kwatch::hit(_a, i);
+      if (kwatch::lowGuard > 0 && _a < kwatch::lowGuard && kwatch::curG > kwatch::lowGuard)
+          kwatch::lowhit(_a, i);   /* BEFORE the update: reports the PREVIOUS writer */
+      if (kwatch::lastPC != 0 && _a < kwatch::lastN)
+          { kwatch::lastPC[_a] = kwatch::curPC; kwatch::lastG[_a] = kwatch::curG;
+            kwatch::lastIR[_a] = kwatch::curIR; } }
     *p = i;
 }
 
@@ -169,6 +209,13 @@ inline void MEMORY::reference::operator=(const MEMORY::reference& source)
     if (p == null)
         return;
     memtrace::put((unsigned)(p - mem.data), memtrace::WR);
+    { int _a = (int)(p - mem.data);
+      if (_a >= kwatch::lo && _a <= kwatch::hi) kwatch::hit(_a, int(source));
+      if (kwatch::lowGuard > 0 && _a < kwatch::lowGuard && kwatch::curG > kwatch::lowGuard)
+          kwatch::lowhit(_a, int(source));   /* BEFORE the update: reports the PREVIOUS writer */
+      if (kwatch::lastPC != 0 && _a < kwatch::lastN)
+          { kwatch::lastPC[_a] = kwatch::curPC; kwatch::lastG[_a] = kwatch::curG;
+            kwatch::lastIR[_a] = kwatch::curIR; } }
     *p = int(source);
 }
 
