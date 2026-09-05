@@ -35,6 +35,22 @@ fi
 # image, so skipping this flashes whatever .pof was left over from last time.
 "$Q/quartus_cpf" -c -d EPCS4 "output_files/$PROJ.sof" "output_files/$PROJ.pof"
 
+# The cable's NAME is not stable. Replugging can enumerate the same adapter as
+# "USB-Blaster variant [3-2.2]" instead of "USB-Blaster [3-2.2]", and then
+# -c USB-Blaster fails with "Programming hardware cable not detected" -- which
+# reads like a hardware fault and is not one. So ask jtagd what it actually has
+# and use that, unless CABLE was set explicitly.
+if [ -z "${CABLE_SET:-}" ] && [ -z "${CABLE+x}" ] || [ "$CABLE" = "USB-Blaster" ]; then
+    FOUND=$("$Q/quartus_pgm" -l 2>/dev/null | sed -n 's/^1) //p' | head -1)
+    if [ -n "$FOUND" ]; then
+        CABLE="$FOUND"
+    else
+        echo "No programming cable. Is the USB-Blaster plugged in?" >&2
+        exit 3
+    fi
+fi
+echo "cable: $CABLE"
+
 # -m AS = Active Serial: the EPCS is programmed through the ASP header, not JTAG.
 "$Q/quartus_pgm" -c "$CABLE" -m AS -o "P;output_files/$PROJ.pof"
 

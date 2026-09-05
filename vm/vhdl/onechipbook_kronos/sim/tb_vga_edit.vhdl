@@ -120,7 +120,7 @@ begin
         loop
             wait until falling_edge(hsync);
             L := L + 1;
-            vy := L - 37;
+            vy := L - 35;   -- vsync falls at vy=771 of 806
             exit when vy >= 56;
             if vy >= 0 then
                 c := 0;

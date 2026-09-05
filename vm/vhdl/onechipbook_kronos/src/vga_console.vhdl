@@ -27,16 +27,37 @@ use ieee.std_logic_unsigned.all;
 -- and ch is stable long before the toggle is observed (bytes arrive ~174 us
 -- apart at 57600 baud, thousands of cycles), so no FIFO is needed.
 --
--- Timing (1024x768@60 at the 64.43 MHz the Cyclone I PLL can actually make --
--- see video_pll.vhdl; blanking is trimmed to keep the scan rates on spec):
---   H: 1024 visible +  8 front + 136 sync + 160 back = 1328  -> 48.52 kHz
---                                                              (spec 48.36)
--- The BACK porch is held at the spec 160 and the front porch shortened
--- instead: a monitor starts drawing a fixed time after the sync edge, so a
--- short back porch slides the whole image left and the first columns fall off
--- the panel. Blanking totals 304 rather than the spec's 320 because H_TOT is
--- set by the refresh arithmetic at 64.43 MHz.
---   V:  756 visible + 15 front +   6 sync +  31 back =  808  -> 60.05 Hz
+-- Timing: 1024x768@60 with the VESA TOTALS EXACTLY, at the 64.43 MHz the
+-- Cyclone I PLL can actually make (see video_pll.vhdl).
+--   H: 1024 visible + 24 front + 136 sync + 160 back = 1344  -> 47.94 kHz
+--   V:  768        +  3 front +   6 sync +  29 back =  806  -> 59.48 Hz
+--
+-- THE TOTALS MATTER MORE THAN THE RATES, and this cost a long evening to learn.
+-- This used to be 1328 (an 8-pixel front porch) and 808, deliberately trimmed so
+-- that the SCAN RATES landed on spec (48.52 kHz against the spec 48.36) despite
+-- the pixel clock being 64.43 rather than 65 MHz. That is the right trade for a
+-- monitor that locks by frequency and paints the analog signal directly -- and
+-- the wrong one for a panel with a scaler, which is what this machine has.
+--
+-- A scaler locks a sampling PLL to hsync and then takes the number of samples
+-- per line that the STANDARD prescribes for the mode: 1344. Handed 1328, it
+-- slipped 16 pixels of phase every line, which across the 1024 visible pixels
+-- accumulated to 1024*16/1344 = 12.2 beat bands, and dragged the sampling
+-- instant through the pixel so that fine, high-contrast content -- text! -- was
+-- repeatedly sampled on its own edges. That is the "snow" this console had.
+-- MEASURED on the built-in panel with src/vga_probe.vhdl: at 1328 its 8-pixel
+-- grid pattern beat every 11 cells; at 1344 the same grid is pixel-perfect and
+-- a flat white field is clean. The pixel clock being 0.9% slow costs nothing --
+-- the scaler derives its sample rate from hsync, so only the RATIO matters, and
+-- 65.000 MHz is not reachable from a 21.47727 MHz oscillator anyway (it would
+-- need x3.0265; the PLL does x3).
+--
+-- The BACK porch is held at the spec 160 and any adjustment made to the FRONT
+-- porch: a monitor starts drawing a fixed time after the sync edge, so a short
+-- back porch slides the whole image left and the first columns fall off.
+-- Note V_VIS_E is ROWS*CELL_H = 700 with the current 50 rows, so the last 68
+-- lines of the 768 are blank; that is the console's choice and is invisible to
+-- the monitor, which only ever sees the sync edges.
 -- Both syncs are NEGATIVE. The horizontal counter starts 3 pixels before the
 -- visible area so the fetch pipeline (text RAM -> font ROM, one registered
 -- cycle each) is primed, and because the glyph byte is REGISTERED into the
@@ -65,13 +86,13 @@ architecture Behaviour of vga_console is
 
     constant H_VIS_S : integer := 3;
     constant H_VIS_E : integer := 3 + 1024;         -- 1027
-    constant H_SYN_S : integer := 1035;
-    constant H_SYN_E : integer := 1171;
-    constant H_TOT   : integer := 1328;
-    constant V_VIS_E : integer := ROWS * CELL_H;    -- 756
-    constant V_SYN_S : integer := 771;
-    constant V_SYN_E : integer := 777;
-    constant V_TOT   : integer := 808;
+    constant H_SYN_S : integer := 1051;             -- front porch 24 (VESA)
+    constant H_SYN_E : integer := 1187;             -- sync 136 (VESA)
+    constant H_TOT   : integer := 1344;             -- back porch 160 (VESA)
+    constant V_VIS_E : integer := ROWS * CELL_H;    -- 700 at ROWS=50
+    constant V_SYN_S : integer := 771;              -- front porch 3 (VESA)
+    constant V_SYN_E : integer := 777;              -- sync 6 (VESA)
+    constant V_TOT   : integer := 806;              -- back porch 29 (VESA)
 
     signal fx      : std_logic_vector(10 downto 0) := (others => '0');  -- 0..1343
     signal vy      : std_logic_vector(10 downto 0) := (others => '0');  -- 0..805

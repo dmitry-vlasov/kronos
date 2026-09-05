@@ -58,6 +58,7 @@ hard way: take ≥8 runs before trusting any single Dhrystone number on this mac
 | `kronos_onechip` | `OneChipBookTop` | **The workstation** — CPU + SDRAM + cache + microcode + `sd_disk_controller` + DL11 console + VGA + PS/2. Boots the OS from SD. |
 | `expansion_beacon`   | `expansion_beacon` | Expansion-slot pin-ID beacon — transmits each expansion-slot contact's FPGA pin number over UART to map the connector. |
 | `esp_bridge`         | `esp_bridge`       | Wires the console DB9 straight through to the ESP-01S in the board's factory socket `P15` (FPGA 236/237), so the host talks to the WiFi module with no baud rate or protocol in between. How FPGA 236 = ESP RXD was established. |
+| `vga_probe`          | `vga_probe`        | **VGA test pattern with nothing behind it** — the console's exact 1024x768@60 timing, no CPU/SDRAM/text RAM/font ROM, 105 LE. DIP SW1-3 pick the pattern; all open = full black, where every RGB pin is static and the FPGA cannot be the source of any noise you see. Built to tell a bad cable or a noisy 3.3 V rail apart from a video-logic fault. |
 | `rtc_probe`          | `rtc_probe`        | DS3231 RTC bring-up probe — powers the module from an FPGA pin, bit-bangs I²C, and reports the registers, decoded time and temperature on the console DB9 at 57600. Sim: `sim/tb_rtc_probe.vhdl`. |
 
 (The earlier bring-up projects — core-fit, SDRAM, and SD diagnostics — were

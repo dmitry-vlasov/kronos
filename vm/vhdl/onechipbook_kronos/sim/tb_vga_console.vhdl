@@ -116,12 +116,15 @@ begin
                "  frame=" & time'image(frame_p) severity note;
         -- NB: compute vfreq from microseconds -- 1e12 overflows VHDL's 32-bit integer
         report "VGA RATES   hfreq=" & integer'image(1000000000 / (line_p / 1 ns)) &
-               " Hz (spec 48518)   vfreq_mHz=" &
+               " Hz (design 47941)   vfreq_mHz=" &
                integer'image(1000000000 / (frame_p / 1 us)) &
-               " (spec 59940)" severity note;
+               " (design 59480)" severity note;
 
-        -- VESA 1024x768@60: 20.68 us line, 2.09 us hsync, 16.67 ms frame
-        assert line_p > 20300 ns and line_p < 20900 ns
+        -- VESA 1024x768@60 is a 20.68 us line, 2.09 us hsync, 16.67 ms frame.
+        -- This design holds the VESA TOTALS and lets the rates sit 0.9% low
+        -- (20.86 us / 16.81 ms), because the panel's scaler cares about the
+        -- sample COUNT per line, not the frequency -- see vga_console.vhdl.
+        assert line_p > 20300 ns and line_p < 21100 ns
             report "FAIL: line period out of 1024x768 range" severity failure;
         assert hs_w > 2000 ns and hs_w < 2300 ns
             report "FAIL: hsync width out of 1024x768 range" severity failure;
@@ -131,14 +134,14 @@ begin
         -- ---- reconstruct the first text row (16 scanlines) as ASCII art.
         -- hsync falls at fx=1051 of 1344 and vsync at vy=771 of 806, so
         -- counting from those edges gives absolute position:
-        --   fx = (1035 + c) mod 1328  ->  fx = c - 293 across the visible area
-        --   vy = (771 + L) mod 808    ->  vy = L - 37
+        --   fx = (1051 + c) mod 1344  ->  fx = c - 293 across the visible area
+        --   vy = (771 + L) mod 806    ->  vy = L - 35
         wait until falling_edge(vsync);
         L := 0;
         loop
             wait until falling_edge(hsync);
             L := L + 1;
-            vy := L - 37;   -- vsync falls at vy=771 of 808
+            vy := L - 35;   -- vsync falls at vy=771 of 806
             exit when vy >= 70;
             if vy >= 0 then
                 art := (others => ' ');
