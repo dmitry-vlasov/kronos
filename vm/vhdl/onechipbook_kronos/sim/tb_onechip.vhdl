@@ -32,6 +32,8 @@ architecture sim of tb_onechip is
     signal uart_rxd : std_logic := '1';
     signal ps2_clk  : std_logic := '1';   -- idle high (open collector)
     signal ps2_data : std_logic := '1';
+    signal rtc_scl  : std_logic;          -- I2C, pulled up below (no DS3231 here)
+    signal rtc_sda  : std_logic;
 
     signal a  : std_logic_vector(12 downto 0);
     signal ba : std_logic_vector(1 downto 0);
@@ -65,8 +67,16 @@ begin
                   ps2_clk => ps2_clk, ps2_data => ps2_data,
                   vga_hsync => open, vga_vsync => open,
                   vga_r => open, vga_g => open, vga_b => open,
+                  -- No DS3231 in this simulation: the lines idle high (the
+                  -- module's own pull-ups, or the FPGA's weak one when there is
+                  -- no module), nothing ACKs, i2c_rtc keeps `valid` low and
+                  -- gettime must fall back to its fixed date exactly as before.
+                  rtc_scl => rtc_scl, rtc_sda => rtc_sda,
                   dbg_adr => dbg_adr, dbg_stb => dbg_stb, dbg_we => dbg_we, dbg_dat => dbg_dat,
                   dbg_dati => dbg_dati, dbg_ack => dbg_ack);
+
+    rtc_scl <= 'H';                       -- idle pull-up, no device
+    rtc_sda <= 'H';
 
     card : entity work.sd_model_xd0
         generic map (FNAME => "xd0.dec", SECTORS => 1580)

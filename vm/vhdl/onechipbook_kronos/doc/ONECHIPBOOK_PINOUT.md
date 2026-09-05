@@ -151,3 +151,214 @@ Notes:
 
 ## OSD / FN keys (handled by the keyboard MCU, independent of the FPGA)
 FN+1 LCD↔VGA, FN+3 backlight, FN+4 built-in↔external kbd, FN+F3/F4/F5 OSD menus, **FN+R = assert RESET**.
+
+## Built-in module interface (TR item 18) = an ESP-01S WiFi socket, P15
+
+**The 2x4 header next to the internal ASP header is a factory ESP-01S socket.**
+The TR calls it "18. Built-in module Interface" (p.5) and does not document it,
+but the Rev0.3 schematic (TR p.19) names the component outright: `P15`,
+value **`ESP-01S`**, with the module's own pinout
+`1 GND / 2 TXD / 3 IO2 / 4 EN / 5 IO0 / 6 RST / 7 RXD / 8 3V3`.
+The silkscreen on the board says `ESP-01S` too.
+
+| P15 | ESP signal | net | connects to | evidence |
+|-----|-----------|-----|-------------|----------|
+| 1 | GND  | GND    | ground                   | `PIP1501` in the GND net |
+| 2 | TXD  | USBP1  | **FPGA 237** (R184 10k)  | `NLUSBP1 = {PIP1502, PIR18402, PIU10237}` |
+| 3 | IO2  | —      | **not connected**        | `PIP1503` in the single-pin block |
+| 4 | EN   | VCC33  | tied high (always enabled)| `PIP1504` in the VCC33 net |
+| 5 | IO0  | —      | **not connected**        | `PIP1505` in the single-pin block |
+| 6 | RST  | —      | **not connected**        | `PIP1506` in the single-pin block |
+| 7 | RXD  | USBN1  | **FPGA 236** (R185 10k)  | **MEASURED 2026-09-05** — see below |
+| 8 | 3V3  | VCC33  | the board's 3.3 V rail   | `PIP1508` in the VCC33 net |
+
+- The net names `USBP1`/`USBN1` are **legacy**: the real USB device port is
+  `USBP2`/`USBN2` = FPGA **239/238** (TR p.13). Nothing USB is on P15.
+- FPGA 236 for RXD started as an inference (the PDF's text layer drops tokens,
+  so R185's pin refs are missing and absence proved nothing). **It is now
+  CONFIRMED BY MEASUREMENT, 2026-09-05**: with the `esp_bridge` bitstream
+  loaded, a SLIP-framed ICMP echo sent from the host to the ESP over the
+  console DB9 was answered. That packet's only path to the module is
+  DB9 p6 -> FPGA 2 -> bridge -> **FPGA 236** -> P15 p7, so both ESP pins are
+  established. Nothing about the ESP wiring is inferred any more.
+- **IO0 and RST are unconnected → the FPGA cannot put the module into flash
+  mode.** Use the stock AT firmware (`AT+CIPMODE=1` = transparent TCP<->UART);
+  reflashing needs IO0 jumpered to GND at power-up plus an external USB-serial
+  adapter on the socket pins.
+- Only TXD/RXD are wired: **no hardware flow control.** The FPGA-side UART must
+  keep up at whatever baud is set or bytes are lost.
+- 236 and 237 are unassigned in `kronos_onechip.qsf`. Careful: 235/234/233 next
+  door are SDRAM A4/A5/A6.
+
+## Why the vendor DB9 table is wrong — the ribbon, not the table
+
+The schematic shows the two DB9s are **not** on the motherboard: they are
+`P9`/`P10`, **PH2.0-9P** headers labelled **PLAYER1 / PLAYER2** (the MSX
+joystick-port convention: 7 IO + GND + VCC), joined to the rear D-sub shells by
+ribbon cables (visible in TR p.5). The TR p.13 table gives the FPGA -> PH2.0
+mapping; **the ribbon re-orders it on the way to the DB9.** That is the whole
+explanation for the 2026-07-19 measurement disagreeing with the document.
+So the FPGA-side pin sets are right (1#DB9 = FPGA 1-7, 2#DB9 = FPGA 8, 11-16)
+while the DB9 contact positions must still be measured per connector.
+
+## The DB9s are P9/P10 (PH2.0-9P) — FULL FPGA<->connector map from the schematic
+
+The rear D-sub shells are NOT on the motherboard. They hang off **`P9`/`P10`,
+PH2.0-9P** headers labelled **PLAYER1 / PLAYER2** (MSX general-purpose I/O
+convention) by ribbon. Every signal passes a **100R series resistor (R9-R22)**.
+Traced net by net from the Rev0.3 netlist (`NLIO1`..`NLIO8`, `NLIO11`..`NLIO16`
+= {connector pin, R<n>.1}; `R<n>.2` = the FPGA pin):
+
+| PH2.0 pin | P10 = **1# DB9** | P9 = **2# DB9** | via |
+|---|---|---|---|
+| 1 | **+5 V (VCC)** | **+5 V (VCC)** | — |
+| 2 | **GND** | **GND** | — |
+| 3 | FPGA 7 | FPGA 16 | R15 / R22 |
+| 4 | FPGA 6 | FPGA 15 | R14 / R21 |
+| 5 | FPGA 5 | FPGA 14 | R13 / R20 |
+| 6 | FPGA 4 | FPGA 13 | R12 / R19 |
+| 7 | **FPGA 3 = uart_txd** | FPGA 12 | R11 / R18 |
+| 8 | **FPGA 2 = uart_rxd** | FPGA 11 | R10 / R17 |
+| 9 | FPGA 1 | FPGA 8 | R9 / R16 |
+
+Note the FPGA pins run in ASCENDING order as the connector pin DESCENDS 9->3.
+P10 = 1# DB9 because the TR p.13 gives 1# DB9 = FPGA 1-7.
+
+### The PH2.0 -> D-sub ribbon permutation — SOLVED 2026-09-05
+
+It is the **standard 10-pin-IDC-to-DE9 pattern**, applied with the PH2.0 pins in
+REVERSE order (PH2.0 pin p behaves as IDC position 10-p; IDC odd 2m-1 -> DB9 m,
+IDC even 2m -> DB9 5+m):
+
+| PH2.0 pin | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 |
+|---|---|---|---|---|---|---|---|---|---|
+| **DB9 pin** | **5** | **9** | 4 | 8 | 3 | 7 | **2** | **6** | 1 |
+
+**Four independent measured anchors, all fitting:** DB9 5 = +5 V and DB9 9 = GND
+(both ports, 2026-09-05), DB9 2 = FPGA 3 = uart_txd (2026-07-19), DB9 6 =
+FPGA 2 = uart_rxd (2026-09-05 — this also closes the long-open "which DB9 pin is
+the console RX" question). That it reproduces an industry-standard convention
+rather than a random permutation is strong corroboration.
+
+**Careful with TX/RX wording.** Board-side names: **DB9 pin 2 = uart_txd (the
+board TRANSMITS), DB9 pin 6 = uart_rxd (the board RECEIVES)**. A USB-TTL adapter
+therefore takes its RX from pin 2 and drives pin 6.
+
+### Resulting full rear-connector maps
+
+| DB9 pin | 1# DB9 (P10) | 2# DB9 (P9) |
+|---|---|---|
+| 1 | FPGA 1 | FPGA 8 |
+| 2 | **FPGA 3 = uart_txd** | FPGA 12 |
+| 3 | FPGA 5 | FPGA 14 |
+| 4 | FPGA 7 | FPGA 16 |
+| 5 | **+5 V** | **+5 V** |
+| 6 | **FPGA 2 = uart_rxd** | FPGA 11 |
+| 7 | FPGA 4 | FPGA 13 |
+| 8 | FPGA 6 | FPGA 15 |
+| 9 | **GND** | **GND** |
+
+Rows 5/9 and (for P10) 2/6 are MEASURED; the other five follow from the
+convention above and should be beacon-confirmed before being relied on. Getting
+one wrong is harmless in itself — a mis-identified signal pin lands on a
+tri-stated Cyclone input, not on a rail — provided power and ground come from
+the measured pins 5 and 9.
+
+**Tapping at P9 avoids the ribbon entirely** — a PH2.0-9P pigtail gives 7 FPGA
+GPIOs plus power inside the case, with the map above known exactly.
+
+## There is NO real-time clock, and no provision for one
+
+Full IC list from the schematic: U1 EP1C12Q240 · U2 K4S561632E SDRAM ·
+U4 74HC00 · U5 74HC74 · U6/U7 TS5V330 video muxes · U8 CH340C ·
+U9 AMS1117-3.3 · U10 EPCS4N · U11 PAM8403 · U12 NC7WZU04 · U13 IP2312 charger ·
+U14 SX1308 · U15 PW2224 · U16 XR2981. One crystal, `X1 = 21.47727 MHz`.
+**No RTC chip, no 32.768 kHz crystal, no coin-cell holder.** The 1986 epoch is
+a hardware fact, not a configuration ([[excelsior-clock-and-geometry]]).
+
+The nets `I2C_CLK` / `I2C_DAT` do exist, but they land on **`P12` (CON15x2,
+30-pin) = the keyboard-MCU / OSD interface** (TR item 22) alongside MCU_TXD/RXD,
+the ASP signals, VCC33, VBATADC and CHGLED. That bus belongs to the MCU
+subsystem, **not to the FPGA**. P12's spare pins (23, 25-28) are unconnected on
+the motherboard side too, so they are not usable as GPIO.
+
+**AS BUILT 2026-09-05** — DS3231 soldered inside the case:
+
+| module pin | to | which is |
+|---|---|---|
+| `3V3` | `P15` pin 8, solder side | VCC33 |
+| `GND` | `P15` pin 1, solder side | ground |
+| `SDA` | `P9` pin 8 | **FPGA 11** |
+| `SCL` | `P9` pin 9 | **FPGA 8** |
+| `NC`  | — | unrouted on the module |
+
+Module pull-ups measured 4.64k / 4.58k (marked `472`), tied to its own VCC, so
+the bus idles at 3.3 V and the FPGA must drive **open-drain**. Bit-bang at
+100 kHz. Bring-up bitstream: `rtc_probe` (DIP SW2 sets the clock from its
+`SET_*` generics and clears OSF). FPGA 12 is no longer the supply and is free.
+
+**FPGA 8 and 11 are now CLAIMED by `kronos_onechip`** (`rtc_scl` / `rtc_sda`,
+weak pull-ups on, so an absent module reads as a clean NACK): `src/i2c_rtc.vhdl`
+polls the DS3231 once a second and its reading feeds the io2 `gettime` in
+`src/sd_disk_controller.vhdl`. They are no longer spare pins.
+
+Alternatives, if ever rebuilt: the 2# DB9 outside the case, or the expansion
+card once it exists.
+**Power it at 3.3 V, never from P9 pin 1 (+5 V).** The DS3231 datasheet allows
+VCC = **2.3-5.5 V** (and VBAT the same), so 3.3 V is well inside spec -- that
+range is what makes 3.3 V legal, not an argument for 5 V. Two independent
+reasons the 5 V rail is wrong here:
+1. SDA/SCL are **open-drain with no internal pull-ups**, so the bus idles at
+   whatever the external pull-ups tie to. Modules that carry their own (the
+   common ZS-042 has 4k7 to its VCC) would put 5 V on Cyclone 3.3 V inputs,
+   which the 100R series resistor does not save.
+2. **VIH = 0.7 x VCC** (VIL = 0.3 x VCC). At VCC = 5 V that is 3.5 V minimum
+   for a logic high -- above anything a 3.3 V Cyclone output can produce, so
+   the DS3231 would not reliably see the FPGA's highs. At VCC = 3.3 V,
+   VIH = 2.31 V, comfortable.
+
+**MEASURED 2026-09-05 on the actual module: SDA->VCC = 4.64k, SCL->VCC = 4.58k**
+= 4k7 nominal pull-ups present, tied to the module's own VCC (the SMD parts are
+marked **472** = 47 x 10^2; the readings are -1.3% / -2.6% off 4k7, but would be
++8% / +6.5% off a 4k3, so marking and meter agree). So: **do not add
+pull-ups**, and the bus idles at whatever the module's VCC is -- which is the
+whole reason its VCC must be 3.3 V and not P9's +5 V. The FPGA side must be
+**open-drain** -- drive low, release to 'Z' -- never push-pull.
+
+The 100R series resistors on the P9/P10 lines do NOT break the bus (checked):
+pull-down current is 3.3 V / 4.6k = 0.72 mA, so the drop across 100R is 72 mV.
+The RTC sees a low of ~0.12 V against VIL = 0.3 x 3.3 = 0.99 V; the FPGA sees
+the RTC's ACK low at ~0.17 V against a 0.8 V VIL. Rise time with 4.6k and a
+generous 100 pF of pigtail + pin capacitance is ~0.4 us measured 30-70%,
+against the 1 us standard-mode limit -- so **bit-bang at 100 kHz** (400 kHz
+would be marginal on a long cable, and there is no reason to want it: seven BCD
+registers at 100 kHz is ~0.8 ms, once per second).
+
+**Coin cell:** many of these modules trickle-charge a *rechargeable* LIR cell
+through a resistor + diode from VCC. At VCC = 3.3 V the cell sees ~2.7 V after
+the diode, far under a LIR's ~3.6 V nominal, so it never recharges and the
+clock quietly loses its backup over months. Fit a primary CR2032/CR2450 **and**
+disable the charger (lift the series diode or its resistor) -- charging a
+primary cell is the well-known leak/vent hazard.
+
+
+## 3.3 V tap points (the TR is wrong about one of them)
+
+Connector pins carrying `VCC33`, from the `NLVCC33` net. **These are verified;
+the regulator's identity is NOT** -- `PIU1504`/`PIU1505` put **U15, a PW2224
+buck**, on the net, while U9 (AMS1117-3.3) looks like it feeds the CH340C's own
+rail. The PDF text layer drops tokens, so do not tap a regulator output on the
+strength of this file -- use a connector pin below and meter it.
+
+| where | pin | note |
+|---|---|---|
+| `P18` ASP header | **pin 4** | TR p.16 calls this "NC" — **it is VCC33.** Pins 2 and 10 are GND. |
+| `P15` ESP socket | 4 (EN), 8 (3V3) | occupied by the ESP-01S |
+| `P12` keyboard MCU | 10, 12 | occupied |
+| `P11` SD socket | 4 | occupied |
+| `P20` LCD/VGA | 1, 2 | occupied |
+
+**P18 pin 4 is the only easily reachable one**, but P18 is also the (single)
+Active Serial programming header, so a plug there blocks flashing — take the
+wire off the pin's solder side, or off any `VCC33` decoupling-cap pad. A DS3231
+draws 200 uA active / 110 uA standby, i.e. nothing against this rail.

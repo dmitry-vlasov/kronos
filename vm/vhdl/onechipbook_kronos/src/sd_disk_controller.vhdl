@@ -72,15 +72,18 @@ entity sd_disk_controller is
         -- XD.m calls gettime on EVERY disk operation and does
         --     time := tim.pack(y,m,d,hr,mn,sc);  tim.set_time(time)
         -- so whatever comes back here becomes the OS's clock, over and over.
-        -- The date is fixed (no battery), but the time of day runs, so the
-        -- clock advances during a session instead of standing still.
         -- YEAR MUST BE <= 2017: the shipped Time.pack rejects anything later
         -- (measured -- 2017 is accepted, 2020 and 2026 are refused), and a
         -- rejected date returns -1, which is precisely the bug this fixes.
+        --
+        -- These three are now the POWER-ON DEFAULT / FALLBACK date. A DS3231 on
+        -- the rtc_* port (src/i2c_rtc.vhdl) overrides them whenever it reports
+        -- rtc_valid; with no module fitted the behaviour is exactly what it was
+        -- before that port existed -- a fixed date and a free-running clock.
         CLK_HZ       : integer := 21477270;
-        RTC_YEAR     : integer := 2017;
-        RTC_MONTH    : integer := 7;
-        RTC_DAY      : integer := 19
+        FALLBACK_YEAR  : integer := 2017;
+        FALLBACK_MONTH : integer := 7;
+        FALLBACK_DAY   : integer := 19
     );
     port (
         clk       : in  std_logic;
@@ -105,7 +108,22 @@ entity sd_disk_controller is
         sd_clk    : out std_logic;
         sd_cs     : out std_logic;
         sd_mosi   : out std_logic;
-        sd_miso   : in  std_logic
+        sd_miso   : in  std_logic;
+        -- ---- external real-time clock (src/i2c_rtc.vhdl, DS3231 on FPGA 8/11)
+        -- rtc_valid is load-bearing: it is high only when the device ACKed AND
+        -- every field decodes to a date the shipped Time.pack accepts. While it
+        -- is low these inputs are ignored completely and gettime falls back to
+        -- the generics above, because a date pack() dislikes returns -1 and
+        -- set_time(-1) drops the whole OS back to the 1986 epoch.
+        -- All six have defaults, so instantiations that predate the RTC (and
+        -- every existing testbench) still elaborate unchanged.
+        rtc_valid : in  std_logic := '0';
+        rtc_year  : in  integer range 0 to 4095 := 0;
+        rtc_month : in  integer range 0 to 15   := 1;
+        rtc_day   : in  integer range 0 to 31   := 1;
+        rtc_hour  : in  integer range 0 to 31   := 0;
+        rtc_min   : in  integer range 0 to 63   := 0;
+        rtc_sec   : in  integer range 0 to 63   := 0
     );
 end sd_disk_controller;
 
@@ -198,26 +216,53 @@ architecture rtl of sd_disk_controller is
     signal wr_active : std_logic := '0';
     signal tsel      : integer range 0 to 5 := 0;   -- gettime word index
 
-    -- free-running time of day for gettime (the date stays fixed)
+    -- The machine's calendar. It free-runs from the generics when there is no
+    -- RTC, and is overwritten by the RTC when there is one. The ranges are the
+    -- rtc_* PORT ranges, not the tighter real-world ones: a range violation on
+    -- a port that a foreign module drives is a simulation crash and a silent
+    -- truncation in synthesis, and the fallback must never be able to fail.
     signal tick_cnt  : integer range 0 to CLK_HZ - 1 := 0;
-    signal t_sec     : integer range 0 to 59 := 0;
-    signal t_min     : integer range 0 to 59 := 0;
-    signal t_hour    : integer range 0 to 23 := 0;
+    signal t_sec     : integer range 0 to 63 := 0;
+    signal t_min     : integer range 0 to 63 := 0;
+    signal t_hour    : integer range 0 to 31 := 0;
+    signal t_year    : integer range 0 to 4095 := FALLBACK_YEAR;
+    signal t_month   : integer range 0 to 15   := FALLBACK_MONTH;
+    signal t_day     : integer range 0 to 31   := FALLBACK_DAY;
 
     -- re-init the card after a failed read, so the caller's retry loop
     -- (the booter does REPEAT read UNTIL ok) gets a fresh attempt
     signal rdr_clear : std_logic := '0';
     signal rdr_reset : std_logic;
 begin
-    -- Time of day for io2 gettime. The board has no battery, so the DATE is a
-    -- fixed generic, but the clock has to RUN: XD.m re-reads gettime on every
-    -- disk operation and overwrites the OS clock with it, so a frozen value
-    -- here would freeze the whole machine's sense of time.
+    -- Time of day for io2 gettime. XD.m re-reads gettime on every disk
+    -- operation and overwrites the OS clock with it, so a frozen value here
+    -- would freeze the whole machine's sense of time.
+    --
+    -- With an RTC fitted its reading simply IS the calendar, refreshed once per
+    -- poll (~1 s, the DS3231's own resolution). With none the date sits at the
+    -- generics and only the time of day free-runs -- exactly how this board
+    -- behaved before the RTC existed. If a working module later goes away,
+    -- rtc_valid drops and the LAST GOOD reading is what free-runs on: it was
+    -- inside what Time.pack accepts (i2c_rtc checks that before it ever asserts
+    -- valid), so a stale real date always beats reverting to a fixed one.
+    --
+    -- The RTC load is one clock wide and can therefore land between two words
+    -- of a gettime handover. That tear is harmless BY CONSTRUCTION: the words
+    -- go out most-significant-first (y,m,d,hr,mn,sc), so a torn answer is a
+    -- prefix of the old reading and a suffix of the new one, and since time
+    -- only moves forward it is always a legal date -- a new month can never be
+    -- paired with an old day (Feb 31 is unreachable). Worst case one file gets
+    -- a timestamp one unit stale, with probability ~1e-4 at a rollover.
     process (clk)
     begin
         if rising_edge(clk) then
             if reset = '1' then
                 tick_cnt <= 0; t_sec <= 0; t_min <= 0; t_hour <= 0;
+                t_year <= FALLBACK_YEAR; t_month <= FALLBACK_MONTH; t_day <= FALLBACK_DAY;
+            elsif rtc_valid = '1' then
+                t_year <= rtc_year; t_month <= rtc_month; t_day <= rtc_day;
+                t_hour <= rtc_hour; t_min  <= rtc_min;   t_sec <= rtc_sec;
+                tick_cnt <= 0;          -- the RTC owns the second boundary now
             elsif tick_cnt = CLK_HZ - 1 then
                 tick_cnt <= 0;
                 if t_sec /= 59 then
@@ -493,7 +538,7 @@ begin
                                     -- made Time.pack reject it and return -1,
                                     -- so every disk access reset the OS clock
                                     -- to the 1986 epoch.
-                                    dat_reg <= std_logic_vector(to_unsigned(RTC_YEAR, 32));
+                                    dat_reg <= std_logic_vector(to_unsigned(t_year, 32));
                                     dat_valid <= '1';
                                     st <= D_TIME;
                                 when others =>          -- unknown op
@@ -674,8 +719,8 @@ begin
                             else
                                 tsel <= tsel + 1;
                                 case tsel is
-                                    when 0 => dat_reg <= std_logic_vector(to_unsigned(RTC_MONTH, 32));
-                                    when 1 => dat_reg <= std_logic_vector(to_unsigned(RTC_DAY, 32));
+                                    when 0 => dat_reg <= std_logic_vector(to_unsigned(t_month, 32));
+                                    when 1 => dat_reg <= std_logic_vector(to_unsigned(t_day, 32));
                                     when 2 => dat_reg <= std_logic_vector(to_unsigned(t_hour, 32));
                                     when 3 => dat_reg <= std_logic_vector(to_unsigned(t_min, 32));
                                     when others => dat_reg <= std_logic_vector(to_unsigned(t_sec, 32));

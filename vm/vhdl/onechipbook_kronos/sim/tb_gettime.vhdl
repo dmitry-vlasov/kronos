@@ -16,6 +16,12 @@ use ieee.numeric_std.all;
 --     wYear, wMonth, wDay, wHour, wMinute, wSecond
 -- The YEAR MUST BE A FULL YEAR and <= 2017, because the shipped Time.pack
 -- refuses anything later (measured on hardware: 2017 ok, 2020 and 2026 not).
+--
+-- Since the DS3231 was fitted this also covers the rtc_* port: with rtc_valid
+-- low the answer must be BIT-FOR-BIT the old fixed-date behaviour (that is the
+-- fallback the whole design leans on -- see i2c_rtc.vhdl), with it high the
+-- RTC's reading must come straight through, and if the module ever goes away
+-- the last real date must survive with the clock free-running on from it.
 
 entity tb_gettime is
 end tb_gettime;
@@ -34,24 +40,36 @@ architecture sim of tb_gettime is
     signal reg_dat_i : std_logic_vector(31 downto 0) := (others => '0');
     signal reg_dat_o : std_logic_vector(31 downto 0);
     signal reg_stb, reg_we : std_logic := '0';
-    signal dma_adr : std_logic_vector(18 downto 0);
+    signal dma_adr : std_logic_vector(22 downto 0);   -- 23-bit bus since the 32MB RAM extension
     signal dma_dat : std_logic_vector(31 downto 0);
     signal dma_stb, dma_we, boot_done, boot_fail, busy_o : std_logic;
     signal sclk, scs, smosi, smiso : std_logic;
+
+    -- what a real i2c_rtc would be presenting
+    signal rtc_valid : std_logic := '0';
+    signal rtc_year  : integer range 0 to 4095 := 2016;
+    signal rtc_month : integer range 0 to 15   := 9;
+    signal rtc_day   : integer range 0 to 31   := 5;
+    signal rtc_hour  : integer range 0 to 31   := 22;
+    signal rtc_min   : integer range 0 to 63   := 4;
+    signal rtc_sec   : integer range 0 to 63   := 20;
 begin
     clk <= not clk after PERIOD / 2 when not done else '0';
 
     dut : entity work.sd_disk_controller
         generic map (CLK_DIV => 16, BOOT_SECTORS => 0, WDOG_CYCLES => 2000000,
                      CLK_HZ => FAKE_HZ,
-                     RTC_YEAR => 2017, RTC_MONTH => 7, RTC_DAY => 19)
+                     FALLBACK_YEAR => 2017, FALLBACK_MONTH => 7, FALLBACK_DAY => 19)
         port map (clk => clk, reset => reset,
                   reg_adr => reg_adr, reg_dat_i => reg_dat_i, reg_dat_o => reg_dat_o,
                   reg_stb => reg_stb, reg_we => reg_we,
                   dma_adr => dma_adr, dma_dat => dma_dat, dma_stb => dma_stb,
                   dma_we => dma_we, dma_ack => '0',
                   boot_done => boot_done, boot_fail => boot_fail, busy_o => busy_o,
-                  sd_clk => sclk, sd_cs => scs, sd_mosi => smosi, sd_miso => smiso);
+                  sd_clk => sclk, sd_cs => scs, sd_mosi => smosi, sd_miso => smiso,
+                  rtc_valid => rtc_valid, rtc_year => rtc_year, rtc_month => rtc_month,
+                  rtc_day => rtc_day, rtc_hour => rtc_hour, rtc_min => rtc_min,
+                  rtc_sec => rtc_sec);
 
     -- without a card model the controller never finishes init and never
     -- serves a command, so gettime cannot even be issued
@@ -137,8 +155,46 @@ begin
             report "FAIL: the time of day never advanced -- gettime is frozen"
             severity failure;
 
+        -- ---- the RTC takes over -------------------------------------------
+        -- This is the whole point of the DS3231: the same six words, now
+        -- carrying a date the machine was never able to know.
+        rtc_valid <= '1';
+        wait for PERIOD * 10;
+        gettime(t2);
+        report "with the RTC valid -> y=" & integer'image(t2(0)) & " m=" & integer'image(t2(1))
+             & " d=" & integer'image(t2(2)) & " hr=" & integer'image(t2(3))
+             & " mn=" & integer'image(t2(4)) & " sc=" & integer'image(t2(5))
+             severity note;
+        assert t2(0) = 2016 and t2(1) = 9 and t2(2) = 5
+               and t2(3) = 22 and t2(4) = 4 and t2(5) = 20
+            report "FAIL: gettime did not return the RTC's reading" severity failure;
+
+        -- a later poll must show through (the RTC owns the second boundary)
+        rtc_sec <= 21;
+        wait for PERIOD * 10;
+        gettime(t2);
+        assert t2(5) = 21
+            report "FAIL: a new RTC reading did not reach gettime" severity failure;
+
+        -- ---- and if the module disappears ---------------------------------
+        -- Losing the RTC must never lose the DATE back to the generic: the last
+        -- reading was inside what Time.pack accepts (i2c_rtc guarantees that
+        -- before it ever asserts valid), so holding it and free-running the
+        -- time of day on from there is strictly better than the fixed date.
+        rtc_valid <= '0';
+        gettime(got);
+        wait for PERIOD * FAKE_HZ * 3;
+        gettime(t2);
+        assert t2(0) = 2016 and t2(1) = 9 and t2(2) = 5
+            report "FAIL: the last RTC date was lost when the module went away"
+            severity failure;
+        assert t2(5) /= got(5)
+            report "FAIL: the clock did not free-run again after the RTC went away"
+            severity failure;
+
         report "*** PASS: gettime returns a full year, a real day-of-month, "
-             & "and a running clock ***" severity note;
+             & "a running clock, the RTC's reading when it is valid, and the "
+             & "last good date when it is not ***" severity note;
         done <= true;
         wait;
     end process;

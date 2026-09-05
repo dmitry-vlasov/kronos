@@ -23,6 +23,7 @@ set_global_assignment -name VHDL_FILE src/vga_console.vhdl
 set_global_assignment -name VHDL_FILE src/console_selftest.vhdl
 set_global_assignment -name VHDL_FILE src/perf_report.vhdl
 set_global_assignment -name VHDL_FILE src/ps2_keyboard.vhdl
+set_global_assignment -name VHDL_FILE src/i2c_rtc.vhdl
 set_global_assignment -name VHDL_FILE src/OneChipBookTop.vhdl
 set_global_assignment -name VHDL_FILE ../5.0/cpu/uCmdBits.vhdl
 set_global_assignment -name VHDL_FILE src/Microcode.vhdl
@@ -101,6 +102,7 @@ set_global_assignment -name LAST_QUARTUS_VERSION 11.0
 set_global_assignment -name RESERVE_ALL_UNUSED_PINS_NO_OUTPUT_GND "AS INPUT TRI-STATED"
 set_global_assignment -name SDC_FILE kronos_onechip.sdc
 
+
 # DIP switches SW1..8 = pins 53..60 (sw(3:0) selects SDRAM read_lat for bring-up)
 set_location_assignment PIN_53 -to sw[0]
 set_location_assignment PIN_54 -to sw[1]
@@ -132,6 +134,17 @@ set_location_assignment PIN_82 -to vga_b[3]
 set_location_assignment PIN_79 -to vga_b[2]
 set_location_assignment PIN_78 -to vga_b[1]
 set_location_assignment PIN_77 -to vga_b[0]
+
+# DS3231 RTC on P9 pins 8/9 (doc/ONECHIPBOOK_PINOUT.md).  Open-drain: the
+# module has its own 4k7 pull-ups to its own 3.3 V, so the FPGA only ever pulls
+# low or releases.  The internal weak pull-up (~25k, far weaker than the 4k7)
+# is there for the NO-MODULE case: it keeps the inputs from floating so an
+# absent RTC reads as a clean NACK and i2c_rtc's `valid` stays low, instead of
+# a floating pin occasionally decoding as an ACK.
+set_location_assignment PIN_8  -to rtc_scl
+set_location_assignment PIN_11 -to rtc_sda
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to rtc_scl
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to rtc_sda
 
 # PS/2 keyboard -- open-collector bus, so both lines need a pull-up
 set_location_assignment PIN_68 -to ps2_clk

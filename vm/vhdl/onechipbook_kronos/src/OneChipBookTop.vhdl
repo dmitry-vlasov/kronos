@@ -55,7 +55,10 @@ entity OneChipBookTop is
         vga_vsync : out  std_logic;
         vga_r     : out  std_logic_vector(5 downto 0);
         vga_g     : out  std_logic_vector(5 downto 0);
-        vga_b     : out  std_logic_vector(5 downto 0)
+        vga_b     : out  std_logic_vector(5 downto 0);
+        -- DS3231 RTC, open-drain I2C (FPGA 8 / FPGA 11)
+        rtc_scl   : inout std_logic;
+        rtc_sda   : inout std_logic
     );
 end OneChipBookTop;
 
@@ -154,6 +157,7 @@ begin
             ps2_clk => ps2_clk, ps2_data => ps2_data,
             vga_hsync => vga_hsync, vga_vsync => vga_vsync,
             vga_r => vga_r, vga_g => vga_g, vga_b => vga_b,
+            rtc_scl => rtc_scl, rtc_sda => rtc_sda,
             -- testbench-only taps: left open so the fitter prunes them
             dbg_adr => open, dbg_stb => open, dbg_we => open,
             dbg_dat => open, dbg_dati => open, dbg_ack => open);

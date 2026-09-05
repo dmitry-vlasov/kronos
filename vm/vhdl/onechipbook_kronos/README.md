@@ -23,7 +23,11 @@ real silicon. The Kronos C toolchain even self-hosts on it.
   sources volume + a FAT16 exchange partition. Reads and writes.
 - **Serial console** — bidirectional 3.3 V TTL @ 57600 on the DB9 (see pinout doc).
 - **Suspend-to-RAM** sleep mode (SDRAM self-refresh; wake on any PS/2 key).
-- **Real-time clock** via the io2 bridge (survives disk access; year/day/time).
+- **Real-time clock** — a DS3231 on I²C (FPGA 8/11) polled in fabric and fed
+  straight into the io2 `gettime` the OS already calls on every disk access, so
+  the machine finally knows the date **with no software change at all**. With no
+  module fitted it falls back to the old fixed date and free-running clock.
+  Kept ten years behind real time on purpose — see the 2017 ceiling below.
 
 Default build config (in [src/OneChipBookTop.vhdl](src/OneChipBookTop.vhdl)):
 system PLL on at **25.77 MHz** (`SYS_PLL_ON`, ×6/5 of the 21.477 MHz oscillator)
@@ -47,12 +51,14 @@ performance tracked the miss count exactly, jumping in discrete steps. Only once
 associativity tamed the misses did the clock bump pay off cleanly. (Lesson learned the
 hard way: take ≥8 runs before trusting any single Dhrystone number on this machine.)
 
-## The two buildable projects
+## The buildable projects
 
 | Quartus project | Top entity | Purpose |
 |-----------------|------------|---------|
 | `kronos_onechip` | `OneChipBookTop` | **The workstation** — CPU + SDRAM + cache + microcode + `sd_disk_controller` + DL11 console + VGA + PS/2. Boots the OS from SD. |
 | `expansion_beacon`   | `expansion_beacon` | Expansion-slot pin-ID beacon — transmits each expansion-slot contact's FPGA pin number over UART to map the connector. |
+| `esp_bridge`         | `esp_bridge`       | Wires the console DB9 straight through to the ESP-01S in the board's factory socket `P15` (FPGA 236/237), so the host talks to the WiFi module with no baud rate or protocol in between. How FPGA 236 = ESP RXD was established. |
+| `rtc_probe`          | `rtc_probe`        | DS3231 RTC bring-up probe — powers the module from an FPGA pin, bit-bangs I²C, and reports the registers, decoded time and temperature on the console DB9 at 57600. Sim: `sim/tb_rtc_probe.vhdl`. |
 
 (The earlier bring-up projects — core-fit, SDRAM, and SD diagnostics — were
 one-shot scaffolding and have been removed now that the full design subsumes them.
@@ -83,8 +89,13 @@ From a fresh checkout to a booting board (paths are relative to this directory):
    ~/altera/11.0/quartus/bin/quartus_sh --flow compile kronos_onechip
    quartus_cpf -c -d EPCS4 output_files/kronos_onechip.sof output_files/kronos_onechip.pof
    ```
-3. **Flash it:** program `output_files/kronos_onechip.pof` to the on-board EPCS with the
-   USB-Blaster, unplug the Blaster, and power-cycle so the FPGA configures from flash.
+3. **Flash it** to the on-board EPCS in Active Serial mode, then unplug the Blaster
+   and power-cycle so the FPGA configures from flash:
+   ```sh
+   ~/altera/11.0/quartus/bin/quartus_pgm -c USB-Blaster -m AS \
+       -o "P;output_files/kronos_onechip.pof"
+   ```
+   Steps 2 and 3 together are `bash tools/flash.sh kronos_onechip`.
 4. **Build the SD** from the ready-made boot + system volumes (add `--xd2` with a
    sources volume if you want the Excelsior sources on the card — see *Build the SD
    card* below):
@@ -119,15 +130,69 @@ regenerate the serial-flash `.pof`, so a stale image gets flashed if you skip th
 quartus_cpf -c -d EPCS4 output_files/kronos_onechip.sof output_files/kronos_onechip.pof
 ```
 
-Program the `.pof` to the on-board EPCS with the USB-Blaster, unplug the Blaster,
-and power-cycle so the FPGA configures from flash.
+Program the `.pof` to the on-board EPCS in **Active Serial** mode (the EPCS is
+reached through the ASP header, not JTAG), then unplug the Blaster and power-cycle
+so the FPGA configures from flash:
+
+```sh
+~/altera/11.0/quartus/bin/quartus_pgm -c USB-Blaster -m AS \
+    -o "P;output_files/kronos_onechip.pof"
+```
+
+`~/altera/11.0/quartus/bin/quartus_pgm -l` lists the attached cables if
+`USB-Blaster` is not the right name. **`bash tools/flash.sh <project>` does the
+compile, the `quartus_cpf` step and the programming in one go** — use it to swap
+between `kronos_onechip` and a bring-up project like `rtc_probe` without
+forgetting the `.pof` regeneration.
+
+## The clock, and why it reads 2016
+
+The board has no RTC of its own, so the OS booted at its 1986 epoch — and stayed
+there, because `XD.m` calls `gettime` and `set_time` on **every** disk operation
+and re-planted the epoch each time. A DS3231 soldered inside the case (SDA =
+FPGA 11, SCL = FPGA 8, 3.3 V off the `P15` socket) now answers that call:
+[src/i2c_rtc.vhdl](src/i2c_rtc.vhdl) polls it once a second and
+[src/sd_disk_controller.vhdl](src/sd_disk_controller.vhdl) hands the reading back
+through the same six words. The OS is never told the RTC exists.
+
+**The RTC is deliberately set ten years slow.** The `Time` module statically
+linked into the shipped `XD` rejects any year past **2017**; `pack()` then returns
+-1 and `set_time(-1)` drops the machine back to 1986 — exactly the bug this is
+meant to fix. So `i2c_rtc` refuses to report anything outside 1986..2017 (it drops
+`valid`, and the controller falls back to its fixed date), and there is
+deliberately **no year fudge anywhere in the RTL**. When `Time`, `XD` and `dt` are
+rebuilt on the machine, raise `YEAR_MAX` and move the RTC forward ten years —
+nothing else changes.
+
+`valid` is the load-bearing signal: it is asserted only when the device ACKed
+*and* every field decodes to a date the shipped `Time.pack` will accept. Anything
+else — no module, a dead battery, a bus error — leaves the board behaving exactly
+as it did before the RTC existed. `sim/tb_i2c_rtc.vhdl` tests all three cases and
+`sim/tb_gettime.vhdl` tests what the OS actually sees.
 
 ## Simulate
 
 ```sh
 cd sim && bash compile_onechip.sh          # boots the modelled SD boot chain
 bash run_sdram_checks.sh                        # SDRAM controller / suspend checks
+
+# unit benches (GHDL, VHDL-93 + synopsys packages)
+STD="--std=93 -fsynopsys -fexplicit -frelaxed"
+ghdl -a $STD ../src/i2c_rtc.vhdl ds3231_model.vhdl tb_i2c_rtc.vhdl
+ghdl -e $STD tb_i2c_rtc
+ghdl -r $STD tb_i2c_rtc --stop-time=3ms                     # RTC present, 2016
+ghdl -r $STD tb_i2c_rtc -gYEAR_BCD=16#26# --stop-time=3ms    # date out of range
+ghdl -r $STD tb_i2c_rtc -gSLAVE_PRESENT=false --stop-time=3ms  # no module fitted
+ghdl -a $STD ../src/sd_reader.vhdl ../src/sd_disk_controller.vhdl \
+             sd_model_xd0.vhdl tb_gettime.vhdl tb_rtc_gettime.vhdl
+ghdl -e $STD tb_gettime && ghdl -r $STD tb_gettime --stop-time=200ms
+ghdl -e $STD tb_rtc_gettime && ghdl -r $STD tb_rtc_gettime --stop-time=200ms
 ```
+
+`tb_gettime` drives the `rtc_*` port by hand (fallback date, running clock, the
+RTC taking over, and the module going away); `tb_rtc_gettime` runs the whole
+chain — DS3231 model → `i2c_rtc` → `sd_disk_controller` → io2 `gettime` — with
+nothing forced, which is what catches a mis-wired calendar.
 
 The sim uses the `*_sim.vhdl` CPU variants (the real `cpu/` files don't compile
 under GHDL due to a textio `write()` overload — Quartus is unaffected) plus the same
@@ -169,6 +234,11 @@ Host-side scripts for building, flashing, and driving the port:
 | `tools/patch_columns.py` | Patch the terminal column constant (`tt_reset`) in a compiled `.cod` so the console uses all 128 columns (the OS ships configured for 80). |
 | `tools/uart_capture.py` | Record the board's console stream off the UART, byte-exact (for replay/debugging). |
 | `tools/install_quartus11_linux.sh` | Install Quartus II 11.0 on a modern Linux (works around the 2011 32-bit installer crash). |
+| `tools/flash.sh` | Build + `quartus_cpf` + program EPCS in one step: `bash tools/flash.sh <project>`. |
+| `tools/slip.sh` | `up`/`down`/`status` for the SLIP link to the ESP-01S. **`slattach` and any raw serial tool are mutually exclusive on the one adapter** — always `down` before esptool/conread. |
+| `tools/esptest.py` | `boot` (watch the ESP8266 ROM banner at 74880) / `ping` (hand-built SLIP-framed ICMP echo, no slattach, no root). The way to test the link without the kernel in the way. |
+| `tools/conread.py` | Stream the console: `conread.py 57600` for `rtc_probe`/the OS, `115200` for the ESP through `esp_bridge`. |
+| `tools/espwatch.py` | Two-rate ESP sniffer (74880 then 115200). |
 | `sim/gen_xd0_dec.py` | Convert `xd0.dsk` (raw SD image) into `xd0.dec` for the sim's `sd_model_xd0`. |
 | `sim/gen_mbrtest.py` | Build a tiny partitioned SD image for the MBR-parser testbench (`tb_mbr`). |
 | `sim/gen_part_sim.py` | Build a partitioned reproduction image for the OneChipBook boot sim. |

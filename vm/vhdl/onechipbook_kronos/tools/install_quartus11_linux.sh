@@ -32,10 +32,39 @@ export LD_LIBRARY_PATH="$BIN"
 export LD_PRELOAD="$BIN/libcrypto.so.4:$BIN/libssl.so.4:$ZLIB"
 
 echo "Installing Quartus II 11.0 Web Edition (Cyclone I) -> $TARGET"
-exec "$BIN/altera_installer_cmd" \
+"$BIN/altera_installer_cmd" \
     --source="$SRC" \
     --install=quartus_free \
     --web \
     --target="$TARGET" \
     --force \
     --no_space_check
+
+# --- make the PROGRAMMER work on a 64-bit host -------------------------------
+# This is a 32-bit-only install, and everything runs 32-bit happily EXCEPT
+# jtagd: adm/qenv.sh forces it to $QUARTUS_ROOTDIR/${PLATFORM}64 unconditionally
+# ("it interacts with hardware so it must always match the OS"), so on x86_64 it
+# looks for linux64/ and dies with
+#   *** The Quartus II software cannot be started because the current platform,
+#       'linux64', does not appear to be installed
+# followed by "Error: Programming hardware cable not detected", because jtagd
+# never started. The 32-bit jtagd in fact runs fine on a 64-bit kernel, so point
+# linux64 at linux and the stock wrappers work.
+if [ ! -e "$TARGET/quartus/linux64" ]; then
+    ln -s linux "$TARGET/quartus/linux64"
+    echo "linked quartus/linux64 -> linux (so jtagd/quartus_pgm can start)"
+fi
+
+cat <<'EOF'
+
+One more step, needing root, before the USB-Blaster is usable:
+
+  sudo tee /etc/udev/rules.d/51-altera-usb-blaster.rules >/dev/null <<'RULES'
+  SUBSYSTEM=="usb", ATTR{idVendor}=="09fb", ATTR{idProduct}=="6001", MODE="0666"
+  SUBSYSTEM=="usb", ATTR{idVendor}=="09fb", ATTR{idProduct}=="6002", MODE="0666"
+  SUBSYSTEM=="usb", ATTR{idVendor}=="09fb", ATTR{idProduct}=="6003", MODE="0666"
+  SUBSYSTEM=="usb", ATTR{idVendor}=="09fb", ATTR{idProduct}=="6010", MODE="0666"
+  SUBSYSTEM=="usb", ATTR{idVendor}=="09fb", ATTR{idProduct}=="6810", MODE="0666"
+  RULES
+  sudo udevadm control --reload-rules && sudo udevadm trigger
+EOF

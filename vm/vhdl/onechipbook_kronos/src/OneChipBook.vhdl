@@ -121,6 +121,14 @@ entity OneChipBook is
         vga_r     : out  std_logic_vector(5 downto 0);
         vga_g     : out  std_logic_vector(5 downto 0);
         vga_b     : out  std_logic_vector(5 downto 0);
+        -- DS3231 real-time clock, bit-banged I2C (FPGA 8 / FPGA 11). OPEN
+        -- DRAIN: the module carries its own 4k7 pull-ups to its own 3.3 V, so
+        -- these are driven low or released to 'Z', never driven high. With no
+        -- module fitted the lines just idle high, nothing ACKs, and the whole
+        -- RTC path stays inert -- so ALWAYS DRIVE THEM in a testbench ('H' is
+        -- the right model of the pull-up); leaving an inout open reads as 'X'.
+        rtc_scl   : inout std_logic;
+        rtc_sda   : inout std_logic;
         -- debug taps (unconnected in synthesis; used by the testbench)
         dbg_adr  : out   std_logic_vector(22 downto 0);
         dbg_stb  : out   std_logic;
@@ -180,6 +188,15 @@ architecture Behaviour of OneChipBook is
     signal cpu_dat_i, cpu_dat_o : std_logic_vector(31 downto 0);
     signal cpu_we, cpu_cyc, cpu_stb, cpu_ack, cpu_err, cpu_lock : std_logic;
     signal cpu_reset  : std_logic;
+
+    -- DS3231 poller -> sd_disk_controller's io2 gettime
+    signal rtc_valid : std_logic;
+    signal rtc_year  : integer range 0 to 4095;
+    signal rtc_month : integer range 0 to 15;
+    signal rtc_day   : integer range 0 to 31;
+    signal rtc_hour  : integer range 0 to 31;
+    signal rtc_min   : integer range 0 to 63;
+    signal rtc_sec   : integer range 0 to 63;
 
     -- I/O page decode
     signal sel_iopage, sel_disk, sel_dl11, sel_legacy : std_logic;
@@ -568,7 +585,34 @@ begin
             dma_adr => dma_adr, dma_dat => dma_dat, dma_stb => dma_stb,
             dma_we => dma_we, dma_ack => dma_ack,
             boot_done => boot_done, boot_fail => boot_fail, busy_o => disk_busy,
-            sd_clk => sd_sclk, sd_cs => sd_cs, sd_mosi => sd_mosi, sd_miso => sd_miso);
+            sd_clk => sd_sclk, sd_cs => sd_cs, sd_mosi => sd_mosi, sd_miso => sd_miso,
+            rtc_valid => rtc_valid, rtc_year => rtc_year, rtc_month => rtc_month,
+            rtc_day => rtc_day, rtc_hour => rtc_hour, rtc_min => rtc_min,
+            rtc_sec => rtc_sec);
+
+    -- ------------------------------------------------ real-time clock
+    -- The board has no RTC of its own, so the OS booted at the 1986 epoch and
+    -- every disk access re-planted it there (XD.m calls gettime and set_time on
+    -- each one). A DS3231 wired to FPGA 8/11 replaces the fixed date in the
+    -- disk controller's generics with a real one.
+    --
+    -- It is polled here rather than by the CPU because gettime is a HARDWARE
+    -- register read: the OS never learns there is an RTC, so nothing in the
+    -- software world has to change. `reset` and not `disk_reset` -- the clock
+    -- has nothing to do with whether the card is ready.
+    --
+    -- Both timing generics follow CLK_HZ, like every other one in this file, so
+    -- a PLL ratio change cannot silently leave the I2C bus overclocked (the
+    -- module's 4k7 pull-ups and the motherboard's 100R series resistors make
+    -- 100 kHz the right speed; 400 kHz would be marginal).
+    rtc : entity work.i2c_rtc
+        generic map (QTR => CLK_HZ / 400000,   -- 2.5 us quarter bit = ~100 kHz
+                     POLL_CLKS => CLK_HZ)      -- one reading per second
+        port map (clk => clk, reset => reset,
+                  scl => rtc_scl, sda => rtc_sda,
+                  year => rtc_year, month => rtc_month, day => rtc_day,
+                  hour => rtc_hour, minute => rtc_min, second => rtc_sec,
+                  valid => rtc_valid);
 
     -- ------------------------------------------------ DL11 console + UART
     -- The real Excelsior boot chain writes its console via io1 (out) to the
