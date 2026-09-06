@@ -83,6 +83,7 @@ VAR
   wsp0  : ARRAY [0..127] OF INTEGER;
 
   im    : nos.process;                  (* realtime: frame -> drv.BUFFER *)
+  park  : os.signal_rec;                (* never sent: keeps the task alive *)
   idsg  : os.signal_rec;                (* wakes `indone` *)
   ind   : os.process;
   alist : drv.BUFFER;                   (* buffers waiting for input() *)
@@ -312,5 +313,12 @@ BEGIN
 
   std.print('NETslip: sl0 up on csr=%$4h trap=%$4h\n',RCSR*2,TRAP);
   env.become_ipr;
-  os.suspend(os.active(),-1)
+  (* PARK FOREVER. `os.suspend(os.active(),-1)` -- what NETwsARC does -- returns
+     immediately for a task started from the shell, and the task then EXITS:
+     netdrv drops the registration with it, and a client gets
+     `open sl0: 143` (no such entry) while the driver looks like it started
+     fine. Waiting on a signal nobody sends is unambiguous. The driver itself
+     lives in its interrupt coroutine and helper processes, not here. *)
+  os.ini_signal(park,{},0);
+  LOOP os.wait(park) END
 END NETslip.
