@@ -1,6 +1,8 @@
 
 #include <cstdarg>
 #include <ctime>
+#include <cstring>
+#include <cstdlib>
 #include <iostream>
 
 #include "preCompiled.h"
@@ -2383,11 +2385,23 @@ int VM::DiskOperation(int op, int dsk, int sec, int adr, int len)
                 {
                     std::time_t t = std::time(0);   // get time now
                     std::tm* now = std::localtime(&t);
-                    // Year is pinned to 2017: the SHIPPED xd1 Time.pack rejects anything later
-                    // (see sd_disk_controller.vhdl RTC_YEAR), so a real full year (2026) would be
-                    // refused and the clock would fall back to 1986 -- too early for mx's ".sym not
-                    // from the future" check (the OS .sym are dated ~2009). Month/day/time run live.
-                    mem[adr++] = 2017;                // st.wYear  (clamped to the shipped Time.pack max)
+                    // Year is pinned to 2017 BY DEFAULT: the SHIPPED xd1 Time.pack rejects
+                    // anything later (see sd_disk_controller.vhdl FALLBACK_YEAR), so a real full
+                    // year (2026) would be refused and the clock would fall back to 1986 -- too
+                    // early for mx's ".sym not from the future" check (the OS .sym are dated
+                    // ~2009). Month/day/time run live.
+                    //
+                    // Overridable, because the pin also HIDES that bug and so hides whether a
+                    // rebuilt Time (LAST_YEAR=2053) has fixed it:
+                    //   KRONOS_YEAR=real   report the true host year
+                    //   KRONOS_YEAR=2026   report a specific year
+                    // Leave it unset for the shipped world and every existing build script.
+                    int kyear = 2017;
+                    if (const char* pin = std::getenv("KRONOS_YEAR")) {
+                        kyear = (std::strcmp(pin, "real") == 0) ? (now->tm_year + 1900)
+                                                                : std::atoi(pin);
+                    }
+                    mem[adr++] = kyear;               // st.wYear
                     mem[adr++] = now->tm_mon + 1;     // st.wMonth (1..12; was 0-indexed -> pack rejected m=0)
                     mem[adr++] = now->tm_mday;        // st.wDay   (day-of-month; was tm_wday=weekday)
                     mem[adr++] = now->tm_hour; // st.wHour;

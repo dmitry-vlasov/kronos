@@ -44,3 +44,24 @@ reboots, run `sleeptime <n>` from your startup script.
 - These were written against the OS's own command sources (`mkdir.m` style:
   `Terminal`/`tskArgs`/`Strings`) but have not been compiled here — if `mx`
   reports anything, send the message and it's a quick fix.
+
+## rtcset -- set the DS3231 from the machine
+
+    mx rtcset            # -> rtcset.cod
+    rtcset 2016 9 6 14 30 00
+
+Writes the six date fields to I/O 0x030-0x035 and commits at 0x036; the FPGA
+(`src/i2c_rtc.vhdl`) performs the I2C write at its next poll boundary, clears
+the oscillator-stop flag, and reads the chip back.
+
+**`dt` may still show the old time.** The OS clock is only refreshed from the
+RTC when `XD.doio` runs, i.e. on a real disk access -- and a command whose
+`.cod` is already resident does not cause one. Run something that touches the
+disk (`cat /sys/system.cnf`) and then `dt`. This looks exactly like the set
+having been ignored, and cost an hour of misdiagnosis on 2026-09-06. Before this existed the only way to set the clock was to build
+and flash the `rtc_probe` bitstream and flip a DIP switch.
+
+**Keep the clock ten years behind real time.** This OS build's `Time` holds leap
+years in a 32-bit BITSET, so it rejects any year after 2017; a later one makes
+`tim.pack()` return -1 and `XD.doio` plants the 1986 epoch on every disk access.
+`rtcset` refuses such a year rather than letting that happen.

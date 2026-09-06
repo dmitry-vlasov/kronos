@@ -1,16 +1,24 @@
 library ieee;
 use ieee.std_logic_1164.all;
 
--- Behavioural DS3231, enough of one to answer i2c_rtc: address 0xD0/0xD1, a
--- register pointer write, then a sequential read of registers 0x00..0x06 that
--- wraps. Time is held still -- these testbenches check DECODING and WIRING,
--- and a model whose clock ran would make every expected value a moving target.
+-- Behavioural DS3231: enough of one to answer i2c_rtc, READ AND WRITE.
 --
--- Extracted from tb_i2c_rtc so tb_rtc_gettime can drive the whole chain
--- (DS3231 -> i2c_rtc -> sd_disk_controller -> io2 gettime) with the same slave.
--- The default is 2016-09-05 22:04:20: inside the 2017 ceiling the shipped
--- Time.pack imposes, and ten years behind the real date exactly as the RTC
--- soldered into the machine is deliberately set.
+-- Address 0xD0 = write, 0xD1 = read. A write frame is <pointer>[,data...] and
+-- stores into the register file at pointer++; a read frame returns registers
+-- from the pointer, wrapping. Registers 0x00..0x06 are the calendar; 0x0F is
+-- the status register, whose bit 7 is the oscillator-stop flag OSF -- the model
+-- powers up with OSF SET, like a chip that has lost its backup, so a testbench
+-- can prove that setting the clock clears it.
+--
+-- Time does not run: these benches check DECODING, WIRING and the set path, and
+-- a model whose clock advanced would make every expected value a moving target.
+--
+-- Bit-level rather than byte-level, because the master may issue a repeated
+-- START or a STOP wherever a byte could begin, and the write path has to notice
+-- the difference. get_byte therefore reports HOW a frame ended.
+--
+-- Default 2016-09-05 22:04:20: inside the 2017 ceiling the shipped Time.pack
+-- imposes, and ten years behind, exactly as the RTC in the machine is set.
 
 entity ds3231_model is
     generic (
@@ -23,7 +31,10 @@ entity ds3231_model is
         YEAR_BCD : integer := 16#16#);
     port (
         scl : in    std_logic;
-        sda : inout std_logic);
+        sda : inout std_logic;
+        -- register 0x0F bit 7, the oscillator-stop flag, so a bench can prove
+        -- that setting the clock clears it (the chip powers up with it SET)
+        dbg_osf : out std_logic);
 end ds3231_model;
 
 architecture sim of ds3231_model is
@@ -49,36 +60,55 @@ architecture sim of ds3231_model is
         return r;
     end function;
 
-    type regs_t is array (0 to 6) of std_logic_vector(7 downto 0);
-    constant MODEL : regs_t := (byte(SEC_BCD), byte(MIN_BCD), byte(HOUR_BCD),
-                                byte(DOW_BCD), byte(DAY_BCD), byte(MON_BCD),
-                                byte(YEAR_BCD));
+    type regs_t is array (0 to 18) of std_logic_vector(7 downto 0);
+    signal regs : regs_t := (0 => byte(SEC_BCD),  1 => byte(MIN_BCD),
+                             2 => byte(HOUR_BCD), 3 => byte(DOW_BCD),
+                             4 => byte(DAY_BCD),  5 => byte(MON_BCD),
+                             6 => byte(YEAR_BCD),
+                             16#0F# => byte(16#80#),      -- OSF set at power-up
+                             others => (others => '0'));
 
     signal sda_drv : std_logic := 'Z';
     signal scl_x   : std_logic;
     signal sda_x   : std_logic;
 begin
-    sda   <= sda_drv;
-    scl_x <= To_X01(scl);
+    sda     <= sda_drv;
+    dbg_osf <= regs(16#0F#)(7);
+    scl_x   <= To_X01(scl);
     sda_x <= To_X01(sda);
 
     slave : process
-        variable b   : std_logic_vector(7 downto 0);
-        variable ptr : integer := 0;
-        variable idx : integer := 0;
-        variable ack : std_logic;
+        variable b       : std_logic_vector(7 downto 0);
+        variable ptr     : integer := 0;
+        variable ended   : integer;          -- 0 = byte ok, 1 = START, 2 = STOP
+        variable ack     : std_logic;
+        variable resync  : boolean := false; -- a START has already been seen
 
-        procedure get_byte (v : out std_logic_vector(7 downto 0)) is
+        -- Collect eight bits, then ACK. If a START or STOP appears where a bit
+        -- was expected -- which is exactly what ends a write frame -- report it
+        -- instead: 1 for START (SDA fell), 2 for STOP (SDA rose).
+        procedure get_byte (v : out std_logic_vector(7 downto 0);
+                            how : out integer) is
+            variable t : std_logic_vector(7 downto 0);
         begin
             for i in 7 downto 0 loop
-                wait until rising_edge(scl_x);
-                v(i) := sda_x;
+                loop
+                    wait on scl_x, sda_x;
+                    if scl_x = '1' and sda_x'event then
+                        if sda_x = '0' then how := 1; else how := 2; end if;
+                        v := (others => '0');
+                        return;
+                    end if;
+                    exit when scl_x = '1' and scl_x'event;
+                end loop;
+                t(i) := sda_x;
             end loop;
             wait until falling_edge(scl_x);
-            sda_drv <= '0';                      -- ACK
+            sda_drv <= '0';                              -- ACK
             wait until rising_edge(scl_x);
             wait until falling_edge(scl_x);
             sda_drv <= 'Z';
+            v := t; how := 0;
         end procedure;
 
         procedure put_byte (v : in std_logic_vector(7 downto 0);
@@ -91,27 +121,40 @@ begin
             end loop;
             sda_drv <= 'Z';
             wait until rising_edge(scl_x);
-            a := sda_x;
+            a := sda_x;                                  -- '1' = NACK = last byte
             wait until falling_edge(scl_x);
         end procedure;
     begin
+        sda_drv <= 'Z';
         loop
-            wait until falling_edge(sda_x) and scl_x = '1';      -- START
-            get_byte(b);
-            if to_int(b) = 16#D0# then
-                get_byte(b);
+            if not resync then
+                wait until falling_edge(sda_x) and scl_x = '1';   -- START
+            end if;
+            resync := false;
+
+            get_byte(b, ended);
+            next when ended /= 0;
+
+            if to_int(b) = 16#D0# then                   -- ---- WRITE frame
+                get_byte(b, ended);
+                if ended = 1 then resync := true; next; end if;
+                next when ended = 2;
                 ptr := to_int(b);
-                wait until falling_edge(sda_x) and scl_x = '1';  -- repeated START
-                get_byte(b);
-                if to_int(b) = 16#D1# then
-                    idx := ptr;
-                    loop
-                        put_byte(MODEL(idx), ack);
-                        exit when ack = '1';                     -- NACK = last byte
-                        idx := idx + 1;
-                        if idx > 6 then idx := 0; end if;
-                    end loop;
-                end if;
+                loop
+                    get_byte(b, ended);
+                    exit when ended /= 0;
+                    if ptr <= regs'high then regs(ptr) <= b; end if;
+                    ptr := ptr + 1;
+                end loop;
+                resync := (ended = 1);
+
+            elsif to_int(b) = 16#D1# then                -- ---- READ frame
+                loop
+                    put_byte(regs(ptr), ack);
+                    ptr := ptr + 1;
+                    if ptr > 6 then ptr := 0; end if;
+                    exit when ack = '1';
+                end loop;
             end if;
         end loop;
     end process;

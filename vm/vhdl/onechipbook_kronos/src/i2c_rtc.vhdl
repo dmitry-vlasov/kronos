@@ -22,11 +22,23 @@ use ieee.std_logic_unsigned.all;
 -- which set_time then plants at the 1986 epoch. That is exactly the bug this
 -- module exists to fix, so it must not be able to cause it.
 --
--- YEAR_MAX is 2017 because the shipped Time.cod rejects anything later. The
--- RTC is therefore kept 10 years behind real time until `Time` and `XD` are
--- recompiled (their on-disk Time.m already has LAST_YEAR = 2053). When that
--- lands: raise YEAR_MAX here and move the RTC forward ten years. Nothing else
--- changes -- there is deliberately no year fudge in this file.
+-- YEAR_MAX is 2017 because the shipped Time rejects anything later -- and that
+-- limit is NOT arbitrary: the shipped Time.m has LAST_YEAR = FIRST_YEAR+31
+-- because it holds leap years in a 32-bit BITSET, guarded by
+-- ASSERT((y-FIRST_YEAR) IN {0..31}). Lifting it needs the REWRITTEN Time (real
+-- leap arithmetic) and everything recompiled with it, because every .cod
+-- records the definition timestamp it was built against. So the RTC is kept ten
+-- years behind, which is exact and good until 2027-12-31. When a coherent world
+-- with the new Time lands: raise YEAR_MAX here and move the RTC forward ten
+-- years. There is deliberately no year fudge in this file.
+--
+-- SETTING THE CLOCK. Pulse set_stb for one cycle with set_* valid and this
+-- writes registers 0x00..0x06 then zeroes the status register (clearing the
+-- oscillator-stop flag) -- the sequence src/rtc_probe.vhdl uses, proven on this
+-- hardware -- and re-reads, so the outputs confirm the result themselves. The
+-- point is that the MACHINE sets its own clock (os_util/rtcset.m) instead of
+-- needing a bring-up bitstream and a DIP switch. Leave set_* unconnected and
+-- this module is read-only exactly as before.
 
 entity i2c_rtc is
     generic (
@@ -45,7 +57,26 @@ entity i2c_rtc is
         hour   : out   integer range 0 to 31;
         minute : out   integer range 0 to 63;
         second : out   integer range 0 to 63;
-        valid  : out   std_logic);
+        valid  : out   std_logic;
+        -- ---- setting the clock (all optional; defaults = read-only) --------
+        -- One set_stb cycle latches set_* and queues the write.
+        --
+        -- These are BCD BYTES, exactly as the DS3231 stores them, and the year
+        -- is the two-digit one (0x26 = 2026) because that is what register 6
+        -- holds. Taking plain integers and converting here cost 924 LE and blew
+        -- the system clock's timing by 14 ns -- six `n/10` and `n mod 10` are
+        -- six dividers. The OS is doing arithmetic anyway, so it converts:
+        -- see os_util/rtcset.m, which also range-checks. Garbage in is written
+        -- verbatim, and the read-back then drops `valid`, which is the safe
+        -- failure: the caller keeps its fallback date.
+        set_stb   : in  std_logic := '0';
+        set_year  : in  std_logic_vector(7 downto 0) := X"16";
+        set_month : in  std_logic_vector(7 downto 0) := X"01";
+        set_day   : in  std_logic_vector(7 downto 0) := X"01";
+        set_hour  : in  std_logic_vector(7 downto 0) := X"00";
+        set_min   : in  std_logic_vector(7 downto 0) := X"00";
+        set_sec   : in  std_logic_vector(7 downto 0) := X"00";
+        set_busy  : out std_logic);
 end i2c_rtc;
 
 architecture rtl of i2c_rtc is
@@ -77,7 +108,13 @@ architecture rtl of i2c_rtc is
     signal scl_lo : std_logic := '0';
     signal sda_s  : std_logic_vector(2 downto 0) := (others => '1');
 
-    type st_t is (S_WAIT, S_RD, S_DECODE);
+    -- The seven registers to write, latched when set_stb fires so the caller
+    -- may change its inputs immediately afterwards.
+    signal setv : regs_t := (others => (others => '0'));
+    signal pend : std_logic := '0';
+    signal si   : integer range 0 to NREG := 0;
+
+    type st_t is (S_WAIT, S_RD, S_DECODE, S_WR);
     signal st   : st_t := S_WAIT;
     signal dly  : integer range 0 to POLL_CLKS := 0;
     signal step : integer range 0 to 15 := 0;
@@ -85,6 +122,8 @@ architecture rtl of i2c_rtc is
     signal regs : regs_t := (others => (others => '0'));
 
 begin
+
+    set_busy <= '1' when (pend = '1' or st = S_WR) else '0';
 
     sda <= '0' when sda_lo = '1' else 'Z';
     scl <= '0' when scl_lo = '1' else 'Z';
@@ -167,16 +206,58 @@ begin
             bgo <= '0';
             if reset = '1' then
                 st <= S_WAIT; dly <= 0; step <= 0; ri <= 0;
-                valid <= '0';
+                valid <= '0'; pend <= '0'; si <= 0;
                 year <= 0; month <= 1; day <= 1; hour <= 0; minute <= 0; second <= 0;
             else
+                -- Latch a set request whenever one arrives; it is performed at
+                -- the next poll boundary, so it can never cut into a transfer.
+                if set_stb = '1' then
+                    setv(0) <= set_sec;
+                    setv(1) <= set_min;
+                    setv(2) <= set_hour;
+                    setv(3) <= X"01";           -- day-of-week: unused here
+                    setv(4) <= set_day;
+                    setv(5) <= set_month;
+                    setv(6) <= set_year;        -- two digits, as register 6 holds
+                    pend <= '1';
+                end if;
                 case st is
 
                     when S_WAIT =>
-                        if dly = POLL_CLKS - 1 then
+                        if pend = '1' then
+                            dly <= 0; step <= 0; si <= 0; st <= S_WR;
+                        elsif dly = POLL_CLKS - 1 then
                             dly <= 0; step <= 0; ri <= 0; st <= S_RD;
                         else
                             dly <= dly + 1;
+                        end if;
+
+                    -- START, D0, 00, the seven registers, STOP; then START, D0,
+                    -- 0F, 00, STOP to zero the status register, which clears the
+                    -- oscillator-stop flag. Straight from rtc_probe's S_SET.
+                    -- Falls into S_RD, so the new time is read straight back and
+                    -- the outputs report what the chip actually took.
+                    when S_WR =>
+                        if bbusy = '0' and bgo = '0' then
+                            case step is
+                                when 0 => bop <= OP_START; bgo <= '1'; step <= 1;
+                                when 1 => bop <= OP_WR; bwd <= ADDR_W; bgo <= '1'; step <= 2;
+                                when 2 => bop <= OP_WR; bwd <= X"00"; bgo <= '1'; step <= 3;
+                                when 3 =>
+                                    if si = NREG then
+                                        bop <= OP_STOP; bgo <= '1'; step <= 4;
+                                    else
+                                        bop <= OP_WR; bwd <= setv(si);
+                                        si <= si + 1; bgo <= '1';
+                                    end if;
+                                when 4 => bop <= OP_START; bgo <= '1'; step <= 5;
+                                when 5 => bop <= OP_WR; bwd <= ADDR_W; bgo <= '1'; step <= 6;
+                                when 6 => bop <= OP_WR; bwd <= X"0F"; bgo <= '1'; step <= 7;
+                                when 7 => bop <= OP_WR; bwd <= X"00"; bgo <= '1'; step <= 8;
+                                when 8 => bop <= OP_STOP; bgo <= '1'; step <= 9;
+                                when others =>
+                                    pend <= '0'; step <= 0; ri <= 0; st <= S_RD;
+                            end case;
                         end if;
 
                     -- START, D0, 00, restart, D1, read 7 bytes, STOP.

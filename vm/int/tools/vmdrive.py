@@ -8,7 +8,10 @@ sequence, log all console traffic, then quit.  The console must be a pty.
 import os, pty, re, tty, select, subprocess, sys, time
 ROOT = '/home/dmitry/dev/kronos'
 VM = ROOT + '/vm/int/build/kronos_vm'
-DISKS = [ROOT + '/xd0.dsk', ROOT + '/xd1.dsk',
+# XD0/XD1 are overridable like XD2 so an image can be A/B'd without disturbing
+# the working set -- and NOTE THE VM WRITES TO THESE, so point them at copies.
+DISKS = [os.environ.get('XD0', ROOT + '/xd0.dsk'),
+         os.environ.get('XD1', ROOT + '/xd1.dsk'),
          os.environ.get('XD2', ROOT + '/xd2.dsk')]
 CMDS = os.environ.get('CMDS', 'dry').split(';')
 LOG = os.environ.get('LOG', '/tmp/vmdrive.log')

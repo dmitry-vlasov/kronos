@@ -18,6 +18,9 @@ use ieee.std_logic_unsigned.all;
 -- hardwired rg_io window):
 --   0x000            legacy console (stub-boot diag; harmless to the real OS)
 --   0x010-0x017      sd_disk_controller registers (io2 microcode target)
+--   0x020            sleep timeout (s); 0x021 write = sleep now
+--   0x030-0x035      RTC set (BCD): year, month, day, hour, minute, second
+--   0x036            write = commit those to the DS3231; read bit0 = busy
 --   0xFB8-0xFBB      DL11 console (RCSR/RBUF/XCSR/XBUF)
 --   anything else    reads 0, writes ignored (always acks)
 
@@ -189,7 +192,19 @@ architecture Behaviour of OneChipBook is
     signal cpu_we, cpu_cyc, cpu_stb, cpu_ack, cpu_err, cpu_lock : std_logic;
     signal cpu_reset  : std_logic;
 
-    -- DS3231 poller -> sd_disk_controller's io2 gettime
+    -- DS3231 poller -> sd_disk_controller's io2 gettime, and the registers
+    -- through which the OS sets the chip (os_util/rtcset.m).
+    signal rtc_set_stb  : std_logic := '0';
+    signal rtc_set_busy : std_logic;
+    -- BCD bytes, as the DS3231 stores them; rtcset.m converts. Doing it in
+    -- fabric instead cost 924 LE and 14 ns of setup slack (six dividers).
+    signal rtc_sy  : std_logic_vector(7 downto 0) := X"16";
+    signal rtc_smo : std_logic_vector(7 downto 0) := X"01";
+    signal rtc_sd  : std_logic_vector(7 downto 0) := X"01";
+    signal rtc_sh  : std_logic_vector(7 downto 0) := X"00";
+    signal rtc_smi : std_logic_vector(7 downto 0) := X"00";
+    signal rtc_ss  : std_logic_vector(7 downto 0) := X"00";
+    signal sel_rtcset : std_logic;
     signal rtc_valid : std_logic;
     signal rtc_year  : integer range 0 to 4095;
     signal rtc_month : integer range 0 to 15;
@@ -485,6 +500,35 @@ begin
     -- sleep-NOW register: any write (out(0x21, x)) puts the machine to sleep
     -- immediately -- the `sleep` command.
     sel_sleepnow <= '1' when sel_iopage = '1' and cpu_adr(11 downto 0) = X"021" else '0';
+    -- RTC set block, 0x030-0x037 (clear of disk 0x10-0x17 and the two above).
+    sel_rtcset   <= '1' when sel_iopage = '1' and cpu_adr(11 downto 3) = "000000110" else '0';
+
+    -- Setting the clock from the machine. The OS writes the six fields and then
+    -- commits, and i2c_rtc performs the I2C write at its next poll boundary --
+    -- so this is just six registers and a strobe, with no I2C timing in the CPU
+    -- domain at all. Without this the only way to set the DS3231 was to build
+    -- and flash the rtc_probe bitstream and flip a DIP switch.
+    process (clk)
+    begin
+        if rising_edge(clk) then
+            rtc_set_stb <= '0';                  -- one-cycle strobe
+            if reset = '1' then
+                rtc_sy <= X"16"; rtc_smo <= X"01"; rtc_sd <= X"01";
+                rtc_sh <= X"00"; rtc_smi <= X"00"; rtc_ss <= X"00";
+            elsif sel_rtcset = '1' and cpu_cyc = '1' and cpu_stb = '1'
+                  and cpu_we = '1' and io_ack = '0' then
+                case cpu_adr(2 downto 0) is
+                    when "000" => rtc_sy  <= cpu_dat_o(7 downto 0);
+                    when "001" => rtc_smo <= cpu_dat_o(7 downto 0);
+                    when "010" => rtc_sd  <= cpu_dat_o(7 downto 0);
+                    when "011" => rtc_sh  <= cpu_dat_o(7 downto 0);
+                    when "100" => rtc_smi <= cpu_dat_o(7 downto 0);
+                    when "101" => rtc_ss  <= cpu_dat_o(7 downto 0);
+                    when others => rtc_set_stb <= '1';        -- 0x036: commit
+                end case;
+            end if;
+        end if;
+    end process;
 
     -- Out-of-range (>= RAM_TOP, not I/O): not a real SDRAM access; reads 0,
     -- writes dropped, one-cycle ack -- like unmapped memory. This is what lets
@@ -512,6 +556,7 @@ begin
     io_rdata <= dsk_rdata          when sel_disk = '1' else
                 dl11_rdata         when sel_dl11 = '1' else
                 (X"0000" & timeout_sec) when sel_timeout = '1' else
+                (X"0000000" & "000" & rtc_set_busy) when sel_rtcset = '1' else
                 X"00000001"        when sel_legacy = '1' else
                 (others => '0');
 
@@ -612,7 +657,10 @@ begin
                   scl => rtc_scl, sda => rtc_sda,
                   year => rtc_year, month => rtc_month, day => rtc_day,
                   hour => rtc_hour, minute => rtc_min, second => rtc_sec,
-                  valid => rtc_valid);
+                  valid => rtc_valid,
+                  set_stb => rtc_set_stb, set_year => rtc_sy, set_month => rtc_smo,
+                  set_day => rtc_sd, set_hour => rtc_sh, set_min => rtc_smi,
+                  set_sec => rtc_ss, set_busy => rtc_set_busy);
 
     -- ------------------------------------------------ DL11 console + UART
     -- The real Excelsior boot chain writes its console via io1 (out) to the
