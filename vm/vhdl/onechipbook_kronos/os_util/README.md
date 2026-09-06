@@ -86,3 +86,33 @@ from 8.8.8.8.
 CPU ireq 2 for exactly this reason, and `NETslip` must use it. `slping` is a
 bring-up tool: it proves the wiring, the baud, the framing and the firmware, and
 nothing more.
+
+## NETslip -- a SLIP link driver for the Excelsior IP stack
+
+    cd /sys/net
+    { SYM='. /sys /sym /usr/sym' mxOUT=*=/bin } mx netKernel netDrv   # once
+    { SYM='. /sys /sym /usr/sym' } mx NETslip
+    NETslip csr=740b trap=110b &        # the board's second UART
+    NETslip csr=177610b trap=110b &     # the VM's KRONOS_SLIP_PTY line
+
+Registers as `sl0` through `netdrv.definedriver`, so `confignet`/`ip` bind to it
+the way they bind to NETwsARC's `arc0`. Structure follows NETwsARC: an interrupt
+coroutine that only un-escapes bytes into a ring, a realtime process woken with
+`nos.switch` that calls the stack's `alloc`, and an ordinary process that calls
+`input` -- neither of which may run at interrupt level. Transmit is polled and
+inline; receive has the interrupt, because nothing forces us to accept bytes
+late but the wire will not wait.
+
+**STATE: it loads, installs its vector and registers sl0** --
+`NETslip: sl0 up on csr=FF88 trap=0048` -- but no frame has been carried yet.
+Something on the Kronos side treats the second serial line as a TERMINAL and
+eats the bytes: a SLIP frame sent from the host comes back as character echo
+plus CR/LF, and a `password:` prompt appears on the line. That has to be found
+and stopped before the driver can own the port. `slecho.m` (ipecho with
+`definedriver("sl0")` and `PROT = drv.IP`) is the loopback test to use once it
+is: it exercises alloc/input/next/move/ready without needing the IP layer bound.
+
+**The stack was never compiled into this world.** /sys/net has the 1992 sources,
+but /bin had only netKernel.cod and that one predated the current defCodes
+("recompile netKernel: time conflict with defCodes"). Rebuilding netKernel and
+netDrv fixes it, and is safe: nothing else in the system imports them.
