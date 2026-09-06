@@ -58,7 +58,10 @@ entity OneChipBookTop is
         vga_b     : out  std_logic_vector(5 downto 0);
         -- DS3231 RTC, open-drain I2C (FPGA 8 / FPGA 11)
         rtc_scl   : inout std_logic;
-        rtc_sda   : inout std_logic
+        rtc_sda   : inout std_logic;
+        -- ESP-01S link UART on the factory socket P15 (FPGA 236/237)
+        esp_txd   : out   std_logic;
+        esp_rxd   : in    std_logic
     );
 end OneChipBookTop;
 
@@ -158,6 +161,7 @@ begin
             vga_hsync => vga_hsync, vga_vsync => vga_vsync,
             vga_r => vga_r, vga_g => vga_g, vga_b => vga_b,
             rtc_scl => rtc_scl, rtc_sda => rtc_sda,
+            esp_txd => esp_txd, esp_rxd => esp_rxd,
             -- testbench-only taps: left open so the fitter prunes them
             dbg_adr => open, dbg_stb => open, dbg_we => open,
             dbg_dat => open, dbg_dati => open, dbg_ack => open);

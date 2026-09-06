@@ -21,6 +21,7 @@ use ieee.std_logic_unsigned.all;
 --   0x020            sleep timeout (s); 0x021 write = sleep now
 --   0x030-0x035      RTC set (BCD): year, month, day, hour, minute, second
 --   0x036            write = commit those to the DS3231; read bit0 = busy
+--   0x0F0-0x0F3      SECOND UART (same DL11 layout) -- the ESP-01S link
 --   0xFB8-0xFBB      DL11 console (RCSR/RBUF/XCSR/XBUF)
 --   anything else    reads 0, writes ignored (always acks)
 
@@ -132,6 +133,9 @@ entity OneChipBook is
         -- the right model of the pull-up); leaving an inout open reads as 'X'.
         rtc_scl   : inout std_logic;
         rtc_sda   : inout std_logic;
+        -- second UART, to the ESP-01S in the board's factory socket P15
+        esp_txd   : out  std_logic;
+        esp_rxd   : in   std_logic;
         -- debug taps (unconnected in synthesis; used by the testbench)
         dbg_adr  : out   std_logic_vector(22 downto 0);
         dbg_stb  : out   std_logic;
@@ -265,6 +269,15 @@ architecture Behaviour of OneChipBook is
     -- DL11
     signal dl11_rdata : std_logic_vector(31 downto 0);
     signal dl11_rx_irq, dl11_tx_irq : std_logic;
+    -- Second UART, on the ESP-01S socket. A whole separate dl11_console rather
+    -- than a shared one, because the VGA console renders THE CONSOLE UART'S
+    -- transmit stream (vga_ch <= con_byte): hand the DB9 to SLIP and the screen
+    -- goes with it. So the link gets its own port, its own baud and its own
+    -- interrupt, and the console is untouched.
+    signal esp_rx_irq, esp_tx_irq : std_logic;
+    signal esp_rdata  : std_logic_vector(31 downto 0);
+    signal sel_esp    : std_logic;
+    signal esp_stb    : std_logic;
     signal con_byte   : std_logic_vector(7 downto 0);
     signal con_strobe : std_logic;
     signal con_rxd    : std_logic;
@@ -444,7 +457,9 @@ begin
     -- the interrupt latch does not accumulate ticks. `sleeping` is a constant
     -- '0' when SUSPEND_EN=false, so this is exactly `tick` in a normal build.
     cpu_ireq(1) <= tick and not sleeping;
-    cpu_ireq(2) <= '0';
+    -- The link UART's receiver. At 115200 a byte lands every 87 us, far too
+    -- fast to poll from a task, so it gets one of the two spare CPU interrupts.
+    cpu_ireq(2) <= esp_rx_irq;
     cpu_ireq(3) <= '0';
 
     process (clk)
@@ -502,6 +517,8 @@ begin
     sel_sleepnow <= '1' when sel_iopage = '1' and cpu_adr(11 downto 0) = X"021" else '0';
     -- RTC set block, 0x030-0x037 (clear of disk 0x10-0x17 and the two above).
     sel_rtcset   <= '1' when sel_iopage = '1' and cpu_adr(11 downto 3) = "000000110" else '0';
+    -- second UART at 0x0F0-0x0F3, the DL11 register layout again
+    sel_esp      <= '1' when sel_iopage = '1' and cpu_adr(11 downto 2) = "0000111100" else '0';
 
     -- Setting the clock from the machine. The OS writes the six fields and then
     -- commits, and i2c_rtc performs the I2C write at its next poll boundary --
@@ -557,6 +574,7 @@ begin
                 dl11_rdata         when sel_dl11 = '1' else
                 (X"0000" & timeout_sec) when sel_timeout = '1' else
                 (X"0000000" & "000" & rtc_set_busy) when sel_rtcset = '1' else
+                esp_rdata          when sel_esp = '1' else
                 X"00000001"        when sel_legacy = '1' else
                 (others => '0');
 
@@ -634,6 +652,24 @@ begin
             rtc_valid => rtc_valid, rtc_year => rtc_year, rtc_month => rtc_month,
             rtc_day => rtc_day, rtc_hour => rtc_hour, rtc_min => rtc_min,
             rtc_sec => rtc_sec);
+
+    -- ------------------------------------------------ ESP-01S link UART
+    -- Same proven dl11_console, second instance: 115200 8N1 on the board's
+    -- factory ESP socket P15 (our TX -> FPGA 236 = the module's RXD, our RX <-
+    -- FPGA 237 = its TXD; both measured, see doc/ONECHIPBOOK_PINOUT.md). The
+    -- ESP runs esp_slip_router, so this port speaks SLIP to a WiFi NAT router.
+    -- BAUD_DIV follows CLK_HZ like every other time constant here.
+    esp_stb <= sel_esp and cpu_cyc and cpu_stb and not io_ack;
+
+    esp : entity work.dl11_console
+        generic map (BAUD_DIV => CLK_HZ / 115200)
+        port map (clk => clk, reset => reset,
+                  reg_adr => cpu_adr(1 downto 0), reg_dat_i => cpu_dat_o,
+                  reg_dat_o => esp_rdata, reg_stb => esp_stb, reg_we => cpu_we,
+                  rx_irq => esp_rx_irq, tx_irq => esp_tx_irq,
+                  uart_txd => esp_txd, uart_rxd => esp_rxd,
+                  tx_byte => open, tx_strobe => open, tx_idle => open,
+                  tx_inj_ack => open, dbg_rx_ien => open, dbg_rbuf_rd => open);
 
     -- ------------------------------------------------ real-time clock
     -- The board has no RTC of its own, so the OS booted at the 1986 epoch and

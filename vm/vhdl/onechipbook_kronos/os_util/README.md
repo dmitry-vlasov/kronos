@@ -65,3 +65,24 @@ and flash the `rtc_probe` bitstream and flip a DIP switch.
 years in a 32-bit BITSET, so it rejects any year after 2017; a later one makes
 `tim.pack()` return -1 and `XD.doio` plants the 1986 epoch on every disk access.
 `rtcset` refuses such a year rather than letting that happen.
+
+## slping -- IP from Kronos, over the ESP link
+
+    mx slping             # -> slping.cod
+    slping n=3            # ping the ESP router, 192.168.240.1
+    slping 8 8 8 8 n=3    # ping through its WiFi NAT
+
+Builds an ICMP echo by hand, SLIP-frames it (RFC 1055: END C0, ESC DB, DC, DD)
+and drives the SECOND UART at I/O 0x0F0-0x0F3 -- a second `dl11_console` in the
+FPGA on the board's factory ESP socket P15 at 115200 (our TX -> FPGA 236 = the
+module's RXD, our RX <- FPGA 237 = its TXD). The ESP runs `esp_slip_router`, so
+the far side is a WiFi NAT router.
+
+**First IP from this machine, 2026-09-06:** 3/3 replies from the ESP and 2/3
+from 8.8.8.8.
+
+**It POLLS, and that is why it drops packets.** At 115200 a byte lands every
+87 us, which no Modula task can keep up with. The receiver interrupt is wired to
+CPU ireq 2 for exactly this reason, and `NETslip` must use it. `slping` is a
+bring-up tool: it proves the wiring, the baud, the framing and the firmware, and
+nothing more.

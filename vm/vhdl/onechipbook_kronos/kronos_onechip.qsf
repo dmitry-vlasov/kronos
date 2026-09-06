@@ -146,6 +146,17 @@ set_location_assignment PIN_11 -to rtc_sda
 set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to rtc_scl
 set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to rtc_sda
 
+# ESP-01S link UART on the factory socket P15, 115200 8N1.
+# The crossover matters: our TX drives the module's RXD.
+#   FPGA 236 = P15 pin 7 = ESP RXD  <- esp_txd   (MEASURED, not inferred)
+#   FPGA 237 = P15 pin 2 = ESP TXD  -> esp_rxd
+# The pull-up parks the receiver at the UART idle level when no module is
+# fitted, exactly as uart_rxd does -- a floating RX next to a transmitting TX
+# is what produced the phantom-character feedback loop on the console DB9.
+set_location_assignment PIN_236 -to esp_txd
+set_location_assignment PIN_237 -to esp_rxd
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to esp_rxd
+
 # PS/2 keyboard -- open-collector bus, so both lines need a pull-up
 set_location_assignment PIN_68 -to ps2_clk
 set_location_assignment PIN_67 -to ps2_data
