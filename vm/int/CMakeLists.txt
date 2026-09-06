@@ -19,6 +19,7 @@ set(SOURCES
     src/vmConsole.cpp
     src/SIO.cpp
     src/SIO_TCP.cpp
+    src/SIO_Pty.cpp
     src/cO_lin.cpp
     src/cO_lin_tcp.cpp
 )

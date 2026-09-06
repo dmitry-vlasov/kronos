@@ -3,6 +3,7 @@
 #include "Memory.h"
 #include "Memory.h"
 #include "vmConsole.h"
+#include "SIO_Pty.h"
 //#include "IGD480.h"
 #include "SIO_TCP.h"
 #include "VM.h"
@@ -74,6 +75,14 @@ SioTcp sio8(0xFD8, 0x1C);   // 8 177660b 160b
 
 SioMouse mouse(0xFDC, 0x1E);    // 0 177670b 170b
 
+// A PTY-backed serial line, opt-in with KRONOS_SLIP_PTY=1. It replaces sio3 at
+// the SAME address and interrupt (0xFC4 = 177610b, ipt 0x12, trap 110b) --
+// deliberately, because ipt 0x12 is what the OneChipBook's SECOND UART raises
+// (cpu_ireq(2) -> int2 in Kronos.mkas), so a driver developed here needs only
+// its csr changed to run on the board. Replacing sio3 costs nothing: the
+// TCP-backed lines do not work on Linux at all.
+SioPty  slippty(0xFC4, 0x12);
+
 SioTcps server(8086);
 
 void AddConsole(VM &vm)
@@ -83,7 +92,10 @@ void AddConsole(VM &vm)
 
     vm.sios.addSIO(&sio1);
     vm.sios.addSIO(&sio2);
-    vm.sios.addSIO(&sio3);
+    if (getenv("KRONOS_SLIP_PTY") != NULL && slippty.open("slip-pty"))
+        vm.sios.addSIO(&slippty);
+    else
+        vm.sios.addSIO(&sio3);
     vm.sios.addSIO(&sio4);
     vm.sios.addSIO(&sio5);
     vm.sios.addSIO(&sio6);
