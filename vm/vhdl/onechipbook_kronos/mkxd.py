@@ -28,15 +28,28 @@ Kronos time = seconds since 1986-01-01 00:00:00.
 
 Commands:
     mkxd.py info   <vol.dsk>
-    mkxd.py ls     <vol.dsk>
+    mkxd.py ls     <vol.dsk> [/xd/path] [-l] [--md5]
+    mkxd.py cat    <vol.dsk> /xd/file ... [--raw]
+    mkxd.py export <vol.dsk> /xd/path <host-dir> [--raw]
     mkxd.py create <vol.dsk> --size-mb N [--label NAME]
     mkxd.py import <vol.dsk> <host-dir> [--as NAME]
+
+`export` is the inverse of `import`: text files (by extension, TEXT_EXTS)
+come back as UTF-8 with LF line ends, everything else byte-for-byte, and the
+host mtime is set from the inode's write time.  Device nodes (escape inodes,
+whose ref[] words hold a driver name, not block numbers) are reported and
+skipped.  An image whose size is not a block multiple (xd0.dsk) is padded
+with zeros when loaded.
+
+Never write to an image with these tools after the OS has booted it: the
+host allocator and the OS allocator disagree about the free map.
 """
 import argparse
+import hashlib
 import os
 import struct
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 BLOCK = 4096            # bytes per FS block
 WORDS = BLOCK // 4      # 1024 int32 words per block
@@ -110,8 +123,8 @@ class Volume:
     def __init__(self, data):
         self.data = bytearray(data)
         if len(self.data) % BLOCK != 0:
-            raise ValueError("image size %d is not a multiple of %d" %
-                             (len(self.data), BLOCK))
+            # xd0.dsk is 197.5 blocks; the OS never reads past its own count
+            self.data += b"\0" * (-len(self.data) % BLOCK)
         self.total_blocks = len(self.data) // BLOCK
         self._parse_super()
         self._blk_cursor = self.inoH + 2
@@ -404,21 +417,142 @@ def cmd_info(args):
           (v.total_blocks, v.b_no, v.total_blocks == v.b_no))
 
 
+def kt_str(t):
+    """Kronos time -> 'YYYY-MM-DD HH:MM:SS' (or ?n when out of range)."""
+    try:
+        return (EPOCH + timedelta(seconds=t)).strftime("%Y-%m-%d %H:%M:%S")
+    except (OverflowError, OSError, ValueError):
+        return "?%-18d" % t
+
+
+def kt_unix(t):
+    return (EPOCH + timedelta(seconds=t)).timestamp()
+
+
+def lookup(v, path):
+    """(inode_no, kind) of an absolute XD path; '' or '/' is the root."""
+    ino, kind = 0, D_DIR
+    for comp in [c for c in path.split("/") if c]:
+        ents = {n: (s, k) for n, s, k in v.read_dir(v.inode(ino))}
+        if comp not in ents:
+            raise FileNotFoundError("no such entry in volume: %s" % path)
+        ino, kind = ents[comp]
+    return ino, kind
+
+
+def to_host_bytes(name, raw):
+    """Inverse of Volume._read_host_file: KOI8-R -> UTF-8, RS -> LF for text names."""
+    if os.path.splitext(name)[1].lower() in TEXT_EXTS:
+        return raw.decode("koi8_r", "replace").replace(chr(RS), "\n").encode("utf-8")
+    return raw
+
+
+def dflags(kind):
+    return ("S" if kind & D_SYS else "") + ("H" if kind & D_HIDDEN else "") + \
+           ("E" if kind & D_ESC else "")
+
+
 def cmd_ls(args):
     v = Volume.load(args.vol)
+    start, skind = lookup(v, args.path)
+    top = "/" + "/".join(c for c in args.path.split("/") if c)
+    if args.long:
+        print("# volume %s label=%r blocks=%d free=%d inodes=%d free=%d" %
+              (args.vol, v.label, v.b_no, v.blocks_free(), v.i_no, v.inodes_free()))
+        print("# kind  inode      size  ctime                wtime              %s path" %
+              ("  md5     " if args.md5 else ""))
 
-    def walk(ino_no, prefix):
+    def line(name, sub, kind, prefix, path):
+        i = v.inode(sub)
+        isdir = bool(kind & D_DIR)
+        if not args.long:
+            if isdir:
+                print("%s%s/" % (prefix, name))
+            else:
+                print("%s%-24s %8d" % (prefix, name, 0 if kind & D_ESC else i.eof))
+            return
+        h = ""
+        if args.md5:
+            h = "  " + ("-" * 8 if isdir or kind & D_ESC else
+                        hashlib.md5(v.read_file(i)).hexdigest()[:8])
+        size = "" if isdir else str(0 if kind & D_ESC else i.eof)
+        print("%s%-3s %6d %9s  %s  %s%s %s%s" %
+              ("D" if isdir else "F", dflags(kind), sub, size,
+               kt_str(i.ctime), kt_str(i.wtime), h, path, "/" if isdir else ""))
+
+    def walk(ino_no, prefix, path):
         for name, sub, kind in v.read_dir(v.inode(ino_no)):
             if name == "..":
                 continue
+            p = (path if path != "/" else "") + "/" + name
+            line(name, sub, kind, prefix, p)
             if kind & D_DIR:
-                print("%s%s/" % (prefix, name))
-                walk(sub, prefix + "  ")
-            else:
-                print("%s%-24s %8d" % (prefix, name, v.inode(sub).eof))
+                walk(sub, prefix + "  ", p)
 
-    print("/")
-    walk(0, "  ")
+    if skind & D_DIR:
+        if not args.long:
+            print(top)
+        walk(start, "  ", top)
+    else:
+        line(top.rsplit("/", 1)[1], start, skind, "", top)
+
+
+def cmd_cat(args):
+    v = Volume.load(args.vol)
+    for p in args.paths:
+        ino, kind = lookup(v, p)
+        if kind & D_DIR:
+            sys.exit("%s is a directory" % p)
+        if kind & D_ESC:
+            sys.exit("%s is a device node" % p)
+        raw = v.read_file(v.inode(ino))
+        sys.stdout.buffer.write(raw if args.raw else to_host_bytes(p, raw))
+        sys.stdout.buffer.flush()
+
+
+def cmd_export(args):
+    v = Volume.load(args.vol)
+    ino, kind = lookup(v, args.xd_path)
+    stats = {"files": 0, "dirs": 0, "bytes": 0, "devices": []}
+
+    def put_file(ino_no, name, host_path, k):
+        if k & D_ESC:
+            stats["devices"].append(host_path)
+            return
+        i = v.inode(ino_no)
+        raw = v.read_file(i)
+        with open(host_path, "wb") as f:
+            f.write(raw if args.raw else to_host_bytes(name, raw))
+        try:
+            os.utime(host_path, (kt_unix(i.wtime), kt_unix(i.wtime)))
+        except (OverflowError, OSError, ValueError):
+            pass
+        stats["files"] += 1
+        stats["bytes"] += len(raw)
+
+    def walk(ino_no, host_dir):
+        os.makedirs(host_dir, exist_ok=True)
+        stats["dirs"] += 1
+        for name, sub, k in v.read_dir(v.inode(ino_no)):
+            if name == "..":
+                continue
+            hp = os.path.join(host_dir, name)
+            if k & D_DIR:
+                walk(sub, hp)
+            else:
+                put_file(sub, name, hp, k)
+
+    if kind & D_DIR:
+        walk(ino, args.host_dir)
+    else:
+        os.makedirs(args.host_dir, exist_ok=True)
+        name = args.xd_path.rstrip("/").rsplit("/", 1)[-1]
+        put_file(ino, name, os.path.join(args.host_dir, name), kind)
+    print("exported %d files, %d dirs, %.1f MB from %s%s to %s" %
+          (stats["files"], stats["dirs"], stats["bytes"] / 1e6, args.vol,
+           args.xd_path, args.host_dir))
+    for d in stats["devices"]:
+        print("  SKIPPED device node: %s" % d)
 
 
 def cmd_create(args):
@@ -448,7 +582,27 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("info"); p.add_argument("vol"); p.set_defaults(func=cmd_info)
-    p = sub.add_parser("ls"); p.add_argument("vol"); p.set_defaults(func=cmd_ls)
+
+    p = sub.add_parser("ls", help="list a volume (or one of its directories)")
+    p.add_argument("vol")
+    p.add_argument("path", nargs="?", default="/")
+    p.add_argument("-l", dest="long", action="store_true",
+                   help="one line per entry: kind+flags(S/H/E) inode size ctime wtime path")
+    p.add_argument("--md5", action="store_true", help="with -l: first 8 hex digits of md5")
+    p.set_defaults(func=cmd_ls)
+
+    p = sub.add_parser("cat", help="print files (text converted, or --raw)")
+    p.add_argument("vol")
+    p.add_argument("paths", nargs="+")
+    p.add_argument("--raw", action="store_true")
+    p.set_defaults(func=cmd_cat)
+
+    p = sub.add_parser("export", help="copy a file or a directory tree out of a volume")
+    p.add_argument("vol")
+    p.add_argument("xd_path")
+    p.add_argument("host_dir")
+    p.add_argument("--raw", action="store_true", help="no text conversion")
+    p.set_defaults(func=cmd_export)
 
     p = sub.add_parser("create")
     p.add_argument("vol")

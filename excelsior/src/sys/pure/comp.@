@@ -1,1 +1,1 @@
-{ SYM='/sys /sym' mxOUT=*=/sys CD=/sys/pure } mx Strings ASCII Formats lowLevel Random $1
+{ SYM='/sys /sym' mxOUT=*=/sys CD=/sys/pure } mx Strings ASCII Formats lowLevel7 Random $1

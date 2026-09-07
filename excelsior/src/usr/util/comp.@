@@ -1,1 +1,1 @@
-{CD=/usr/util mxOUT=*=/sys} mx senv setkb sort kcScreens.d kcScreens.m kc.m $1
+{CD=/usr/util mxOUT=*=/sys SYM=". /sys /sym"} mx senv setkb sort kcScreens.d kcScreens.m kc.m $1

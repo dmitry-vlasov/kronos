@@ -98,7 +98,7 @@ BEGIN
       |key.tab    : main.Rtab(k);
       |key.f5     : main.SwapUp(k);
       |key.f6     : main.SwapDw(k);
-      |key.f4     : main.DelLn(k,FALSE);
+      |key.f4,31c : main.DelLn(k,FALSE);
       |key.f3     : main.InsLn(k,FALSE);
       |key.f7     : main.DupLn(k);
       |key.ins    : main.InsCh(' ');

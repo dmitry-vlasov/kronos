@@ -163,7 +163,7 @@ BEGIN
       |p_hour: edit2(Hour,0,23)
       |p_min : edit2(Min ,0,59)
       |p_sec : edit2(Sec ,0,59)
-      |p_year: edit_dig(Year,1986,2017)
+      |p_year: edit_dig(Year,1986,2053)
     END;
     IF    ch=key.left  THEN pos:=(pos+5) MOD 6; sync
     ELSIF ch=key.right THEN pos:=(pos+1) MOD 6; sync

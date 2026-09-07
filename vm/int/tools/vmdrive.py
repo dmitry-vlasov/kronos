@@ -1,9 +1,17 @@
 #!/usr/bin/env python3
-"""Boot the Kronos VM headless, log in as guest, run a ;-separated command
-sequence, log all console traffic, then quit.  The console must be a pty.
+"""Boot the Kronos VM headless, log in, run a ;-separated command sequence,
+log all console traffic, then quit.  The console must be a pty.
 
   XD2=/path/xd2.dsk CMDS='cd /usr1/t/t;strtest;dry3' [WAIT=90] [LOG=vm.log]
       python3 vmdrive.py
+
+  KUSER=sys    log in as another user (default guest); PASS= its password
+               (sys and su have an empty one, which is the default)
+  YES=1        answer the OS's bare `?` confirmation prompts (config -b, boo,
+               cp, rm) with `y` instead of waiting WAIT seconds for each
+  XD2=         may be empty to boot with two disks only
+The emulator's own switches (KRONOS_YEAR=real, KRONOS_SLIP_PTY=1, ...) are
+inherited from the environment.
 """
 import os, pty, re, tty, select, subprocess, sys, time
 ROOT = '/home/dmitry/dev/kronos'
@@ -13,10 +21,17 @@ VM = ROOT + '/vm/int/build/kronos_vm'
 DISKS = [os.environ.get('XD0', ROOT + '/xd0.dsk'),
          os.environ.get('XD1', ROOT + '/xd1.dsk'),
          os.environ.get('XD2', ROOT + '/xd2.dsk')]
+DISKS = [d for d in DISKS if d]
 CMDS = os.environ.get('CMDS', 'dry').split(';')
 LOG = os.environ.get('LOG', '/tmp/vmdrive.log')
 WAIT = float(os.environ.get('WAIT', '90'))
+USER = os.environ.get('KUSER', 'guest')
+PASS = os.environ.get('PASS', '')
+YES = os.environ.get('YES', '') not in ('', '0')
 PROMPT = re.compile(r'\d\d:\d\d\s*\S*\s*[!>]')
+# A utility asking for confirmation prints `<name> ?` (or a bare `?`) and
+# waits, echoing nothing.  Only the END of what arrived so far counts.
+ASK = re.compile(r'\?[ \t]*$')
 m, s = pty.openpty(); tty.setraw(m); tty.setraw(s)
 # The VM dumps a 64-instruction ring buffer to STDERR on an E-stack (0x4C) or
 # out-of-range (0x03) trap -- exactly the traps behind the a_asm2/lnk deaths.
@@ -40,15 +55,18 @@ def pump(t):
 # send is ever answered.  Waiting out WAIT for every remaining command wastes
 # minutes per run, so notice it and stop.
 DEAD = re.compile(r'username:|#process:|illegal process')
-def wait_for(rx, sec, st=0, dead=None):
+def wait_for(rx, sec, st=0, dead=None, ask=False):
     rx = re.compile(rx) if isinstance(rx, str) else rx
     e = time.time() + sec
+    answered = 0
     while time.time() < e:
         txt = bytes(buf[st:]).decode('latin1')   # NB: `s` is the pty slave fd
         if rx.search(txt): return True
         if dead is not None:
             d = dead.search(txt)
             if d: print('OS DIED (%s)' % d.group(0)); return False
+        if ask and ASK.search(txt.rstrip('\r\n')) and len(txt) != answered:
+            answered = len(txt); send('y')      # one answer per prompt
         if p.poll() is not None:        # the VM died: stop, don't spin
             print('VM EXITED (code %s)' % p.returncode)
             return False
@@ -57,10 +75,13 @@ def wait_for(rx, sec, st=0, dead=None):
 def send(t): os.write(m, t.encode() + b'\r')
 try:
     if not wait_for('username:', 180): print('NO LOGIN'); sys.exit(2)
-    send('guest'); wait_for(PROMPT, 60)
+    mk = len(buf); send(USER)
+    if wait_for(re.compile(r'password:|' + PROMPT.pattern), 60, mk):
+        if re.search(r'password:', bytes(buf[mk:]).decode('latin1')):
+            send(PASS); wait_for(PROMPT, 60, len(buf))
     for c in CMDS:
         mk = len(buf); send(c); pump(1.0)
-        if not wait_for(PROMPT, WAIT, mk, DEAD) and DEAD.search(bytes(buf[mk:]).decode('latin1')):
+        if not wait_for(PROMPT, WAIT, mk, DEAD, YES) and DEAD.search(bytes(buf[mk:]).decode('latin1')):
             break                       # the OS is gone; the rest would time out
     time.sleep(1.0); p.terminate()
     try: p.wait(timeout=10)

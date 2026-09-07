@@ -44,7 +44,7 @@ BEGIN
   WITH tstate DO
     type     :=52;       hbar:=HBAR;    set(bars[0],BARS0);
     lines    :=50;       vbar:=VBAR;    set(bars[1],BARS1);
-    columns  :=80;       back:=-2;      set(bars[2],BARS2);
+    columns  :=128;      back:=-2;      set(bars[2],BARS2);
     max_color:=0;        min_color:=-1;
     fonts    :=01;       cursor:=1;
     screens  :=01;       cinter:=1;

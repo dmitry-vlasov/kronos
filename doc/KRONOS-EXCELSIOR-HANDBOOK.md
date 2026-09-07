@@ -517,9 +517,13 @@ signal-woken process — is the model for any interrupt-driven link driver.
 the tty's lock — the `SYSLOG` prefix is what routes kernel messages) and
 `key<n>`; `CONTROL` requests become VT/ANSI escape sequences (`ESC J`,
 `ESC[50;1H` + LF, `ESC[1T`), everything else is forwarded to `sio.doio`.
-`tt_reset` hard-codes 50 lines × 80 columns — the constant
-`tools/patch_columns.py` patches. A terminal on the board's second UART is
-simply `TT2ANSI 1 740b 110b`.
+`tt_reset` hard-codes 50 lines and, since 2026-09-07, **128 columns** in
+the source (the VGA console is 1024/8 = 128 columns × 50 of the 768/14 = 54
+rows); before that the shipped 80 was patched in the binary by
+`tools/patch_columns.py`. `kc` now derives its layout width from the
+terminal (`columns - 2`, which is the original 78 on an 80-column line)
+instead of a constant. A terminal on the board's second UART is simply
+`TT2ANSI 1 740b 110b`.
 
 **`MSDOS.m` (FAT server).** Fills the method tables, `define_filesys("MSDOS",
 …)`, `become_ipr`, sleeps; `MSDOS &` then `mou /mnt /dev/xd3 fs=MSDOS`.
@@ -767,16 +771,33 @@ driver families, `lowlevel2/7`, `msflx`, `hel`, `remind`). `netKernel.cod`
 and `pc.cod` in `/bin` are 1992 binaries never rebuilt.
 
 **The tree and the image are not the same lineage.** After decoding
-(the image is KOI8-R with RS line ends; `mkxd.py` converts), 23 files differ
-for real: `config.m`, `find.m`, `mshell.m`, `msex.m`, `cp.m`, `dsu.m`,
-`ls.m`, `mv.m`, `CPD.m` in git come from Leo's 1989–92 commits and differ
-from **all three** image generations (1998, 2001, HEAD); the December edits
-to `Time.m`, `dt.m` (2053), `coolSystem.m`, `dry.m`, `mshell.m`,
-`usr/util/comp.@` were made **on the image**, and only `Time.m`,
-`mshell.m`, `msex.m` were synced back — **git's `dt.m` still says 2017**.
-To reproduce the December binaries, build from the sources on the image
-(or first import the image's `/sys` into the repo). This reconciliation is
-a prerequisite for point 2.
+(the image is KOI8-R with RS line ends; `mkxd.py export` converts), 23
+files differed for real on 2026-09-07. They were reconciled as follows:
+
+- **Adopted from the image into git:** `dt.m` (year editor 1986..2053 —
+  git still said 2017), `pure/comp.@` (compile `lowLevel7`, which is what
+  the image's `lowLevel.cod` was built from), `usr/util/comp.@` (the
+  missing `SYM` block), `util/ex/ex.m` (`^Y` also deletes a line),
+  `test/dry.m` (LOOPS 1 000 000).
+- **Kept from git (deliberate or cosmetic):** `allx.@` (embeds `shell`),
+  `drv/comp.@` (printer/plotter drivers commented out), `m.@`, `u.@`,
+  `profile.@` (personal scripts), `boo.m`/`unpkr.m`/`dry.m` header
+  comments, `CPD.m` (git is the cleaned version), `DKwsScsi.m` (git is the
+  1989 rewrite of an unused driver), `Formats.m` and `net/MSDOS.m` (git has
+  the readable Russian comments; the image copies are mis-encoded).
+- **Forks still to resolve by testing, not by reading:** `config.m` (git
+  adds `-R … cnf=`), `find.m` (git adds the `@` verbosity flag), `cp.m`
+  (image adds Excelsior↔MS-DOS text conversion), `dsu.m` (image is the
+  Dec-1990 menu version, git the May-1990 plain one), `ls.m` (sort order
+  and `-r` inverted), `mv.m` (git relinks more safely). The December
+  binaries were built from the **image** versions; git's are Leo's later
+  or alternative sources. Until each is tested, the December image is the
+  oracle: `mkxd.py export excelsior/xd/xd1.dsk /sys DIR` gives the exact
+  sources of every shipped `.cod`.
+
+Everything else (the other ~380 sources) is identical after decoding; the
+only tree-side extras are the `sys/lib/*.d` duplicates, `#/` backups,
+`coolsyst.*`, `msflx.m`, and the fonts.
 
 How the December world was made (reconstructed from inode timestamps; no
 note exists): 2025-09-15/16 with the VM clock at 1987-08-19 → `def.sh` +

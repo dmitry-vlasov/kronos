@@ -167,7 +167,7 @@ BEGIN
 END Func3;
 
 PROCEDURE Proc0 ();
-CONST LOOPS = 50000;
+CONST LOOPS = 1000000;
 VAR   IntLoc1  : OneToFifty;
       IntLoc2  : OneToFifty;
       IntLoc3  : OneToFifty;

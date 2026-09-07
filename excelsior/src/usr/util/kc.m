@@ -3377,7 +3377,7 @@ BEGIN
   sed.new(dsc,0);      dsc^.how:=sed.confirm;
   sed.new(shdsc,16); shdsc^.how:=sed.confirm;
 
-  LINES:=scn.state^.lines; L:=78; HALF:=L DIV 2;
+  LINES:=scn.state^.lines; L:=tty.state^.columns-2; HALF:=L DIV 2;
 
   w:=2*L DIV 3;
   x:=(L-w) DIV 2;
