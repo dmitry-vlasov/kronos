@@ -718,25 +718,28 @@ every `.sym` you will import, and remembering that every `.d` you compile is
 keyed with *now* (the December release pinned the VM to 1987-08-19 for the
 definitions so that no machine's clock could ever be "before" a key).
 
+Scripts are run **by name** from `/sys` (`ETC='. /etc /usr/etc'` makes the
+shell find `comp.sh` / `all.@` in the current directory; `.@` is tried
+first, then `.cod`, then `.sh`):
+
 ```
 cd /sys
 # 1. definitions -> /sys/*.sym            (dependency order; a KEY RESET for the whole world)
-ex def.sh
-ex util/mx/def.@
-ex util/ex/def.@
+def                                      (def.sh: def pure os lib api cool drvws graph drvVM)
+util/mx/def
+util/ex/def
 #    the SYM paths start with ". /sys /sym": the fresh .sym in /sys shadow the old ones in /sym
 # 2. implementations -> /sys/*.cod *.ref  (any order; every .m sees the new .sym)
-ex comp.sh
-ex drv/comp.@                            (LEXICON is in the boot profile)
-ex /usr/util/comp.@                      (the image's copy, with SYM)
-#    pure/comp.@: compile lowLevel7
+comp                                     (comp.sh: api cool def lib os graph pure util/mx util/ex util/major drvVM)
+drv/comp                                 (LEXICON is in the boot profile)
+/usr/util/comp                           (senv setkb sort kcScreens kc)
 # 3. install
-ex cpbin.sh
-ex public.sh /
+cpbin                                    (.d -> /lib /def, .sym -> /sym /usr/sym, .ref, .cod -> /bin /usr/bin /ipr)
+public /
 # 4. the boot image, install it, reboot into it
-ex all.@                                 (or ex b.@ to test-boot system.boot first; sdf.@ to diff)
+allx                                     (= all with December's embedded utility set; b.@ test-boots; sdf.@ diffs)
 # 5. tidy
-rm /sys/*.cod /sys/*.ref
+rm /sys/*.cod /sys/*.ref -q
 ```
 
 Two variants of step 1:
@@ -832,7 +835,48 @@ so every December `.cod` loads against the September keys.
   and set `KRONOS_YEAR=real` when testing in the VM; (5) write the card with
   `mkcard.py`. Until then the ten-year offset is valid to 2027-12-31.
 
-### 4.6 The C toolchain and the world
+### 4.6 The closure, proven in the emulator (2026-09-07)
+
+`vm/int/tools/worldbuild.sh` does the whole thing on a copy of an image:
+
+```
+[XD1=excelsior/xd/xd1.dsk] [REF=$XD1] [OUT=/tmp/worldbuild] [IMAGE=allx] [KEYS=0] [OVERLAY=dir]
+    bash vm/int/tools/worldbuild.sh
+```
+
+It copies the images, optionally `put`s tree files onto the copy (an
+`OVERLAY` directory mirroring the image's paths — note `/sys/drvVM`, not
+`drvvm`), boots the copy as `sys` with the real clock (`vmdrive.py
+KUSER=sys YES=1 KRONOS_YEAR=real`), runs `cd /sys; [def;] comp; allx` in
+that one boot with the `?` prompts answered, then exports every
+`/sys/*.cod` and `/SYSTEM.BOOT` and compares them with the reference image
+with the two header time words masked.
+
+Result on the December image, implementations only (`KEYS=0`): **140 of 140
+`.cod` identical modulo timestamps; `SYSTEM.BOOT` 298 520 bytes with 97
+differing words = the assembly-time word plus two time words per embedded
+module.** The rebuilt kernel boots and logs in. December was therefore
+built with `allx.@` (bare `all.@` gives a 112 744-byte image with no
+embedded utilities). Two emulator facts: `boo` never comes back in
+`vm/int` (relaunch to boot the new image; the driver detects the
+`powered off` line and stops), and `pkill` must use a pattern that does
+not match the driving shell (`build/kronos_v[m]`).
+
+With the tree's changed `TT2ANSI.m` and `kc.m` overlaid (`OVERLAY=`), the
+same run takes **52 seconds** and reports 144 identical modules, `TT2ANSI`
+differing by the columns byte, `kc` by its new width code (and the
+`kcScreens` key its script re-mints), `LD` by 1991 import keys, and the
+four printer/plotter drivers that the image's `drv/comp.@` builds and
+December never installed. That is the "tree source → emulator → `.cod` →
+comparison" loop of point 2, and the rebuilt image on `OUT/xd1.dsk` is
+ready to be booted, harvested with `mkxd.py export`, or written to a card.
+
+With `KEYS=1` the same script runs `def.sh` first: every key changes and
+every `.cod` is expected to differ — that is the reset pass, to be used only
+when a definition module really changes, and then together with the C
+bridge.
+
+### 4.7 The C toolchain and the world
 
 `vm/pcc-host` cross-builds `cpp / p_code / aopt / a_asm / lnk` and the
 runtime; the native world lives on the `ctool` volume (`/usr1/c`, `/c2`,
@@ -917,26 +961,19 @@ changes.
 
 ### 6.2 Point 2 — a "build the world" pipeline
 
-Exists on the machine (§4.2–4.3), proven by the December release, but:
+Exists on the machine (§4.2–4.3), proven by the December release, and
+**closed in the emulator on 2026-09-07** (§4.6). Status of the parts:
 
-1. **Source lineage.** Import the HEAD image's `/sys` (and `/usr/util`) into
-   the repo as the canonical Excelsior-iV sources, replacing the older Leo
-   files where they differ; keep git's `dt.m` at 2053. Until then, builds
-   from the tree do not reproduce the image.
-2. **A host driver for the chain.** `vmdrive.py` needs: login as `sys`
-   (empty password), an expect table for `?` prompts (`y`), `dt` to set the
-   clock before any `def.@`, and a harvest step (`xdget` the whole `/bin`,
-   `/sym`, `/ref`, and `SYSTEM.BOOT`). Then a script that stages a fresh
-   volume, runs `def.sh` / `comp.sh` / `cpbin.sh` / `all.@` in one boot and
-   diffs the result against the December image (`xdls.py`-style listing
-   with md5) is a day's work, not a research project.
-3. **Volume tools in git.** Promote `xdput.py`, `xdls.py`, `xddiff.py` from
-   the scratchpad into `vm/vhdl/onechipbook_kronos/tools/` (or fold them
-   into `mkxd.py` as `put`, `ls -l`, `diff`), fix the double-import bug.
-4. **A key manifest.** After every build, record `config -l system` and the
-   header words of every `.cod` (module, `def_time`, `imp_time`) into a text
-   file committed beside the image, so "which world is this file from" is a
-   lookup, not an archaeology session.
+1. **Source lineage** — partly done (§4.4): the December edits are in git,
+   the six forked utilities are listed and the December image remains the
+   oracle. Still open: test each fork and pick one.
+2. **A host driver for the chain** — done: `vmdrive.py` (`KUSER`, `YES`)
+   and `worldbuild.sh` (copy, overlay, build, harvest, compare).
+3. **Volume tools in git** — done in `mkxd.py`: `export`, `put`, `ls -l
+   --md5`, `cat`. Still open: the double-import bug, and a `diff` of two
+   images (today: `ls -l --md5` of each and `diff`).
+4. **A key manifest** — open: after every build, record `config -l system`
+   and each `.cod`'s header words beside the image.
 
 ### 6.3 Point 3 — on the Kronos itself
 

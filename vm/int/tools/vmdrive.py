@@ -55,6 +55,10 @@ def pump(t):
 # send is ever answered.  Waiting out WAIT for every remaining command wastes
 # minutes per run, so notice it and stop.
 DEAD = re.compile(r'username:|#process:|illegal process')
+# `boo` (the last line of all.@/allx.@) powers the devices off and restarts
+# the machine; in the emulator nothing comes back after that, so treat it as
+# the end of the sequence rather than waiting WAIT seconds for a prompt.
+REBOOT = re.compile(r'device "xd1" powered off')
 def wait_for(rx, sec, st=0, dead=None, ask=False):
     rx = re.compile(rx) if isinstance(rx, str) else rx
     e = time.time() + sec
@@ -65,14 +69,22 @@ def wait_for(rx, sec, st=0, dead=None, ask=False):
         if dead is not None:
             d = dead.search(txt)
             if d: print('OS DIED (%s)' % d.group(0)); return False
-        if ask and ASK.search(txt.rstrip('\r\n')) and len(txt) != answered:
-            answered = len(txt); send('y')      # one answer per prompt
+            if REBOOT.search(txt):
+                global rebooted
+                pump(3.0); print('REBOOT (boo): sequence ends here'); rebooted = True; return True
+        if ask and len(txt) != answered:
+            tail = txt.rstrip('\r\n')
+            if ASK.search(tail):                # `<name> ?`  -> y
+                answered = len(txt); send('y')  # one answer per prompt
+            elif re.search(r'password:\s*$', tail):   # `su` inside a script
+                answered = len(txt); send(PASS)
         if p.poll() is not None:        # the VM died: stop, don't spin
             print('VM EXITED (code %s)' % p.returncode)
             return False
         pump(0.3)
     return False
 def send(t): os.write(m, t.encode() + b'\r')
+rebooted = False
 try:
     if not wait_for('username:', 180): print('NO LOGIN'); sys.exit(2)
     mk = len(buf); send(USER)
@@ -83,6 +95,8 @@ try:
         mk = len(buf); send(c); pump(1.0)
         if not wait_for(PROMPT, WAIT, mk, DEAD, YES) and DEAD.search(bytes(buf[mk:]).decode('latin1')):
             break                       # the OS is gone; the rest would time out
+        if rebooted:
+            break                       # `boo` ran: nothing answers any more
     time.sleep(1.0); p.terminate()
     try: p.wait(timeout=10)
     except Exception: p.kill()

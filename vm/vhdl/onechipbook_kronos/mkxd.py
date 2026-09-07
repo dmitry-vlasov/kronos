@@ -31,6 +31,7 @@ Commands:
     mkxd.py ls     <vol.dsk> [/xd/path] [-l] [--md5]
     mkxd.py cat    <vol.dsk> /xd/file ... [--raw]
     mkxd.py export <vol.dsk> /xd/path <host-dir> [--raw]
+    mkxd.py put    <vol.dsk> /xd/file <host-file> [--raw]
     mkxd.py create <vol.dsk> --size-mb N [--label NAME]
     mkxd.py import <vol.dsk> <host-dir> [--as NAME]
 
@@ -76,8 +77,8 @@ D_SYS = 32
 # Everything else is copied as raw bytes so binaries (.sym/.cod/.obj/.fnt/...)
 # are never corrupted.
 TEXT_EXTS = {
-    ".m", ".d", ".def", ".mod", ".c", ".h", ".@", ".mas", ".s", ".asm",
-    ".doc", ".txt", ".red", ".msg", ".lst", ".map", ".cmd", ".pkg",
+    ".m", ".d", ".def", ".mod", ".c", ".h", ".@", ".sh", ".cnf", ".mas", ".s",
+    ".asm", ".doc", ".txt", ".red", ".msg", ".lst", ".map", ".cmd", ".pkg",
 }
 
 EPOCH = datetime(1986, 1, 1, tzinfo=timezone.utc)
@@ -266,6 +267,48 @@ class Volume:
         ino = self.alloc_inode()
         self._write_inode(ino, ref, long, 1, len(raw), ctime, wtime)
         return ino
+
+    # ---------------------------------------------------- replace / add ----
+    def _set_bit(self, off, i):
+        p = off + (i // 32) * 4
+        word = struct.unpack_from("<I", self.data, p)[0]
+        struct.pack_into("<I", self.data, p, word | (1 << (i % 32)))
+
+    def free_file_blocks(self, ino):
+        """Return an inode's data blocks (and index block) to the free map."""
+        for b in self.file_blocks(ino):
+            self._set_bit(self.bset_off, b)
+        if ino.is_long():
+            self._set_bit(self.bset_off, ino.ref[0])
+
+    def replace_file(self, ino_no, raw, wtime):
+        """Give inode ino_no new contents; keep its protection, owner, links, ctime."""
+        old = self.inode(ino_no)
+        self.free_file_blocks(old)
+        ref, long = self._store_blocks(raw)
+        r = list(ref) + [0] * (8 - len(ref))
+        struct.pack_into("<16i", self.data, self._inode_off(ino_no),
+                         r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7],
+                         (old.mode & ~I_LONG) | long, old.links, len(raw),
+                         old.ctime, wtime, old.pro, old.gen, old.rfe)
+
+    def put_file(self, xd_path, raw, ktime):
+        """Replace or add ONE file.  Only on an image the OS has never booted:
+        the OS caches its free maps and would collide with these blocks."""
+        parent, name = xd_path.rstrip("/").rsplit("/", 1)
+        dino, dkind = lookup(self, parent)
+        if not dkind & D_DIR:
+            raise NotADirectoryError(parent or "/")
+        for n, s, k in self.read_dir(self.inode(dino)):
+            if n == name:
+                if k & (D_DIR | D_ESC):
+                    raise IsADirectoryError("%s is a directory or device node" % xd_path)
+                self.replace_file(s, raw, ktime)
+                return "replaced"
+        ino = self.store_file(raw, ktime, ktime)
+        d = self.inode(dino)
+        self.replace_file(dino, self.read_file(d) + self._pack_dnode(name, ino, D_FILE), ktime)
+        return "added"
 
     def _pack_dnode(self, name, inode, kind):
         nb = name.encode("koi8_r", "replace")[:32]
@@ -510,6 +553,19 @@ def cmd_cat(args):
         sys.stdout.buffer.flush()
 
 
+def cmd_put(args):
+    v = Volume.load(args.vol)
+    if args.raw:
+        with open(args.host_file, "rb") as f:
+            raw = f.read()
+    else:
+        raw = v._read_host_file(args.host_file)
+    what = v.put_file(args.xd_path, raw, now_ktime())
+    v.save(args.vol)
+    print("%s %s (%d bytes) in %s; blocks free %d / %d" %
+          (what, args.xd_path, len(raw), args.vol, v.blocks_free(), v.b_no))
+
+
 def cmd_export(args):
     v = Volume.load(args.vol)
     ino, kind = lookup(v, args.xd_path)
@@ -596,6 +652,13 @@ def main(argv=None):
     p.add_argument("paths", nargs="+")
     p.add_argument("--raw", action="store_true")
     p.set_defaults(func=cmd_cat)
+
+    p = sub.add_parser("put", help="replace or add ONE file (never on a booted image)")
+    p.add_argument("vol")
+    p.add_argument("xd_path")
+    p.add_argument("host_file")
+    p.add_argument("--raw", action="store_true", help="no text conversion")
+    p.set_defaults(func=cmd_put)
 
     p = sub.add_parser("export", help="copy a file or a directory tree out of a volume")
     p.add_argument("vol")
