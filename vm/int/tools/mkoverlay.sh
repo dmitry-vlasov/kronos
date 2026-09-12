@@ -29,9 +29,16 @@ while [ $# -gt 0 ]; do
     shift
 done
 rm -rf "$OUT"
-mkdir -p "$OUT/sys/drvVM" "$OUT/usr/util"
+mkdir -p "$OUT/sys/drvVM" "$OUT/usr/util" "$OUT/sys/util/major"
 cp "$ROOT"/excelsior/src/sys/drvvm/*.m "$OUT/sys/drvVM/"
 cp "$ROOT"/excelsior/src/usr/util/*.m "$OUT/usr/util/"
+# the six utilities whose git source differs from the December image's:
+# decided for git on 2026-09-12 (runbook step 3) -- ls matches util.doc's
+# -r/-t, config adds -Rf cnf=, mv/cp/find behave identically, dsu is the
+# plain-text version that works over the serial console
+for u in config find cp dsu ls mv; do
+    cp "$ROOT/excelsior/src/sys/util/major/$u.m" "$OUT/sys/util/major/"
+done
 if [ "$NET" = 1 ]; then
     cp -r "$ROOT"/vm/int/tools/overlays/net/sys "$OUT/"
     # the tree's netKernel.m: its byte copy is Modula, not the bmv opcode the

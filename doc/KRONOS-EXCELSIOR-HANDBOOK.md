@@ -797,15 +797,22 @@ files differed for real on 2026-09-07. They were reconciled as follows:
   comments, `CPD.m` (git is the cleaned version), `DKwsScsi.m` (git is the
   1989 rewrite of an unused driver), `Formats.m` and `net/MSDOS.m` (git has
   the readable Russian comments; the image copies are mis-encoded).
-- **Forks still to resolve by testing, not by reading:** `config.m` (git
-  adds `-R … cnf=`), `find.m` (git adds the `@` verbosity flag), `cp.m`
-  (image adds Excelsior↔MS-DOS text conversion), `dsu.m` (image is the
-  Dec-1990 menu version, git the May-1990 plain one), `ls.m` (sort order
-  and `-r` inverted), `mv.m` (git relinks more safely). The December
-  binaries were built from the **image** versions; git's are Leo's later
-  or alternative sources. Until each is tested, the December image is the
-  oracle: `mkxd.py export excelsior/xd/xd1.dsk /sys DIR` gives the exact
-  sources of every shipped `.cod`.
+- **Forks, resolved 2026-09-12 by building git's versions and running the
+  same command list on both worlds in the emulator (runbook step 3): git
+  wins all six.** `ls`: the December binary lists in *descending* order by
+  default and `-r` makes it ascending, `-t` oldest first; git's is
+  ascending, `-r` reverse, `-t` newest first — what util.doc says. `config`:
+  `config -l` output identical, git adds `-Rf cnf=` (Hady, Jan-92), and the
+  image it builds boots. `mv` (cross-directory move, rename, failure path),
+  `cp` and `find` (`-h`, a search): identical output; git's `cp` lacks the
+  image's undocumented `-E`/`-M` Excelsior↔MS-DOS text conversion (and has
+  a `-l` the image lacks) — the two are divergent branches, not a lineage,
+  and nothing uses the conversion. `dsu`: the image's is the ttyWindows menu version (unusable over
+  the serial console), git's the plain-text one. `mkoverlay.sh` now always
+  carries the six, so every world built from the tree has them. The
+  December image remains the oracle for everything else:
+  `mkxd.py export excelsior/xd/xd1.dsk /sys DIR` gives the exact sources of
+  every shipped `.cod`.
 
 Everything else (the other ~380 sources) is identical after decoding; the
 only tree-side extras are the `sys/lib/*.d` duplicates, `#/` backups,

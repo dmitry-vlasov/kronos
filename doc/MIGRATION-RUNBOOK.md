@@ -498,3 +498,10 @@ copies if git won everywhere), and use that image as the board's system
 volume in 1.7. Until then the December binaries stay installed on the
 board — they are the ones that were built from the image's sources, so
 nothing is lost by deferring this step.
+
+**Done 2026-09-12: git won all six** (see the handbook §4.4 for the
+evidence per utility). `mkoverlay.sh` now copies the six from the tree
+unconditionally, so the standard build of step 2.1 produces the final
+world; the compare step reports them as `DIFF` against the December image
+by design (`ls.cod` same size, `cp.cod` 1.1 KB smaller, `dsu.cod` 4.9 KB
+smaller, `config.cod`/`find.cod`/`mv.cod` slightly larger).
