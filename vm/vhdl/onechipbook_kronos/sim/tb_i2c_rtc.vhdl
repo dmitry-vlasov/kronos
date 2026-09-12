@@ -8,7 +8,7 @@ use ieee.std_logic_1164.all;
 --
 --   ghdl -a $STD ../src/i2c_rtc.vhdl ds3231_model.vhdl tb_i2c_rtc.vhdl
 --   ghdl -r --std=93c --ieee=synopsys tb_i2c_rtc --stop-time=3ms
---   ghdl -r ... tb_i2c_rtc -gYEAR_BCD=16#26# --stop-time=3ms   (out of range)
+--   ghdl -r ... tb_i2c_rtc -gYEAR_BCD=16#60# --stop-time=3ms   (out of range: 2060 > YEAR_MAX 2053)
 --   ghdl -r ... tb_i2c_rtc -gSLAVE_PRESENT=false --stop-time=3ms
 
 entity tb_i2c_rtc is
@@ -60,13 +60,17 @@ begin
     check : process
     begin
         wait for 1500 us;                        -- several poll cycles
-        if SLAVE_PRESENT and YEAR_BCD = 16#16# then
+        -- the module reads the year as 2000 + BCD and accepts it up to
+        -- YEAR_MAX (2053); any other year, or no module, must leave valid low
+        if SLAVE_PRESENT and (2000 + (YEAR_BCD / 16) * 10 + YEAR_BCD mod 16) <= 2053 then
             assert valid = '1'
                 report "valid should be HIGH for a good date" severity failure;
             assert second = 20 and minute = 4 and hour = 22
-               and day = 5 and month = 9 and year = 2016
+               and day = 5 and month = 9
+               and year = 2000 + (YEAR_BCD / 16) * 10 + YEAR_BCD mod 16
                 report "decoded date is wrong" severity failure;
-            report "OK: 2016-09-05 22:04:20 decoded, valid=1";
+            report "OK: 20" & integer'image(YEAR_BCD / 16) & integer'image(YEAR_BCD mod 16)
+                 & "-09-05 22:04:20 decoded, valid=1";
         else
             assert valid = '0'
                 report "valid must stay LOW when the date is unusable" severity failure;

@@ -22,15 +22,14 @@ use ieee.std_logic_unsigned.all;
 -- which set_time then plants at the 1986 epoch. That is exactly the bug this
 -- module exists to fix, so it must not be able to cause it.
 --
--- YEAR_MAX is 2017 because the shipped Time rejects anything later -- and that
--- limit is NOT arbitrary: the shipped Time.m has LAST_YEAR = FIRST_YEAR+31
--- because it holds leap years in a 32-bit BITSET, guarded by
--- ASSERT((y-FIRST_YEAR) IN {0..31}). Lifting it needs the REWRITTEN Time (real
--- leap arithmetic) and everything recompiled with it, because every .cod
--- records the definition timestamp it was built against. So the RTC is kept ten
--- years behind, which is exact and good until 2027-12-31. When a coherent world
--- with the new Time lands: raise YEAR_MAX here and move the RTC forward ten
--- years. There is deliberately no year fudge in this file.
+-- YEAR_MAX was 2017 while the board ran the Feb-2001 world: that Time held
+-- leap years in a 32-bit BITSET (LAST_YEAR = FIRST_YEAR+31, guarded by
+-- ASSERT((y-FIRST_YEAR) IN {0..31})), so the RTC had to be kept ten years
+-- behind. Since 2026-09-12 the board runs the December-2025 world, whose Time
+-- has real leap arithmetic and LAST_YEAR = 2053 (excelsior/src/sys/lib/Time.m,
+-- and rtcset.m agrees), so YEAR_MAX is 2053 and the RTC is set to the true
+-- date with rtcset. The year is read as 2000 + BCD, so 2000..2053 are the
+-- usable values. There is deliberately no year fudge in this file.
 --
 -- SETTING THE CLOCK. Pulse set_stb for one cycle with set_* valid and this
 -- writes registers 0x00..0x06 then zeroes the status register (clearing the
@@ -45,7 +44,7 @@ entity i2c_rtc is
         QTR       : integer := 54;                      -- 2.5 us quarter-bit
         POLL_CLKS : integer := 21477270;                -- 1 s between polls
         YEAR_MIN  : integer := 1986;                    -- Time.m FIRST_YEAR
-        YEAR_MAX  : integer := 2017);                   -- shipped Time.cod limit
+        YEAR_MAX  : integer := 2053);                   -- Time.m LAST_YEAR of the December-2025 world
     port (
         clk    : in    std_logic;
         reset  : in    std_logic;

@@ -146,7 +146,7 @@ compile, the `quartus_cpf` step and the programming in one go** — use it to sw
 between `kronos_onechip` and a bring-up project like `rtc_probe` without
 forgetting the `.pof` regeneration.
 
-## The clock, and why it reads 2016
+## The clock
 
 The board has no RTC of its own, so the OS booted at its 1986 epoch — and stayed
 there, because `XD.m` calls `gettime` and `set_time` on **every** disk operation
@@ -156,14 +156,16 @@ FPGA 11, SCL = FPGA 8, 3.3 V off the `P15` socket) now answers that call:
 [src/sd_disk_controller.vhdl](src/sd_disk_controller.vhdl) hands the reading back
 through the same six words. The OS is never told the RTC exists.
 
-**The RTC is deliberately set ten years slow.** The `Time` module statically
-linked into the shipped `XD` rejects any year past **2017**; `pack()` then returns
--1 and `set_time(-1)` drops the machine back to 1986 — exactly the bug this is
-meant to fix. So `i2c_rtc` refuses to report anything outside 1986..2017 (it drops
-`valid`, and the controller falls back to its fixed date), and there is
-deliberately **no year fudge anywhere in the RTL**. When `Time`, `XD` and `dt` are
-rebuilt on the machine, raise `YEAR_MAX` and move the RTC forward ten years —
-nothing else changes.
+**Until 2026-09-12 the RTC was deliberately set ten years slow.** The `Time`
+module statically linked into the Feb-2001 world's `XD` rejected any year past
+**2017**; `pack()` then returned -1 and `set_time(-1)` dropped the machine back
+to 1986 — exactly the bug this is meant to fix. So `i2c_rtc` refused to report
+anything outside 1986..2017 (it drops `valid`, and the controller falls back to
+its fixed date), and there is deliberately **no year fudge anywhere in the RTL**.
+Since the board runs the December-2025 world (`Time` with `LAST_YEAR = 2053`,
+see `doc/MIGRATION-RUNBOOK.md`), `i2c_rtc`'s `YEAR_MAX` is 2053: build and flash,
+then set the true date once with `rtcset` (`os_util/rtcset.m`, also 1986..2053).
+The year is read as 2000 + BCD, so 2000..2053 are the usable values.
 
 `valid` is the load-bearing signal: it is asserted only when the device ACKed
 *and* every field decodes to a date the shipped `Time.pack` will accept. Anything
