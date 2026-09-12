@@ -566,6 +566,15 @@ Options that match the design (pick one):
 What cannot work: any design in which two sibling tasks expect to see the
 same module globals.
 
+**Option 1 is implemented and proven on the board (2026-09-12):** `system.m`
+imports a reduced `osNet` (netKernel + netdrv + ip), the three modules are
+compiled from `/sys/net` before `comp.sh` and land in `SYSTEM.BOOT`
+(304 792 bytes); `NETslip` started from the shell registers `sl0`, and
+`slsend` in another task opens it and gets `3/3 replies` from the ESP. One
+hardware detail surfaced on the way: `netKernel.m`'s byte copy used the
+`bmv` opcode, which the OneChipBook microcode lacks (§3.3); it is now a
+Modula loop.
+
 ---
 
 ## 3. The hardware interface (VM ↔ board)

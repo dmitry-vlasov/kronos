@@ -415,6 +415,14 @@ driver`. Do not put `NETslip` in `system.cnf`: it is a shell-started task
 by design (the boot-time loader would need it resident, and the 2026-09-06
 attempt did not boot).
 
+**Done on the board 2026-09-12 21:00**: `config -l system` lists
+`netKernel netdrv ip osNet` before `system`; `NETslip csr=740b trap=110b &`
+→ `sl0 up on csr=01E0 trap=0048`; `slsend` → three `36 bytes, icmp_type=00,
+from 192.168.240.1` and `3/3 replies through the driver`. The registry
+problem of 2026-09-06 is closed. (A `hi` afterwards shows `MOUSEqq`
+aborted at boot: the image's `/profile.@` starts a mouse driver the board
+does not have; harmless, and a candidate for removal from that profile.)
+
 ### 2.4 What comes after (not part of this runbook)
 
 Binding the IP layer: a `confignet` variant that calls
