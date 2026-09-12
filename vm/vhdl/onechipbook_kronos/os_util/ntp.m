@@ -9,8 +9,11 @@ MODULE ntp; (* the first request from a Kronos to a server: SNTP over UDP  --  2
      ntp                          -- time.google.com (216.239.35.0)
      ntp a=... b=... c=... d=...  -- another server
      ntp -s                       -- also set the OS clock (emulator; on the
-                                     board XD re-plants it from the RTC, use
-                                     rtcset with the printed values)          *)
+                                     board XD re-plants it from the RTC)
+     ntp -r tz=2                  -- board: write the DS3231 through the FPGA's
+                                     I/O 30h..36h (as rtcset does) with the
+                                     NTP time shifted by tz hours; the OS
+                                     clock follows on the next disk access   *)
 
 IMPORT  SYSTEM;
 IMPORT  err: defErrors;
@@ -46,6 +49,11 @@ BEGIN
   RETURN INTEGER( (BITSET(x)>>(8*i)) * {0..7} )
 END byte;
 
+PROCEDURE out(reg,val: INTEGER); CODE 91h END out;   (* io1, as rtcset/sleeptime *)
+
+PROCEDURE bcd(n: INTEGER): INTEGER;
+BEGIN RETURN (n DIV 10) * 16 + n MOD 10 END bcd;
+
 PROCEDURE sent(o: SYSTEM.WORD);   (* not `done`: inside WITH that name is the request's field *)
 BEGIN os.send(dsg) END sent;
 
@@ -80,7 +88,7 @@ BEGIN
   IF m<=2 THEN INC(y) END
 END civil;
 
-VAR a,b,c,d,i,res,unix,y,mo,dd,hh,mm,ss: INTEGER;
+VAR a,b,c,d,i,res,unix,y,mo,dd,hh,mm,ss,tz: INTEGER;
     s: BITSET;
 
 BEGIN
@@ -88,6 +96,7 @@ BEGIN
   IF NOT arg.number("b",b) THEN b:=239 END;
   IF NOT arg.number("c",c) THEN c:=35  END;
   IF NOT arg.number("d",d) THEN d:=0   END;
+  IF NOT arg.number("tz",tz) THEN tz:=0 END;
   os.ini_signal(sg ,{},0);
   os.ini_signal(dsg,{},0);
   res:=udp.install(PORT,input,NIL);
@@ -111,13 +120,19 @@ BEGIN
     tty.print('ntp: short reply, %d bytes\n',rlen)
   ELSE
     s:=(BITSET(ORD(rep[40]))<<24)+(BITSET(ORD(rep[41]))<<16)+(BITSET(ORD(rep[42]))<<8)+BITSET(ORD(rep[43]));
-    unix:=INTEGER(s-{31})-61505152;
+    unix:=INTEGER(s-{31})-61505152+tz*3600;
     civil(unix,y,mo,dd,hh,mm,ss);
-    tty.print('ntp: %d-%02d-%02d %02d:%02d:%02d UTC  (stratum %d, from %d.%d.%d.%d)\n',
-              y,mo,dd,hh,mm,ss,ORD(rep[1]),byte(rsrc,3),byte(rsrc,2),byte(rsrc,1),byte(rsrc,0));
+    tty.print('ntp: %d-%02d-%02d %02d:%02d:%02d (UTC%d)  stratum %d, from %d.%d.%d.%d\n',
+              y,mo,dd,hh,mm,ss,tz,ORD(rep[1]),byte(rsrc,3),byte(rsrc,2),byte(rsrc,1),byte(rsrc,0));
     IF arg.flag('-','s') THEN
       tim.set_time(tim.pack(y,mo,dd,hh,mm,ss));
-      tty.print('ntp: OS clock set (UTC)\n')
+      tty.print('ntp: OS clock set\n')
+    END;
+    IF arg.flag('-','r') THEN                (* the board's RTC registers *)
+      out(30h,bcd(y-2000)); out(31h,bcd(mo)); out(32h,bcd(dd));
+      out(33h,bcd(hh));     out(34h,bcd(mm)); out(35h,bcd(ss));
+      out(36h,1);
+      tty.print('ntp: RTC set; the OS clock re-reads it on the next disk access\n')
     END
   END;
   res:=udp.remove(PORT)
