@@ -65,16 +65,27 @@ ten years slow (dates read 2016 until 1.9 is done; valid until 2027-12-31).
 
 ### 1.1 Back up the card
 
+Backups live outside the repository in `~/dev/kronos-backups/<date>/`
+(the directory of 2026-09-12 already holds the bitstream that is on the
+board, a full git bundle, the uncommitted working-tree patch and the July
+card snapshots — see its `README.md`). The card is imaged by
+`tools/backup_card.sh`, which copies the whole card, carves the four
+partitions out of the image and runs `mkxd info` on the Excelsior ones:
+
 ```
 lsblk -o NAME,SIZE,TYPE,FSTYPE,LABEL        # find the card: 4 partitions, one FAT16 labelled KRONOS
-sudo fdisk -l /dev/sdX                       # note the four start sectors; partitions 1-3 are type da
-sudo dd if=/dev/sdX of=$W/card-backup-$(date +%F).img bs=4M status=progress conv=fsync
+sudo bash vm/vhdl/onechipbook_kronos/tools/backup_card.sh /dev/sdX
+#   -> ~/dev/kronos-backups/<date>/card/{card.img, card.img.sha256, partitions.txt,
+#      p1_xd0.dsk, p2_xd1.dsk, p3_xd2.dsk, p4_fat.img, p*_info.txt}
 sudo blockdev --getsz /dev/sdX2              # must print 41680 (= 21340160 bytes / 512, the xd1 image)
 ```
 
-If `--getsz` does not print 41680, the card was built from a differently
-sized `xd1`; then skip the per-partition writes in 1.7 and rebuild the whole
-card with `mkcard.py` (the alternative given there).
+The script refuses a device with a mounted partition and never guesses the
+device name. If `--getsz` does not print 41680, the card was built from a
+differently sized `xd1`; then skip the per-partition writes in 1.7 and
+rebuild the whole card with `mkcard.py` (the alternative given there).
+Restoring the whole card is `sudo dd if=~/dev/kronos-backups/<date>/card/card.img
+of=/dev/sdX bs=4M conv=fsync`.
 
 ### 1.2 Pull the live system and ctool volumes
 
@@ -83,9 +94,9 @@ The board has written to both volumes since the images in git were made
 card, not from the repo copies.
 
 ```
-sudo dd if=/dev/sdX2 of=$W/board_xd1.dsk bs=1M conv=fsync      # /dev/xd1 = the system volume
-sudo dd if=/dev/sdX3 of=$W/board_xd2.dsk bs=1M conv=fsync      # /dev/xd2 = /usr1, the C worlds
-sudo chown $USER $W/board_xd*.dsk
+B=~/dev/kronos-backups/$(date +%F)/card                        # written by backup_card.sh in 1.1
+cp $B/p2_xd1.dsk $W/board_xd1.dsk                              # /dev/xd1 = the system volume
+cp $B/p3_xd2.dsk $W/board_xd2.dsk                              # /dev/xd2 = /usr1, the C worlds
 mkxd info $W/board_xd1.dsk        # magic OK (CXE), 5210 blocks
 mkxd info $W/board_xd2.dsk        # magic OK, label ctool
 mkxd ls   $W/board_xd2.dsk -l --md5 > $W/board_xd2.lst
