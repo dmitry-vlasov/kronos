@@ -141,6 +141,30 @@ BEGIN
 
 END chsm;
 
+(* 2026-09-12: the header is now laid out in NETWORK BYTE ORDER (RFC 791) so
+   that this stack can talk to any IP host.  The 1991 code stored every field
+   little-endian (and byte 0 as 54h), which only another Kronos understood.
+   The checksum arithmetic is byte-order independent up to a byte swap, so
+   chsm's little-endian sum stored little-endian and complemented is exactly
+   the RFC field; only the complement was missing. *)
+
+PROCEDURE swap32(x: INTEGER): INTEGER;    (* host order <-> network order *)
+  VAR b: BITSET;
+BEGIN
+  b:=BITSET(x);
+  (* << and >> on a BITSET ROTATE in Modula-X, so every term is masked *)
+  RETURN INTEGER( ((b<<24)*{24..31}) + ((b<<8)*{16..23}) + ((b>>8)*{8..15}) + ((b>>24)*{0..7}) )
+END swap32;
+
+PROCEDURE fraghdr(did,stat: INTEGER; more: BOOLEAN): BITSET;
+  (* bytes 4..7: identification, flags + fragment offset (8-byte units) *)
+  VAR b6: INTEGER;
+BEGIN
+  b6:=stat DIV 256; IF more THEN INC(b6,20h) END;
+  RETURN BITSET(did DIV 256 MOD 256) + (BITSET(did MOD 256)<<8)
+       + (BITSET(b6)<<16) + (BITSET(stat MOD 256)<<24)
+END fraghdr;
+
 PROCEDURE removechannel(c: CHANNEL);
 
   PROCEDURE remove(VAR h: HOST; c: CHANNEL): BOOLEAN;
@@ -210,8 +234,8 @@ BEGIN
   IF n#c^.node THEN
     (* make new header *)
     c^.hdr[2]:=r^.ttl MOD 100h + (r^.prot MOD 100h)*100h;
-    c^.hdr[3]:=r^.hadr;
-    c^.hdr[4]:=r^.dst;
+    c^.hdr[3]:=swap32(r^.hadr);
+    c^.hdr[4]:=swap32(r^.dst);
     c^.hsz   :=min_header_size;
     c^.stat  :=0;
     c^.buf   :=r^.buf;
@@ -229,9 +253,9 @@ BEGIN
     c^.node:=NIL;
     last   :=TRUE;
     len    :=r^.len-stat*fragment_size;
-    c^.hdr[1]:=bs(r^.did)             + (bs(stat)<<19)*{19..31}
+    c^.hdr[1]:=fraghdr(r^.did,stat,FALSE)
   ELSE
-    c^.hdr[1]:=bs(r^.did) + more_frag + (bs(stat)<<19)*{19..31};
+    c^.hdr[1]:=fraghdr(r^.did,stat,TRUE);
     len   :=len*fragment_size;
     last  :=FALSE
   END;
@@ -240,10 +264,10 @@ BEGIN
   len   :=len+c^.hsz;
 
   (* pack total length *)
-  c^.hdr[0]:=( bs(54h) + (bs(len)*m0FFFF)<<16);
+  c^.hdr[0]:=BITSET(45h) + (BITSET(len DIV 256)<<16) + (BITSET(len MOD 256)<<24);
 
   s:=chsm(c^.hdr,c^.hsz DIV 4);
-  c^.hdr[2]:=bs(c^.hdr[2])*m0FFFF + (s*m0FFFF)<<16;
+  c^.hdr[2]:=bs(c^.hdr[2])*m0FFFF + ((s/m0FFFF)*m0FFFF)<<16;   (* one's complement *)
 
   c^.stat:=stat
 
@@ -499,6 +523,8 @@ BEGIN
   p^.net :=n;
   p^.host:=h;
   p^.dest:=d;
+  nos.tie(paths,p);   (* 2026-09-12: was missing -- the path was never entered into
+                         the list findpath walks, so no gateway route ever worked *)
   os.send(hlock);
   RETURN err.ok
 END definepath;
@@ -730,16 +756,16 @@ BEGIN
   IF b=NIL THEN RETURN END;
   wh :=b^.buf;
   bh :=b^.buf;
-  hsz:=int(  wh^[0]*{4 .. 7} )>>2;    (* pos in b^.buf *)
+  hsz:=int( wh^[0]*{0..3} )*4;         (* IHL = low nibble of byte 0 *)
   src:=int( (wh^[2]>>16)*m0FFFF );    (* check sum     *)
   s:=chsm(wh^,hsz DIV 4);
-  IF bs(src)#s THEN brem(b); RETURN END;
+  IF bs(src)#(s/m0FFFF)*m0FFFF THEN brem(b); RETURN END;
 
   lock;
 
   did:=int( wh^[1]*m0FFFF );
-  src:=int( wh^[3] );
-  dst:=int( wh^[4] );
+  src:=swap32(int( wh^[3] ));
+  dst:=swap32(int( wh^[4] ));
   pro:=int( bh^[9] );
 
   dfind(d,dst,src,did,pro);
@@ -768,15 +794,15 @@ BEGIN
     nos.tie(make,d)
   ELSIF d^.stop THEN biunlock(b); RETURN
   END;
-  b^.ofs:=int(  wh^[1]*{19..31} )>>16;  (* offs in datagramm   *)
-  len   :=int( (wh^[0]>>16)*m0FFFF );   (* length of fragment  *)
+  b^.ofs:=(int(bh^[6]) MOD 32 * 256 + int(bh^[7])) * 8;   (* fragment offset *)
+  len   :=int(bh^[2])*256 + int(bh^[3]);                  (* total length    *)
 
   IF (len>b^.len) OR (len=0) THEN dstop(d); biunlock(b); RETURN END;
 
   b^.pos:=b^.pos + hsz;
   b^.len:=len    - hsz;
 
-  IF wh^[1]*more_frag={} THEN
+  IF BITSET(int(bh^[6]))*{5}={} THEN                      (* MF flag *)
     IF d^.last THEN dstop(d); biunlock(b); RETURN END;
     d^.last:=TRUE;
     d^.tlen:=b^.ofs+b^.len

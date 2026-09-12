@@ -44,6 +44,10 @@ if [ "$NET" = 1 ]; then
     # the tree's netKernel.m: its byte copy is Modula, not the bmv opcode the
     # OneChipBook microcode lacks (the image's copy traps 7h on the board)
     cp "$ROOT"/excelsior/src/sys/net/netKernel.m "$OUT/sys/net/"
+    # the tree's ip.m: definepath links the path into the list (the image's
+    # copy never did, so no gateway route could work)
+    cp "$ROOT"/excelsior/src/sys/net/ip.m "$OUT/sys/net/"
+    cp "$ROOT"/excelsior/src/sys/net/udp.m "$OUT/sys/net/"   # network byte order too
 fi
 if [ "$VMPTY" = 1 ]; then
     python3 "$ROOT/vm/vhdl/onechipbook_kronos/mkxd.py" cat "$IMAGE" /profile.@ \

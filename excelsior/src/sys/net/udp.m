@@ -34,8 +34,10 @@ PROCEDURE transmit(VAR r: request): INTEGER;
 BEGIN
   r.res:=err.ok;
   IF (r.len+8)>0FFFFh THEN r.res:=err.bad_parm; RETURN r.res END;
-  r.hdr[0]:=((BITSET(r.dprt)*{0..15})<<16)+BITSET(r.sprt)*{0..15};
-  r.hdr[1]:=BITSET(r.len+8)*{0..15};
+  (* network byte order (2026-09-12; was little-endian): ports, length, checksum 0 *)
+  r.hdr[0]:=BITSET(r.sprt DIV 256 MOD 256) + (BITSET(r.sprt MOD 256)<<8)
+          + (BITSET(r.dprt DIV 256 MOD 256)<<16) + (BITSET(r.dprt MOD 256)<<24);
+  r.hdr[1]:=BITSET((r.len+8) DIV 256) + (BITSET((r.len+8) MOD 256)<<8);
   WITH r.ip.buf DO
     buf :=SYSTEM.ADR(r.hdr);
     pos :=0;
@@ -74,9 +76,9 @@ BEGIN
   IF b^.len<8 THEN RETURN END;
   pb:=BREF(b^.buf);
   (*$<$T-*)
-  ps:=int(pb^[b^.pos+0])+int(pb^[b^.pos+1])*100h;
-  pd:=int(pb^[b^.pos+2])+int(pb^[b^.pos+3])*100h;
-  l :=int(pb^[b^.pos+4])+int(pb^[b^.pos+5])*100h;
+  ps:=int(pb^[b^.pos+0])*100h+int(pb^[b^.pos+1]);       (* network byte order *)
+  pd:=int(pb^[b^.pos+2])*100h+int(pb^[b^.pos+3]);
+  l :=int(pb^[b^.pos+4])*100h+int(pb^[b^.pos+5]);
   (*$>*)
   IF (l>d^.tlen) OR (l<=8) THEN RETURN END;
   h:=(pd MOD hashsize + pd DIV hashsize) MOD hashsize;
