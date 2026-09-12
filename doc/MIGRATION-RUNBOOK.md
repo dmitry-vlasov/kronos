@@ -1,0 +1,459 @@
+# Runbook: the December world on the board, the network kernel, and the six forks
+
+*Exact procedures for the three steps proposed in the handbook (§6), written
+2026-09-12. Every emulator part was rehearsed that day on copies of the
+December-2025 image; the board and card parts follow the same tools and are
+marked where they have not yet been run on hardware.*
+
+Conventions used throughout:
+
+- `$R` is the repository root (`/home/dmitry/dev/kronos`), `$W` a scratch
+  directory of your choice (`export W=/tmp/kronos-migration; mkdir -p $W`).
+  Run everything from `$R`.
+- `mkxd` means `python3 $R/vm/vhdl/onechipbook_kronos/mkxd.py`.
+- The emulator boots from the **second** image, writes to every image it is
+  given, and is driven by `vm/int/tools/vmdrive.py`, which logs in as `sys`
+  when `KUSER=sys`, answers the OS's `?` and `password:` prompts when
+  `YES=1`, paces the console input, and stops when `boo` powers the devices
+  off (the emulator never returns from `boo`; relaunch to boot the new
+  image). `KRONOS_YEAR=real` is required for the December world to show the
+  true date.
+- **Never write to a volume with host tools after the OS has booted it.**
+  `mkxd put` is used only on images the OS has not touched yet, or on
+  partitions pulled from a powered-off card.
+- OS command lines are kept under ~70 characters (`cd` first, then the
+  command). Scripts are run by name from `/sys` (`comp`, `allx`, `cpbin`).
+- The card is written partition by partition through the partition device
+  nodes (`/dev/sdX2`, `/dev/sdX3`); `mkcard.py` sizes each partition to
+  exactly its image, so a same-size image is a drop-in replacement. Nothing
+  here touches partition 1 (`xd0`, the boot volume) or partition 4 (FAT).
+- To kill a stray emulator: `pkill -f 'build/kronos_v[m]'` (a plain pattern
+  kills the shell that runs it).
+
+Recovery at any point: `dd` the whole-card backup of step 1.1 back onto the
+card. The board itself is not modified by steps 1–3 except in 1.9 (a new
+bitstream), which is optional.
+
+---
+
+## Step 1 — migrate the board to the December world
+
+What this achieves: the 2017 date ceiling is gone (`Time` with
+`LAST_YEAR = 2053`, `dt` to 2053), the VGA console is 128 columns from the
+source, `kc` adapts its width, and every Modula-compiled program on the card
+is re-keyed to the new world. The C worlds keep working because C-built
+`.cod` import Modula modules with `-1` keys; only their two Modula bridge
+modules must be rebuilt.
+
+### 1.0 Preconditions
+
+```
+cd $R
+git log --oneline -1                      # at or after the commit that added this runbook
+cd vm/int && cmake -B build && cmake --build build && cd $R     # the emulator
+python3 -c "import struct, hashlib"       # python3 only, no other packages
+ls vm/int/build/kronos_vm vm/int/tools/{vmdrive.py,worldbuild.sh,mkoverlay.sh}
+```
+
+You need: the SD card from the board and a reader; the serial console
+(CP2102 at 57600 8N1, `/dev/serial/by-id/usb-Silicon_Labs_CP2102_*`); a
+host terminal at least 128 columns wide for the migrated console.
+
+Decide the RTC policy now: the card migration works with the RTC still
+ten years slow (dates read 2016 until 1.9 is done; valid until 2027-12-31).
+1.9 is the only step that needs Quartus and a flash.
+
+### 1.1 Back up the card
+
+```
+lsblk -o NAME,SIZE,TYPE,FSTYPE,LABEL        # find the card: 4 partitions, one FAT16 labelled KRONOS
+sudo fdisk -l /dev/sdX                       # note the four start sectors; partitions 1-3 are type da
+sudo dd if=/dev/sdX of=$W/card-backup-$(date +%F).img bs=4M status=progress conv=fsync
+sudo blockdev --getsz /dev/sdX2              # must print 41680 (= 21340160 bytes / 512, the xd1 image)
+```
+
+If `--getsz` does not print 41680, the card was built from a differently
+sized `xd1`; then skip the per-partition writes in 1.7 and rebuild the whole
+card with `mkcard.py` (the alternative given there).
+
+### 1.2 Pull the live system and ctool volumes
+
+The board has written to both volumes since the images in git were made
+(`MSDOS.cod`, `netdrv.cod`, the C worlds, `netres.@`, …), so work from the
+card, not from the repo copies.
+
+```
+sudo dd if=/dev/sdX2 of=$W/board_xd1.dsk bs=1M conv=fsync      # /dev/xd1 = the system volume
+sudo dd if=/dev/sdX3 of=$W/board_xd2.dsk bs=1M conv=fsync      # /dev/xd2 = /usr1, the C worlds
+sudo chown $USER $W/board_xd*.dsk
+mkxd info $W/board_xd1.dsk        # magic OK (CXE), 5210 blocks
+mkxd info $W/board_xd2.dsk        # magic OK, label ctool
+mkxd ls   $W/board_xd2.dsk -l --md5 > $W/board_xd2.lst
+grep -E '\.(cod)$' $W/board_xd2.lst | grep -E '/(k_run|c_run|rx|rx2|rx3|sleeptime|sleep|rtcset|slping|slecho|slsend|NETslip)\.cod' > $W/modula-on-xd2.lst
+cat $W/modula-on-xd2.lst
+```
+
+The last file lists every **Modula-compiled** program on `/usr1` — each of
+these is keyed to the old world and must be replaced in 1.5/1.6. Expected
+entries (from the tooling history; the live card is authoritative):
+`/c/k_run.cod`, `/c/c_run.cod` (the K&R world's bridge), the ANSI world's
+bridge copies under `/c3` or beside its clib, `/c/rx3.cod`, `/c/sleeptime.cod`,
+`/c2/rtcset.cod`, `/c2/slping.cod`, `/c2/NETslip.cod`, `/c2/slsend.cod`,
+`/c2/slecho.cod`. C-built programs (`csum`, `unhex`, `tohex`, `cpp`, `p_code`,
+`a_asm`, `lnk`, `anstest`, `kmm`, …) need nothing.
+
+Also note from `board_xd1` anything you want to carry over that the
+December image does not have: `/etc/KC.SETUP` and `/etc/EX.SETUP` (user
+settings) are the only candidates; `/bin/MSDOS.cod`, `/bin/netdrv.cod`,
+`/bin/netKernel.cod` are old-world binaries and are rebuilt below.
+
+### 1.3 Build the December world with the tree's changes
+
+```
+bash vm/int/tools/mkoverlay.sh $W/ovl                # sys/drvVM/*.m + usr/util/*.m from git
+INSTALL=1 OVERLAY=$W/ovl OUT=$W/world bash vm/int/tools/worldbuild.sh
+```
+
+Expected report (about 60 s): `compiled modules: 158`; `REBOOT (boo)`;
+codes `153 identical (modulo times)` with `TT2ANSI.cod` differing by 9 bytes
+(the 128-column immediate plus the two time words), `kc.cod` 35 836 bytes,
+`LD.cod` 36 bytes (1991 import keys), four `NEW` printer/plotter drivers;
+`SYSTEM.BOOT: 298520 bytes, ~100 words differ`. Any `DIFF` outside that set,
+any `***`, `time conflict` or `no such entry` line means stop and look at
+`$W/world/build.log`.
+
+`$W/world/xd1.dsk` is now the new system volume: `SYSTEM.BOOT` installed,
+`/bin`, `/ipr`, `/usr/bin`, `/sym`, `/ref` refreshed by `cpbin.sh`
+(`cp -om` = copy over existing names and delete the source), `/sys` tidy.
+Do **not** run `mkxd put` on it from here on; the OS has booted it.
+
+### 1.4 Rebuild the Modula parts of the C world against the new keys
+
+Stage the sources on a small volume, compile them in one emulator boot on
+the new system volume, then harvest.
+
+```
+mkdir -p $W/stage/bridge $W/stage/u
+cp vm/pcc-host/bridge/{k_run.d,c_run.d,k_run.m,c_run.m} $W/stage/bridge/
+cp vm/vhdl/onechipbook_kronos/os_util/{sleeptime,sleep,rtcset}.m vm/uart/{rx,rx2,rx3}.m $W/stage/u/
+mkxd create $W/stage.dsk --size-mb 8 --label stage
+mkxd import $W/stage.dsk $W/stage
+```
+
+Only the four bridge units are staged — never `bridge/BIO.d`, `Heap.d`,
+`Strings.d`, `lowLevel.d`, `StdIO.d`, `tskEnv.d`: compiling those would mint
+new keys for the system libraries and break the world.
+
+```
+KUSER=sys YES=1 KRONOS_YEAR=real XD0=$W/world/xd0.dsk XD1=$W/world/xd1.dsk XD2=$W/stage.dsk \
+WAIT=180 LOG=$W/compile.log \
+CMDS="cd /usr1/bridge;\
+{ SYM='. /sym /usr/sym' mxOUT=*=. } mx k_run.d;\
+{ SYM='. /sym /usr/sym' mxOUT=*=. } mx c_run.d;\
+{ SYM='. /sym /usr/sym' mxOUT=*=. } mx k_run;\
+{ SYM='. /sym /usr/sym' mxOUT=*=. } mx c_run;\
+cd /usr1/u;\
+{ SYM='/sym /usr/sym /sys' mxOUT=*=. } mx sleeptime sleep rtcset;\
+{ SYM='/sym /usr/sym /sys' mxOUT=*=. } mx rx rx2 rx3;\
+cd /sys/net;\
+{ SYM='/sym /usr/sym' mxOUT=*=/bin } mx msdos;\
+delay 5" python3 vm/int/tools/vmdrive.py | grep -E 'lines [0-9]+ +time|\*\*\*|no such|conflict'
+```
+
+Expected: one `lines N time … "X.cod" N words` line per module
+(`k_run.sym`, `c_run.sym`, `k_run.cod` 250 words, `c_run.cod` 244 words,
+`sleeptime`, `sleep`, `rtcset`, `rx`, `rx2`, `rx3`, `MSDOS.cod`) and no
+error lines. `MSDOS.cod` lands directly in `/bin` of the new system volume
+(written by the OS, which is fine).
+
+```
+mkxd export $W/stage.dsk /bridge $W/out/bridge --raw
+mkxd export $W/stage.dsk /u      $W/out/u      --raw
+ls -l $W/out/bridge/*.cod $W/out/u/*.cod
+cp $W/out/bridge/{k_run,c_run}.{cod,sym} vm/pcc-host/bridge/bin/      # the repo's bridge, for future host-built volumes
+bash vm/pcc-host/crts/build_ansi.sh                                     # refreshes crts/build3 with the new bridge
+```
+
+The new `k_run.cod`/`c_run.cod` differ from `vm/pcc-host/bridge/bin` in
+28/40 bytes (times and import keys) — expected.
+
+### 1.5 Update the pulled ctool volume
+
+Replace every Modula-compiled program found in 1.2 with its new build, on
+the pulled copy (the card is out of the board, so the OS holds no cache of
+it):
+
+```
+for p in $(awk '{print $NF}' $W/modula-on-xd2.lst); do
+  n=$(basename $p .cod)
+  case $n in k_run|c_run) src=$W/out/bridge/$n.cod ;; *) src=$W/out/u/$n.cod ;; esac
+  [ -f "$src" ] && mkxd put $W/board_xd2.dsk $p $src || echo "no new build for $p"
+done
+mkxd ls $W/board_xd2.dsk -l --md5 | grep -E '/(k_run|c_run|rx3|sleeptime|rtcset)\.cod'   # dated today
+```
+
+Programs from `os_util` that the loop reports as "no new build" (`slping`,
+`slecho`, `slsend`, `NETslip`) belong to step 2; leave them, they simply
+will not load until then.
+
+### 1.6 Rehearse the migrated pair in the emulator
+
+```
+KUSER=sys YES=1 KRONOS_YEAR=real XD0=$W/world/xd0.dsk XD1=$W/world/xd1.dsk XD2=$W/board_xd2.dsk \
+WAIT=120 LOG=$W/rehearse.log \
+CMDS="dt;cat /sys/system.cnf;du /bin;ls -la /usr1/c2/*;cd /usr1/c3;anstest;cd /usr1/c;cc qtest;qtest" \
+python3 vm/int/tools/vmdrive.py | tail -60
+```
+
+Pick the C programs from what `$W/board_xd2.lst` actually contains (one
+from each world that is on the card). Pass criteria: `dt` prints the true
+2026 date; `cat`, `du`, `ls` run (these are exactly the commands that died
+with `time conflict with "Terminal"` when only the boot image was
+transplanted); the C programs load and run. The one failure signature that
+matters is `recompile "X": time conflict with "Y"` — it names a
+Modula-compiled file keyed to the old world that 1.2 missed; rebuild it as
+in 1.4 and `put` it as in 1.5.
+
+### 1.7 Write the card
+
+```
+sudo blockdev --getsz /dev/sdX2                       # 41680
+sudo blockdev --getsz /dev/sdX3                       # must equal $(( $(stat -c %s $W/board_xd2.dsk) / 512 ))
+sudo dd if=$W/world/xd1.dsk   of=/dev/sdX2 bs=1M conv=fsync
+sudo dd if=$W/board_xd2.dsk   of=/dev/sdX3 bs=1M conv=fsync
+sync; sudo eject /dev/sdX
+```
+
+Alternative when the sizes do not match (1.1): rebuild the whole card and
+write it entirely — the FAT partition's contents are lost, copy them off
+first.
+
+```
+python3 vm/vhdl/onechipbook_kronos/mkcard.py --xd0 excelsior/xd/xd0.dsk \
+    --xd1 $W/world/xd1.dsk --xd2 $W/board_xd2.dsk --card-mb 1024 --out $W/card.img
+sudo dd if=$W/card.img of=/dev/sdX bs=4M status=progress conv=fsync
+```
+
+### 1.8 Boot the board and verify
+
+Host terminal ≥128 columns (`stty cols 128` in the console program, or a
+wide window). Power on, log in as `sys` at the VGA or serial console. Then:
+
+```
+dt                              -- still 2016 until 1.9 (the RTC offset)
+cat /sys/system.cnf
+dt                              -- the clock refreshes on a disk access
+ls -la /bin                     -- long listing, 128 columns wide
+cd /usr1/c2
+sleeptime 0
+MSDOS &
+mknode /dev/xd3 xd3             -- only if `ls /dev` lacks it
+mou /mnt /dev/xd3 fs=MSDOS
+cd /mnt
+ls
+mou /mnt -r
+cd /usr1/c3
+anstest                         -- or whichever C program you used in 1.6
+kc                              -- the 126-wide layout; F10 exits
+```
+
+From the host, one UART round trip proves the transfer tools:
+`PORT=... GAP=0.0006 bash vm/uart/pushcod.sh /usr1/c2 vm/uart/csum.cod`
+(uses the rebuilt `rx3.cod` and the C-built `unhex`/`csum`).
+
+If the board does not reach a login: power off, put the card in the
+reader, `dd` the backup from 1.1 back, and compare `$W/world/xd1.dsk`
+against the emulator boot of 1.6 — they are the same bytes, so a board-only
+failure points at the card write (sizes, partition node) rather than at the
+world.
+
+### 1.9 The RTC: run the true date (optional now, required before 2028)
+
+The DS3231 is kept ten years slow because `i2c_rtc` refuses years outside
+`YEAR_MIN..YEAR_MAX` = 1986..2017. `rtcset.m` already accepts 1986..2053
+(rebuilt in 1.4). The RTL change:
+
+1. `vm/vhdl/onechipbook_kronos/src/OneChipBook.vhdl`, the `rtc : entity
+   work.i2c_rtc` instance: add `YEAR_MAX => 2053` to its `generic map`
+   (`QTR` and `POLL_CLKS` are already there; `YEAR_MIN` stays 1986).
+2. `sim/tb_i2c_rtc.vhdl`: its "date out of range" case feeds year `16#26#`
+   (2026), which is now in range; pass `-gYEAR_BCD=16#60#` (2060) for that
+   case, or set the bench's `YEAR_MAX` generic to match. Run the three
+   `tb_i2c_rtc` cases and `tb_rtc_gettime` (README "Simulate").
+3. Build and flash: `bash vm/vhdl/onechipbook_kronos/tools/flash.sh
+   kronos_onechip` (compile, the mandatory `quartus_cpf`, program), unplug
+   the Blaster, power-cycle.
+4. On the board: `cd /usr1/c2; rtcset 2026 9 12 14 30 00` (the true date),
+   then `cat /sys/system.cnf; dt`. New files are stamped with the true date.
+
+The emulator needs `KRONOS_YEAR=real` for the same effect (default still
+pins 2017, which the December `Time` also accepts).
+
+---
+
+## Step 2 — the network kernel
+
+What this achieves: `netKernel`, `netdrv` and `ip` become part of
+`SYSTEM.BOOT`, so their registry is one instance for every task; a link
+driver started from the shell (`NETslip`) is then visible to every client.
+Rehearsed in the emulator 2026-09-12: the kernel boots with the four extra
+modules, `NETslip` registers `sl0`, and `slsend` — a separate task — opens
+it and transmits (previously `open sl0: 143`).
+
+### 2.1 Build the world with the net kernel
+
+The overlay adds `sys/os/system.m` with `IMPORT osNet` and a reduced
+`sys/net/osNet.m` (netKernel + netdrv + ip; the original also pulls udp, rpc,
+nfs, which are not compiled in this world). `PRE` compiles the stack before
+`comp.sh` runs, because no `comp.@` covers `sys/net`. `ip.d` and `osNet.d`
+are compiled too (they have no `.sym` on the image; nothing else imports
+them, so no cascade). `netKernel` and `netdrv` keep their 1992 keys from
+`/sym` and `/usr/sym`.
+
+```
+bash vm/int/tools/mkoverlay.sh $W/ovl --net --vm-pty      # --vm-pty: frees tty3 for the emulator's pty line
+PRE="cd /sys/net;{ SYM='/sym /usr/sym /sys' mxOUT=*=/sys } mx ip.d osNet.d;{ SYM='/sym /usr/sym /sys' mxOUT=*=/sys } mx netKernel netDrv ip osNet" \
+INSTALL=1 OVERLAY=$W/ovl OUT=$W/world bash vm/int/tools/worldbuild.sh
+```
+
+Expected: `compiled modules: 158`, `ip.sym`, `osNet.sym`, `netKernel.cod`
+318 words, `netdrv.cod` 71, `ip.cod` 877, `osNet.cod` 1; the kernel-only
+image grows from 44K to 50K; `SYSTEM.BOOT: size 304748 vs reference 298520`
+(expected — a different module set); `DIFF system.cod` (+12 bytes) and
+`netKernel.cod` (16 bytes: times and import keys), `NEW ip.cod netdrv.cod
+osNet.cod`. For the board build, omit `--vm-pty` (the board's link is a
+different device; its `profile.@` line for tty3 fails harmlessly).
+
+### 2.2 Compile the link driver and its tests against that world
+
+```
+mkdir -p $W/stage2/u
+cp vm/vhdl/onechipbook_kronos/os_util/{NETslip,slsend,slecho,slping}.m $W/stage2/u/
+mkxd create $W/stage2.dsk --size-mb 8 --label stage
+mkxd import $W/stage2.dsk $W/stage2
+```
+
+The working tree may carry a VM-reduced `NETslip.m` (`MTU = 300`, `NBUF = 2`,
+uncommitted); for the board use the committed values (`MTU = 600`,
+`NBUF = 4`): `git stash` before staging, or copy from `git show
+HEAD:vm/vhdl/onechipbook_kronos/os_util/NETslip.m`.
+
+```
+KUSER=sys YES=1 KRONOS_YEAR=real KRONOS_SLIP_PTY=1 \
+XD0=$W/world/xd0.dsk XD1=$W/world/xd1.dsk XD2=$W/stage2.dsk WAIT=180 LOG=$W/net.log \
+CMDS="cd /sys;config -l system;cd /usr1/u;\
+{ SYM='/sym /usr/sym /sys' mxOUT=*=. } mx NETslip slsend slecho slping;\
+NETslip csr=177610b trap=110b &;delay 3;slsend;delay 3" \
+python3 vm/int/tools/vmdrive.py | grep -v -E '^\s*[0-9]+\s*$' | tail -40
+```
+
+Pass criteria: `config -l` lists `netKernel netdrv ip osNet` before
+`system`; the four modules compile; `NETslip: sl0 up on csr=FF88 trap=0048`;
+`slsend: 192.168.240.2 -> 192.168.240.1 through sl0` followed by three
+`seq N: no reply` lines (no peer is attached) and **not** `open sl0: 143`.
+
+To get replies in the emulator, attach the host to the pty the emulator
+announces in `$W/net.log.err` (`slip-pty: /dev/pts/N`) before running
+`slsend`: `sudo slattach -p slip -s 115200 /dev/pts/N &` and `sudo ip addr
+add 192.168.240.1 peer 192.168.240.2 dev sl0; sudo ip link set sl0 up`.
+The host kernel then answers the echo requests. (Not re-run this session;
+the same attachment worked for `slping` in September.)
+
+```
+mkxd export $W/stage2.dsk /u $W/out/u2 --raw
+```
+
+### 2.3 Deploy to the board
+
+Put the four `.cod` from `$W/out/u2` onto the pulled ctool volume at the
+paths listed in `$W/modula-on-xd2.lst` (`/c2/NETslip.cod`, `/c2/slsend.cod`,
+…), exactly as in 1.5, then write both partitions as in 1.7 (the system
+volume now carries the net kernel). On the board:
+
+```
+cd /usr1/c2
+NETslip csr=740b trap=110b &        -- the second UART: I/O 0F0h, ireq 2
+slsend                              -- through the driver; the ESP answers 192.168.240.1
+slping n=3                          -- the old direct-register test, for comparison
+```
+
+Pass: `sl0 up on csr=01E0 trap=0048` and `slsend: 3/3 replies through the
+driver`. Do not put `NETslip` in `system.cnf`: it is a shell-started task
+by design (the boot-time loader would need it resident, and the 2026-09-06
+attempt did not boot).
+
+### 2.4 What comes after (not part of this runbook)
+
+Binding the IP layer: a `confignet` variant that calls
+`ip.definedriver("sl0", …)` and `ip.sethost(…)` for 192.168.240.2, then
+`ipecho` so the host's `ping 192.168.240.2` is answered through `ip`. That is
+the first use of the stack itself and belongs to a new bring-up, on the
+world this runbook produces.
+
+---
+
+## Step 3 — decide the six forked utilities
+
+`config`, `find`, `cp`, `dsu`, `ls`, `mv` exist in two lineages: git holds
+Leo's later or alternative sources, the December image (and its binaries)
+the older ones. Each is decided by building git's version into the world
+and testing it in the emulator; the reference behaviour is util.doc
+(`doc/util.doc`, the 1992 edition) and the December binary.
+
+### 3.1 Build the candidates
+
+```
+bash vm/int/tools/mkoverlay.sh $W/ovl3
+mkdir -p $W/ovl3/sys/util/major
+cp excelsior/src/sys/util/major/{config,find,cp,dsu,ls,mv}.m $W/ovl3/sys/util/major/
+INSTALL=1 OVERLAY=$W/ovl3 OUT=$W/forks bash vm/int/tools/worldbuild.sh
+```
+
+The compare step will now list `DIFF` for the six (expected). Two things
+it also tells you for free:
+
+- **config**: `allx` ran with **git's** `config`. If `SYSTEM.BOOT` still
+  reports only ~100 differing words against the December image, git's
+  `config` produces the same image — its extra `-R … cnf=` and the
+  `first_word_neq`/`dis_nodes` code do not change the normal path.
+- any `***` compile error names a source that no longer matches the
+  libraries (none expected; all six compiled in 1991-92 against the same
+  definitions).
+
+### 3.2 Test each one in one emulator boot
+
+```
+KUSER=sys YES=1 KRONOS_YEAR=real XD0=$W/forks/xd0.dsk XD1=$W/forks/xd1.dsk XD2= WAIT=120 LOG=$W/forks.log \
+CMDS="cd /sys;ls;ls -r;ls -t;ls -a;\
+cd /sys;config -l system;config -h;\
+cd /usr;mkdir ta;mkdir tb;cp /sys/system.cnf ta/f -q;mv ta/f tb/ -q;ls ta/*;ls tb/*;\
+mv tb/f /nowhere/ -q;ls tb/*;cp -h;cp ta/ tb/ -q;\
+find -h;find /sys -n *.cnf;\
+dsu -h" python3 vm/int/tools/vmdrive.py | tail -120
+```
+
+Run the same command list once on the untouched December image
+(`XD1=excelsior/xd/xd1.dsk` copied to `$W/dec_xd1.dsk`) and diff the two
+logs. Decide per utility:
+
+| utility | what differs | keep git's version if… |
+|---|---|---|
+| `ls` | sort direction of directories vs files and the meaning of `-r` are inverted between the two | its `ls` / `ls -r` order matches util.doc's `ls` page (`-r` = reverse order) and the December output looks wrong against the doc |
+| `mv` | git unlinks first and relinks on failure; the image links first | after `mv tb/f /nowhere/` the file is still in `tb` (the rollback works) |
+| `cp` | the image adds Excelsior↔MS-DOS text conversion keys | `cp -h` of git's version lists every key util.doc documents and the conversion is not needed (the `MSDOS` server and `msex` convert text) |
+| `find` | git adds the `@` verbosity flag and `-v` handling | `find -h` matches util.doc and a search prints its matches |
+| `config` | git adds `-R … cnf=` | the `SYSTEM.BOOT` comparison in 3.1 shows the same ~100 words, and `config -l system` prints the same listing |
+| `dsu` | image = Dec-1990 menu version (ttyWindows), git = May-1990 plain | `dsu -h` runs and, at the console, its menu is usable; otherwise the plain one. Never run `dsu` with `-f` (format) on a real volume during the test |
+
+Record each decision in the handbook (§4.4) and, for a utility where the
+image's version wins, copy it into git from the image:
+`mkxd export excelsior/xd/xd1.dsk /sys/util/major/X.m $W/x && cp $W/x/X.m
+excelsior/src/sys/util/major/`.
+
+### 3.3 After the decision
+
+Rebuild once more with the chosen sources (`mkoverlay.sh` without extra
+copies if git won everywhere), and use that image as the board's system
+volume in 1.7. Until then the December binaries stay installed on the
+board — they are the ones that were built from the image's sources, so
+nothing is lost by deferring this step.

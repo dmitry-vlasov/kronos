@@ -53,7 +53,20 @@ fi
 # script recompiles kcScreens.d, which mints a new key for kc's only import.
 CMDS="cd /sys"
 [ "$KEYS" = 1 ] && CMDS="$CMDS;def;util/mx/def;util/ex/def"
-CMDS="$CMDS;comp;drv/comp;cd /usr/util;comp;cd /sys;delay 10;$IMAGE"
+# PRE: extra ;-separated OS commands run after the definitions and before
+# comp.sh -- e.g. compiling modules that no comp.@ covers (the net stack).
+# Keep each command short (the console input is paced, but the shell's line
+# editor is happiest under ~70 characters): `cd` first, then the mx line.
+[ -n "${PRE:-}" ] && CMDS="$CMDS;$PRE;cd /sys"
+CMDS="$CMDS;comp;drv/comp;cd /usr/util;comp;cd /sys;delay 10"
+# INSTALL=1: cpbin.sh copies the fresh .sym/.ref/.cod over the installed
+# ones in /sym /usr/sym /ref /usr/ref /bin /usr/bin /ipr (existing names
+# only) and public.sh restores owners/protections -- the "install" step of
+# the OS's own recipe, needed for an image that is going to be deployed.
+# (public.sh prefixes every path with $1; an argument of "/" makes "//bin"
+# and every chmode fails with "bad parameter" -- run it without one.)
+[ "${INSTALL:-0}" = 1 ] && CMDS="$CMDS;cpbin;public;delay 10"
+CMDS="$CMDS;$IMAGE"
 echo "== emulator: $CMDS"
 KUSER=sys YES=1 KRONOS_YEAR=real XD0="$OUT/xd0.dsk" XD1="$OUT/xd1.dsk" XD2= \
     WAIT="$WAIT" LOG="$OUT/build.log" CMDS="$CMDS" \
@@ -73,11 +86,16 @@ EOF
 
 echo "== harvest"
 rm -rf "$OUT/new" "$OUT/ref"
-python3 "$MKXD" export "$OUT/xd1.dsk" /sys "$OUT/new/sys" --raw > /dev/null
-python3 "$MKXD" export "$OUT/xd1.dsk" /SYSTEM.BOOT "$OUT/new" --raw > /dev/null
+# Without INSTALL every fresh .cod sits in /sys; cpbin.sh moves them into
+# /bin /usr/bin /ipr (existing names only), so with INSTALL=1 the installed
+# directories are harvested too and compared by name.
 for d in bin ipr sys usr/bin; do
     python3 "$MKXD" export "$REF" "/$d" "$OUT/ref/$d" --raw > /dev/null
+    if [ "$d" = sys ] || [ "${INSTALL:-0}" = 1 ]; then
+        python3 "$MKXD" export "$OUT/xd1.dsk" "/$d" "$OUT/new/$d" --raw > /dev/null
+    fi
 done
+python3 "$MKXD" export "$OUT/xd1.dsk" /SYSTEM.BOOT "$OUT/new" --raw > /dev/null
 python3 "$MKXD" export "$REF" /SYSTEM.BOOT "$OUT/ref" --raw > /dev/null
 
 echo "== compare with $REF"
@@ -90,8 +108,12 @@ for d in ("bin", "ipr", "sys", "usr/bin"):
         ref.setdefault(os.path.basename(p), p)
 mask = lambda b: b[:4] + b"\0" * 8 + b[12:]        # def_time, imp_time
 same = diff = new = 0
-for p in sorted(glob.glob(os.path.join(W, "new/sys/*.cod"))):
-    n = os.path.basename(p)
+fresh = {}
+for d in ("bin", "ipr", "sys", "usr/bin"):
+    for p in glob.glob(os.path.join(W, "new", d, "*.cod")):
+        fresh.setdefault(os.path.basename(p), p)
+for n in sorted(fresh):
+    p = fresh[n]
     if n not in ref:
         new += 1; print("  NEW     %s" % n); continue
     a = open(p, "rb").read(); b = open(ref[n], "rb").read()

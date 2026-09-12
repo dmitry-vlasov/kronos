@@ -25,13 +25,14 @@ CONST
   R_YEAR = 30h;  R_MON = 31h;  R_DAY = 32h;
   R_HOUR = 33h;  R_MIN = 34h;  R_SEC = 35h;  R_GO  = 36h;
 
-  (* The OS's own limit, and it is NOT arbitrary: the shipped Time holds leap
-     years in a 32-bit BITSET, so LAST_YEAR = FIRST_YEAR+31 = 2017 and a later
-     year makes tim.pack() return -1 -- which XD.doio then plants as the 1986
-     epoch on every disk access. Until Time is rebuilt, keep the clock exactly
-     ten years behind and everything stays consistent. *)
+  (* The OS's own limit.  The Feb-2001 world's Time held leap years in a
+     32-bit BITSET (LAST_YEAR = 1986+31 = 2017) and a later year made
+     tim.pack() return -1, which XD.doio planted as the 1986 epoch on every
+     disk access -- hence the ten-years-behind RTC of 2026-09.  The
+     December-2025 world's Time (LAST_YEAR = 2053, real leap arithmetic) is
+     what this build runs on; i2c_rtc.vhdl's YEAR_MAX must agree. *)
   FIRST_YEAR = 1986;
-  LAST_YEAR  = 2017;
+  LAST_YEAR  = 2053;
 
 VAR v: ARRAY [0..5] OF INTEGER;
     i, pos: INTEGER;
@@ -43,9 +44,9 @@ BEGIN RETURN (n DIV 10) * 16 + n MOD 10 END bcd;
 PROCEDURE usage;
 BEGIN
   std.print('usage: rtcset <year> <month> <day> <hour> <min> <sec>\n');
-  std.print('   eg: rtcset 2016 9 6 14 30 00\n');
-  std.print('The clock is deliberately kept ten years behind real time:\n');
-  std.print('this OS build rejects any year after %d.\n', LAST_YEAR);
+  std.print('   eg: rtcset 2026 9 12 14 30 00\n');
+  std.print('Years %d..%d; the FPGA (i2c_rtc YEAR_MAX) must accept the same range.\n',
+            FIRST_YEAR, LAST_YEAR);
   HALT
 END usage;
 

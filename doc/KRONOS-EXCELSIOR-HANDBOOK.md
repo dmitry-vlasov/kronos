@@ -977,6 +977,17 @@ Exists on the machine (§4.2–4.3), proven by the December release, and
 
 ### 6.3 Point 3 — on the Kronos itself
 
+**The exact procedures are in `doc/MIGRATION-RUNBOOK.md`** (2026-09-12):
+step 1 migrates the board to the December world (128 columns, the bridge
+and the board utilities re-keyed, the card written partition by partition,
+the RTC change as an optional last step), step 2 links `netKernel`,
+`netdrv` and `ip` into the kernel, step 3 decides the six forked
+utilities. Everything emulator-side in it was rehearsed: with the net
+kernel in `SYSTEM.BOOT` (`IMPORT osNet` in `system.m`, a reduced
+`osNet.m`; `vm/int/tools/overlays/net`, assembled by `mkoverlay.sh --net`),
+`NETslip` registers `sl0` and `slsend` in a second task opens it — the
+2026-09-06 blocker is gone by design, not by patching.
+
 Nothing prevents it today except time and the two-step migration of §4.5:
 
 1. **Move the board to the December world** (migration steps 1–5 in §4.5).

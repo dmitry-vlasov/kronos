@@ -83,7 +83,14 @@ def wait_for(rx, sec, st=0, dead=None, ask=False):
             return False
         pump(0.3)
     return False
-def send(t): os.write(m, t.encode() + b'\r')
+# The console line goes through SIOqqBUS's small receive ring and the shell's
+# line editor, which redraws per character; a whole line written in one burst
+# is truncated at ~60 characters.  Pace it: GAP seconds per 8-byte chunk.
+GAP = float(os.environ.get('GAP', '0.02'))
+def send(t):
+    b = t.encode() + b'\r'
+    for i in range(0, len(b), 8):
+        os.write(m, b[i:i + 8]); time.sleep(GAP)
 rebooted = False
 try:
     if not wait_for('username:', 180): print('NO LOGIN'); sys.exit(2)
