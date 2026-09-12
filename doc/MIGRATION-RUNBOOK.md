@@ -483,9 +483,48 @@ cat /sys/system.cnf
 dt
 ```
 
+### 2.5 On the board (2026-09-13): the Kronos reached the internet
+
+Deployed entirely over UART, no card reader: the corrected `SYSTEM.BOOT`
+was pushed with `pushcod.sh` to `/sys/system.boot` and installed with
+`config -b /dev/xd1 system` (verified with `sdf`); then a **power cycle**
+(never `boo` over the UART — it leaves the board half-restarted);
+`udp.cod` pushed to `/bin`, and `slnet`/`ipping`/`ntp` to `/usr1/c2`.
+
+On the board: `NETslip csr=740b trap=110b &` → `sl0 up`; `slnet` bound the
+layer with no version conflict (the pushed programs match the pushed
+kernel); **`ipping a=8 b=8 c=8 d=8` got a reply from 8.8.8.8** — an ICMP
+echo to a real internet host, out through the ESP's WiFi NAT and back up
+the OS IP stack. That is the goal reached.
+
+**Reliability is the open problem.** The link is intermittent: the first
+ping to 8.8.8.8 replied, a later run of six got nothing, `ntp` got no
+reply across several tries. The path is proven, so this is loss, not a
+code fault. Most likely causes, to try in order:
+- the ESP-01S dropping its WiFi association (check/reset the ESP;
+  `esp_slip_router` firmware);
+- console-UART traffic starving the SLIP receive interrupt (the board
+  drops input bytes while it does its own I/O) — test with minimal console
+  output, or from the VGA console instead of over the serial line;
+- `NETslip` buffers (`NBUF=4`, `MTU=600`) not draining — a program that
+  works right after `slnet` but not after several packets points here.
+`ntp` retries nothing internally; wrap it, or fix the link first.
+
 Beyond this: TCP (`tcp.m`, 1492 lines, untested; it will need the same
 byte-order treatment), a DNS query over `udp` (same shape as `ntp`), and a
 bridge so C programs can use the stack.
+
+### The UART deploy loop (what this answered)
+
+Once the kernel on the board matches your build, iterate without a card:
+- change a **userland** program → compile it against the board's world,
+  `pushcod.sh /usr1/c2 x.cod`, run it. Seconds.
+- change a **resident** module (anything in `SYSTEM.BOOT`: `ip`, `netKernel`,
+  the OS) → push the new `SYSTEM.BOOT` to `/sys/system.boot`, `config -b
+  /dev/xd1 system`, **power-cycle**, then push any userland recompiled
+  against it. ~10 min for the 300 KB image.
+The one rule: a pushed program only loads if it was compiled against the
+exact kernel on the board (else `recompile "X": time conflict`).
 
 ---
 
