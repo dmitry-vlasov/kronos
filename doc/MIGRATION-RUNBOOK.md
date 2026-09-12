@@ -228,12 +228,17 @@ in 1.4 and `put` it as in 1.5.
 ### 1.7 Write the card
 
 ```
-sudo blockdev --getsz /dev/sdX2                       # 41680
-sudo blockdev --getsz /dev/sdX3                       # must equal $(( $(stat -c %s $W/board_xd2.dsk) / 512 ))
-sudo dd if=$W/world/xd1.dsk   of=/dev/sdX2 bs=1M conv=fsync
-sudo dd if=$W/board_xd2.dsk   of=/dev/sdX3 bs=1M conv=fsync
-sync; sudo eject /dev/sdX
+lsblk -o NAME,SIZE,TYPE,FSTYPE,LABEL                  # the card must be listed; its name can change between insertions
+sudo bash vm/vhdl/onechipbook_kronos/tools/write_card.sh /dev/sdX $W/world/xd1.dsk $W/board_xd2.dsk
 ```
+
+`write_card.sh` refuses a target that is not a block device of exactly the
+image's size, writes with `fsync`, reads each partition back and compares it
+with the image, then ejects. **Never use a bare `dd of=/dev/sdX2`**: with
+the card absent it creates a regular file `/dev/sdX2` at RAM speed and
+reports success (this happened on 2026-09-12; the symptom was a `dd` that
+"finished in a fraction of a second"). If that has happened, `sudo rm
+/dev/sdX2 /dev/sdX3` before inserting the card again.
 
 Alternative when the sizes do not match (1.1): rebuild the whole card and
 write it entirely — the FAT partition's contents are lost, copy them off
