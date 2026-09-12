@@ -761,7 +761,7 @@ asks `<name> ?` with no echo, `rm` asks unless `-q`.
 | Image | `/SYSTEM.BOOT` | World |
 |---|---|---|
 | `excelsior/xd/xd1.dsk` **(HEAD)** | 298 520 bytes, 2025-12-01 12:54 | **the December-2025 rebuilt world**: 127 `/bin/*.cod` compiled 2025-12-01, `Time` from the `LAST_YEAR = 2053` source, `dt` accepting 1986..2053; 67 `/sym/*.sym` keyed 1987-08-19 (the pinned-clock definition pass of 2025-09-15/16), `kcScreens.sym` 2025-09-16 |
-| `xd1.dsk` (repo root), `mycard_xd1.dsk`, `xd1_cols128.dsk`, `xd1_fixed_L126.dsk`, `snap_xd1.dsk` | 298 656 bytes, 2001-02-12 (the last four with the 128-column / L126 patches applied in place) | **the Feb-2001 shipped world — what the board runs**; `/sym` dated 1995–2001 |
+| `xd1.dsk` (repo root), `mycard_xd1.dsk`, `xd1_cols128.dsk`, `xd1_fixed_L126.dsk`, `snap_xd1.dsk` | 298 656 bytes, 2001-02-12 (the last four with the 128-column / L126 patches applied in place) | **the Feb-2001 shipped world — what the board ran until 2026-09-12**; `/sym` dated 1995–2001. Since 2026-09-12 the board runs the December world rebuilt with the tree's 128-column driver (runbook step 1; the pre-migration card is in `~/dev/kronos-backups/2026-09-12/card`) |
 | `excelsior/xd/xd0.dsk` = root `xd0.dsk` = `snap_xd0.dsk` | 392 068 bytes, 2001-02-12 | the boot volume: a self-contained image, `/sym` copy, **no `.cod` at all** |
 | `xd2.dsk` (root) | empty | label `ctool`: the C toolchain volume (2024–2026), not an OS world |
 | `full-kronos.zip` | 118 104 bytes | a Jan-1998 world (label `UL`), the 1995 `int` VM sources, the 1998 `Kronos3vm.exe`, per-project source zips |
@@ -833,7 +833,12 @@ so every December `.cod` loads against the September keys.
   recompile `MSDOS`, `os_util/*` and any Modula program on `/usr1` there;
   (4) raise `YEAR_MAX` in `i2c_rtc.vhdl`, move the RTC forward ten years,
   and set `KRONOS_YEAR=real` when testing in the VM; (5) write the card with
-  `mkcard.py`. Until then the ten-year offset is valid to 2027-12-31.
+  `mkcard.py`. **Steps 1–3 and 5 were done on 2026-09-12** (runbook step 1):
+  the board runs the December world, every C world loads through the
+  re-keyed bridge, Metamath gets its 24 MB heap, the console is 128 columns
+  (the shell clears 117 characters after the prompt). Only the RTC step
+  remains; until it is done the clock reads 2016 and the ten-year offset is
+  valid to 2027-12-31.
 
 ### 4.6 The closure, proven in the emulator (2026-09-07)
 

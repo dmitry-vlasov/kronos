@@ -261,12 +261,22 @@ MSDOS &
 mknode /dev/xd3 xd3             -- only if `ls /dev` lacks it
 mou /mnt /dev/xd3 fs=MSDOS
 cd /mnt
-ls
+ls                              -- empty unless files were dropped on the FAT partition from Linux
+cd /                            -- leave the mount point before releasing it
 mou /mnt -r
 cd /usr1/c3
 anstest                         -- or whichever C program you used in 1.6
+cd /usr1/mm
+metamath exit                   -- the 24 MB heap that the emulator could not give it
 kc                              -- the 126-wide layout; F10 exits
 ```
+
+Done on the board 2026-09-12 (driven over the serial console with
+`vm/uart/bcmd.py`): `dt` 2016, the config file and `dt` again, `sleeptime 0`,
+`qtest`/`csum` (`/c2`), `anstest`/`hello3` (`/c3`), `strtest` (`/c`),
+`metamath exit` (`/mm`, full heap), `kmm3` (`/mmx`), the FAT mount and
+release. All as expected; the FAT partition was empty because nothing had
+been put on it.
 
 From the host, one UART round trip proves the transfer tools:
 `PORT=... GAP=0.0006 bash vm/uart/pushcod.sh /usr1/c2 vm/uart/csum.cod`
