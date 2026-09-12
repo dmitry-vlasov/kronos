@@ -575,6 +575,19 @@ hardware detail surfaced on the way: `netKernel.m`'s byte copy used the
 `bmv` opcode, which the OneChipBook microcode lacks (§3.3); it is now a
 Modula loop.
 
+**The IP layer itself (2026-09-12, emulator).** `ip.m` turned out to be a
+Kronos-only dialect: header fields little-endian, byte 0 written as `54h`,
+checksum stored uncomplemented, and `definepath` never linking its path
+(so no gateway route could work). With those corrected (network byte
+order throughout, `udp.m` too), `slnet` binds the layer to `sl0`,
+`ipping` gets echo replies through `ip.transmit`/`ip.install`, and `ntp`
+made the first request from a Kronos to an internet server: an SNTP
+answer from time.google.com, through `udp` instantiated in the client
+task, the kernel's `ip`, `NETslip` and a user-space SLIP peer on the
+emulator's pty (`vm/int/tools/slippeer.py`). Runbook §2.4 has the
+programs, the build and the board procedure. A Modula-X detail worth
+knowing for any of this code: `<<` and `>>` on a `BITSET` rotate.
+
 ---
 
 ## 3. The hardware interface (VM ↔ board)

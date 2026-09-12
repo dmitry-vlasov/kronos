@@ -423,13 +423,69 @@ problem of 2026-09-06 is closed. (A `hi` afterwards shows `MOUSEqq`
 aborted at boot: the image's `/profile.@` starts a mouse driver the board
 does not have; harmless, and a candidate for removal from that profile.)
 
-### 2.4 What comes after (not part of this runbook)
+### 2.4 The IP layer: requests to real servers (done in the emulator 2026-09-12)
 
-Binding the IP layer: a `confignet` variant that calls
-`ip.definedriver("sl0", …)` and `ip.sethost(…)` for 192.168.240.2, then
-`ipecho` so the host's `ping 192.168.240.2` is answered through `ip`. That is
-the first use of the stack itself and belongs to a new bring-up, on the
-world this runbook produces.
+Three things stood between the link and a request to an internet server,
+all found with a user-space SLIP peer on the emulator's pty
+(`vm/int/tools/slippeer.py /dev/pts/N`: answers ICMP echo itself, forwards
+UDP through an ordinary socket, no root needed):
+
+1. **`ip.m` spoke a private dialect.** The 1991 code laid the IP header
+   out in little-endian 16/32-bit fields with byte 0 as `54h` and stored the
+   checksum *un*complemented; only another Kronos on the same ARCNET could
+   read it. It now builds and parses the header in network byte order
+   (`swap32` for the addresses, RFC flags/fragment offset, the checksum
+   complemented). `udp.m` likewise (ports, length).
+2. **`definepath` never linked its path** into the list `findpath` walks,
+   so no gateway route ever worked; one `nos.tie(paths,p)` fixes it.
+3. **Modula-X `<<`/`>>` on a BITSET rotate**, so every byte-swap term must
+   be masked (192.168.240.2 came out as 240.170.240.170 until it was).
+
+`mkoverlay.sh --net` carries the corrected `ip.m` and `udp.m`; the build's
+`PRE` compiles `udp.d`/`udp` too (the board's kernel gets `udp.cod` in
+`/bin`; `udp` is instantiated by the client task and registers with the
+kernel's `ip`). Three programs in `os_util`:
+
+- `slnet` — `ip.sethost(192.168.240.2)`, `definedriver("sl0", hosts 1..254)`,
+  `definepath(net, host 1, every other network)`: run once per boot after
+  `NETslip … &`.
+- `ipping [a= b= c= d=] [n=]` — ICMP echo through `ip.transmit`/`ip.install`
+  (not through the driver as `slsend` does).
+- `ntp [a= b= c= d=] [tz=H] [-s] [-r]` — the first request: SNTP to
+  time.google.com (216.239.35.0), prints the date; `-s` sets the OS clock,
+  `-r` writes the board's RTC through the FPGA registers.
+
+Emulator result, peer on the pty: `ipping` 3/3 to the peer and 2/2 to
+8.8.8.8, `ntp: 2026-09-12 19:59:44 UTC (stratum 1, from 216.239.35.0)`.
+
+Board build and deployment (the `PRE` now includes `udp`):
+
+```
+bash vm/int/tools/mkoverlay.sh $W/ovl --net
+PRE="cd /sys/net;{ SYM='/sym /usr/sym /sys' mxOUT=*=/sys } mx ip.d osNet.d udp.d;{ SYM='/sym /usr/sym /sys' mxOUT=*=/sys } mx netKernel netDrv ip osNet;{ SYM='/sym /usr/sym /sys' mxOUT=*=/bin } mx udp;{ SYM='/sym /usr/sym' mxOUT=*=/bin } mx msdos" \
+INSTALL=1 OVERLAY=$W/ovl OUT=$W/world bash vm/int/tools/worldbuild.sh
+#  stage os_util/{slnet,ipping,ntp}.m on a volume, compile them in one boot of $W/world
+#  ({ SYM='/sym /usr/sym /sys' mxOUT=*=. } mx slnet ipping ntp), export, then
+for n in slnet ipping ntp; do mkxd put $W/board_xd2.dsk /c2/$n.cod $W/out/u3/$n.cod; done
+sudo bash vm/vhdl/onechipbook_kronos/tools/write_card.sh /dev/sdX $W/world/xd1.dsk $W/board_xd2.dsk
+```
+
+On the board (ESP in its socket):
+
+```
+cd /usr1/c2
+NETslip csr=740b trap=110b &
+slnet
+ipping                          -- the ESP answers
+ipping a=8 b=8 c=8 d=8          -- through the ESP's NAT
+ntp tz=2 -r                     -- time.google.com, and the RTC is set from it
+cat /sys/system.cnf
+dt
+```
+
+Beyond this: TCP (`tcp.m`, 1492 lines, untested; it will need the same
+byte-order treatment), a DNS query over `udp` (same shape as `ntp`), and a
+bridge so C programs can use the stack.
 
 ---
 
