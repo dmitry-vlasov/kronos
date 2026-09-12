@@ -505,3 +505,10 @@ unconditionally, so the standard build of step 2.1 produces the final
 world; the compare step reports them as `DIFF` against the December image
 by design (`ls.cod` same size, `cp.cod` 1.1 KB smaller, `dsu.cod` 4.9 KB
 smaller, `config.cod`/`find.cod`/`mv.cod` slightly larger).
+
+**On the board 2026-09-12 21:35** (partition 2 rewritten with that world):
+`ls` ascending and `ls -r` reversed, git's `config -h` and the plain-text
+`dsu -h`, and `NETslip` + `slsend` still `3/3 replies`. The migration plan
+of the handbook (§6) is complete; the card holds: the December world with
+the 128-column console, the re-keyed C bridge in five worlds, the net
+kernel, git's six utilities, and the true-date RTC bitstream.
