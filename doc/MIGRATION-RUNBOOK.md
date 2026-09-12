@@ -290,22 +290,25 @@ world.
 
 ### 1.9 The RTC: run the true date (optional now, required before 2028)
 
-The DS3231 is kept ten years slow because `i2c_rtc` refuses years outside
-`YEAR_MIN..YEAR_MAX` = 1986..2017. `rtcset.m` already accepts 1986..2053
-(rebuilt in 1.4). The RTL change:
+The DS3231 was kept ten years slow because `i2c_rtc` refused years outside
+`YEAR_MIN..YEAR_MAX` = 1986..2017. `rtcset.m` accepts 1986..2053 (rebuilt
+in 1.4) and, since commit "ocb/rtc: YEAR_MAX 2053", so does the RTL
+(`src/i2c_rtc.vhdl` default; benches updated and passing). What is left is
+the bitstream:
 
-1. `vm/vhdl/onechipbook_kronos/src/OneChipBook.vhdl`, the `rtc : entity
-   work.i2c_rtc` instance: add `YEAR_MAX => 2053` to its `generic map`
-   (`QTR` and `POLL_CLKS` are already there; `YEAR_MIN` stays 1986).
-2. `sim/tb_i2c_rtc.vhdl`: its "date out of range" case feeds year `16#26#`
-   (2026), which is now in range; pass `-gYEAR_BCD=16#60#` (2060) for that
-   case, or set the bench's `YEAR_MAX` generic to match. Run the three
-   `tb_i2c_rtc` cases and `tb_rtc_gettime` (README "Simulate").
-3. Build and flash: `bash vm/vhdl/onechipbook_kronos/tools/flash.sh
-   kronos_onechip` (compile, the mandatory `quartus_cpf`, program), unplug
-   the Blaster, power-cycle.
-4. On the board: `cd /usr1/c2; rtcset 2026 9 12 14 30 00` (the true date),
+1. Build and flash (board on, USB-Blaster attached, the CP2102 unplugged —
+   they share a USB port): `bash vm/vhdl/onechipbook_kronos/tools/flash.sh
+   kronos_onechip` (compile, the mandatory `quartus_cpf`, program). Check
+   the fit summary it prints stays near 10,950 LE and the setup slack
+   positive. Unplug the Blaster, power-cycle.
+2. On the board: `cd /usr1/c2; rtcset 2026 9 12 14 30 00` (the true date),
    then `cat /sys/system.cnf; dt`. New files are stamped with the true date.
+   If `dt` shows the 2017-07-19 fallback instead, the module was not read
+   (I²C or a value out of range): `rtcset` again, and check with
+   `rtc_probe` if it persists.
+3. Save the new bitstream beside the old one:
+   `cp vm/vhdl/onechipbook_kronos/output_files/kronos_onechip.{sof,pof}
+   ~/dev/kronos-backups/$(date +%F)/bitstream/`.
 
 The emulator needs `KRONOS_YEAR=real` for the same effect (default still
 pins 2017, which the December `Time` also accepts).
