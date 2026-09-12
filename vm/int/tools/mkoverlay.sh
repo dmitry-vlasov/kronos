@@ -34,6 +34,9 @@ cp "$ROOT"/excelsior/src/sys/drvvm/*.m "$OUT/sys/drvVM/"
 cp "$ROOT"/excelsior/src/usr/util/*.m "$OUT/usr/util/"
 if [ "$NET" = 1 ]; then
     cp -r "$ROOT"/vm/int/tools/overlays/net/sys "$OUT/"
+    # the tree's netKernel.m: its byte copy is Modula, not the bmv opcode the
+    # OneChipBook microcode lacks (the image's copy traps 7h on the board)
+    cp "$ROOT"/excelsior/src/sys/net/netKernel.m "$OUT/sys/net/"
 fi
 if [ "$VMPTY" = 1 ]; then
     python3 "$ROOT/vm/vhdl/onechipbook_kronos/mkxd.py" cat "$IMAGE" /profile.@ \

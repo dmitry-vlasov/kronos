@@ -331,9 +331,13 @@ it and transmits (previously `open sl0: 143`).
 
 ### 2.1 Build the world with the net kernel
 
-The overlay adds `sys/os/system.m` with `IMPORT osNet` and a reduced
+The overlay adds `sys/os/system.m` with `IMPORT osNet`, a reduced
 `sys/net/osNet.m` (netKernel + netdrv + ip; the original also pulls udp, rpc,
-nfs, which are not compiled in this world). `PRE` compiles the stack before
+nfs, which are not compiled in this world), and the tree's
+`sys/net/netKernel.m`, whose byte copy is a Modula loop instead of the
+`bmv` opcode (97h) that the OneChipBook microcode does not implement — the
+image's copy compiles and runs in the emulator but traps 7h on the board
+the moment a frame is copied (found 2026-09-12 with the first `slsend`). `PRE` compiles the stack before
 `comp.sh` runs, because no `comp.@` covers `sys/net`. `ip.d` and `osNet.d`
 are compiled too (they have no `.sym` on the image; nothing else imports
 them, so no cascade). `netKernel` and `netdrv` keep their 1992 keys from

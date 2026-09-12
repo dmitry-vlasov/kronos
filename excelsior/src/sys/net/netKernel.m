@@ -16,12 +16,20 @@ PROCEDURE transfer(VAR f,t: ADDRESS); CODE cod.tra END transfer;
 --------------------------- BYTE MOVE --------------------------
                            -----------
 
-PROCEDURE bmv(t: ADDRESS; to: INTEGER; f: ADDRESS; fo,len: INTEGER);
-CODE cod.bmv END bmv;
+(* The original used the bmv instruction (97h, bit block move) with byte
+   offsets scaled to bits.  The OneChipBook microcode does not implement
+   bmv (it traps 7h, "unimplemented instruction"; the Kronos3vm emulator
+   does), so since 2026-09-12 the byte copy is done in Modula.  The
+   offsets are relative to the buffer base, so the index range only has
+   to cover a buffer, not the address space. *)
+
+TYPE BPTR = POINTER TO ARRAY [0..0FFFFFh] OF CHAR;   (* not BYTES: that is the built-in size function *)
 
 PROCEDURE move(t: ADDRESS; to: INTEGER; f: ADDRESS; fo,len: INTEGER);
+  VAR s,d: BPTR; i: INTEGER;
 BEGIN
-  bmv(t,to*8,f,fo*8,len*8)
+  s:=BPTR(f); d:=BPTR(t);
+  FOR i:=0 TO len-1 DO d^[to+i]:=s^[fo+i] END
 END move;
 
 ---------------------------- BUFFERS ---------------------------

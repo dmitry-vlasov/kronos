@@ -199,7 +199,7 @@ specification of the microprograms"). What the OS relies on:
 | Clock | none | `io2` op 6 from the host, **year pinned to 2017** unless `KRONOS_YEAR=real|NNNN` (`VM.cpp:2376-2403`) | `io2` op 6 from the DS3231 via `i2c_rtc`, valid only for 1986..2017, else fallback date; set through `30h..36h` (`os_util/rtcset.m`) |
 | RAM | up to 4 MB (2.6ws map in `fw/2.6ws/kr6.def:37-56`) | `MemorySize = 1E0000h` words = 7.5 MB, capped below the IGD480 aperture at `1F0000h` (`Kronos3vm.cpp:131`) | `RAM_TOP = 7F0000h` words = 31.75 MB, 23-bit bus; the 60 K-word gap below the I/O page is reserved (DOOM card) |
 | I/O page | Q-bus adapter windows `683800h/783800h` (`kr6main.mas:1314-1325`) | 12-bit register space, one device per 4 registers (`SIO.cpp:128-136`) | `7FF000h + reg`, uncached (`Kronos.mkas:1358-1368`, `DataCacheFM.vhdl:420`) |
-| Instruction set | 2.6ws = the full "P4.0" set | superset: + `io2..io4`, `rcmp`, `wmv`, `bmv` | the VM set minus `bmv`, `for1/for2`, `bbu/bbp/bblt`, `bmg`, `usr`, `nii` (trap 7); the OS and the toolchain do not use them |
+| Instruction set | 2.6ws = the full "P4.0" set | superset: + `io2..io4`, `rcmp`, `wmv`, `bmv` | the VM set minus `bmv`, `for1/for2`, `bbu/bbp/bblt`, `bmg`, `usr`, `nii` (trap 7). The OS utilities and the toolchain do not use them; **`netKernel.m` did** (`bmv` for its byte copy — found on the board 2026-09-12 as `TRAP(7h)` in the first `slsend`; its `move` is now a Modula loop) |
 
 **The FPGA emulates the VM, not a Kronos 2.6.** `DESIGN.md:17-61` says so,
 and every RTL header repeats it ("VM-compatible", `sd_disk_controller.vhdl:11`,
