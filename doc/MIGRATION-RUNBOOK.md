@@ -510,6 +510,16 @@ code fault. Most likely causes, to try in order:
   works right after `slnet` but not after several packets points here.
 `ntp` retries nothing internally; wrap it, or fix the link first.
 
+**UDP specifically needed a real checksum (fixed 2026-09-13).** A UDP datagram
+with checksum 0 is dropped when it crosses the ESP's NAT (the NAT rewrites the
+source port and corrupts the zero field); `udp.m` now computes the real
+checksum, verified in the emulator (`slippeer.py` reports `udp checksum OK` and
+NTP replies). ICMP has no checksum field and always crossed the NAT. So on the
+board ICMP to 8.8.8.8 replies when the link is up, and `ntp` will too once the
+link is stable. Deploy the key-matched `udp.cod` by recompiling `udp.m` INSIDE
+the board's world (`mx udp` against its `/sys` keys), not by rebuilding the
+world (which re-keys `ip` and would force a `SYSTEM.BOOT` re-push).
+
 Beyond this: TCP (`tcp.m`, 1492 lines, untested; it will need the same
 byte-order treatment), a DNS query over `udp` (same shape as `ntp`), and a
 bridge so C programs can use the stack.
