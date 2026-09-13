@@ -111,8 +111,15 @@ def main():
             elif proto == 1 and len(payload) >= 8 and payload[0] == 0:
                 log("icmp echo REPLY %s -> %s (id %s)" % (src, dst, payload[4:6].hex()))
             elif proto == 17 and len(payload) >= 8:
-                sport, dport, ulen, _ = struct.unpack("!HHHH", payload[:8])
+                sport, dport, ulen, ucks = struct.unpack("!HHHH", payload[:8])
                 udata = payload[8:ulen]
+                # verify the sender's UDP checksum (pseudo-header + udp)
+                if ucks != 0:
+                    pseudo = pkt[12:20] + bytes([0, 17]) + struct.pack("!H", ulen)
+                    if csum(pseudo + payload[:ulen]) != 0:
+                        log("udp  BAD UDP CHECKSUM from kronos (would be dropped by a real server)")
+                    else:
+                        log("udp  checksum OK")
                 log("udp  kronos:%d -> %s:%d  %d bytes: forwarding" % (sport, dst, dport, len(udata)))
                 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
                 try:

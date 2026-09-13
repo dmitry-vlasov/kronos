@@ -29,6 +29,31 @@ BEGIN
   r^.done(r^.obj)
 END udpdone;
 
+(* 2026-09-13: send a REAL UDP checksum.  With checksum 0 the ESP's NAT,
+   rewriting the source port on the way out, turns the 0 field into a wrong
+   value and the server drops the datagram (ICMP has no such field, which is
+   why ping worked but ntp did not).  Covers the pseudo-header (src,dst,proto,
+   udp length) + the 8-byte UDP header (checksum field 0) + the payload. *)
+TYPE UBYTES = POINTER TO ARRAY [0..0FFFFh] OF CHAR;
+PROCEDURE udpcksum(sadr,dadr,ulen,sprt,dprt: INTEGER; pp: UBYTES; ppos,plen: INTEGER): INTEGER;
+  TYPE bs=BITSET;
+  VAR s,i: INTEGER;
+  PROCEDURE add32(x: INTEGER);
+  BEGIN s:=s + INTEGER((bs(x)>>16)*{0..15}) + INTEGER(bs(x)*{0..15}) END add32;
+BEGIN
+  s:=0;
+  add32(sadr); add32(dadr);
+  s:=s + ip.UDP + ulen;                    (* pseudo-header proto + length *)
+  s:=s + sprt + dprt + ulen;               (* UDP header, checksum field = 0 *)
+  i:=0;
+  WHILE i+1<plen DO s:=s + ORD(pp^[ppos+i])*256 + ORD(pp^[ppos+i+1]); INC(i,2) END;
+  IF i<plen THEN s:=s + ORD(pp^[ppos+i])*256 END;
+  WHILE s>0FFFFh DO s:=(s MOD 10000h)+(s DIV 10000h) END;
+  s:=INTEGER(bs(s)/{0..15});               (* one's complement, low 16 bits *)
+  IF s=0 THEN s:=0FFFFh END;
+  RETURN s
+END udpcksum;
+
 PROCEDURE transmit(VAR r: request): INTEGER;
   VAR res: INTEGER;
 BEGIN
@@ -38,6 +63,10 @@ BEGIN
   r.hdr[0]:=BITSET(r.sprt DIV 256 MOD 256) + (BITSET(r.sprt MOD 256)<<8)
           + (BITSET(r.dprt DIV 256 MOD 256)<<16) + (BITSET(r.dprt MOD 256)<<24);
   r.hdr[1]:=BITSET((r.len+8) DIV 256) + (BITSET((r.len+8) MOD 256)<<8);
+  WITH r.buf DO
+    res:=udpcksum(ip.hostadr, r.dst, r.len+8, r.sprt, r.dprt, UBYTES(buf), pos, r.len)
+  END;
+  r.hdr[1]:=r.hdr[1] + (BITSET(res DIV 256)<<16) + (BITSET(res MOD 256)<<24);
   WITH r.ip.buf DO
     buf :=SYSTEM.ADR(r.hdr);
     pos :=0;
