@@ -986,7 +986,9 @@ BEGIN
 
   b:=d^.cque;
   IF (b^.len<minhdrsz) OR (d^.tlen<minhdrsz) THEN RETURN END;
-  IF NOT dgcksumok(d) THEN RETURN END;               (* a byte was lost on the way *)
+  IF NOT dgcksumok(d) THEN                           (* a byte was lost on the way *)
+    tty.print('tcp: bad checksum from %$8h, %d bytes\n',d^.src,d^.tlen); RETURN
+  END;
 
   os.wait(ilock);
 
@@ -1000,6 +1002,7 @@ BEGIN
   flags:=flagsin(ORD(bh^[p0+13]));
   win  :=ORD(bh^[p0+14])*256+ORD(bh^[p0+15]);
   IF (hsz<minhdrsz) OR (hsz>maxhdrsz) OR (hsz>b^.len) OR (hsz>d^.tlen) THEN
+    tty.print('tcp: bad header length %d from %$8h\n',hsz,d^.src);
     os.send(ilock); RETURN
   END;
   (* options: only MSS (kind 2) matters to us *)
@@ -1029,7 +1032,10 @@ BEGIN
   findsession(main,s,lnid,rnid,d^.src);
   IF s=NIL THEN
     findlsession(s,lnid,rnid,d^.src);
-    IF s=NIL THEN os.send(ilock); RETURN END;
+    IF s=NIL THEN
+      tty.print('tcp: no session for %d<-%d from %$8h (flags %$2h)\n',lnid,rnid,d^.src,flagsout(flags));
+      os.send(ilock); RETURN
+    END;
     IF flags*_syn#{} THEN s^.tpsz:=mss END;          (* the peer's segment size *)
     CASE s^.stat OF
     |LISTEN:

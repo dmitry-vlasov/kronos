@@ -73,10 +73,18 @@ order, real checksum both ways, modular sequence numbers, options skipped,
 MSS 536, TTL 64); `tget` (connect, send a line, print, close) reached a
 local server through NETslip and the user-space TCP peer in `slippeer.py`:
 handshake, data both ways (72 bytes back for one line sent), FIN both ways,
-every checksum verified; four latent 1991 bugs fixed on the way (window
+every checksum verified; five latent 1991 bugs fixed on the way (window
 never taken from the SYN-ACK, swallowed ACK, receive length at a push mark,
-push mark modulus -- runbook 2.7). `tcp.cod` is in the board's `/bin`,
-`tget.cod` in `/usr1/c2`, untested on the board until the power cycle below. **The ESP-reset bit and the rx FIFO with loss counters
+push mark modulus, and protocol 6 never unregistered at task end -- runbook
+2.7). **TCP THEN WORKED ON THE BOARD**: after a power cycle and one `net`,
+`tget show stats` and `tget show` read the ESP router's own console over TCP
+on silicon (STA IP 192.168.1.109, RSSI -80 dBm, 63 KB free, SSID/firmware
+build). **Through the NAT, outbound works but inbound is lossy**: a SYN to a
+LAN server reaches ESTABLISHED and the server receives the Kronos's data
+(seen in the laptop's socket table and the server log), but the server's
+reply often never returns -- and that is the WiFi link, not TCP: pings from
+the laptop to the module are 0 % lost at 56/500 bytes and 30 % lost at 1400
+bytes, RSSI -80 dBm (marginal). `tcp.cod`/`tget.cod` are on the board. **The ESP-reset bit and the rx FIFO with loss counters
 are flashed and live**, but the pulse on FPGA 14 did not reboot the module
 (no boot banner, it kept answering), so the wire is NOT on FPGA 14: a second
 bitstream drives a software-selected MASK of all five spare 2# DB9 lines
@@ -143,9 +151,14 @@ minutes into seconds.
 0. **Which 2# DB9 line is the RST wire?** Not FPGA 14: with the interrupt
    disarmed (`slien 0`) and the FIFO watched, `esprst` produced no boot
    banner and the module kept answering its own address. The mask bitstream
-   (`esprst all`, then `esprst 2/4/8/16`) answers it in one flash; `esprst
-   all -h` holds the lines low for a meter on DB9 contact 3 / the module's
-   RST pin. Then: does a real reset revive a silent module?
+   (md5 `c5bcfa1c…`, NOT flashed) answers it in one flash: `esprst all` then
+   `esprst 2/4/8/16` to bisect, `esprst all -h` holds the lines low for a
+   meter on DB9 contact 3. Then: does a real reset revive a silent module?
+0b. **NAT-inbound reliability is a WiFi-signal problem.** RSSI -80 dBm; big
+   packets are lost (30 % at 1400 B). Options for the user/control session:
+   move the module or its antenna out of the metal case, a better-sited AP,
+   or `set speed 80` on the ESP. On the Kronos side, TCP's retransmission
+   already recovers small transfers; nothing more to fix in the stack.
 1. **Why the ESP's WiFi side goes silent for minutes** (twice after a UART
    push, 2026-09-13 and -14; it self-heals). The "bytes lost while interrupts
    are masked" theory is REFUTED for the death (zero bad frames, zero bytes
@@ -228,13 +241,15 @@ minutes into seconds.
   not explain the death — but it IS the second problem: during a 64 s disk-
   bound `csum` with pings in flight, 14 of 36 incoming frames were corrupted
   (5 bad checksum, 9 short). Two distinct faults, both now measurable.
-- 2026-09-14 (session 2, later) — **TCP in the emulator: first connection
-  ever from this stack to a real socket.** tcp.m port (see Where we are),
-  `slippeer.py` terminates TCP in user space (self-test
-  `test_slippeer_tcp.py`), `tcptest.sh` = one-command end-to-end run;
-  `tget` connected, sent a line, received 72 bytes, closed cleanly, after
-  four 1991 bugs were fixed (runbook 2.7). tcp.cod/tget.cod pushed to the
-  board. ESP reset: FPGA 14 is NOT the wire (no banner, module
+- 2026-09-14 (session 2, later) — **TCP in the emulator, then ON SILICON.**
+  tcp.m port (see Where we are); `slippeer.py` terminates TCP in user space
+  (self-test `test_slippeer_tcp.py`), `tcptest.sh` = one-command end-to-end
+  run; `tget` connected, sent a line, got 72 bytes, closed. Five 1991 bugs
+  fixed (runbook 2.7). On the board: power cycle, one `net`, and `tget show
+  stats`/`show` read the ESP console over TCP -- RSSI -80, 63 KB free, the
+  firmware banner. NAT-inbound is lossy = the marginal WiFi signal (laptop
+  ping to the module: 0 %/0 %/30 % at 56/500/1400 B), not TCP. tcp.cod in
+  /bin, tget.cod in /usr1/c2. `sizeserver.py` sizes the inbound break. ESP reset: FPGA 14 is NOT the wire (no banner, module
   alive through the pulse); `esp_reset` v2 drives a 5-line mask + hold
   (bench 6/6, Quartus 94 % LE, slack +1.34 ns, md5 c5bcfa1c…, not flashed);
   `esprst [mask|all] [-h|-r]`, `slien 0|1`, `slregs` on the board.
