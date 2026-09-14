@@ -148,13 +148,14 @@ minutes into seconds.
   console (`show stats`: RSSI, free heap) has not been read yet.
 
 **Open questions.**
-0. **Which 2# DB9 line is the RST wire?** Not FPGA 14: with the interrupt
-   disarmed (`slien 0`) and the FIFO watched, `esprst` produced no boot
-   banner and the module kept answering its own address. The mask bitstream
-   (md5 `c5bcfa1c…`, NOT flashed) answers it in one flash: `esprst all` then
-   `esprst 2/4/8/16` to bisect, `esprst all -h` holds the lines low for a
-   meter on DB9 contact 3. Then: does a real reset revive a silent module?
-0b. **NAT-inbound reliability is a WiFi-signal problem.** RSSI -80 dBm; big
+0. ~~Which 2# DB9 line is the RST wire?~~ **ANSWERED 2026-09-14: FPGA 12.**
+   The mask bitstream is flashed; bisecting `esprst all` (only FPGA 12
+   produced the boot banner) found it, and a real reset DID revive a silent
+   module -- from a state where 8.8.8.8 gave 0/3 but the module answered its
+   own address, `esprst` rebooted it and it re-associated in ~40-45 s and
+   reached 8.8.8.8 again. `esprst` (no args) now pulses FPGA 12. So contact 3
+   of the 2# DB9 is FPGA 12, not FPGA 14 (the ribbon map was off by one).
+0a. **NAT-inbound reliability is a WiFi-signal problem.** RSSI -80 dBm; big
    packets are lost (30 % at 1400 B). Options for the user/control session:
    move the module or its antenna out of the metal case, a better-sited AP,
    or `set speed 80` on the ESP. On the Kronos side, TCP's retransmission
@@ -249,7 +250,14 @@ minutes into seconds.
   stats`/`show` read the ESP console over TCP -- RSSI -80, 63 KB free, the
   firmware banner. NAT-inbound is lossy = the marginal WiFi signal (laptop
   ping to the module: 0 %/0 %/30 % at 56/500/1400 B), not TCP. tcp.cod in
-  /bin, tget.cod in /usr1/c2. `sizeserver.py` sizes the inbound break. ESP reset: FPGA 14 is NOT the wire (no banner, module
+  /bin, tget.cod in /usr1/c2. `sizeserver.py` sizes the inbound break.
+- 2026-09-14 (session 2, user flashed the mask bitstream) — **the ESP RST
+  wire is FPGA 12** (bisected `esprst all`: only FPGA 12 gave the 316-byte
+  boot-banner overrun; 14/13/15/16 nothing). A reset REVIVED a silent module:
+  from 0/3 to 8.8.8.8 with the module still answering its own address,
+  `esprst` rebooted it, it re-associated in ~45 s (RSSI -78) and reached
+  8.8.8.8 at 4/6. `esprst` now defaults to FPGA 12 (pushed). The software ESP
+  reset the user asked for is done, end to end, on silicon. ESP reset: FPGA 14 is NOT the wire (no banner, module
   alive through the pulse); `esp_reset` v2 drives a 5-line mask + hold
   (bench 6/6, Quartus 94 % LE, slack +1.34 ns, md5 c5bcfa1c…, not flashed);
   `esprst [mask|all] [-h|-r]`, `slien 0|1`, `slregs` on the board.

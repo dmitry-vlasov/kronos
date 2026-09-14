@@ -302,17 +302,20 @@ weak pull-ups on, so an absent module reads as a clean NACK): `src/i2c_rtc.vhdl`
 polls the DS3231 once a second and its reading feeds the io2 `gettime` in
 `src/sd_disk_controller.vhdl`. They are no longer spare pins.
 
-**FPGA 12, 13, 14, 15, 16 are CLAIMED too (2026-09-14): `esp_rst[4:0]`.**
-The ESP-01S module's RST pin is soldered to contact 3 of the rear 2# DB9. By
-the ribbon convention above that would be P9 pin 5 = FPGA 14 through R20 --
-but a 20 ms low pulse on FPGA 14 (first `esprst`, 2026-09-14 bitstream) did
-NOT reboot the module (no boot banner on the SLIP UART, the module kept
-answering), so that row of the table is WRONG or the wire sits elsewhere.
-`src/esp_reset.vhdl` therefore drives a software-selected MASK of all five
-spare lines (bit0 FPGA 14, 1 = 12, 2 = 13, 3 = 15, 4 = 16), open drain, on a
-write to I/O 0x0F4, pulse or hold: `esprst all` reboots the module whichever
-line the wire is on, `esprst 2` / `4` / `8` / `16` bisects, `esprst all -h`
-holds the lines low for a meter. The measured mapping goes here once known.
+**FPGA 12 is the ESP RST wire (MEASURED 2026-09-14).** The ESP-01S module's
+RST pin is soldered to contact 3 of the rear 2# DB9. The ribbon convention
+above put that at FPGA 14, but a pulse on FPGA 14 rebooted nothing. Driving a
+mask of all five spare lines (`src/esp_reset.vhdl`, I/O 0x0F4) and bisecting
+(`esprst all` then one mask at a time, watching the ESP's boot banner arrive
+as a FIFO overrun on the SLIP UART) showed that **only FPGA 12 reboots the
+module** -- 14, 13, 15, 16 do nothing. So contact 3 of the 2# DB9 is FPGA 12
+(the row this table gave as DB9 pin 2), not FPGA 14; the ribbon map is off by
+one position for this connector. A 20 ms open-drain low pulse on FPGA 12
+reboots the ESP, which then re-associates in ~40-45 s at RSSI ~-78 and reaches
+the Internet again -- confirmed on 2026-09-14 from a silent-radio state.
+`src/esp_reset.vhdl` keeps the full 5-line mask (harmless; unconnected
+contacts just get pulled low); `esprst` with no argument now targets FPGA 12.
+FPGA 13, 15, 16 (2# DB9 contacts 7, 8, 4) remain free.
 
 Alternatives, if ever rebuilt: the 2# DB9 outside the case, or the expansion
 card once it exists.

@@ -10,9 +10,11 @@ MODULE esprst; (* reboot the ESP-01S WiFi module from the Kronos  --  2026-09-14
      bit 0 = FPGA 14    bit 1 = FPGA 12    bit 2 = FPGA 13
      bit 3 = FPGA 15    bit 4 = FPGA 16          (bit 8 = hold, see -h)
 
-     esprst            -- pulse FPGA 14 (mask 1), wait for the pulse to end
-     esprst all        -- pulse all five lines: does the module reboot at all?
-     esprst 4          -- pulse the line(s) of mask 4 (= FPGA 13): bisect
+     esprst            -- pulse FPGA 12 (mask 2): the RST wire, found 2026-09-14
+                          by bisecting `esprst all` (only FPGA 12 rebooted the
+                          module), wait for the pulse to end
+     esprst all        -- pulse all five lines
+     esprst 1          -- pulse the line(s) of a given mask (bit0 = FPGA 14 ...)
      esprst all -h     -- HOLD the lines low until `esprst -r` (meter: 0 V on
                           the DB9 contact / the module's RST pin)
      esprst -r         -- release
@@ -51,7 +53,7 @@ BEGIN
   IF arg.flag('-','r') THEN
     out(R_RST,0); std.print('esprst: released\n'); HALT
   END;
-  mask:=1;
+  mask:=2;                             (* FPGA 12: the measured RST wire *)
   IF HIGH(arg.words)>=0 THEN
     IF arg.words[0]="all" THEN mask:=1Fh
     ELSE

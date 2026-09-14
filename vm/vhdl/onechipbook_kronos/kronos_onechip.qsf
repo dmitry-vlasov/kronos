@@ -163,8 +163,9 @@ set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to esp_rxd
 # OPEN DRAIN: esp_reset drives '0' or 'Z'; the module has its own pull-up on
 # RST. The weak pull-up only keeps the pin defined if no module is fitted.
 # The first pulse on FPGA 14 produced no boot banner (2026-09-14), so the
-# register now drives a MASK over all five spare 2# DB9 lines and the wire is
-# found from the shell (`esprst all`, then bisect) instead of by reflashing.
+# register drives a MASK over all five spare 2# DB9 lines; bisecting from the
+# shell (`esprst all`, then one mask at a time) found the wire = FPGA 12
+# (esp_rst[1]). The mask stays (harmless), `esprst` defaults to FPGA 12.
 set_location_assignment PIN_14 -to esp_rst[0]
 set_location_assignment PIN_12 -to esp_rst[1]
 set_location_assignment PIN_13 -to esp_rst[2]
