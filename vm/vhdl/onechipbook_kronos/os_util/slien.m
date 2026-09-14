@@ -21,9 +21,25 @@ PROCEDURE out(reg,val: INTEGER);        CODE 91h END out;
 
 CONST RCSR = 0F0h;
 
+PROCEDURE helpwanted(): BOOLEAN;
+  VAR i: INTEGER;
+BEGIN
+  IF arg.flag('-','-') THEN RETURN TRUE END;
+  FOR i:=0 TO HIGH(arg.words) DO IF arg.words[i]="help" THEN RETURN TRUE END END;
+  RETURN FALSE
+END helpwanted;
+
+PROCEDURE usage;
+BEGIN
+  std.print('slien 0|1   -- disarm/arm the ESP UART receive interrupt\n');
+  std.print('  0  disarm: NETslip stops receiving; polled tools (slping) can read\n');
+  std.print('  1  arm again (NETslip does this at start)\n')
+END usage;
+
 VAR v,pos: INTEGER; ok: BOOLEAN;
 
 BEGIN
+  IF helpwanted() THEN usage; HALT END;
   IF HIGH(arg.words)#0 THEN
     std.print('usage: slien 0|1      (RCSR now %$2h)\n', inp(RCSR) MOD 256); HALT
   END;

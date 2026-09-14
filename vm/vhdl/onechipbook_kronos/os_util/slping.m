@@ -2,7 +2,6 @@ MODULE slping; (* SLIP ICMP echo over the ESP link UART -- proves the link *)
 
 IMPORT std: Terminal;
 IMPORT arg: tskArgs;
-IMPORT str: Strings;
 
 (* The Kronos generic I/O ops, as sleeptime/rtcset use them. The FPGA decodes
    0x0F0-0x0F3 as a SECOND dl11_console (OneChipBook.vhdl), wired to the ESP-01S
@@ -28,6 +27,58 @@ CONST
   (* the link subnet esp_slip_router serves; the same pair tools/esptest.py uses *)
   SRC0=192; SRC1=168; SRC2=240; SRC3=2;    (* Kronos *)
   DST0=192; DST1=168; DST2=240; DST3=1;    (* the ESP, unless overridden *)
+
+
+(* ---- standard dotted address parser, added 2026-09-14 ---------------------
+   parseaddr("1.2.3.4" or "1.2.3.4:port") gives the 32-bit address and, when
+   present, the port (else port=-1). Replaces the old a= b= c= d= p= form.    *)
+PROCEDURE parseaddr(VAL w: ARRAY OF CHAR; VAR addr,port: INTEGER): BOOLEAN;
+  VAR i,oct,val,nd: INTEGER; bb: ARRAY [0..3] OF INTEGER;
+BEGIN
+  port:=-1; i:=0;
+  FOR oct:=0 TO 3 DO
+    val:=0; nd:=0;
+    WHILE (ORD(w[i])>=30h) & (ORD(w[i])<=39h) DO
+      val:=val*10+(ORD(w[i])-30h); INC(nd); INC(i);
+      IF val>255 THEN RETURN FALSE END
+    END;
+    IF nd=0 THEN RETURN FALSE END;
+    bb[oct]:=val;
+    IF oct<3 THEN IF ORD(w[i])#2Eh THEN RETURN FALSE END; INC(i) END
+  END;
+  IF ORD(w[i])=3Ah THEN                            (* ':' port *)
+    INC(i); val:=0; nd:=0;
+    WHILE (ORD(w[i])>=30h) & (ORD(w[i])<=39h) DO
+      val:=val*10+(ORD(w[i])-30h); INC(nd); INC(i);
+      IF val>0FFFFh THEN RETURN FALSE END
+    END;
+    IF nd=0 THEN RETURN FALSE END;
+    port:=val
+  END;
+  IF ORD(w[i])#0 THEN RETURN FALSE END;
+  addr:=INTEGER((BITSET(bb[0])<<24)+(BITSET(bb[1])<<16)+(BITSET(bb[2])<<8)+BITSET(bb[3]));
+  RETURN TRUE
+END parseaddr;
+
+PROCEDURE ipbyte(x,i: INTEGER): INTEGER;
+BEGIN RETURN INTEGER( (BITSET(x)>>(8*i)) * {0..7} ) END ipbyte;
+
+PROCEDURE helpwanted(): BOOLEAN;
+  VAR i: INTEGER;
+BEGIN
+  IF arg.flag('-','-') THEN RETURN TRUE END;
+  FOR i:=0 TO HIGH(arg.words) DO IF arg.words[i]="help" THEN RETURN TRUE END END;
+  RETURN FALSE
+END helpwanted;
+
+PROCEDURE usage;
+BEGIN
+  std.print('slping [<ip>] [n=COUNT]   -- ICMP echo POLLED over the ESP UART\n');
+  std.print('  <ip>  dotted (default 192.168.240.1, the ESP); 8.8.8.8 goes via NAT\n');
+  std.print('  n=    how many (default 4)\n');
+  std.print('Diagnostic: bypasses NETslip and the IP layer (no `net` needed), so it\n');
+  std.print('works beside a NETslip ghost or with the rx interrupt off (slien 0).\n')
+END usage;
 
 VAR dst: ARRAY [0..3] OF INTEGER;     (* destination, default = the ESP *)
     pkt: ARRAY [0..127] OF INTEGER;   (* one byte per element, 0..255 *)
@@ -125,17 +176,18 @@ BEGIN
   END
 END recv;
 
-VAR i,n,seq,got,pos: INTEGER; ok: BOOLEAN;
+VAR i,n,seq,got,addr,pport: INTEGER;
 BEGIN
+  IF helpwanted() THEN usage; HALT END;
   dst[0]:=DST0; dst[1]:=DST1; dst[2]:=DST2; dst[3]:=DST3;
   IF NOT arg.number("n",n) THEN n:=4 END;
-  (* four positional octets override the destination, so the ESP's NAT can be
-     exercised: `slping 8 8 8 8` leaves the link subnet entirely. *)
-  IF HIGH(arg.words)>=3 THEN
-    FOR i:=0 TO 3 DO
-      pos:=0; str.iscan(dst[i],arg.words[i],pos,ok);
-      IF NOT ok THEN std.print('slping: bad octet "%s"\n',arg.words[i]); HALT(1) END
-    END
+  (* a dotted address overrides the destination, so the ESP's NAT can be
+     exercised: `slping 8.8.8.8` leaves the link subnet entirely. *)
+  IF HIGH(arg.words)>=0 THEN
+    IF NOT parseaddr(arg.words[0],addr,pport) THEN
+      std.print('slping: "%s" is not a dotted IP address (try --help)\n',arg.words[0]); HALT(1)
+    END;
+    FOR i:=0 TO 3 DO dst[i]:=ipbyte(addr,3-i) END
   END;
   std.print('SLIP ping %d.%d.%d.%d -> %d.%d.%d.%d on the ESP link UART\n',
             SRC0,SRC1,SRC2,SRC3,dst[0],dst[1],dst[2],dst[3]);

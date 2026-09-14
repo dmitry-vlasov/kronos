@@ -18,9 +18,25 @@ PROCEDURE inp(reg: INTEGER): INTEGER;   CODE 90h END inp;
 
 CONST RCSR = 0F0h;  RBUF = 0F1h;  XCSR = 0F2h;
 
+PROCEDURE helpwanted(): BOOLEAN;
+  VAR i: INTEGER;
+BEGIN
+  IF arg.flag('-','-') THEN RETURN TRUE END;
+  FOR i:=0 TO HIGH(arg.words) DO IF arg.words[i]="help" THEN RETURN TRUE END END;
+  RETURN FALSE
+END helpwanted;
+
+PROCEDURE usage;
+BEGIN
+  std.print('slregs [-r]   -- peek the ESP UART registers (RCSR/XCSR)\n');
+  std.print('  40h = armed, nothing pending; C0h = a byte waits unread\n');
+  std.print('  -r   also drain RBUF (STEALS bytes from NETslip)\n')
+END usage;
+
 VAR i,n,b: INTEGER;
 
 BEGIN
+  IF helpwanted() THEN usage; HALT END;
   std.print('RCSR=%$2h XCSR=%$2h', inp(RCSR) MOD 256, inp(XCSR) MOD 256);
   FOR i:=0 TO 300000 DO END;
   std.print('   after a pause: RCSR=%$2h XCSR=%$2h\n', inp(RCSR) MOD 256, inp(XCSR) MOD 256);

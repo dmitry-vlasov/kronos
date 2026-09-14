@@ -1,6 +1,7 @@
 MODULE tget; (* the first TCP client: connect, say a line, print the answer  --  2026-09-14 *)
 
-(* tget [a=192 b=168 c=240 d=1] [p=7777] [t=ticks] [g=ticks] [words of a line to send]
+(* tget [<ip>[:port]] [t=ticks] [g=ticks] [words of a line to send]
+   Address defaults to 192.168.240.1:7777 (the ESP router's console).
 
    Opens a TCP session to a.b.c.d:p through the kernel's ip and the tcp
    module (instantiated in THIS task, as udp is for ntp), sends the words
@@ -41,8 +42,8 @@ TYPE WORD = SYSTEM.WORD;
 CONST BUFSZ = 1024;
 
 VAR sig    : os.signal_rec;
-    a,b,c,d: INTEGER;
-    port,t : INTEGER;
+    addr,port,pport,first: INTEGER;
+    t      : INTEGER;
     line   : ARRAY [0..255] OF CHAR;
     n,i,k  : INTEGER;
     rcall,rsend,rrecv,rclose: tcp.request;
@@ -57,6 +58,55 @@ PROCEDURE adr(a,b,c,d: INTEGER): INTEGER;
 BEGIN
   RETURN INTEGER( (BITSET(a)<<24) + (BITSET(b)<<16) + (BITSET(c)<<8) + BITSET(d) )
 END adr;
+
+(* ---- standard dotted address parser, added 2026-09-14 ---------------------
+   parseaddr("1.2.3.4" or "1.2.3.4:port") gives the 32-bit address and, when
+   present, the port (else port=-1). Replaces the old a= b= c= d= p= form.    *)
+PROCEDURE parseaddr(VAL w: ARRAY OF CHAR; VAR addr,port: INTEGER): BOOLEAN;
+  VAR i,oct,val,nd: INTEGER; bb: ARRAY [0..3] OF INTEGER;
+BEGIN
+  port:=-1; i:=0;
+  FOR oct:=0 TO 3 DO
+    val:=0; nd:=0;
+    WHILE (ORD(w[i])>=30h) & (ORD(w[i])<=39h) DO
+      val:=val*10+(ORD(w[i])-30h); INC(nd); INC(i);
+      IF val>255 THEN RETURN FALSE END
+    END;
+    IF nd=0 THEN RETURN FALSE END;
+    bb[oct]:=val;
+    IF oct<3 THEN IF ORD(w[i])#2Eh THEN RETURN FALSE END; INC(i) END
+  END;
+  IF ORD(w[i])=3Ah THEN                            (* ':' port *)
+    INC(i); val:=0; nd:=0;
+    WHILE (ORD(w[i])>=30h) & (ORD(w[i])<=39h) DO
+      val:=val*10+(ORD(w[i])-30h); INC(nd); INC(i);
+      IF val>0FFFFh THEN RETURN FALSE END
+    END;
+    IF nd=0 THEN RETURN FALSE END;
+    port:=val
+  END;
+  IF ORD(w[i])#0 THEN RETURN FALSE END;
+  addr:=INTEGER((BITSET(bb[0])<<24)+(BITSET(bb[1])<<16)+(BITSET(bb[2])<<8)+BITSET(bb[3]));
+  RETURN TRUE
+END parseaddr;
+
+PROCEDURE ipbyte(x,i: INTEGER): INTEGER;
+BEGIN RETURN INTEGER( (BITSET(x)>>(8*i)) * {0..7} ) END ipbyte;
+
+PROCEDURE usage;
+BEGIN
+  tty.print('tget [<ip>[:port]] [t=TICKS] [g=TICKS] [words...]   -- TCP client\n');
+  tty.print('  <ip>[:port]  server, dotted (default 192.168.240.1:7777, the ESP)\n');
+  tty.print('  words...     a line to send after connecting; end with | for a\n');
+  tty.print('               trailing blank line (HTTP: GET / HTTP/1.0 |)\n');
+  tty.print('  t=TICKS      give up after this many ticks (50/s) of silence (def 500)\n');
+  tty.print('  g=TICKS      wait this long for the greeting first (def 50)\n');
+  tty.print('Examples:  tget show stats            (the ESP console)\n');
+  tty.print('           tget 8.8.8.8:53            (connect only)\n');
+  tty.print('           tget t=400 scan           (the ESP WiFi scan is slow)\n');
+  tty.print('`net` must have run first. Note: a bare `help` argument is sent to the\n');
+  tty.print('server as a command; use --help for this message.\n')
+END usage;
 
 PROCEDURE ondone(w: WORD);
 BEGIN os.send(sig) END ondone;
@@ -113,18 +163,21 @@ BEGIN
 END closeit;
 
 BEGIN
-  IF NOT arg.number("a",a) THEN a:=192 END;
-  IF NOT arg.number("b",b) THEN b:=168 END;
-  IF NOT arg.number("c",c) THEN c:=240 END;
-  IF NOT arg.number("d",d) THEN d:=1   END;
-  IF NOT arg.number("p",port) THEN port:=7777 END;
+  IF arg.flag('-','-') THEN usage; HALT END;    (* --help; bare `help` is sent on *)
   IF NOT arg.number("t",t) THEN t:=500 END;
   IF NOT arg.number("g",gt) THEN gt:=50 END;    (* greeting wait, ticks *)
 
-  (* the line to send = the positional words, space-separated *)
+  (* first word, if it is a dotted address, is the server; the rest is the line *)
+  addr:=adr(192,168,240,1); port:=7777; first:=0;
+  IF HIGH(arg.words)>=0 THEN
+    IF parseaddr(arg.words[0],addr,pport) THEN
+      IF pport>0 THEN port:=pport END;
+      first:=1
+    END
+  END;
   n:=0;
-  FOR k:=0 TO HIGH(arg.words) DO
-    IF (k>0) & (n<HIGH(line)-2) THEN line[n]:=' '; INC(n) END;
+  FOR k:=first TO HIGH(arg.words) DO
+    IF (k>first) & (n<HIGH(line)-2) THEN line[n]:=' '; INC(n) END;
     i:=0;
     WHILE (arg.words[k][i]#0c) & (n<HIGH(line)-4) DO line[n]:=arg.words[k][i]; INC(n); INC(i) END
   END;
@@ -141,14 +194,15 @@ BEGIN
   rcall.op   :=tcp._callses;
   rcall.lnid :=20000 + os.timer MOD 10000;     (* a fresh local port each run *)
   rcall.rnid :=port;
-  rcall.radr :=adr(a,b,c,d);
+  rcall.radr :=addr;
   rcall.ibsz :=4096;                           (* receive window *)
   rcall.ipbsz:=16;                             (* pushes remembered *)
   rcall.event:=onevent; rcall.eobj:=0;
   rcall.tout :=0;                              (* no per-request timer: it would kill the session *)
   rcall.done :=ondone; rcall.obj:=0;
   rcall.len  :=0; rcall.mode:={};
-  tty.print('tget: %d.%d.%d.%d:%d from port %d\n',a,b,c,d,port,rcall.lnid);
+  tty.print('tget: %d.%d.%d.%d:%d from port %d\n',
+            ipbyte(addr,3),ipbyte(addr,2),ipbyte(addr,1),ipbyte(addr,0),port,rcall.lnid);
   tcp.doio(rcall);
   IF rcall.res#err.ok THEN tty.print('tget: call: %d\n',rcall.res); HALT(rcall.res) END;
   IF NOT waitsig(t) THEN

@@ -18,7 +18,8 @@ MODULE slnet; (* bind the IP layer to the SLIP link  --  2026-09-12 *)
    Run once per boot, after `NETslip csr=... trap=... &` has said `sl0 up`:
 
      slnet                     -- defaults above
-     slnet a=10 b=0 c=0 d=2    -- another address (net and path follow) *)
+     slnet 10.0.0.2            -- another host address (net and path follow)
+     slnet --help                                                        *)
 
 IMPORT  SYSTEM;
 IMPORT  err: defErrors;
@@ -31,20 +32,73 @@ BEGIN
   RETURN INTEGER( (BITSET(a)<<24) + (BITSET(b)<<16) + (BITSET(c)<<8) + BITSET(d) )
 END adr;
 
-VAR a,b,c,d: INTEGER;
-    me,n,h : INTEGER;
+(* ---- standard dotted address + --help, added 2026-09-14 -------------------
+   parseaddr("1.2.3.4" or "1.2.3.4:port") gives the 32-bit address and, when
+   present, the port (else port=-1). It replaces the old a= b= c= d= p= form. *)
+PROCEDURE parseaddr(VAL w: ARRAY OF CHAR; VAR addr,port: INTEGER): BOOLEAN;
+  VAR i,oct,val,nd: INTEGER; bb: ARRAY [0..3] OF INTEGER;
+BEGIN
+  port:=-1; i:=0;
+  FOR oct:=0 TO 3 DO
+    val:=0; nd:=0;
+    WHILE (ORD(w[i])>=30h) & (ORD(w[i])<=39h) DO
+      val:=val*10+(ORD(w[i])-30h); INC(nd); INC(i);
+      IF val>255 THEN RETURN FALSE END
+    END;
+    IF nd=0 THEN RETURN FALSE END;
+    bb[oct]:=val;
+    IF oct<3 THEN IF ORD(w[i])#2Eh THEN RETURN FALSE END; INC(i) END
+  END;
+  IF ORD(w[i])=3Ah THEN                            (* ':' port *)
+    INC(i); val:=0; nd:=0;
+    WHILE (ORD(w[i])>=30h) & (ORD(w[i])<=39h) DO
+      val:=val*10+(ORD(w[i])-30h); INC(nd); INC(i);
+      IF val>0FFFFh THEN RETURN FALSE END
+    END;
+    IF nd=0 THEN RETURN FALSE END;
+    port:=val
+  END;
+  IF ORD(w[i])#0 THEN RETURN FALSE END;
+  addr:=INTEGER((BITSET(bb[0])<<24)+(BITSET(bb[1])<<16)+(BITSET(bb[2])<<8)+BITSET(bb[3]));
+  RETURN TRUE
+END parseaddr;
+
+PROCEDURE ipbyte(x,i: INTEGER): INTEGER;
+BEGIN RETURN INTEGER( (BITSET(x)>>(8*i)) * {0..7} ) END ipbyte;
+
+PROCEDURE helpwanted(): BOOLEAN;   (* --help (any --x), or a bare `help` word *)
+  VAR i: INTEGER;
+BEGIN
+  IF arg.flag('-','-') THEN RETURN TRUE END;
+  FOR i:=0 TO HIGH(arg.words) DO
+    IF arg.words[i]="help" THEN RETURN TRUE END
+  END;
+  RETURN FALSE
+END helpwanted;
+
+PROCEDURE usage;
+BEGIN
+  tty.print('slnet [<ip>]   -- bind the IP layer to the SLIP link (once per boot)\n');
+  tty.print('  <ip>  this host address, dotted (default 192.168.240.2)\n');
+  tty.print('Run after `NETslip ... &`; `net` does both plus ntp.\n')
+END usage;
+
+VAR me,n,h,pport: INTEGER;
     r      : INTEGER;
     hosts  : ARRAY [0..0] OF ip.range;
     nets   : ARRAY [0..0] OF ip.range;
 
 BEGIN
-  IF NOT arg.number("a",a) THEN a:=192 END;
-  IF NOT arg.number("b",b) THEN b:=168 END;
-  IF NOT arg.number("c",c) THEN c:=240 END;
-  IF NOT arg.number("d",d) THEN d:=2   END;
-  me:=adr(a,b,c,d);
+  IF helpwanted() THEN usage; HALT END;
+  me:=adr(192,168,240,2);
+  IF HIGH(arg.words)>=0 THEN
+    IF NOT parseaddr(arg.words[0],me,pport) THEN
+      tty.print('slnet: "%s" is not a dotted IP address (try --help)\n',arg.words[0]); HALT(1)
+    END
+  END;
   IF NOT ip.unpackadr(me,n,h) THEN
-    tty.print('slnet: %d.%d.%d.%d is not a class A/B/C address\n',a,b,c,d); HALT(1)
+    tty.print('slnet: %d.%d.%d.%d is not a class A/B/C address\n',
+              ipbyte(me,3),ipbyte(me,2),ipbyte(me,1),ipbyte(me,0)); HALT(1)
   END;
   r:=ip.sethost(me);
   IF r=err.duplicate THEN
@@ -59,5 +113,5 @@ BEGIN
   r:=ip.definepath(n,1,nets);
   IF r#err.ok THEN tty.print('slnet: definepath: %d\n',r); HALT(r) END;
   tty.print('slnet: host %d.%d.%d.%d (net %Xh host %d), sl0 = hosts 1..254, all other nets via host 1\n',
-            a,b,c,d,n,h)
+            ipbyte(me,3),ipbyte(me,2),ipbyte(me,1),ipbyte(me,0),n,h)
 END slnet.

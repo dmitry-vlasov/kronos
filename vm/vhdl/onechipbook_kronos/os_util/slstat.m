@@ -49,6 +49,20 @@ TYPE STATS = POINTER TO stats;
                nbuf  : INTEGER
              END;
 
+PROCEDURE helpwanted(): BOOLEAN;
+  VAR i: INTEGER;
+BEGIN
+  IF arg.flag('-','-') THEN RETURN TRUE END;
+  FOR i:=0 TO HIGH(arg.words) DO IF arg.words[i]="help" THEN RETURN TRUE END END;
+  RETURN FALSE
+END helpwanted;
+
+PROCEDURE usage;
+BEGIN
+  std.print('slstat [-c]   -- SLIP link counters (NETslip + the UART FIFO)\n');
+  std.print('  -c   clear the counters after printing\n')
+END usage;
+
 VAR d : drv.REFDOIO;
     r : drv.request;
     st: stats;
@@ -57,6 +71,7 @@ VAR d : drv.REFDOIO;
     ovr,hwm,fill: INTEGER;
 
 BEGIN
+  IF helpwanted() THEN usage; HALT END;
   clr:=arg.flag('-','c');
   res:=drv.open("sl0",d);
   IF res#err.ok THEN

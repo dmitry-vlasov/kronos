@@ -38,6 +38,26 @@ PROCEDURE out(reg,val: INTEGER);        CODE 91h END out;
 CONST R_RST = 0F4h;
       HOLD  = 100h;
 
+PROCEDURE helpwanted(): BOOLEAN;
+  VAR i: INTEGER;
+BEGIN
+  IF arg.flag('-','-') THEN RETURN TRUE END;
+  FOR i:=0 TO HIGH(arg.words) DO IF arg.words[i]="help" THEN RETURN TRUE END END;
+  RETURN FALSE
+END helpwanted;
+
+PROCEDURE usage;
+BEGIN
+  std.print('esprst [MASK|all] [-h] [-r]   -- reboot the ESP-01S over its RST wire\n');
+  std.print('  (no arg)  pulse FPGA 12 (the RST wire) low 20 ms -> the module reboots\n');
+  std.print('  all       pulse all five spare 2# DB9 lines (bit0 FPGA14,1=12,2=13,3=15,4=16)\n');
+  std.print('  MASK      pulse a chosen 1..31 mask (for finding the wire again)\n');
+  std.print('  -h        HOLD the lines low until `esprst -r` (for a meter)\n');
+  std.print('  -r        release a hold\n');
+  std.print('Use it when the link goes silent (8.8.8.8 stops, the module still\n');
+  std.print('pings its own 192.168.240.1); it re-associates in ~40 s.\n')
+END usage;
+
 VAR i,mask,pos,v: INTEGER; seen,ok: BOOLEAN;
 
 PROCEDURE pins(m: INTEGER);
@@ -50,6 +70,7 @@ BEGIN
 END pins;
 
 BEGIN
+  IF helpwanted() THEN usage; HALT END;
   IF arg.flag('-','r') THEN
     out(R_RST,0); std.print('esprst: released\n'); HALT
   END;

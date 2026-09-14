@@ -7,7 +7,7 @@ MODULE ntp; (* the first request from a Kronos to a server: SNTP over UDP  --  2
    and `slnet` first.
 
      ntp                          -- time.google.com (216.239.35.0)
-     ntp a=... b=... c=... d=...  -- another server
+     ntp 132.163.97.1             -- another NTP server (dotted)
      ntp -s                       -- also set the OS clock (emulator; on the
                                      board XD re-plants it from the RTC)
      ntp -r tz=2                  -- board: write the DS3231 through the FPGA's
@@ -54,6 +54,60 @@ PROCEDURE out(reg,val: INTEGER); CODE 91h END out;   (* io1, as rtcset/sleeptime
 PROCEDURE bcd(n: INTEGER): INTEGER;
 BEGIN RETURN (n DIV 10) * 16 + n MOD 10 END bcd;
 
+(* ---- standard dotted address + --help, added 2026-09-14 -------------------
+   parseaddr("1.2.3.4" or "1.2.3.4:port") gives the 32-bit address and, when
+   present, the port (else port=-1). It replaces the old a= b= c= d= p= form. *)
+PROCEDURE parseaddr(VAL w: ARRAY OF CHAR; VAR addr,port: INTEGER): BOOLEAN;
+  VAR i,oct,val,nd: INTEGER; bb: ARRAY [0..3] OF INTEGER;
+BEGIN
+  port:=-1; i:=0;
+  FOR oct:=0 TO 3 DO
+    val:=0; nd:=0;
+    WHILE (ORD(w[i])>=30h) & (ORD(w[i])<=39h) DO
+      val:=val*10+(ORD(w[i])-30h); INC(nd); INC(i);
+      IF val>255 THEN RETURN FALSE END
+    END;
+    IF nd=0 THEN RETURN FALSE END;
+    bb[oct]:=val;
+    IF oct<3 THEN IF ORD(w[i])#2Eh THEN RETURN FALSE END; INC(i) END
+  END;
+  IF ORD(w[i])=3Ah THEN                            (* ':' port *)
+    INC(i); val:=0; nd:=0;
+    WHILE (ORD(w[i])>=30h) & (ORD(w[i])<=39h) DO
+      val:=val*10+(ORD(w[i])-30h); INC(nd); INC(i);
+      IF val>0FFFFh THEN RETURN FALSE END
+    END;
+    IF nd=0 THEN RETURN FALSE END;
+    port:=val
+  END;
+  IF ORD(w[i])#0 THEN RETURN FALSE END;
+  addr:=INTEGER((BITSET(bb[0])<<24)+(BITSET(bb[1])<<16)+(BITSET(bb[2])<<8)+BITSET(bb[3]));
+  RETURN TRUE
+END parseaddr;
+
+PROCEDURE ipbyte(x,i: INTEGER): INTEGER;
+BEGIN RETURN INTEGER( (BITSET(x)>>(8*i)) * {0..7} ) END ipbyte;
+
+PROCEDURE helpwanted(): BOOLEAN;   (* --help (any --x), or a bare `help` word *)
+  VAR i: INTEGER;
+BEGIN
+  IF arg.flag('-','-') THEN RETURN TRUE END;
+  FOR i:=0 TO HIGH(arg.words) DO
+    IF arg.words[i]="help" THEN RETURN TRUE END
+  END;
+  RETURN FALSE
+END helpwanted;
+
+PROCEDURE usage;
+BEGIN
+  tty.print('ntp [<ip>] [tz=HOURS] [-s] [-r]   -- SNTP, print the time\n');
+  tty.print('  <ip>  NTP server, dotted (default 216.239.35.0, time.google.com)\n');
+  tty.print('  tz=   hours east of UTC to add (default 0)\n');
+  tty.print('  -s    also set the OS clock (emulator)\n');
+  tty.print('  -r    also set the board RTC (survives across a disk access)\n');
+  tty.print('Run `net` first.\n')
+END usage;
+
 PROCEDURE sent(o: SYSTEM.WORD);   (* not `done`: inside WITH that name is the request's field *)
 BEGIN os.send(dsg) END sent;
 
@@ -88,15 +142,18 @@ BEGIN
   IF m<=2 THEN INC(y) END
 END civil;
 
-VAR a,b,c,d,i,res,unix,y,mo,dd,hh,mm,ss,tz: INTEGER;
+VAR i,res,unix,y,mo,dd,hh,mm,ss,tz,server,pport: INTEGER;
     s: BITSET;
 
 BEGIN
-  IF NOT arg.number("a",a) THEN a:=216 END;
-  IF NOT arg.number("b",b) THEN b:=239 END;
-  IF NOT arg.number("c",c) THEN c:=35  END;
-  IF NOT arg.number("d",d) THEN d:=0   END;
+  IF helpwanted() THEN usage; HALT END;
   IF NOT arg.number("tz",tz) THEN tz:=0 END;
+  server:=adr(216,239,35,0);
+  IF HIGH(arg.words)>=0 THEN
+    IF NOT parseaddr(arg.words[0],server,pport) THEN
+      tty.print('ntp: "%s" is not a dotted IP address (try --help)\n',arg.words[0]); HALT(1)
+    END
+  END;
   os.ini_signal(sg ,{},0);
   os.ini_signal(dsg,{},0);
   res:=udp.install(PORT,input,NIL);
@@ -104,12 +161,13 @@ BEGIN
   FOR i:=0 TO NLEN-1 DO req[i]:=0c END;
   req[0]:=CHAR(1Bh);                         (* LI 0, VN 3, mode 3 (client) *)
   WITH r DO
-    dst:=adr(a,b,c,d); dprt:=NTPPORT; sprt:=PORT;
+    dst:=server; dprt:=NTPPORT; sprt:=PORT;
     buf.buf:=SYSTEM.ADR(req); buf.pos:=0; buf.len:=NLEN; buf.next:=NIL;
     len:=NLEN; tout:=3000; done:=sent; obj:=NIL
   END;
   got:=FALSE;
-  tty.print('ntp: asking %d.%d.%d.%d:%d from port %d\n',a,b,c,d,NTPPORT,PORT);
+  tty.print('ntp: asking %d.%d.%d.%d:%d from port %d\n',
+            ipbyte(server,3),ipbyte(server,2),ipbyte(server,1),ipbyte(server,0),NTPPORT,PORT);
   res:=udp.transmit(r);
   IF res#err.ok THEN tty.print('ntp: udp.transmit: %d\n',res); res:=udp.remove(PORT); HALT(res) END;
   res:=os.wait_del(50,dsg);

@@ -168,3 +168,33 @@ instead of tcp's per-request timeout, which would tear the session down.
 `esprst` now takes a MASK of the five spare 2# DB9 lines (bit0 FPGA 14, 1 =
 12, 2 = 13, 3 = 15, 4 = 16), `all`, `-h` (hold until `esprst -r`): the RST
 wire is not on FPGA 14 and is found from the shell with the mask bitstream.
+
+## Uniform CLI (2026-09-14): --help and dotted IP addresses
+
+Every net tool takes `--help` (prints a usage summary and exits) and the ones
+that take an address now use standard dotted notation instead of the old
+`a= b= c= d= p=` form:
+
+```
+tget [<ip>[:port]] [t=TICKS] [g=TICKS] [words...]   # default 192.168.240.1:7777
+ipping [<ip>] [n=COUNT]                             # default 192.168.240.1
+ntp    [<ip>] [tz=HOURS] [-s] [-r]                  # default 216.239.35.0
+slnet  [<ip>]                                       # default 192.168.240.2
+slping [<ip>] [n=COUNT]                             # polled; default 192.168.240.1
+```
+
+Examples: `ipping 8.8.8.8`, `tget 8.8.8.8:53`, `tget show stats`,
+`ntp 132.163.97.1 tz=2 -r`. A bare `help` word shows the usage for every tool
+EXCEPT `tget`, where `help` is forwarded to the server as a command (the ESP
+console has its own `help`); use `tget --help` for tget's own usage.
+
+The `t` and `g` parameters of `tget`: `t` is the idle timeout -- how many OS
+ticks (50 per second) of silence before it stops waiting and closes (default
+500 = 10 s). `g` is how long it waits for the server's opening greeting before
+it sends your line (default 50 = 1 s). A slow server such as the ESP's `scan`
+(several seconds of channel hopping before it answers) needs a larger `t`,
+e.g. `tget t=400 scan`; `g` rarely needs changing.
+
+The parser lives inline in each tool (`parseaddr`); `--help` is detected as
+`arg.flag('-','-')` (any `--x`) plus a `help` word, because the OS argument
+parser turns `--help` into the flag set {-,h,e,l,p}.

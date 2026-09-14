@@ -4,8 +4,10 @@ MODULE ipping; (* ICMP echo through the IP layer  --  2026-09-12 *)
    MODULE: the echo request goes down ip.transmit (routing, header, checksum,
    the driver chosen by slnet), the reply comes up ip.install's handler.
 
-     ipping                       -- 3 echoes to 192.168.240.1
-     ipping n=5 a=8 b=8 c=8 d=8   -- through the ESP's NAT to the internet   *)
+     ipping                       -- 3 echoes to 192.168.240.1 (the ESP)
+     ipping 8.8.8.8               -- through the ESP's NAT to the internet
+     ipping 8.8.8.8 n=5           -- five of them
+     ipping --help                                                            *)
 
 IMPORT  SYSTEM;
 IMPORT  err: defErrors;
@@ -36,6 +38,58 @@ PROCEDURE adr(a,b,c,d: INTEGER): INTEGER;
 BEGIN
   RETURN INTEGER( (BITSET(a)<<24) + (BITSET(b)<<16) + (BITSET(c)<<8) + BITSET(d) )
 END adr;
+
+(* ---- standard dotted address + --help, added 2026-09-14 -------------------
+   parseaddr("1.2.3.4" or "1.2.3.4:port") gives the 32-bit address and, when
+   present, the port (else port=-1). It replaces the old a= b= c= d= p= form. *)
+PROCEDURE parseaddr(VAL w: ARRAY OF CHAR; VAR addr,port: INTEGER): BOOLEAN;
+  VAR i,oct,val,nd: INTEGER; bb: ARRAY [0..3] OF INTEGER;
+BEGIN
+  port:=-1; i:=0;
+  FOR oct:=0 TO 3 DO
+    val:=0; nd:=0;
+    WHILE (ORD(w[i])>=30h) & (ORD(w[i])<=39h) DO
+      val:=val*10+(ORD(w[i])-30h); INC(nd); INC(i);
+      IF val>255 THEN RETURN FALSE END
+    END;
+    IF nd=0 THEN RETURN FALSE END;
+    bb[oct]:=val;
+    IF oct<3 THEN IF ORD(w[i])#2Eh THEN RETURN FALSE END; INC(i) END
+  END;
+  IF ORD(w[i])=3Ah THEN                            (* ':' port *)
+    INC(i); val:=0; nd:=0;
+    WHILE (ORD(w[i])>=30h) & (ORD(w[i])<=39h) DO
+      val:=val*10+(ORD(w[i])-30h); INC(nd); INC(i);
+      IF val>0FFFFh THEN RETURN FALSE END
+    END;
+    IF nd=0 THEN RETURN FALSE END;
+    port:=val
+  END;
+  IF ORD(w[i])#0 THEN RETURN FALSE END;
+  addr:=INTEGER((BITSET(bb[0])<<24)+(BITSET(bb[1])<<16)+(BITSET(bb[2])<<8)+BITSET(bb[3]));
+  RETURN TRUE
+END parseaddr;
+
+PROCEDURE ipbyte(x,i: INTEGER): INTEGER;
+BEGIN RETURN INTEGER( (BITSET(x)>>(8*i)) * {0..7} ) END ipbyte;
+
+PROCEDURE helpwanted(): BOOLEAN;   (* --help (any --x), or a bare `help` word *)
+  VAR i: INTEGER;
+BEGIN
+  IF arg.flag('-','-') THEN RETURN TRUE END;
+  FOR i:=0 TO HIGH(arg.words) DO
+    IF arg.words[i]="help" THEN RETURN TRUE END
+  END;
+  RETURN FALSE
+END helpwanted;
+
+PROCEDURE usage;
+BEGIN
+  tty.print('ipping [<ip>] [n=COUNT]   -- ICMP echo through the IP layer\n');
+  tty.print('  <ip>    dotted, e.g. 8.8.8.8 (default 192.168.240.1, the ESP)\n');
+  tty.print('  n=      how many echoes (default 3)\n');
+  tty.print('Run `net` first (NETslip + slnet).\n')
+END usage;
 
 PROCEDURE byte(x,i: INTEGER): INTEGER;   (* byte i (3 = most significant) of an address *)
 BEGIN
@@ -79,20 +133,23 @@ BEGIN
   IF rtype=0 THEN got:=TRUE; os.send(sg) END
 END input;
 
-VAR a,b,c,d,n,seq,r,ok,target: INTEGER;
+VAR n,seq,r,ok,target,pport: INTEGER;
 
 BEGIN
-  IF NOT arg.number("a",a) THEN a:=192 END;
-  IF NOT arg.number("b",b) THEN b:=168 END;
-  IF NOT arg.number("c",c) THEN c:=240 END;
-  IF NOT arg.number("d",d) THEN d:=1   END;
+  IF helpwanted() THEN usage; HALT END;
   IF NOT arg.number("n",n) THEN n:=3   END;
-  target:=adr(a,b,c,d);           (* not inside the WITH: ip.request has fields f and b *)
+  target:=adr(192,168,240,1);     (* not inside the WITH: ip.request has fields f and b *)
+  IF HIGH(arg.words)>=0 THEN
+    IF NOT parseaddr(arg.words[0],target,pport) THEN
+      tty.print('ipping: "%s" is not a dotted IP address (try --help)\n',arg.words[0]); HALT(1)
+    END
+  END;
   os.ini_signal(sg ,{},0);
   os.ini_signal(dsg,{},0);
   r:=ip.install(ICMP,input);
   IF r#err.ok THEN tty.print('ipping: ip.install: %d\n',r); HALT(r) END;
-  tty.print('ipping: %d.%d.%d.%d through the IP layer\n',a,b,c,d);
+  tty.print('ipping: %d.%d.%d.%d through the IP layer\n',
+            ipbyte(target,3),ipbyte(target,2),ipbyte(target,1),ipbyte(target,0));
   ok:=0;
   FOR seq:=1 TO n DO
     build(seq);
