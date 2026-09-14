@@ -131,6 +131,10 @@ minutes into seconds.
   console (`show stats`: RSSI, free heap) has not been read yet.
 
 **Open questions.**
+0. **Does `esprst` revive a silent module?** Not yet answerable: the board
+   sat behind the NETslip ghost (see status log) when it was tried. Retest
+   after the power cycle with ONE `net`: wait for the far side to go silent
+   (or provoke it with a `pushcod`), `esprst`, `ipping a=8 b=8 c=8 d=8`.
 1. **Why the ESP's WiFi side goes silent for minutes** (twice after a UART
    push, 2026-09-13 and -14; it self-heals). The "bytes lost while interrupts
    are masked" theory is REFUTED for the death (zero bad frames, zero bytes
@@ -210,6 +214,18 @@ minutes into seconds.
   not explain the death — but it IS the second problem: during a 64 s disk-
   bound `csum` with pings in flight, 14 of 36 incoming frames were corrupted
   (5 bad checksum, 9 short). Two distinct faults, both now measurable.
+- 2026-09-14 (session 2, after the user flashed) — the 2026-09-14 bitstream
+  is LIVE: `esprst` reports the pulse, the FIFO counters read. "WiFi still
+  down after esprst" turned out to be a THIRD fault, in NETslip: `ps` showed
+  three NETslip tasks (two `stop`, one `run`). NETslip armed the interrupt
+  vector BEFORE `definedriver`, so every later start in the same boot
+  hijacked the vector and then halted on err.duplicate — its orphaned
+  coroutine ate every byte (FIFO high-water 2, nothing waiting, NETslip's rx
+  bytes frozen at 0, polled `slping` got 3-5-byte fragments). Fixed: NETslip
+  now registers first and exits with "sl0 is already up" on a duplicate;
+  pushed to the board (`NETslip.cod` 337 words). Needs a POWER CYCLE to clear
+  the ghost, then `net` once. `slien 0|1` (disarm/arm the ESP rx interrupt)
+  added for polled diagnosis next to a ghost.
 
 ---
 

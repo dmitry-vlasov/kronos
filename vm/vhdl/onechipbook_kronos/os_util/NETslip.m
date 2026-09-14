@@ -388,6 +388,20 @@ BEGIN
     std.print('NETslip: cannot create the input process\n'); HALT(1)
   END;
 
+  (* REGISTER FIRST, then take the interrupt. Until 2026-09-14 the vector and
+     the receiver were armed BEFORE definedriver, so a second `NETslip` (or a
+     second `net`) in the same boot hijacked the vector, then halted on
+     err.duplicate -- and its orphaned coroutine kept servicing the interrupt,
+     eating every byte the registered instance should have seen. That looked
+     exactly like "WiFi is down" (tx counted, rx frozen, FIFO drained by
+     nobody). Only a power cycle cleared it. *)
+  i:=drv.definedriver("sl0",refdrv,doio);
+  IF i=err.duplicate THEN
+    std.print('NETslip: sl0 is already up (one NETslip per boot)\n'); HALT(i)
+  ELSIF i#err.ok THEN
+    std.print('NETslip: definedriver: %d\n',i); HALT(i)
+  END;
+
   m:=di();
     os.new_process(interrupt,SYSTEM.ADR(wsp0),SIZE(wsp0),driver);
     a:=TRAP DIV 4 * 2;                  (* vector WORD = Ipt*2 *)
@@ -395,11 +409,6 @@ BEGIN
     out(RCSR,INTEGER(RXIEN));           (* arm the receiver *)
   ei(m);
   os.start(ind);
-
-  i:=drv.definedriver("sl0",refdrv,doio);
-  IF i#err.ok THEN
-    std.print('NETslip: definedriver: %d\n',i); HALT(i)
-  END;
 
   std.print('NETslip: sl0 up on csr=%$4h trap=%$4h mtu=%d\n',RCSR*2,TRAP,MTU);
   env.become_ipr;

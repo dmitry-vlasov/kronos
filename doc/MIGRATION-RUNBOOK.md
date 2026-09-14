@@ -541,6 +541,16 @@ esprst                          -- pulse the module's RST (needs the 2026-09-14 
                                 --   one it says "no pulse seen")
 ```
 
+**ONE `net` (one NETslip) per boot.** Until the 2026-09-14 fix NETslip armed
+the interrupt vector before registering `sl0`; a second start hijacked the
+vector, halted on the duplicate registration, and its orphaned coroutine ate
+every incoming byte — `slstat` shows tx rising and rx frozen at 0, `slregs`
+40h, the FIFO high-water mark 1-2 with nothing waiting, `ps` lists several
+`NETslip` tasks (`stop`, `stop`, `run`). Only a power cycle clears it. The
+fixed NETslip says `sl0 is already up (one NETslip per boot)` and touches
+nothing. `slien 0` disarms the ESP rx interrupt so polled tools (`slping`)
+can still be used for diagnosis beside a ghost; `slien 1` re-arms.
+
 How the death looks (measured 2026-09-14 on the 2026-09-12 bitstream): after a
 `pushcod` the pings get no reply, `slstat` shows the tx counter rising and the
 rx bytes frozen, no bad frames, `slregs` says 40h, and `slping n=3` (polled,

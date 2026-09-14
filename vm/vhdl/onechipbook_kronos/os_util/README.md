@@ -144,3 +144,10 @@ On an older bitstream they read 0 and `esprst` reports "no pulse seen".
 **NETslip MTU is 576, not 600**: ip's receive buffers are `(512+64)` bytes and
 its `alloc` copies a frame in without a length check. Frames over the MTU are
 dropped whole and counted (`too big`).
+
+**One NETslip per boot.** Before 2026-09-14 NETslip installed its interrupt
+vector before `definedriver`, so a second start in the same boot stole the
+vector, died on `err.duplicate`, and its orphaned coroutine ate every byte
+(`ps`: several `NETslip` tasks; `slstat`: rx frozen; FIFO high-water 1-2).
+Now it registers first and exits cleanly when `sl0` is already up. `slien 0|1`
+disarms/arms the ESP UART's receive interrupt for polled diagnosis.
