@@ -261,7 +261,7 @@ BEGIN
   pending:=FALSE
 END took;
 
-VAR pport,i: INTEGER;
+VAR pport,i,attempt: INTEGER;
 
 BEGIN
   IF helpwanted() THEN usage; HALT END;
@@ -311,36 +311,44 @@ BEGIN
   puts("Connection: close"); crlf;
   crlf;
 
-  (* ---- connect ---- *)
+  (* ---- fetch, retrying the WHOLE exchange up to 4 times ----
+     The ESP link drops packets in multi-second bursts (see the DNS finding),
+     so a single connect/request/response often loses a piece -- a lost SYN-ACK
+     ("no answer"), or a lost response ("no data").  Each attempt uses a fresh
+     local port and session; we stop as soon as any bytes come back. *)
   os.ini_signal(sig,{},0);
-  closed:=FALSE; total:=0; pending:=FALSE; inhdr:=bodyonly; hdrmatch:=0;
-  rcall.op:=tcp._callses; rcall.lnid:=20000 + os.timer MOD 10000; rcall.rnid:=port;
-  rcall.radr:=addr; rcall.ibsz:=4096; rcall.ipbsz:=16;
-  rcall.event:=onevent; rcall.eobj:=0; rcall.tout:=0; rcall.done:=ondone; rcall.obj:=0;
-  rcall.len:=0; rcall.mode:={};
-  tcp.doio(rcall);
-  IF rcall.res#err.ok THEN tty.print('wget: call: %d\n',rcall.res); HALT(rcall.res) END;
-  IF NOT waitsig(300) THEN tty.print('wget: no answer to SYN\n'); HALT(1) END;
-  IF closed THEN HALT(1) END;
-
-  (* ---- send the request ---- *)
-  rsend.op:=tcp._send; rsend.sid:=rcall.sid; rsend.len:=lpos; rsend.mode:=tcp._pushm; rsend.tout:=0;
-  rsend.done:=ondone; rsend.obj:=0;
-  rsend.obuf.buf:=SYSTEM.ADR(line); rsend.obuf.pos:=0; rsend.obuf.len:=lpos; rsend.obuf.next:=NIL;
-  tcp.doio(rsend);
-  IF rsend.res#err.ok THEN tty.print('wget: send: %d\n',rsend.res) END;
-  IF waitsig(300) THEN IF pending THEN took END END;
-
-  (* ---- read the reply ---- *)
-  WHILE NOT closed DO
-    IF NOT pending THEN post END;
-    IF waitsig(300) THEN took
-    ELSE tty.print('\n[silence]\n'); closed:=TRUE END
+  total:=0; attempt:=0;
+  LOOP
+    INC(attempt);
+    closed:=FALSE; pending:=FALSE; inhdr:=bodyonly; hdrmatch:=0;
+    rcall.op:=tcp._callses; rcall.lnid:=20000 + (os.timer+attempt*7) MOD 10000;
+    rcall.rnid:=port; rcall.radr:=addr; rcall.ibsz:=4096; rcall.ipbsz:=16;
+    rcall.event:=onevent; rcall.eobj:=0; rcall.tout:=0; rcall.done:=ondone; rcall.obj:=0;
+    rcall.len:=0; rcall.mode:={};
+    tcp.doio(rcall);
+    IF rcall.res=err.ok THEN
+      IF waitsig(200) & (NOT closed) THEN               (* connected *)
+        rsend.op:=tcp._send; rsend.sid:=rcall.sid; rsend.len:=lpos;
+        rsend.mode:=tcp._pushm; rsend.tout:=0; rsend.done:=ondone; rsend.obj:=0;
+        rsend.obuf.buf:=SYSTEM.ADR(line); rsend.obuf.pos:=0; rsend.obuf.len:=lpos; rsend.obuf.next:=NIL;
+        tcp.doio(rsend);
+        IF waitsig(200) THEN IF pending THEN took END END;
+        WHILE NOT closed DO
+          IF NOT pending THEN post END;
+          IF waitsig(200) THEN took ELSE closed:=TRUE END
+        END
+      END
+    END;
+    (* close this attempt's session (also frees a SYN_SENT that got no answer) *)
+    rclose.op:=tcp._closeses; rclose.sid:=rcall.sid; rclose.done:=ondone; rclose.obj:=0;
+    rclose.tout:=0; rclose.len:=0; rclose.mode:={};
+    tcp.doio(rclose);
+    IF rclose.res=err.ok THEN IF waitsig(80) THEN END END;
+    IF (total>0) OR (attempt>=4) THEN EXIT END;
+    tty.print('wget: no data, retry %d ...\n',attempt)
   END;
-
-  rclose.op:=tcp._closeses; rclose.sid:=rcall.sid; rclose.done:=ondone; rclose.obj:=0;
-  rclose.tout:=0; rclose.len:=0; rclose.mode:={};
-  tcp.doio(rclose);
-  IF rclose.res=err.ok THEN IF waitsig(150) THEN END END;
+  IF total=0 THEN
+    tty.print('wget: no response after %d tries -- the ESP/hotspot dropped it\n',attempt)
+  END;
   tty.print('\nwget: %d bytes\n',total)
 END wget.
