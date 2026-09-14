@@ -198,3 +198,33 @@ e.g. `tget t=400 scan`; `g` rarely needs changing.
 The parser lives inline in each tool (`parseaddr`); `--help` is detected as
 `arg.flag('-','-')` (any `--x`) plus a `help` word, because the OS argument
 parser turns `--help` into the flag set {-,h,e,l,p}.
+
+## dns and wget (2026-09-14): names and HTTP
+
+`dns` resolves a hostname to an IPv4 address with a UDP A-record query (same
+shape as `ntp`); `wget` resolves a name and fetches one URL over HTTP/1.0 with
+a proper `Host:` header (which `tget` cannot send -- it is why public servers
+behind a CDN or virtual hosting need `wget`, not `tget`).
+
+```
+dns google.com                 # -> dns: google.com has address 142.251.x.x
+dns example.com 1.1.1.1        # ask a different resolver
+wget checkip.amazonaws.com     # prints your public IP (a tiny body)
+wget google.com               # a 301 redirect (small)
+wget example.com/index.html
+wget 192.168.1.96:8090 -H     # a dotted IP; -H = body only (no headers)
+```
+
+Both take `--help`. `dns` defaults to 8.8.8.8; `wget` resolves via 8.8.8.8,
+defaults to port 80 and path `/`, and imports BOTH `udp` (for the lookup) and
+`tcp` (for the fetch) into the task -- so `tcp.cod` and `udp.cod` must be in
+`/bin` (they are). No TLS: http only, not https.
+
+**Proven in the emulator against the real internet** (through
+`vm/int/tools/slippeer.py`, which forwards UDP and terminates TCP):
+`dns google.com` resolved, `wget checkip.amazonaws.com` returned the public
+IP, `wget -H google.com` printed the 301 page with headers stripped. On the
+board they run correctly but need the ESP's WiFi uplink to have a working
+internet path -- which is the standing reliability limit (the ESP joins a
+mobile hotspot whose internet is intermittent, and small internet round-trips
+are the first to be lost at RSSI -78).
