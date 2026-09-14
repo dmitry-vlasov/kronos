@@ -55,3 +55,6 @@ vm/pcc-host/**/*.pccerr
 vm/pcc-host/**/*.asmerr
 vm/pcc-host/**/*.cpperr
 vm/pcc-host/**/*.i
+
+# Claude Code local permissions (per machine)
+.claude/settings.local.json
