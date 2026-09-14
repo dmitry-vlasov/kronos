@@ -228,3 +228,18 @@ board they run correctly but need the ESP's WiFi uplink to have a working
 internet path -- which is the standing reliability limit (the ESP joins a
 mobile hotspot whose internet is intermittent, and small internet round-trips
 are the first to be lost at RSSI -78).
+
+**DNS/UDP reliability is an ESP-firmware bug (investigated 2026-09-14).** ICMP
+to 8.8.8.8 is reliable (10/10) but a DNS/UDP round-trip to the same host is
+~1/10 raw. The failing replies never arrive (NETslip's counters show tx rising,
+rx flat, `bad sum`/overrun 0 -- so it is not our SLIP receive), while ICMP
+through the same NAT is fine. `martin-ger/esp_slip_router`'s own README flags
+it: *"If you are experiencing DNS-issues ... have a look here:
+https://github.com/e1z0/esp_slip_router"* -- a fork that fixes the UDP/DNS
+NAPT. So `dns`/`wget` retry the DNS query 8x with a random source port each run,
+and `wget` retries the WHOLE fetch up to 4 times (fresh port/session each,
+printing `no data, retry N`), stopping as soon as bytes arrive. That lifts
+`dns` to ~5/10 but cannot beat multi-second UDP/TCP dead windows. Real fixes:
+reflash the ESP with the e1z0 fork, and/or move the ESP off the mobile hotspot.
+`wget`'s own TCP is sound -- it receives fine from the ESP console over local
+TCP and fetches in full through the emulator.
