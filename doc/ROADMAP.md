@@ -211,7 +211,10 @@ minutes into seconds.
    emulator 2026-09-14 (`bash vm/int/tools/tcptest.sh`). Next on the board:
    power cycle, `net`, `tget show stats` (the ESP console), then `tget a=..
    p=80 GET / HTTP/1.0 |` to a real web server through the NAT.
-5. DNS client (udp, same shape as ntp); then the C socket bridge.
+5. ~~DNS client~~ DONE 2026-09-14: `dns <name>` (A query over udp) and
+   `wget <url>` (resolve + HTTP/1.0 GET with a Host header) -- both proven in
+   the emulator against the real internet through slippeer. On the board they
+   run but wait on the ESP uplink having internet. Next: the C socket bridge.
 
 **Files.** `excelsior/src/sys/net/{ip,udp,tcp,netKernel}.m`,
 `vm/vhdl/onechipbook_kronos/os_util/{NETslip,slnet,ipping,ntp,slstat,esprst,slregs}.m`
@@ -274,6 +277,17 @@ minutes into seconds.
   the ghost, then `net` once. `slien 0|1` (disarm/arm the ESP rx interrupt)
   added for polled diagnosis next to a ghost.
 
+ - 2026-09-14 (session 2, DNS + HTTP) — `dns <name> [<server>]` (A query over
+   udp, like ntp; parses A records, handles name-compression pointers) and
+   `wget [http://]host[:port][/path] [-H]` (resolve + HTTP/1.0 GET with a Host
+   header -- which tget cannot send; -H strips headers on CRLFCRLF; imports
+   both udp and tcp). **Proven end to end in the emulator against the REAL
+   internet through slippeer**: `dns google.com` -> 142.251.x, `wget
+   checkip.amazonaws.com` -> the public-IP body, `wget -H google.com` -> the
+   301 page with headers stripped. On the board they run correctly but the ESP
+   uplink hotspot (TS-5smA) had no internet then -- icmp/ntp/dns to 8.8.8.8 all
+   timed out while the ESP gateway 192.168.1.1 answered 4/4, so the loss is
+   upstream of the ESP, not the tools. dns.cod/wget.cod on the board.
 ---
 
 ## Direction 2 — The interprocessor communication bus
