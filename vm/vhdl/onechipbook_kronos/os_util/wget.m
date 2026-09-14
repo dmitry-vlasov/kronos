@@ -36,7 +36,6 @@ IMPORT  tty: Terminal;
 TYPE WORD = SYSTEM.WORD;
 
 CONST BUFSZ = 1024;
-      DNSPORT = 12347;
 
 VAR host   : ARRAY [0..255] OF CHAR;   (* the name (or dotted ip) as given *)
     path   : ARRAY [0..255] OF CHAR;
@@ -164,26 +163,30 @@ BEGIN
 END skipname;
 
 PROCEDURE resolve(VAL h: ARRAY OF CHAR; VAR a: INTEGER): BOOLEAN;
-  VAR qlen,res,anc,off,typ,rdlen,rdata,k: INTEGER; ok: BOOLEAN;
+  VAR qlen,res,anc,off,typ,rdlen,rdata,k,dport: INTEGER; ok: BOOLEAN;
 BEGIN
+  dport:=20000 + os.timer MOD 10000;       (* fresh DNS source port *)
   qlen:=buildquery(h);
   IF qlen<0 THEN tty.print('wget: "%s" is not a valid hostname\n',h); RETURN FALSE END;
   os.ini_signal(usg ,{},0);
   os.ini_signal(udsg,{},0);
-  res:=udp.install(DNSPORT,uinput,NIL);
+  res:=udp.install(dport,uinput,NIL);
   IF res#err.ok THEN tty.print('wget: udp.install: %d\n',res); RETURN FALSE END;
   WITH ur DO
     dst:=INTEGER((BITSET(8)<<24)+(BITSET(8)<<16)+(BITSET(8)<<8)+BITSET(8));
-    dprt:=53; sprt:=DNSPORT;
+    dprt:=53; sprt:=dport;
     buf.buf:=SYSTEM.ADR(req); buf.pos:=0; buf.len:=qlen; buf.next:=NIL;
     len:=qlen; tout:=3000; done:=usent; obj:=NIL
   END;
-  ugot:=FALSE;
-  res:=udp.transmit(ur);
-  IF res#err.ok THEN tty.print('wget: dns transmit: %d\n',res); res:=udp.remove(DNSPORT); RETURN FALSE END;
-  res:=os.wait_del(50,udsg);
-  res:=os.wait_del(250,usg);
-  res:=udp.remove(DNSPORT);
+  ugot:=FALSE; k:=0;
+  WHILE (NOT ugot) & (k<8) DO                  (* retry: 2 s NAPT timeout, lossy link *)
+    INC(k);
+    res:=udp.transmit(ur);
+    IF res#err.ok THEN tty.print('wget: dns transmit: %d\n',res); res:=udp.remove(dport); RETURN FALSE END;
+    res:=os.wait_del(50,udsg);
+    res:=os.wait_del(60,usg)
+  END;
+  res:=udp.remove(dport);
   IF NOT ugot THEN tty.print('wget: no DNS reply for "%s"\n',h); RETURN FALSE END;
   IF urlen<12 THEN tty.print('wget: short DNS reply\n'); RETURN FALSE END;
   anc:=ORD(rep[6])*256+ORD(rep[7]);

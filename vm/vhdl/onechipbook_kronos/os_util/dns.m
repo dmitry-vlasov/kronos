@@ -23,8 +23,7 @@ IMPORT  udp: udp;
 IMPORT  arg: tskArgs;
 IMPORT  tty: Terminal;
 
-CONST PORT = 12346;            (* our source port *)
-      DNSPORT = 53;
+CONST DNSPORT = 53;
       QMAX = 300;
       RMAX = 512;
 
@@ -134,11 +133,12 @@ BEGIN
   END
 END skipname;
 
-VAR qlen,res,i,server,pport: INTEGER;
+VAR qlen,res,i,server,pport,myport: INTEGER;
     ancount,off,typ,rdlen,rdata,k,found: INTEGER;
 
 BEGIN
   IF helpwanted() THEN usage; HALT END;
+  myport:=20000 + os.timer MOD 10000;      (* a fresh source port each run *)
   IF HIGH(arg.words)<0 THEN
     tty.print('dns: give a hostname (dns --help)\n'); HALT(1)
   END;
@@ -153,22 +153,29 @@ BEGIN
 
   os.ini_signal(sg ,{},0);
   os.ini_signal(dsg,{},0);
-  res:=udp.install(PORT,input,NIL);
+  res:=udp.install(myport,input,NIL);
   IF res#err.ok THEN tty.print('dns: udp.install: %d\n',res); HALT(res) END;
   WITH r DO
-    dst:=server; dprt:=DNSPORT; sprt:=PORT;
+    dst:=server; dprt:=DNSPORT; sprt:=myport;
     buf.buf:=SYSTEM.ADR(req); buf.pos:=0; buf.len:=qlen; buf.next:=NIL;
     len:=qlen; tout:=3000; done:=sent; obj:=NIL
   END;
-  got:=FALSE;
   tty.print('dns: %s ? asking %d.%d.%d.%d\n',arg.words[0],
             ipbyte(server,3),ipbyte(server,2),ipbyte(server,1),ipbyte(server,0));
-  res:=udp.transmit(r);
-  IF res#err.ok THEN tty.print('dns: udp.transmit: %d\n',res); res:=udp.remove(PORT); HALT(res) END;
-  res:=os.wait_del(50,dsg);
-  res:=os.wait_del(250,sg);                    (* ~5 s *)
+  (* Retry: the ESP's NAPT drops a UDP mapping after 2 s and DNS has no
+     transport of its own, so a single lost query or reply = no answer.
+     Resending every ~1.2 s refreshes the mapping and gives the reply
+     another chance -- this is what makes it reliable on the marginal link. *)
+  got:=FALSE; i:=0;
+  WHILE (NOT got) & (i<8) DO
+    INC(i);
+    res:=udp.transmit(r);
+    IF res#err.ok THEN tty.print('dns: udp.transmit: %d\n',res); res:=udp.remove(myport); HALT(res) END;
+    res:=os.wait_del(50,dsg);
+    res:=os.wait_del(60,sg)                    (* ~1.2 s per try *)
+  END;
   IF NOT got THEN
-    tty.print('dns: no reply\n')
+    tty.print('dns: no reply after %d tries\n',i)
   ELSIF rlen<12 THEN
     tty.print('dns: short reply, %d bytes\n',rlen)
   ELSE
@@ -192,5 +199,5 @@ BEGIN
     END;
     IF found=0 THEN tty.print('dns: no A record in the answer (%d records)\n',ancount) END
   END;
-  res:=udp.remove(PORT)
+  res:=udp.remove(myport)
 END dns.
