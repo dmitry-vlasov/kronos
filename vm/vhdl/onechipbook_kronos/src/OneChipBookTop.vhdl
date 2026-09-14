@@ -62,8 +62,9 @@ entity OneChipBookTop is
         -- ESP-01S link UART on the factory socket P15 (FPGA 236/237)
         esp_txd   : out   std_logic;
         esp_rxd   : in    std_logic;
-        -- ESP-01S RST, open drain (FPGA 14 via the rear 2# DB9 contact 3)
-        esp_rst   : out   std_logic
+        -- ESP-01S RST, open drain, on one of the rear 2# DB9's spare lines:
+        -- (0) FPGA 14 (1) FPGA 12 (2) FPGA 13 (3) FPGA 15 (4) FPGA 16
+        esp_rst   : out   std_logic_vector(4 downto 0)
     );
 end OneChipBookTop;
 

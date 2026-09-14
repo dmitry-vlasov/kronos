@@ -48,6 +48,11 @@ if [ "$NET" = 1 ]; then
     # copy never did, so no gateway route could work)
     cp "$ROOT"/excelsior/src/sys/net/ip.m "$OUT/sys/net/"
     cp "$ROOT"/excelsior/src/sys/net/udp.m "$OUT/sys/net/"   # network byte order too
+    # the tree's tcp.m (2026-09-14): network byte order, real checksum, modular
+    # sequence numbers, options skipped, MSS 536, TTL 64. tcp.d is unchanged;
+    # a world build compiles `mx tcp.d` to /sys and `mx tcp` to /bin in PRE
+    # (like udp), or tcp is compiled per program against the board's world.
+    cp "$ROOT"/excelsior/src/sys/net/tcp.m "$OUT/sys/net/"
 fi
 if [ "$VMPTY" = 1 ]; then
     python3 "$ROOT/vm/vhdl/onechipbook_kronos/mkxd.py" cat "$IMAGE" /profile.@ \

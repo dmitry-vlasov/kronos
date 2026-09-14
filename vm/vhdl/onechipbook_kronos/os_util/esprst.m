@@ -1,37 +1,75 @@
 MODULE esprst; (* reboot the ESP-01S WiFi module from the Kronos  --  2026-09-14 *)
 
 (* One write to I/O register 0F4h makes the FPGA (src/esp_reset.vhdl) pull the
-   module's RST pin low for 20 ms, open drain, on FPGA 14 -- the wire soldered
-   to contact 3 of the rear 2# DB9. Reading 0F4h bit 0 says whether the pulse
-   is still running, so this waits for it to end and reports.
+   module's RST pin low for 20 ms, open drain. The RST wire is soldered to the
+   rear 2# DB9, contact 3, but WHICH FPGA pin that contact is was a ribbon
+   convention, and the first pulse on FPGA 14 woke nothing -- so the register
+   takes a MASK over the connector's five spare lines and the wire is found
+   from here:
 
-   After the pulse the module boots (~300 ms), re-joins the WiFi it has in its
-   flash (a few seconds) and the SLIP link is back with no change on our side:
-   SLIP has no state, NETslip keeps running, slnet's binding stands. Use it
-   when the link has died to learn WHICH side died -- if `ipping` works again
-   afterwards the module was at fault, if not the loss is on the Kronos side.
+     bit 0 = FPGA 14    bit 1 = FPGA 12    bit 2 = FPGA 13
+     bit 3 = FPGA 15    bit 4 = FPGA 16          (bit 8 = hold, see -h)
 
-     esprst          -- pulse RST, wait for the pulse to end
-     esprst -q       -- pulse only, no waiting
+     esprst            -- pulse FPGA 14 (mask 1), wait for the pulse to end
+     esprst all        -- pulse all five lines: does the module reboot at all?
+     esprst 4          -- pulse the line(s) of mask 4 (= FPGA 13): bisect
+     esprst all -h     -- HOLD the lines low until `esprst -r` (meter: 0 V on
+                          the DB9 contact / the module's RST pin)
+     esprst -r         -- release
+
+   How to see a reboot: `slien 0` (the interrupt off, so nothing eats bytes),
+   `slstat -c`, `esprst <mask>`, `slstat` -- the module's boot banner (74880
+   baud read at 115200) lands as a dozen junk bytes: FIFO high-water > 0 and
+   probably an overrun count. Then `slping n=3` answers again ~3 s later and
+   `slien 1` re-arms NETslip. A rebooted module rejoins WiFi in a few seconds.
 
    Needs the 2026-09-14 bitstream; on an older one the register reads 0 and
    the write is ignored, which this reports as "no pulse seen".            *)
 
 IMPORT std: Terminal;
 IMPORT arg: tskArgs;
+IMPORT str: Strings;
 
 PROCEDURE inp(reg: INTEGER): INTEGER;   CODE 90h END inp;
 PROCEDURE out(reg,val: INTEGER);        CODE 91h END out;
 
 CONST R_RST = 0F4h;
+      HOLD  = 100h;
 
-VAR i: INTEGER; seen: BOOLEAN;
+VAR i,mask,pos,v: INTEGER; seen,ok: BOOLEAN;
+
+PROCEDURE pins(m: INTEGER);
+  VAR k: INTEGER;
+  CONST names = "14 12 13 15 16";
+BEGIN
+  FOR k:=0 TO 4 DO
+    IF (m DIV (1<<k)) MOD 2 = 1 THEN std.print(' FPGA %c%c', names[k*3], names[k*3+1]) END
+  END
+END pins;
 
 BEGIN
-  out(R_RST,1);
-  IF arg.flag('-','q') THEN
-    std.print('esprst: RST pulse requested\n'); HALT
+  IF arg.flag('-','r') THEN
+    out(R_RST,0); std.print('esprst: released\n'); HALT
   END;
+  mask:=1;
+  IF HIGH(arg.words)>=0 THEN
+    IF arg.words[0]="all" THEN mask:=1Fh
+    ELSE
+      pos:=0; str.iscan(v,arg.words[0],pos,ok);
+      IF NOT ok OR (v<1) OR (v>1Fh) THEN
+        std.print('esprst: mask must be 1..31 or "all" (bit0 FPGA14, 1=12, 2=13, 3=15, 4=16)\n');
+        HALT(1)
+      END;
+      mask:=v
+    END
+  END;
+  IF arg.flag('-','h') THEN
+    out(R_RST,mask+HOLD);
+    std.print('esprst: HOLDING low:'); pins(mask);
+    std.print('  (register %$4h) -- `esprst -r` releases\n', inp(R_RST) MOD 10000h);
+    HALT
+  END;
+  out(R_RST,mask);
   seen:=FALSE; i:=0;
   (* 20 ms of pulse; one inp+test is a few microseconds, so 200000 polls
      comfortably outlast it and a stuck bit is reported, not waited on *)
@@ -41,7 +79,8 @@ BEGIN
     HALT(1)
   END;
   IF inp(R_RST) MOD 2 = 1 THEN
-    std.print('esprst: RST still low after the wait -- esp_reset stuck?\n'); HALT(1)
+    std.print('esprst: still low after the wait -- esp_reset stuck?\n'); HALT(1)
   END;
-  std.print('esprst: ESP-01S reset (RST low 20 ms, released). It rejoins WiFi in a few seconds.\n')
+  std.print('esprst: 20 ms low pulse on'); pins(mask);
+  std.print(', released. A rebooted module rejoins WiFi in a few seconds.\n')
 END esprst.

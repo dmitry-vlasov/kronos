@@ -1,5 +1,24 @@
 IMPLEMENTATION MODULE tcp[1]; (* $N+ Igo 18-Oct-91. (c) KRONOS *)
 
+(* 2026-09-14: made to talk to the Internet (see ip.m/udp.m for the same
+   treatment two days earlier):
+   - the header is built and parsed in NETWORK BYTE ORDER (RFC 793); the
+     1991 code laid it out as little-endian words, readable only by another
+     Kronos;
+   - a REAL TCP CHECKSUM (pseudo-header + header + data) is sent and every
+     incoming segment's checksum is verified -- the old code sent 0 and
+     never checked, and a real host drops such segments silently;
+   - sequence numbers are compared MODULO 2^32 (before/after): a modern peer
+     picks a random 32-bit initial sequence number, so plain integer compares
+     were wrong half the time; hence $T- for the whole module;
+   - header options are skipped instead of rejected (every modern SYN-ACK
+     carries MSS/window-scale/SACK/timestamps = a 40-byte header), the peer's
+     MSS option is honoured, and our own segment size defaults to 536 (RFC
+     1122; the SLIP MTU is 576) instead of 16 KB;
+   - the IP TTL is 64 (was 4: four hops do not reach the Internet).        *)
+
+(*$T-*)
+
 IMPORT  SYSTEM;
 IMPORT  err: defErrors;
 IMPORT  nos: netKernel;
@@ -13,6 +32,135 @@ IMPORT  tty: Terminal;
 
 PROCEDURE di (): BITSET;  CODE cod.getm cod.copt 3 cod.bic cod.setm END di;
 PROCEDURE ei (m: BITSET); CODE cod.setm END ei;
+
+(* ---------------- byte order, sequence arithmetic, checksum ---------------- *)
+
+CONST defmss = 536;             (* RFC 1122 default; SLIP MTU 576 - 40 *)
+
+PROCEDURE swap32(x: INTEGER): INTEGER;    (* host order <-> network order *)
+  VAR b: BITSET;
+BEGIN
+  b:=BITSET(x);
+  (* << and >> on a BITSET ROTATE in Modula-X, so every term is masked *)
+  RETURN INTEGER( ((b<<24)*{24..31}) + ((b<<8)*{16..23}) + ((b>>8)*{8..15}) + ((b>>24)*{0..7}) )
+END swap32;
+
+(* a < b, a > b on 32-bit sequence numbers modulo 2^32 (RFC 793 3.3) *)
+PROCEDURE before(a,b: INTEGER): BOOLEAN;
+BEGIN RETURN (a-b)<0 END before;
+
+PROCEDURE after(a,b: INTEGER): BOOLEAN;
+BEGIN RETURN (b-a)<0 END after;
+
+(* the six flag bits: Kronos kept them URG=0..FIN=5, the wire has FIN=0..URG=5 *)
+PROCEDURE flagsout(f: BITSET): INTEGER;
+  VAR v: INTEGER;
+BEGIN
+  v:=0;
+  IF f*{5}#{} THEN INC(v,01h) END;   (* fin *)
+  IF f*{4}#{} THEN INC(v,02h) END;   (* syn *)
+  IF f*{3}#{} THEN INC(v,04h) END;   (* rst *)
+  IF f*{2}#{} THEN INC(v,08h) END;   (* psh *)
+  IF f*{1}#{} THEN INC(v,10h) END;   (* ack *)
+  IF f*{0}#{} THEN INC(v,20h) END;   (* urg *)
+  RETURN v
+END flagsout;
+
+PROCEDURE flagsin(v: INTEGER): BITSET;
+  VAR f: BITSET;
+BEGIN
+  f:={};
+  IF v DIV 01h MOD 2 = 1 THEN INCL(f,5) END;
+  IF v DIV 02h MOD 2 = 1 THEN INCL(f,4) END;
+  IF v DIV 04h MOD 2 = 1 THEN INCL(f,3) END;
+  IF v DIV 08h MOD 2 = 1 THEN INCL(f,2) END;
+  IF v DIV 10h MOD 2 = 1 THEN INCL(f,1) END;
+  IF v DIV 20h MOD 2 = 1 THEN INCL(f,0) END;
+  RETURN f
+END flagsin;
+
+TYPE CBYTES = POINTER TO ARRAY [0..0FFFFFh] OF CHAR;
+
+(* one's-complement 16-bit accumulation over `len` bytes at a+pos; `odd`
+   carries a dangling high byte from one piece of a chain to the next *)
+PROCEDURE sumbytes(a: ADDRESS; pos,len: INTEGER; VAR s: INTEGER; VAR odd: BOOLEAN);
+  VAR p: CBYTES; i: INTEGER;
+BEGIN
+  p:=CBYTES(a); i:=pos;
+  WHILE len>0 DO
+    IF odd THEN s:=s+ORD(p^[i]); odd:=FALSE
+    ELSE
+      IF len=1 THEN s:=s+ORD(p^[i])*256; odd:=TRUE
+      ELSE s:=s+ORD(p^[i])*256+ORD(p^[i+1]); INC(i); DEC(len)
+      END
+    END;
+    INC(i); DEC(len)
+  END
+END sumbytes;
+
+PROCEDURE fold(s: INTEGER): INTEGER;
+BEGIN
+  WHILE s>0FFFFh DO s:=(s MOD 10000h)+(s DIV 10000h) END;
+  RETURN s
+END fold;
+
+(* checksum of an OUTGOING segment: pseudo-header, the 20-byte header in
+   r^.h (its checksum field 0), and `len` data bytes from the buffer chain
+   `f` (a copy is walked, exactly as ip's omove will walk the original) *)
+PROCEDURE tcpcksum(dst: INTEGER; VAR h: ARRAY OF BITSET; f: nos.buffer; len: INTEGER): INTEGER;
+  VAR s: INTEGER; odd: BOOLEAN; n: INTEGER;
+BEGIN
+  s:=0; odd:=FALSE;
+  s:=s + INTEGER((BITSET(ip.hostadr)>>16)*{0..15}) + INTEGER(BITSET(ip.hostadr)*{0..15});
+  s:=s + INTEGER((BITSET(dst)>>16)*{0..15}) + INTEGER(BITSET(dst)*{0..15});
+  s:=s + ip.TCP + 20 + len;                                 (* proto, tcp length *)
+  sumbytes(SYSTEM.ADR(h),0,20,s,odd);
+  WHILE (len>0) & (f.buf#NIL) DO
+    n:=f.len; IF n>len THEN n:=len END;
+    sumbytes(f.buf,f.pos,n,s,odd);
+    DEC(len,n);
+    IF (len>0) & (f.next#NIL) THEN f:=f.next^ ELSE len:=0 END
+  END;
+  s:=INTEGER(BITSET(fold(s))/{0..15});
+  RETURN s
+END tcpcksum;
+
+(* checksum of an INCOMING segment as reassembled by ip: the pseudo-header
+   from the datagram, then tlen bytes along the cque chain *)
+PROCEDURE dgcksumok(d: ip.DATA): BOOLEAN;
+  VAR s,len,n: INTEGER; odd: BOOLEAN; b: drv.BUFFER;
+BEGIN
+  s:=0; odd:=FALSE; len:=d^.tlen;
+  s:=s + INTEGER((BITSET(d^.src)>>16)*{0..15}) + INTEGER(BITSET(d^.src)*{0..15});
+  s:=s + INTEGER((BITSET(d^.dst)>>16)*{0..15}) + INTEGER(BITSET(d^.dst)*{0..15});
+  s:=s + ip.TCP + len;
+  b:=d^.cque;
+  WHILE (len>0) & (b#NIL) DO
+    n:=b^.len; IF n>len THEN n:=len END;
+    sumbytes(b^.buf,b^.pos,n,s,odd);
+    DEC(len,n);
+    b:=b^.f;
+    IF b=d^.cque THEN b:=NIL END
+  END;
+  RETURN fold(s)=0FFFFh
+END dgcksumok;
+
+(* h[0..4] in network order: ports, seq, ack, offset/flags/window, then the
+   checksum (urgent pointer 0) over header + `len` data bytes of `f` *)
+PROCEDURE packheader(VAR h: ARRAY OF BITSET; lnid,rnid,seq,ack: INTEGER;
+                     flags: BITSET; win,dst: INTEGER; f: nos.buffer; len: INTEGER);
+  VAR c: INTEGER;
+BEGIN
+  h[0]:=BITSET(lnid DIV 256 MOD 256) + (BITSET(lnid MOD 256)<<8)
+      + (BITSET(rnid DIV 256 MOD 256)<<16) + (BITSET(rnid MOD 256)<<24);
+  h[1]:=BITSET(swap32(seq));
+  h[2]:=BITSET(swap32(ack));
+  h[3]:=BITSET(50h) + (BITSET(flagsout(flags))<<8)
+      + (BITSET(win DIV 256 MOD 256)<<16) + (BITSET(win MOD 256)<<24);
+  h[4]:={};
+  c:=tcpcksum(dst,h,f,len);
+  h[4]:=BITSET(c DIV 256 MOD 256) + (BITSET(c MOD 256)<<8)
+END packheader;
 
 CONST
 
@@ -138,7 +286,8 @@ TYPE    oREQUEST = POINTER TO orequest;
                    END;
 
 CONST   minhdrsz = 20;
-        maxsgmsz = 1024*16;
+        maxhdrsz = 60;
+        maxsgmsz = defmss;      (* was 16 KB: ip would fragment it onto a 576-byte link *)
 
         _urg = {0};
         _ack = {1};
@@ -156,7 +305,7 @@ CONST   minhdrsz = 20;
 
         tcpotimeout = 100;
         tcprtimeout = 100;
-        tcpottl     = 4;
+        tcpottl     = 64;       (* was 4 hops -- not enough to leave the house *)
 
 
 VAR m0FFFF      : BITSET;
@@ -371,14 +520,9 @@ BEGIN
 
 --tty.print('send f=%{} seq=%d ack=%d radr=%h\n',flags,seq,ack,radr);
 
-  r^.h[0]:=BITSET(lnid)*m0FFFF+(BITSET(rnid)*m0FFFF)<<16;
-  r^.h[1]:=BITSET(seq);
-  r^.h[2]:=BITSET(ack);
-  r^.h[3]:=BITSET(5)+(flags*{0..5})<<10+BITSET(s^.rwin)<<16;
-  r^.h[4]:={};
-
   r^.freq:=NIL;
   r^.r.buf.next:=NIL;
+  packheader(r^.h,lnid,rnid,seq,ack,flags,s^.rwin,radr,r^.r.buf,0);
 
   r^.s:=s;
   INC(s^.rcnt);
@@ -435,11 +579,6 @@ END rtimeout;
 PROCEDURE fillheader(s: SESSION; r: oREQUEST; VAR tbuf: nos.buffer;
                                tran: REQUEST; tpos: INTEGER);
 BEGIN
-  r^.h[0]:=BITSET(s^.lnid)*m0FFFF+(BITSET(s^.rnid)*m0FFFF)<<16;
-  r^.h[1]:=BITSET(s^.tack);
-  r^.h[2]:=BITSET(s^.rack);
-  r^.h[4]:={};
-
   IF tran^.op=_closeses THEN
     r^.freq:=NIL; r^.r.buf.next:=NIL
   ELSE
@@ -475,9 +614,8 @@ BEGIN
 
   fillheader(s,r,s^.tbuf,s^.tran,s^.tof1);
 
-  at:=s^.tack+s^.twin;
-  IF s^.tnxt<at THEN at:=s^.tnxt END;
-  at:=at-s^.tack;
+  at:=s^.tnxt-s^.tack;                 (* modulo 2^32 *)
+  IF at>s^.twin THEN at:=s^.twin END;
   IF at>s^.tpsz THEN at:=s^.tpsz END;
 
   f:=_ack;
@@ -503,7 +641,7 @@ BEGIN
   END;
 
   r^.r.len:=l + r^.r.buf.len;
-  r^.h[3]:=BITSET(5)+(f*{0..5})<<10+BITSET(s^.rwin)<<16;
+  packheader(r^.h,s^.lnid,s^.rnid,s^.tack,s^.rack,f,s^.rwin,s^.radr,r^.buf,l);
 
   IF ip.transmit(r^.r)#err.ok THEN tcpbadodone(r) END
 
@@ -513,6 +651,7 @@ PROCEDURE tcptransmit(s: SESSION; ACK: BOOLEAN);
   VAR m,f      : BITSET;
       at,l,p,lt: INTEGER;
       r        : oREQUEST;
+      sent     : BOOLEAN;
 BEGIN
 
 --tty.print('tcp transmit tnxt=%d twin=%d\n',s^.tnxt,s^.twin);
@@ -522,9 +661,10 @@ BEGIN
     RETURN
   END;
 
+  sent:=FALSE;
   lt:=s^.tack+s^.twin;
 
-  WHILE (s^.ctra#NIL)&((lt>s^.tnxt)OR(s^.ctra^.op=_closeses)) DO
+  WHILE (s^.ctra#NIL)&(before(s^.tnxt,lt)OR(s^.ctra^.op=_closeses)) DO
 
     m:=di();
       WHILE freer=NIL DO os.wait(freersg) END;
@@ -566,7 +706,7 @@ BEGIN
     END;
 
     r^.r.len:=l + r^.r.buf.len;
-    r^.h[3]:=BITSET(5)+(f*{0..5})<<10+BITSET(s^.rwin)<<16;
+    packheader(r^.h,s^.lnid,s^.rnid,s^.tnxt,s^.rack,f,s^.rwin,s^.radr,r^.buf,l);
 
     INC(s^.tnxt,l);
 
@@ -578,9 +718,12 @@ BEGIN
       END
     END;
 
-    IF ip.transmit(r^.r)#err.ok THEN tcpbadodone(r) END
+    IF ip.transmit(r^.r)#err.ok THEN tcpbadodone(r) END;
+    sent:=TRUE
 
   END;
+  IF ACK & NOT sent THEN acksend(s) END;   (* 2026-09-14: a queued send with a shut
+                                              window used to swallow the ACK *)
   rtimeout(s,tcprtimeout)
 END tcptransmit;
 
@@ -590,7 +733,7 @@ PROCEDURE tcpreceive(s: SESSION; d: ip.DATA; seq: INTEGER; push: BOOLEAN);
       n    : REQUEST;
 BEGIN
   b:=d^.cque;
-  WHILE (seq<s^.rack)&(d^.tlen>0) DO
+  WHILE before(seq,s^.rack)&(d^.tlen>0) DO
     l1:=s^.rack-seq;
     IF l1>b^.len THEN l1:=b^.len END;
     INC(seq,l1);
@@ -633,7 +776,7 @@ BEGIN
     l1:=(s^.pend+1) MOD s^.pwsz;
     IF l1=s^.pbeg THEN RETURN END;
     (*$>$T-*)
-      s^.pbuf^[s^.pend]:=(s^.rend+d^.tlen-1) MOD s^.pwsz;
+      s^.pbuf^[s^.pend]:=(s^.rend+d^.tlen-1) MOD s^.rbsz;  (* 2026-09-14: was MOD pwsz, the PUSH ring's size (17): the mark for a 38-byte greeting landed at byte 3 *)
     (*$<*)
     s^.pend:=l1
   END;
@@ -687,15 +830,15 @@ PROCEDURE processack(s: SESSION; seq,ack,win: INTEGER; flags: BITSET): BOOLEAN;
   VAR i: INTEGER;
 BEGIN
   IF flags*_ack={} THEN             RETURN FALSE END;
-  IF ack>s^.tnxt   THEN acksend(s); RETURN TRUE  END;
-  IF s^.tack<=ack THEN
-    IF (s^.twl1<seq) OR (s^.twl1=seq)&(s^.twl2<=ack) THEN
+  IF after(ack,s^.tnxt) THEN acksend(s); RETURN TRUE  END;
+  IF NOT after(s^.tack,ack) THEN
+    IF before(s^.twl1,seq) OR (s^.twl1=seq)&(NOT after(s^.twl2,ack)) THEN
       s^.twin:=win;
       s^.twl1:=seq;
       s^.twl2:=ack
     END
   END;
-  IF s^.tack<ack THEN
+  IF before(s^.tack,ack) THEN
     i:=ack-s^.tack;
     s^.tack:=ack;
     tcptrandone(s,i)
@@ -800,6 +943,8 @@ PROCEDURE tcpinput(d: ip.DATA);
       ackok    : BOOLEAN;
       seqok    : BOOLEAN;
       i        : INTEGER;
+      bh       : CBYTES;
+      p0,mss,k,ol: INTEGER;
 
 PROCEDURE rstsend0(seq,ack: INTEGER; ACK: BOOLEAN);
 BEGIN
@@ -840,23 +985,39 @@ BEGIN
 
 
   b:=d^.cque;
-  IF (b^.len<minhdrsz) OR (b^.pos MOD 4 # 0) THEN
-
- -- tty.print('tcp bad buffer\n');
-
-                                                  RETURN END;
+  IF (b^.len<minhdrsz) OR (d^.tlen<minhdrsz) THEN RETURN END;
+  IF NOT dgcksumok(d) THEN RETURN END;               (* a byte was lost on the way *)
 
   os.wait(ilock);
 
-  a    :=b^.buf+ b^.pos DIV 4;
-  rnid :=INTEGER(BITSET(a^    )*m0FFFF);
-  lnid :=INTEGER(BITSET(a^>>16)*m0FFFF); INC(a);
-  seq  :=INTEGER(a^);                    INC(a);
-  ack  :=INTEGER(a^);                    INC(a);
-  win  :=INTEGER(BITSET(a^>>16)*m0FFFF);
-  flags:=        BITSET(a^>>10)*{0..5} ;
-  hsz  :=INTEGER(BITSET(a^    )*{0..3})*4;
-  IF hsz#minhdrsz THEN os.send(ilock); RETURN END;
+  (* RFC 793 header, network byte order, read byte-wise (no alignment needed) *)
+  bh   :=CBYTES(b^.buf); p0:=b^.pos;
+  rnid :=ORD(bh^[p0+0])*256+ORD(bh^[p0+1]);         (* their port = remote id *)
+  lnid :=ORD(bh^[p0+2])*256+ORD(bh^[p0+3]);         (* our port   = local  id *)
+  seq  :=ORD(bh^[p0+4])*1000000h+ORD(bh^[p0+5])*10000h+ORD(bh^[p0+6])*100h+ORD(bh^[p0+7]);
+  ack  :=ORD(bh^[p0+8])*1000000h+ORD(bh^[p0+9])*10000h+ORD(bh^[p0+10])*100h+ORD(bh^[p0+11]);
+  hsz  :=(ORD(bh^[p0+12]) DIV 16)*4;
+  flags:=flagsin(ORD(bh^[p0+13]));
+  win  :=ORD(bh^[p0+14])*256+ORD(bh^[p0+15]);
+  IF (hsz<minhdrsz) OR (hsz>maxhdrsz) OR (hsz>b^.len) OR (hsz>d^.tlen) THEN
+    os.send(ilock); RETURN
+  END;
+  (* options: only MSS (kind 2) matters to us *)
+  mss:=defmss;
+  IF flags*_syn#{} THEN
+    k:=p0+20;
+    WHILE k<p0+hsz DO
+      IF    ORD(bh^[k])=0 THEN k:=p0+hsz                       (* end of options *)
+      ELSIF ORD(bh^[k])=1 THEN INC(k)                          (* nop *)
+      ELSE
+        ol:=ORD(bh^[k+1]); IF ol<2 THEN ol:=2 END;
+        IF (ORD(bh^[k])=2)&(ol=4) THEN mss:=ORD(bh^[k+2])*256+ORD(bh^[k+3]) END;
+        INC(k,ol)
+      END
+    END;
+    IF mss>defmss THEN mss:=defmss END;
+    IF mss<64     THEN mss:=64     END
+  END;
 
   len    :=d^.tlen-hsz;
   d^.tlen:=len;
@@ -869,6 +1030,7 @@ BEGIN
   IF s=NIL THEN
     findlsession(s,lnid,rnid,d^.src);
     IF s=NIL THEN os.send(ilock); RETURN END;
+    IF flags*_syn#{} THEN s^.tpsz:=mss END;          (* the peer's segment size *)
     CASE s^.stat OF
     |LISTEN:
              IF flags*_fin#{} THEN os.send(ilock); RETURN END;
@@ -880,7 +1042,7 @@ BEGIN
              END;
              IF flags*_syn#{} THEN
                s^.rack :=seq+1;
-               s^.rwin :=win;
+               s^.twin :=win; s^.twl1:=seq; s^.twl2:=s^.tack;
                s^.srnid:=s^.rnid; s^.rnid:=rnid;
                s^.sradr:=s^.radr; s^.radr:=d^.src;
                synacksend(s);
@@ -896,7 +1058,7 @@ BEGIN
     |SYN_SENT:
              IF flags*_fin#{} THEN os.send(ilock); RETURN END;
              IF flags*_ack#{} THEN
-               ackok:=(ack>s^.tack)&(ack<=s^.tnxt);
+               ackok:=after(ack,s^.tack)&(NOT after(ack,s^.tnxt));
                IF NOT ackok THEN
                  IF flags*_rst={} THEN rstsend0(ack,0,FALSE) END;
                  os.send (ilock);
@@ -920,7 +1082,13 @@ BEGIN
                deltout(s^.time);
                s^.rack:=seq+1;
                s^.irs :=seq  ;
-               IF s^.tack>s^.iss THEN  (* our SYN has been ACKed *)
+               s^.twin:=win;                  (* 2026-09-14: the peer's window was never
+                                                 taken from the SYN-ACK; with twin=0 and
+                                                 twl1=0 against a random ISN nothing was
+                                                 ever transmitted *)
+               s^.twl1:=seq;
+               s^.twl2:=s^.tack;
+               IF after(s^.tack,s^.iss) THEN  (* our SYN has been ACKed *)
                  acksend    (s);
                  IF NOT established(s) THEN RETURN END;
                ELSE
@@ -976,7 +1144,7 @@ BEGIN
                os.send(ilock);
                RETURN
              END;
-             ackok:=(ack>s^.tack)&(ack<=s^.tnxt);
+             ackok:=after(ack,s^.tack)&(NOT after(ack,s^.tnxt));
              IF NOT ackok THEN
                rstsend0(ack,0,FALSE);
                os.send(ilock);
@@ -1011,13 +1179,13 @@ BEGIN
       IF s^.rwin=0 THEN
         seqok:=seq=s^.rack
       ELSE
-        seqok:=(s^.rack<=seq)&(seq<s^.rack+s^.rwin)
+        seqok:=(NOT before(seq,s^.rack))&before(seq,s^.rack+s^.rwin)
       END
     ELSE
-      seqok:=(s^.rwin>0)&(seq<s^.rack+s^.rwin)&(s^.rack<seq+len)
+      seqok:=(s^.rwin>0)&before(seq,s^.rack+s^.rwin)&before(s^.rack,seq+len)
     END;
 
-    IF seq>s^.rack THEN seqok:=FALSE END;
+    IF after(seq,s^.rack) THEN seqok:=FALSE END;
 
     IF NOT seqok THEN
       acksend(s);
@@ -1039,15 +1207,15 @@ BEGIN
     END;
 
     IF flags*_ack={} THEN             os.send(ilock); RETURN END;
-    IF ack>s^.tnxt   THEN acksend(s); os.send(ilock); RETURN END;
-    IF s^.tack<=ack THEN
-      IF (s^.twl1<seq) OR (s^.twl1=seq)&(s^.twl2<=ack) THEN
+    IF after(ack,s^.tnxt) THEN acksend(s); os.send(ilock); RETURN END;
+    IF NOT after(s^.tack,ack) THEN
+      IF before(s^.twl1,seq) OR (s^.twl1=seq)&(NOT after(s^.twl2,ack)) THEN
         s^.twin:=win;
         s^.twl1:=seq;
         s^.twl2:=ack
       END
     END;
-    IF s^.tack<ack THEN
+    IF before(s^.tack,ack) THEN
       i:=ack-s^.tack;
       s^.tack:=ack;
       tcptrandone(s,i)
@@ -1395,7 +1563,10 @@ BEGIN
         IF l>=s^.rbeg THEN l:=l-s^.rbeg+1 ELSE l:=s^.rbsz-s^.rbeg+l+1 END;
         IF l<=rlen    THEN
           s^.pbeg:=(s^.pbeg+1) MOD s^.pwsz;
-          rlen   :=len;
+          rlen   :=l;                      (* 2026-09-14: was `len` -- the request then
+                                              waited for its full length although the
+                                              pushed data was already in the buffer *)
+          len    :=l;
           r.mode :=_pushm
         END
       END;

@@ -591,6 +591,49 @@ one is kept as `kronos_onechip_PREV_2026-09-12_rtc2053.pof`), then unplug the
 Blaster and power-cycle. First test: `net`, `esprst` (must say "RST low 20 ms,
 released"), `ipping a=8 b=8 c=8 d=8` answers again within ~10 s.
 
+### 2.7 TCP (2026-09-14): works in the emulator, staged on the board
+
+`excelsior/src/sys/net/tcp.m` was given the ip.m/udp.m treatment (network
+byte order, a real checksum sent AND checked, sequence numbers compared
+modulo 2^32 -- `$T-` for the whole module -- header options skipped and the
+peer's MSS honoured, our segment size 536, IP TTL 64 instead of 4). `tcp.d`
+is unchanged. Like udp, tcp is instantiated in the client's task.
+
+Compile against the board's world (the copy of xd1 keeps `tcp.sym` in /sys):
+
+```
+S=/tmp/stage; cp $W/world/xd1.dsk $S/xd1_tcp.dsk
+# stage tcp.d tcp.m tget.m in $S/stage/u, then one boot:
+CMDS="cd /usr1/u;{ SYM='/sym /usr/sym /sys' mxOUT=*=/sys } mx tcp.d;{ SYM='/sym /usr/sym /sys' mxOUT=*=. } mx tcp tget;cp /sys/tcp.sym /usr1/u/tcp.sym"
+pushcod.sh /bin tcp.cod ; pushcod.sh /usr1/c2 tget.cod
+```
+
+Emulator oracle without root: `slippeer.py` now TERMINATES TCP itself (a SYN
+opens a real socket, one segment in flight, retransmit after 1 s, FIN both
+ways, every checksum checked). `python3 vm/int/tools/test_slippeer_tcp.py`
+proves the peer alone; `S=$S bash vm/int/tools/tcptest.sh` boots the VM with
+`KRONOS_SLIP_PTY=1`, attaches the peer, and runs `tget` against a fake
+console on 127.0.0.1:7777. Result 2026-09-14: `tget: connected`, the
+greeting printed, `hello from kronos` sent and echoed back, 72 bytes in,
+closed -- SYN/SYN-ACK/ACK, data both ways, FIN/ACK both ways, all checksums
+OK. Four bugs of the 1991 code had to go first, each found by this test:
+the peer's window (`twin`) and the window-update reference points were never
+taken from the SYN-ACK, so nothing was ever transmitted; an ACK requested
+while a send was queued behind a shut window was swallowed; a receive
+request larger than already-buffered pushed data waited for its full length;
+and the push mark was stored modulo the PUSH ring's size (17) instead of the
+data ring's, so the first mark landed at byte 3.
+
+On the board (after a power cycle and ONE `net`):
+
+```
+tget show stats                 -- the ESP's own console at 192.168.240.1:7777
+tget a=.. b=.. c=.. d=.. p=80 GET / HTTP/1.0 |     -- "|" = the empty line HTTP wants
+```
+
+`tget [a= b= c= d=] [p=] [t=ticks] words...` sends the words + CR LF and
+prints until the server closes or `t` ticks (default 500 = 10 s) of silence.
+
 ### The UART deploy loop (what this answered)
 
 Once the kernel on the board matches your build, iterate without a card:

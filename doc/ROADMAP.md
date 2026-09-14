@@ -68,11 +68,20 @@ brings the link up in one command; `ntp` set the RTC again on 2026-09-14.
 Runbook steps 2.4-2.6 hold the whole story, including every trap met
 (BITSET shifts rotate, WITH-field shadowing, definepath never tied its path,
 NAT corrupts a zero UDP checksum, bmv is not in the FPGA microcode).
-**2026-09-14: the ESP-reset bit and a receive FIFO with loss counters are
-built, simulated and synthesised** (`output_files/kronos_onechip.pof`, md5
-`dbebbd07…`, 93 % LE, setup slack +1.59/+2.38 ns) **but NOT flashed** — the
-board still runs the 2026-09-12 bitstream (backed up as
-`kronos_onechip_PREV_2026-09-12_rtc2053.pof`). The link's death was MEASURED
+**2026-09-14: TCP WORKS IN THE EMULATOR.** `tcp.m` ported (network byte
+order, real checksum both ways, modular sequence numbers, options skipped,
+MSS 536, TTL 64); `tget` (connect, send a line, print, close) reached a
+local server through NETslip and the user-space TCP peer in `slippeer.py`:
+handshake, data both ways (72 bytes back for one line sent), FIN both ways,
+every checksum verified; four latent 1991 bugs fixed on the way (window
+never taken from the SYN-ACK, swallowed ACK, receive length at a push mark,
+push mark modulus -- runbook 2.7). `tcp.cod` is in the board's `/bin`,
+`tget.cod` in `/usr1/c2`, untested on the board until the power cycle below. **The ESP-reset bit and the rx FIFO with loss counters
+are flashed and live**, but the pulse on FPGA 14 did not reboot the module
+(no boot banner, it kept answering), so the wire is NOT on FPGA 14: a second
+bitstream drives a software-selected MASK of all five spare 2# DB9 lines
+(md5 `c5bcfa1c…`, built, NOT flashed; the flashed one is kept as
+`kronos_onechip_PREV_2026-09-14_rst14.pof`). The link's death was MEASURED
 with the new `slstat`: after a UART push the requests keep going out (tx
 counter), not one byte comes back (rx bytes frozen, no bad frames), RCSR reads
 40h (armed, nothing pending), the module still answers a polled ping to its
@@ -131,10 +140,12 @@ minutes into seconds.
   console (`show stats`: RSSI, free heap) has not been read yet.
 
 **Open questions.**
-0. **Does `esprst` revive a silent module?** Not yet answerable: the board
-   sat behind the NETslip ghost (see status log) when it was tried. Retest
-   after the power cycle with ONE `net`: wait for the far side to go silent
-   (or provoke it with a `pushcod`), `esprst`, `ipping a=8 b=8 c=8 d=8`.
+0. **Which 2# DB9 line is the RST wire?** Not FPGA 14: with the interrupt
+   disarmed (`slien 0`) and the FIFO watched, `esprst` produced no boot
+   banner and the module kept answering its own address. The mask bitstream
+   (`esprst all`, then `esprst 2/4/8/16`) answers it in one flash; `esprst
+   all -h` holds the lines low for a meter on DB9 contact 3 / the module's
+   RST pin. Then: does a real reset revive a silent module?
 1. **Why the ESP's WiFi side goes silent for minutes** (twice after a UART
    push, 2026-09-13 and -14; it self-heals). The "bytes lost while interrupts
    are masked" theory is REFUTED for the death (zero bad frames, zero bytes
@@ -155,9 +166,12 @@ minutes into seconds.
    window 8×, and speeds up every disk access — but touches the boot path and
    `SD_READ_LAT`), a DMA/interruptible io2 (microcode + cache coherence), or
    rely on TCP retransmission and accept UDP loss during disk I/O.
-4. TCP: `excelsior/src/sys/net/tcp.m` (1492 lines) is untouched and still in
-   the Kronos-only byte order; it needs the same conversion ip.m and udp.m got.
-   Its MSS must be ≤ 536 (MTU 576) unless ip's buffers grow.
+4. TCP on the BOARD: works in the emulator; on the board it needs the ghost
+   cleared (power cycle, ONE `net`), then `tget` to the ESP console
+   (`tget show stats`, default 192.168.240.1:7777) — which also answers the
+   WiFi question from the module's own mouth (RSSI, IP, free heap). Not yet
+   exercised: retransmission, window handling under loss, a listening
+   (server) session, several segments in flight (tcp sends up to `twin`).
 5. DNS: nothing exists. A minimal resolver over udp (A records, one server,
    the ESP forwards to 8.8.8.8) is a one-file program.
 6. C world: k_run/c_run bridge has no sockets; decide the API (BSD-like over
@@ -179,11 +193,11 @@ minutes into seconds.
    the ESP console for RSSI/heap; decide between power decoupling, `set
    speed 80`, and a keep-alive ping from a `netwatch` task that calls
    `esprst` when N pings fail.
-4. tcp.m byte-order port, tested against slippeer.py extended with a TCP
-   forwarder (or slattach as root), then on the board against the ESP's
-   port-7777 console — the first TCP client is a `telnet 192.168.240.1 7777`
-   that lets the Kronos scan and configure its own WiFi.
-5. DNS client; then an HTTP GET program; then the C socket bridge.
+4. ~~tcp.m byte-order port, tested against slippeer.py~~ DONE in the
+   emulator 2026-09-14 (`bash vm/int/tools/tcptest.sh`). Next on the board:
+   power cycle, `net`, `tget show stats` (the ESP console), then `tget a=..
+   p=80 GET / HTTP/1.0 |` to a real web server through the NAT.
+5. DNS client (udp, same shape as ntp); then the C socket bridge.
 
 **Files.** `excelsior/src/sys/net/{ip,udp,tcp,netKernel}.m`,
 `vm/vhdl/onechipbook_kronos/os_util/{NETslip,slnet,ipping,ntp,slstat,esprst,slregs}.m`
@@ -214,6 +228,16 @@ minutes into seconds.
   not explain the death — but it IS the second problem: during a 64 s disk-
   bound `csum` with pings in flight, 14 of 36 incoming frames were corrupted
   (5 bad checksum, 9 short). Two distinct faults, both now measurable.
+- 2026-09-14 (session 2, later) — **TCP in the emulator: first connection
+  ever from this stack to a real socket.** tcp.m port (see Where we are),
+  `slippeer.py` terminates TCP in user space (self-test
+  `test_slippeer_tcp.py`), `tcptest.sh` = one-command end-to-end run;
+  `tget` connected, sent a line, received 72 bytes, closed cleanly, after
+  four 1991 bugs were fixed (runbook 2.7). tcp.cod/tget.cod pushed to the
+  board. ESP reset: FPGA 14 is NOT the wire (no banner, module
+  alive through the pulse); `esp_reset` v2 drives a 5-line mask + hold
+  (bench 6/6, Quartus 94 % LE, slack +1.34 ns, md5 c5bcfa1c…, not flashed);
+  `esprst [mask|all] [-h|-r]`, `slien 0|1`, `slregs` on the board.
 - 2026-09-14 (session 2, after the user flashed) — the 2026-09-14 bitstream
   is LIVE: `esprst` reports the pulse, the FIFO counters read. "WiFi still
   down after esprst" turned out to be a THIRD fault, in NETslip: `ps` showed

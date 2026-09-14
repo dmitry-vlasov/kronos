@@ -22,7 +22,9 @@ use ieee.std_logic_unsigned.all;
 --   0x030-0x035      RTC set (BCD): year, month, day, hour, minute, second
 --   0x036            write = commit those to the DS3231; read bit0 = busy
 --   0x0F0-0x0F3      SECOND UART (same DL11 layout) -- the ESP-01S link
---   0x0F4            ESP RST: write = pulse the module's RST low 20 ms; read bit0 = busy
+--   0x0F4            ESP RST: write bits 0-4 = which 2# DB9 lines to pull low (bit0 FPGA 14,
+--                    1 = 12, 2 = 13, 3 = 15, 4 = 16), bit 8 = hold (else a 20 ms pulse),
+--                    mask 0 = release; read bit0 = active, bits 8-12 = the driven mask
 --   0x0F5            ESP UART rx FIFO overrun count (bytes dropped); write = clear 0F5/0F6
 --   0x0F6            ESP UART rx FIFO high-water mark (deepest fill since clear)
 --   0x0F7            ESP UART rx FIFO current fill
@@ -140,9 +142,11 @@ entity OneChipBook is
         -- second UART, to the ESP-01S in the board's factory socket P15
         esp_txd   : out  std_logic;
         esp_rxd   : in   std_logic;
-        -- the module's RST pin (FPGA 14 via the rear 2# DB9 contact 3): OPEN
-        -- DRAIN, '0' during a software reset pulse, 'Z' otherwise (esp_reset)
-        esp_rst   : out  std_logic;
+        -- the module's RST pin, somewhere on the rear 2# DB9's five spare lines
+        -- (esp_reset drives a software-selected mask of them, OPEN DRAIN:
+        -- '0' during a reset pulse or hold, 'Z' otherwise):
+        --   (0) FPGA 14  (1) FPGA 12  (2) FPGA 13  (3) FPGA 15  (4) FPGA 16
+        esp_rst   : out  std_logic_vector(4 downto 0);
         -- debug taps (unconnected in synthesis; used by the testbench)
         dbg_adr  : out   std_logic_vector(22 downto 0);
         dbg_stb  : out   std_logic;
@@ -291,6 +295,7 @@ architecture Behaviour of OneChipBook is
     signal espx_rdata   : std_logic_vector(31 downto 0);
     signal esp_rst_fire : std_logic;
     signal esp_rst_busy : std_logic;
+    signal esp_rst_mask : std_logic_vector(4 downto 0);
     signal esp_stat_clr : std_logic;
     signal esp_rx_ovr, esp_rx_hwm, esp_rx_fill : std_logic_vector(15 downto 0);
     signal con_byte   : std_logic_vector(7 downto 0);
@@ -698,23 +703,26 @@ begin
                   tx_inj_ack => open, dbg_rx_ien => open, dbg_rbuf_rd => open);
 
     -- ------------------------------------------------ ESP extension registers
-    -- 0x0F4 write = reset the module (esp_reset pulses RST low for 20 ms, open
-    -- drain, FPGA 14); read bit0 = pulse still in progress. 0x0F5 = rx FIFO
+    -- 0x0F4 write = reset the module: bits 0-4 select which of the five spare
+    -- 2# DB9 lines esp_reset pulls low (the RST wire is on one of them), bit 8
+    -- = hold until a mask-0 write, else a 20 ms pulse; read bit0 = active,
+    -- bits 8-12 = the mask being driven. 0x0F5 = rx FIFO
     -- overrun count (write anything = clear 0x0F5 and 0x0F6), 0x0F6 = rx FIFO
     -- high-water mark, 0x0F7 = current fill. Same one-cycle strobe idiom as the
     -- sleep and RTC registers above.
     espx_wr      <= sel_espx and cpu_cyc and cpu_stb and cpu_we and not io_ack;
     esp_rst_fire <= espx_wr when cpu_adr(1 downto 0) = "00" else '0';
     esp_stat_clr <= espx_wr when cpu_adr(1 downto 0) = "01" else '0';
-    espx_rdata   <= (X"0000000" & "000" & esp_rst_busy) when cpu_adr(1 downto 0) = "00" else
+    espx_rdata   <= (X"0000" & "000" & esp_rst_mask & "0000000" & esp_rst_busy) when cpu_adr(1 downto 0) = "00" else
                     (X"0000" & esp_rx_ovr)              when cpu_adr(1 downto 0) = "01" else
                     (X"0000" & esp_rx_hwm)              when cpu_adr(1 downto 0) = "10" else
                     (X"0000" & esp_rx_fill);
 
     esprst : entity work.esp_reset
-        generic map (HOLD_CLKS => CLK_HZ / 50)          -- 20 ms whatever the PLL ratio
+        generic map (HOLD_CLKS => CLK_HZ / 50, NPINS => 5) -- 20 ms whatever the PLL ratio
         port map (clk => clk, reset => reset, fire => esp_rst_fire,
-                  busy => esp_rst_busy, rst_n => esp_rst);
+                  mask_in => cpu_dat_o(4 downto 0), hold_in => cpu_dat_o(8),
+                  busy => esp_rst_busy, mask_q => esp_rst_mask, rst_n => esp_rst);
 
     -- ------------------------------------------------ real-time clock
     -- The board has no RTC of its own, so the OS booted at the 1986 epoch and

@@ -151,3 +151,20 @@ vector, died on `err.duplicate`, and its orphaned coroutine ate every byte
 (`ps`: several `NETslip` tasks; `slstat`: rx frozen; FIFO high-water 1-2).
 Now it registers first and exits cleanly when `sl0` is already up. `slien 0|1`
 disarms/arms the ESP UART's receive interrupt for polled diagnosis.
+
+## tget -- the first TCP client (2026-09-14)
+
+    tget [a=192 b=168 c=240 d=1] [p=7777] [t=ticks] words of a line...
+    tget show stats                          # the ESP router's console
+    tget a=.. p=80 GET / HTTP/1.0 |          # "|" adds the blank line
+
+Uses the ported `tcp` (`excelsior/src/sys/net/tcp.m`, compiled per program
+against the board's world like udp; `tcp.cod` lives in `/bin`). Proven in the
+emulator through `vm/int/tools/slippeer.py`'s user-space TCP
+(`vm/int/tools/tcptest.sh`). The tcp API is asynchronous (done procedures +
+a session event procedure); `tget` waits on a signal with `os.wait_del`
+instead of tcp's per-request timeout, which would tear the session down.
+
+`esprst` now takes a MASK of the five spare 2# DB9 lines (bit0 FPGA 14, 1 =
+12, 2 = 13, 3 = 15, 4 = 16), `all`, `-h` (hold until `esprst -r`): the RST
+wire is not on FPGA 14 and is found from the shell with the mask bitstream.
