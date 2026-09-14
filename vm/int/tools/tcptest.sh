@@ -41,7 +41,7 @@ SRV=$!
 sleep 0.5
 rm -f $LOG $LOG.err
 KUSER=sys YES=1 KRONOS_YEAR=real KRONOS_SLIP_PTY=1 XD0=$S/xd0.dsk XD1=$S/xd1_tcp.dsk XD2=$S/stage9.dsk WAIT=120 LOG=$LOG \
-CMDS="cd /usr1/u;delay 12;NETslip csr=177610b trap=110b &;delay 3;slnet;tget a=127 b=0 c=0 d=1 p=$PORT t=150 hello from kronos;delay 2" \
+CMDS="cd /usr1/u;delay 12;NETslip csr=177610b trap=110b &;delay 3;slnet;tget a=127 b=0 c=0 d=1 p=$PORT t=150 hello from kronos;tget a=127 b=0 c=0 d=1 p=$PORT t=150 second run;delay 2" \
 python3 $K/vm/int/tools/vmdrive.py > $S/tcptest.vm.out 2>&1 &
 VM=$!
 # attach the peer as soon as the VM announces its pty

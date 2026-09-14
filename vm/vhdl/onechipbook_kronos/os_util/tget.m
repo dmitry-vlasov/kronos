@@ -1,12 +1,14 @@
 MODULE tget; (* the first TCP client: connect, say a line, print the answer  --  2026-09-14 *)
 
-(* tget [a=192 b=168 c=240 d=1] [p=7777] [t=ticks] [words of a line to send]
+(* tget [a=192 b=168 c=240 d=1] [p=7777] [t=ticks] [g=ticks] [words of a line to send]
 
    Opens a TCP session to a.b.c.d:p through the kernel's ip and the tcp
    module (instantiated in THIS task, as udp is for ntp), sends the words
    joined by spaces plus CR LF if any are given, prints everything the server
    sends until it closes or `t` ticks (50 Hz; default 500 = 10 s) pass with
-   nothing new, then closes.
+   nothing new, then closes. Before sending it waits `g` ticks (default 50
+   = 1 s) for the server's greeting and prints it -- see the note in the code
+   on why the ESP needs that.
 
    Built to talk to the ESP-01S router's own console at 192.168.240.1:7777
    (`show`, `show stats`, `scan`, `set ssid ...`): the WiFi module gets
@@ -46,6 +48,9 @@ VAR sig    : os.signal_rec;
     rcall,rsend,rrecv,rclose: tcp.request;
     buf    : ARRAY [0..BUFSZ-1] OF CHAR;
     closed : BOOLEAN;
+    pending: BOOLEAN;
+    sendok : BOOLEAN;
+    gt     : INTEGER;
     total  : INTEGER;
 
 PROCEDURE adr(a,b,c,d: INTEGER): INTEGER;
@@ -82,6 +87,23 @@ BEGIN
   END
 END show;
 
+(* post a receive request; `took` consumes a completed one *)
+PROCEDURE post;
+BEGIN
+  rrecv.op:=tcp._receive; rrecv.sid:=rcall.sid; rrecv.len:=BUFSZ; rrecv.tout:=0; rrecv.mode:={};
+  rrecv.done:=ondone; rrecv.obj:=0;
+  rrecv.ibuf:=SYSTEM.ADR(buf); rrecv.ipos:=0; rrecv.ilen:=-1;
+  tcp.doio(rrecv);
+  IF rrecv.res#err.ok THEN tty.print('tget: receive: %d\n',rrecv.res); closed:=TRUE
+  ELSE pending:=TRUE END
+END post;
+
+PROCEDURE took;
+BEGIN
+  IF rrecv.ilen>0 THEN show(buf,rrecv.ilen); INC(total,rrecv.ilen) END;
+  pending:=FALSE
+END took;
+
 PROCEDURE closeit;
 BEGIN
   rclose.op:=tcp._closeses; rclose.sid:=rcall.sid; rclose.done:=ondone;
@@ -97,6 +119,7 @@ BEGIN
   IF NOT arg.number("d",d) THEN d:=1   END;
   IF NOT arg.number("p",port) THEN port:=7777 END;
   IF NOT arg.number("t",t) THEN t:=500 END;
+  IF NOT arg.number("g",gt) THEN gt:=50 END;    (* greeting wait, ticks *)
 
   (* the line to send = the positional words, space-separated *)
   n:=0;
@@ -135,27 +158,38 @@ BEGIN
   IF rcall.res#err.ok THEN tty.print('tget: connect failed: %d\n',rcall.res); HALT(rcall.res) END;
   tty.print('tget: connected\n');
 
+  (* ---- one receive request at a time. A request that has not completed
+     stays queued inside tcp (its API cannot cancel one), so it is NEVER
+     re-posted: `pending` says whether the record is tcp's or ours. *)
+  pending:=FALSE;
+
+  (* First take (and thereby ACK) whatever greeting the server sends. The
+     ESP8266's espconn_send fails silently while its previous send is still
+     unacknowledged, so a command arriving before the module's "CMD>" prompt
+     has been ACKed gets its reply dropped on the module. If nothing comes in
+     `g` ticks the request simply stays pending and collects the reply. *)
+  post; IF waitsig(gt) THEN took END;
+
   (* ---- say the line *)
-  IF n>0 THEN
+  IF (n>0) & NOT closed THEN
     rsend.op:=tcp._send; rsend.sid:=rcall.sid; rsend.len:=n; rsend.mode:=tcp._pushm; rsend.tout:=0;
     rsend.done:=ondone; rsend.obj:=0;
     rsend.obuf.buf:=SYSTEM.ADR(line); rsend.obuf.pos:=0; rsend.obuf.len:=n; rsend.obuf.next:=NIL;
     tcp.doio(rsend);
     IF rsend.res#err.ok THEN tty.print('tget: send: %d\n',rsend.res) END;
-    IF NOT waitsig(t) THEN tty.print('tget: send not acknowledged in %d ticks\n',t) END
+    sendok:=FALSE;
+    WHILE NOT sendok & NOT closed & waitsig(t) DO
+      (* the signal may be the pending receive completing instead *)
+      IF pending & (rrecv.ilen>0) OR (rsend.res#err.ok) THEN took END;
+      sendok:=TRUE                      (* a done arrived: either way carry on *)
+    END
   END;
 
   (* ---- print what comes until the server closes or `t` ticks of silence *)
   WHILE NOT closed DO
-    rrecv.op:=tcp._receive; rrecv.sid:=rcall.sid; rrecv.len:=BUFSZ; rrecv.tout:=0; rrecv.mode:={};
-    rrecv.done:=ondone; rrecv.obj:=0;
-    rrecv.ibuf:=SYSTEM.ADR(buf); rrecv.ipos:=0; rrecv.ilen:=0;
-    tcp.doio(rrecv);
-    IF rrecv.res#err.ok THEN tty.print('tget: receive: %d\n',rrecv.res); closed:=TRUE
-    ELSIF NOT waitsig(t) THEN
-      tty.print('\n[%d ticks of silence]\n',t); closed:=TRUE
-    ELSE
-      IF rrecv.ilen>0 THEN show(buf,rrecv.ilen); INC(total,rrecv.ilen) END
+    IF NOT pending THEN post END;
+    IF waitsig(t) THEN took
+    ELSE tty.print('\n[%d ticks of silence]\n',t); closed:=TRUE
     END
   END;
 

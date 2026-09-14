@@ -1611,12 +1611,22 @@ BEGIN
 END doio;
 
 PROCEDURE install;
+  VAR r: INTEGER;
 BEGIN
-  IF ip.install(ip.TCP,tcpinput)#err.ok THEN HALT(1) END
+  r:=ip.install(ip.TCP,tcpinput);
+  IF r=err.duplicate THEN
+    (* 2026-09-14: a previous tcp instance (a program that has exited) left
+       protocol 6 registered with the kernel's ip -- tcpstop never removed
+       it -- and every later program importing tcp died here with HALT(1)
+       before printing a word. Take the protocol over: the old owner is gone. *)
+    IF ip.remove(ip.TCP)=err.ok THEN r:=ip.install(ip.TCP,tcpinput) END
+  END;
+  IF r#err.ok THEN HALT(1) END
 END install;
 
 PROCEDURE tcpstop;
 BEGIN
+  IF ip.remove(ip.TCP)#err.ok THEN END;    (* 2026-09-14: as udp does; see install *)
   os.stop(tcptp ,TRUE);
   os.stop(usertp,TRUE)
 END tcpstop;
