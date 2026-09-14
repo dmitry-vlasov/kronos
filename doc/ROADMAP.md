@@ -155,11 +155,15 @@ minutes into seconds.
    own address, `esprst` rebooted it and it re-associated in ~40-45 s and
    reached 8.8.8.8 again. `esprst` (no args) now pulses FPGA 12. So contact 3
    of the 2# DB9 is FPGA 12, not FPGA 14 (the ribbon map was off by one).
-0a. **NAT-inbound reliability is a WiFi-signal problem.** RSSI -80 dBm; big
-   packets are lost (30 % at 1400 B). Options for the user/control session:
-   move the module or its antenna out of the metal case, a better-sited AP,
-   or `set speed 80` on the ESP. On the Kronos side, TCP's retransmission
-   already recovers small transfers; nothing more to fix in the stack.
+0a. **NAT-inbound reliability: two problems.** (i) WiFi signal (RSSI -80,
+   30 % loss at 1400 B) -- better antenna / AP. (ii) **A UDP/DNS-specific ESP
+   firmware bug (2026-09-14):** ICMP to 8.8.8.8 is 10/10 but DNS/UDP to it is
+   ~1/10; failing replies never arrive (NETslip tx up, rx flat, bad sum /
+   overrun 0), so the ESP NAPT drops UDP returns in multi-second bursts, not
+   our SLIP receive. `martin-ger/esp_slip_router`'s README flags it and points
+   to the `e1z0/esp_slip_router` fork. `dns`/`wget` retry 8x with a random
+   source port (1/10 -> ~5/10) but cannot beat the dead windows. **USER:
+   reflash the ESP with the e1z0 fork and/or move it off the mobile hotspot.**
 1. **Why the ESP's WiFi side goes silent for minutes** (twice after a UART
    push, 2026-09-13 and -14; it self-heals). The "bytes lost while interrupts
    are masked" theory is REFUTED for the death (zero bad frames, zero bytes
@@ -288,6 +292,12 @@ minutes into seconds.
    uplink hotspot (TS-5smA) had no internet then -- icmp/ntp/dns to 8.8.8.8 all
    timed out while the ESP gateway 192.168.1.1 answered 4/4, so the loss is
    upstream of the ESP, not the tools. dns.cod/wget.cod on the board.
+ - 2026-09-14 (session 2, DNS reliability) — user: `dns` ~1/10. Localized:
+   ICMP to 8.8.8.8 10/10 vs DNS/UDP ~1/10 (and ~2/10 to the local resolver);
+   failing replies never arrive (tx up, rx flat, bad sum/overrun 0). Root
+   cause = the ESP firmware's UDP/DNS NAPT (a KNOWN bug; its README points to
+   the e1z0 fork). Shipped: `dns`/`wget` retry 8x with a random source port
+   (-> ~5/10). Real fix = the e1z0 firmware or a stabler uplink.
 ---
 
 ## Direction 2 — The interprocessor communication bus
