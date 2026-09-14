@@ -49,6 +49,7 @@ VAR sig    : os.signal_rec;
     rcall,rsend,rrecv,rclose: tcp.request;
     buf    : ARRAY [0..BUFSZ-1] OF CHAR;
     closed : BOOLEAN;
+    dead   : BOOLEAN;   (* tcp already freed the session (reset/removed/timeout) *)
     pending: BOOLEAN;
     sendok : BOOLEAN;
     gt     : INTEGER;
@@ -114,9 +115,9 @@ BEGIN os.send(sig) END ondone;
 PROCEDURE onevent(sid: SYSTEM.ADDRESS; obj: WORD; ev: INTEGER);
 BEGIN
   IF    ev=tcp._close   THEN tty.print('[server closed]\n'); closed:=TRUE
-  ELSIF ev=tcp._reset   THEN tty.print('[connection reset]\n'); closed:=TRUE
-  ELSIF ev=tcp._removed THEN tty.print('[session removed]\n'); closed:=TRUE
-  ELSIF ev=tcp._timeout THEN tty.print('[timeout]\n'); closed:=TRUE
+  ELSIF ev=tcp._reset   THEN tty.print('[connection reset]\n'); closed:=TRUE; dead:=TRUE
+  ELSIF ev=tcp._removed THEN tty.print('[session removed]\n'); closed:=TRUE; dead:=TRUE
+  ELSIF ev=tcp._timeout THEN tty.print('[timeout]\n'); closed:=TRUE; dead:=TRUE
   ELSIF ev=tcp._urgent  THEN tty.print('[urgent]\n')
   ELSE                       tty.print('[event %d]\n',ev)
   END;
@@ -156,6 +157,10 @@ END took;
 
 PROCEDURE closeit;
 BEGIN
+  (* do NOT close a session tcp already tore down (reset/removed/timeout): its
+     memory is freed and closesession would double-free it, corrupting the
+     net-kernel heap (which showed up as boot strings printed from memory). *)
+  IF dead THEN RETURN END;
   rclose.op:=tcp._closeses; rclose.sid:=rcall.sid; rclose.done:=ondone;
   rclose.obj:=0; rclose.tout:=0; rclose.len:=0; rclose.mode:={};
   tcp.doio(rclose);
@@ -188,7 +193,7 @@ BEGIN
   END;
 
   os.ini_signal(sig,{},0);
-  closed:=FALSE; total:=0;
+  closed:=FALSE; dead:=FALSE; total:=0;
 
   (* ---- connect *)
   rcall.op   :=tcp._callses;

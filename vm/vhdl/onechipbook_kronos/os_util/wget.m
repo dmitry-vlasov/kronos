@@ -57,7 +57,7 @@ VAR host   : ARRAY [0..255] OF CHAR;   (* the name (or dotted ip) as given *)
     sig  : os.signal_rec;
     rcall,rsend,rrecv,rclose: tcp.request;
     buf  : ARRAY [0..BUFSZ-1] OF CHAR;
-    closed, pending: BOOLEAN;
+    closed, pending, dead: BOOLEAN;   (* dead = tcp already freed the session *)
     total: INTEGER;
 
 PROCEDURE ipbyte(x,i: INTEGER): INTEGER;
@@ -215,10 +215,13 @@ PROCEDURE ondone(w: WORD); BEGIN os.send(sig) END ondone;
 
 PROCEDURE onevent(sid: SYSTEM.ADDRESS; obj: WORD; ev: INTEGER);
 BEGIN
+  (* _reset/_removed/_timeout: tcp has torn the session down and FREED it, so
+     rcall.sid is now dangling -- we must NOT call closesession on it (that
+     dereferences and double-frees, corrupting the net-kernel heap). *)
   IF    ev=tcp._close   THEN closed:=TRUE
-  ELSIF ev=tcp._reset   THEN tty.print('\n[connection reset]\n'); closed:=TRUE
-  ELSIF ev=tcp._removed THEN closed:=TRUE
-  ELSIF ev=tcp._timeout THEN tty.print('\n[timeout]\n'); closed:=TRUE
+  ELSIF ev=tcp._reset   THEN tty.print('\n[connection reset]\n'); closed:=TRUE; dead:=TRUE
+  ELSIF ev=tcp._removed THEN closed:=TRUE; dead:=TRUE
+  ELSIF ev=tcp._timeout THEN tty.print('\n[timeout]\n'); closed:=TRUE; dead:=TRUE
   END;
   IF closed THEN os.send(sig) END
 END onevent;
@@ -320,7 +323,7 @@ BEGIN
   total:=0; attempt:=0;
   LOOP
     INC(attempt);
-    closed:=FALSE; pending:=FALSE; inhdr:=bodyonly; hdrmatch:=0;
+    closed:=FALSE; pending:=FALSE; dead:=FALSE; inhdr:=bodyonly; hdrmatch:=0;
     rcall.op:=tcp._callses; rcall.lnid:=20000 + (os.timer+attempt*7) MOD 10000;
     rcall.rnid:=port; rcall.radr:=addr; rcall.ibsz:=4096; rcall.ipbsz:=16;
     rcall.event:=onevent; rcall.eobj:=0; rcall.tout:=0; rcall.done:=ondone; rcall.obj:=0;
@@ -339,11 +342,14 @@ BEGIN
         END
       END
     END;
-    (* close this attempt's session (also frees a SYN_SENT that got no answer) *)
-    rclose.op:=tcp._closeses; rclose.sid:=rcall.sid; rclose.done:=ondone; rclose.obj:=0;
-    rclose.tout:=0; rclose.len:=0; rclose.mode:={};
-    tcp.doio(rclose);
-    IF rclose.res=err.ok THEN IF waitsig(80) THEN END END;
+    (* close this attempt's session -- but ONLY if tcp has not already freed it
+       (a reset/removed/timeout event did that; closing it again double-frees). *)
+    IF NOT dead THEN
+      rclose.op:=tcp._closeses; rclose.sid:=rcall.sid; rclose.done:=ondone; rclose.obj:=0;
+      rclose.tout:=0; rclose.len:=0; rclose.mode:={};
+      tcp.doio(rclose);
+      IF rclose.res=err.ok THEN IF waitsig(80) THEN END END
+    END;
     IF (total>0) OR (attempt>=4) THEN EXIT END;
     tty.print('wget: no data, retry %d ...\n',attempt)
   END;
