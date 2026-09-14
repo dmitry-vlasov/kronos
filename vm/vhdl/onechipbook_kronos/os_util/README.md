@@ -116,3 +116,31 @@ is: it exercises alloc/input/next/move/ready without needing the IP layer bound.
 but /bin had only netKernel.cod and that one predated the current defCodes
 ("recompile netKernel: time conflict with defCodes"). Rebuilding netKernel and
 netDrv fixes it, and is safe: nothing else in the system imports them.
+
+## The link tools of 2026-09-14: net.@, slstat, esprst, slregs
+
+    net                 # /usr1/c2/net.@: sleeptime 0; NETslip csr=740b trap=110b &; delay 2; slnet; ntp tz=2 -r
+    slstat [-c]         # NETslip's counters + the FPGA's rx-FIFO registers; -c clears both
+    esprst [-q]         # pulse the ESP-01S RST low for 20 ms through I/O 0F4h (2026-09-14 bitstream)
+    slregs [-r]         # RCSR/XCSR of the ESP UART; -r also drains RBUF (steals bytes from NETslip)
+
+`slstat` gets NETslip's counters through the driver registry: it opens `sl0`
+with `netdrv.open` and calls the driver's `doio` with the private op
+`_stats = 2` and `r.node` pointing at a `stats` record it owns (`r.res = 1`
+on entry = clear afterwards). The record layout in `slstat.m` and `NETslip.m`
+must match field for field.
+
+The ESP UART's extra registers (`OneChipBook.vhdl`, 2026-09-14 bitstream):
+
+| I/O word | write | read |
+|---|---|---|
+| `0F4h` | pulse RST (open drain, FPGA 14, 20 ms) | bit0 = pulse in progress |
+| `0F5h` | clear 0F5h and 0F6h | rx-FIFO overrun count (bytes dropped, saturates) |
+| `0F6h` | -- | rx-FIFO high-water mark |
+| `0F7h` | -- | rx-FIFO current fill |
+
+On an older bitstream they read 0 and `esprst` reports "no pulse seen".
+
+**NETslip MTU is 576, not 600**: ip's receive buffers are `(512+64)` bytes and
+its `alloc` copies a frame in without a length check. Frames over the MTU are
+dropped whole and counted (`too big`).

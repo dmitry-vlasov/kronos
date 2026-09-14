@@ -17,10 +17,25 @@ use ieee.numeric_std.all;
 -- Physical side: minimal 8N1 UART on the OneChipBook DB9 (57600 by default).
 -- tx_byte/tx_strobe mirror every transmitted byte so a testbench (or a future
 -- LCD/VGA console) can observe the output stream without decoding serial.
+--
+-- RECEIVE FIFO (2026-09-14). A real DL11 has one receive register, and so did
+-- this block: a byte that arrives before the previous one was read is lost.
+-- On the ESP-01S link at 115200 that is every 87 us, and the OS keeps
+-- interrupts off for far longer than that -- the io2 disk microcode polls the
+-- SD controller for a whole 4 KB transfer (~170 ms) inside ONE instruction --
+-- so SLIP frames arriving during disk I/O are shredded. RX_FIFO_DEPTH > 1
+-- puts a FIFO behind RBUF (logic cells, since every M4K on the EP1C12 is
+-- already taken by the caches, the microcode and the VGA) and counts what is
+-- still lost: rx_ovr = bytes dropped because the FIFO was full, rx_hwm = the
+-- deepest fill seen. Those two numbers are how the loss gets MEASURED rather
+-- than guessed at. With RX_FIFO_DEPTH = 1 (the console) the behaviour is
+-- exactly the original single register, including the overwrite semantics
+-- the PS/2 injection relies on.
 
 entity dl11_console is
     generic (
-        BAUD_DIV : integer := 373            -- 21.47727 MHz / 57600
+        BAUD_DIV      : integer := 373;      -- 21.47727 MHz / 57600
+        RX_FIFO_DEPTH : integer := 1         -- 1 = the classic single register
     );
     port (
         clk       : in  std_logic;
@@ -55,6 +70,11 @@ entity dl11_console is
         -- also falls when the CPU transmits, so a refused byte would look
         -- accepted and be silently lost.
         tx_inj_ack : out std_logic;
+        -- receive FIFO statistics (all zero when RX_FIFO_DEPTH = 1)
+        rx_ovr    : out std_logic_vector(15 downto 0);   -- bytes dropped, FIFO full (saturates)
+        rx_hwm    : out std_logic_vector(15 downto 0);   -- deepest fill since the last clear
+        rx_fill   : out std_logic_vector(15 downto 0);   -- bytes waiting now
+        stat_clr  : in  std_logic := '0';                -- pulse: clear rx_ovr and rx_hwm
         -- debug taps
         tx_byte   : out std_logic_vector(7 downto 0);
         tx_strobe : out std_logic;
@@ -70,10 +90,14 @@ end dl11_console;
 
 architecture rtl of dl11_console is
     signal dbg_rbuf_rd_i : std_logic := '0';
-    -- receive side
+    -- receive side, as the CPU sees it
     signal rx_avail : std_logic := '0';
     signal rx_data  : std_logic_vector(7 downto 0) := (others => '0');
     signal rx_ien   : std_logic := '0';
+    -- one-cycle events from the register block / the UART engine to the buffer
+    signal rbuf_rd  : std_logic := '0';                  -- the CPU read RBUF this cycle
+    signal uart_stb : std_logic := '0';                  -- a good frame just completed
+    signal uart_byte : std_logic_vector(7 downto 0) := (others => '0');
     -- transmit side
     signal tx_ready : std_logic := '1';
     signal tx_ien   : std_logic := '0';
@@ -126,11 +150,14 @@ begin
         (7 => tx_ready, 6 => tx_ien, others => '0') when reg_adr = "10" else
         (others => '0');
 
+    -- ------------------------------------------------ registers, TX, UART RX
     process (clk)
     begin
         if rising_edge(clk) then
             tx_strobe <= '0';
             tx_inj_ack_i <= '0';
+            rbuf_rd  <= '0';
+            uart_stb <= '0';
             rxd_s1 <= uart_rxd; rxd_s2 <= rxd_s1;   -- 2FF synchronizer
             -- ...then require 8 stable samples before believing a level change
             rxd_hist <= rxd_hist(6 downto 0) & rxd_s2;
@@ -141,7 +168,7 @@ begin
             end if;
 
             if reset = '1' then
-                rx_avail <= '0'; rx_ien <= '0'; tx_ien <= '0';
+                rx_ien <= '0'; tx_ien <= '0';
                 tx_ready <= '1'; txd_r <= '1'; tx_bits <= 0;
                 rx_active <= '0'; rx_bits <= 0;
             else
@@ -163,7 +190,7 @@ begin
                         end case;
                     else
                         if reg_adr = "01" then           -- reading RBUF consumes
-                            rx_avail <= '0';
+                            rbuf_rd <= '1';
                             dbg_rbuf_rd_i <= '1';
                         end if;
                     end if;
@@ -218,8 +245,8 @@ begin
                         if rx_bits = 8 then              -- stop bit position
                             rx_active <= '0';
                             if rxd_f = '1' then          -- valid frame
-                                rx_data  <= rx_shift;
-                                rx_avail <= '1';
+                                uart_byte <= rx_shift;
+                                uart_stb  <= '1';
                             end if;
                         else
                             rx_shift <= rxd_f & rx_shift(7 downto 1);  -- LSB first
@@ -229,16 +256,102 @@ begin
                         rx_baud <= rx_baud + 1;
                     end if;
                 end if;
-
-                -- LAST, so it takes priority over the RBUF-read clear above:
-                -- a keystroke landing in the same cycle the OS reads RBUF must
-                -- not be swallowed. (An unread character is still overwritten,
-                -- exactly as a real DL11 overruns.)
-                if rx_inj_stb = '1' then
-                    rx_data  <= rx_inj;
-                    rx_avail <= '1';
-                end if;
             end if;
         end if;
     end process;
+
+    -- ------------------------------------------------ receive buffer
+    -- The classic DL11: ONE register. A new byte -- from the wire or from the
+    -- keyboard injector -- always lands, overwriting whatever was unread
+    -- (exactly as a real DL11 overruns), and a byte arriving in the same cycle
+    -- the OS reads RBUF is kept rather than swallowed. The injector comes
+    -- LAST so a keystroke beats a wire byte in that one-cycle race.
+    single : if RX_FIFO_DEPTH <= 1 generate
+        process (clk)
+        begin
+            if rising_edge(clk) then
+                if reset = '1' then
+                    rx_avail <= '0';
+                else
+                    if rbuf_rd = '1' then
+                        rx_avail <= '0';
+                    end if;
+                    if uart_stb = '1' then
+                        rx_data  <= uart_byte;
+                        rx_avail <= '1';
+                    end if;
+                    if rx_inj_stb = '1' then
+                        rx_data  <= rx_inj;
+                        rx_avail <= '1';
+                    end if;
+                end if;
+            end if;
+        end process;
+        rx_ovr  <= (others => '0');
+        rx_hwm  <= (others => '0');
+        rx_fill <= (others => '0');
+    end generate;
+
+    -- The FIFO. RBUF shows the oldest byte; the pop is delayed ONE cycle after
+    -- the read strobe because the Kronos bus samples the data in the cycle
+    -- AFTER the strobe (io_ack rises then) -- popping on the strobe itself
+    -- would hand the CPU the NEXT byte. A byte that finds the FIFO full is
+    -- dropped and counted; the count saturates rather than wrapping so a
+    -- reading of 65535 still means "a lot", never "none".
+    fifo : if RX_FIFO_DEPTH > 1 generate
+        type fifo_t is array (0 to RX_FIFO_DEPTH-1) of std_logic_vector(7 downto 0);
+        signal mem  : fifo_t := (others => (others => '0'));
+        signal wp, rp : integer range 0 to RX_FIFO_DEPTH-1 := 0;
+        signal cnt  : integer range 0 to RX_FIFO_DEPTH := 0;
+        signal pop  : std_logic := '0';                  -- rbuf_rd delayed by one
+        signal ovr  : unsigned(15 downto 0) := (others => '0');
+        signal hwm  : integer range 0 to RX_FIFO_DEPTH := 0;
+    begin
+        rx_data  <= mem(rp);
+        rx_avail <= '1' when cnt /= 0 else '0';
+        rx_ovr   <= std_logic_vector(ovr);
+        rx_hwm   <= std_logic_vector(to_unsigned(hwm, 16));
+        rx_fill  <= std_logic_vector(to_unsigned(cnt, 16));
+
+        process (clk)
+            variable push : boolean;
+            variable din  : std_logic_vector(7 downto 0);
+            variable do_pop : boolean;
+            variable ncnt : integer range 0 to RX_FIFO_DEPTH;
+        begin
+            if rising_edge(clk) then
+                pop <= rbuf_rd;
+                if reset = '1' then
+                    wp <= 0; rp <= 0; cnt <= 0; ovr <= (others => '0'); hwm <= 0;
+                else
+                    -- one push source per cycle; the injector wins the race
+                    -- (it is only wired on the console instance anyway)
+                    push := false; din := uart_byte;
+                    if rx_inj_stb = '1' then push := true; din := rx_inj;
+                    elsif uart_stb = '1' then push := true;
+                    end if;
+                    do_pop := (pop = '1') and (cnt /= 0);
+                    ncnt := cnt;
+                    if do_pop then
+                        if rp = RX_FIFO_DEPTH-1 then rp <= 0; else rp <= rp + 1; end if;
+                        ncnt := ncnt - 1;
+                    end if;
+                    if push then
+                        if ncnt = RX_FIFO_DEPTH then
+                            if ovr /= x"FFFF" then ovr <= ovr + 1; end if;
+                        else
+                            mem(wp) <= din;
+                            if wp = RX_FIFO_DEPTH-1 then wp <= 0; else wp <= wp + 1; end if;
+                            ncnt := ncnt + 1;
+                        end if;
+                    end if;
+                    cnt <= ncnt;
+                    if ncnt > hwm then hwm <= ncnt; end if;
+                    if stat_clr = '1' then
+                        ovr <= (others => '0'); hwm <= 0;
+                    end if;
+                end if;
+            end if;
+        end process;
+    end generate;
 end rtl;

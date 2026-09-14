@@ -62,11 +62,24 @@ exchange data with any host on the Internet, reliably, without rebooting the
 board between requests.
 
 **Where we are.** IP (RFC 791 byte order), ICMP echo and UDP with a real
-checksum work end to end on the board: `NETslip csr=740b trap=110b &`, then
-`slnet`, then `ntp tz=2 -r` set the RTC from time.google.com on 2026-09-13.
-Runbook steps 2.4 and 2.5 hold the whole story, including every trap met
+checksum work end to end on the board: `net` (the `/usr1/c2/net.@` script =
+`sleeptime 0; NETslip csr=740b trap=110b &; delay 2; slnet; ntp tz=2 -r`)
+brings the link up in one command; `ntp` set the RTC again on 2026-09-14.
+Runbook steps 2.4-2.6 hold the whole story, including every trap met
 (BITSET shifts rotate, WITH-field shadowing, definepath never tied its path,
 NAT corrupts a zero UDP checksum, bmv is not in the FPGA microcode).
+**2026-09-14: the ESP-reset bit and a receive FIFO with loss counters are
+built, simulated and synthesised** (`output_files/kronos_onechip.pof`, md5
+`dbebbd07…`, 93 % LE, setup slack +1.59/+2.38 ns) **but NOT flashed** — the
+board still runs the 2026-09-12 bitstream (backed up as
+`kronos_onechip_PREV_2026-09-12_rtc2053.pof`). The link's death was MEASURED
+with the new `slstat`: after a UART push the requests keep going out (tx
+counter), not one byte comes back (rx bytes frozen, no bad frames), RCSR reads
+40h (armed, nothing pending), the module still answers a polled ping to its
+own address — i.e. the ESP's WiFi side goes silent, the Kronos receiver is
+fine — and **six minutes later the link came back by itself** (SDK
+auto-reconnect). So it is not "dead until reboot"; the reset bit will turn
+minutes into seconds.
 
 **Fixed facts.**
 - ESP-01S in the factory socket P15: TXD → FPGA 237, RXD ← FPGA 236, EN and
@@ -87,36 +100,81 @@ NAT corrupts a zero UDP checksum, bmv is not in the FPGA microcode).
   Kronos = 192.168.240.2, 115200 8N1, MTU 1500 on the ESP side.
 - Emulator oracle: `vm/int` with `KRONOS_SLIP_PTY=1` (csr 177610b) and
   `vm/int/tools/slippeer.py` (answers ICMP, forwards UDP, checks checksums).
-- Uncommitted local edit from 2026-09-06 in `os_util/NETslip.m`: MTU 300 /
-  NBUF 2 instead of the committed 600 / 4. Decide which the board runs and
-  commit or revert.
+- **NETslip MTU = 576, NBUF = 4 (decided 2026-09-14).** ip.m's receive
+  buffers are `(512+64)` bytes and `alloc` copies a frame into one with no
+  length check, so the old MTU 600 was a latent arena overrun; 576 is also
+  RFC 791's minimum, hence TCP's default MSS 536. The VM-only 300/2 edit was
+  dropped. Raising the MTU means raising ip's buffer size too (kernel
+  re-push).
+- **New I/O registers (2026-09-14 bitstream, `OneChipBook.vhdl`):** 0x0F4
+  write = pulse ESP RST low 20 ms (open drain, FPGA 14, `src/esp_reset.vhdl`),
+  read bit0 = busy; 0x0F5 = rx-FIFO overrun count (write = clear 0F5/0F6);
+  0x0F6 = rx-FIFO high-water mark; 0x0F7 = current fill. The ESP's DL11 has a
+  16-byte receive FIFO (`RX_FIFO_DEPTH` generic); the console DL11 keeps the
+  single register (`tb_dl11_rx`/`tb_dl11_glitch` regress unchanged).
+- **All 52 M4K blocks are used** (caches, microcode, VGA text + font), so a
+  memory-based FIFO is impossible without freeing one; the 16-byte FIFO is
+  logic cells (+328 LE).
+- **The io2 disk microcode polls inside one instruction** (`Kronos.mkas`
+  `io2lp`), so interrupts are blind for a whole 4 KB transfer, ~170 ms at
+  SD_CLK_DIV=64 = ~1960 bytes at 115200. No affordable FIFO covers that; the
+  fixes would be an interruptible/DMA io2, a faster SD clock, or flow control.
+- **Tools on the board** (`/usr1/c2`, sources in `os_util/`): `net`,
+  `slstat [-c]` (NETslip counters via a private `doio` op `_stats`=2 + the
+  FPGA registers), `esprst [-q]`, `slregs [-r]` (RCSR/XCSR peek). Compile
+  recipe: stage the `.m` on a volume, one `vmdrive` boot of copies of
+  `$W/world/{xd0,xd1}.dsk` with `{ SYM='/sym /usr/sym /sys' mxOUT=*=. } mx …`,
+  `mkxd export`, `pushcod.sh /usr1/c2 …` (all of 2026-09-14 took ~3 min).
+- Loss seen so far while the link is alive is UPSTREAM (replies that never
+  reach the UART: tx > rx with zero bad/short/overrun counts), not UART
+  overrun. The ESP was not found on the laptop's LAN by an ARP sweep, so its
+  console (`show stats`: RSSI, free heap) has not been read yet.
 
 **Open questions.**
-1. Why the link dies after heavy console traffic. Best hypothesis: receive
-   bytes dropped while interrupts are masked (console, disk), and SLIP cannot
-   resynchronise inside a frame. Candidates: a receive FIFO in the ESP DL11
-   (RTL, cheapest), a lower baud rate on both sides, or RTS/CTS (needs two
-   more wires to the module). Measure before fixing: count dropped frames in
-   NETslip (a bad-checksum counter) under a `ls -l` storm.
-2. Is FPGA 14 really the wire? (Test 1 answers it.)
-3. TCP: `excelsior/src/sys/net/tcp.m` (1492 lines) is untouched and still in
+1. **Why the ESP's WiFi side goes silent for minutes** (twice after a UART
+   push, 2026-09-13 and -14; it self-heals). The "bytes lost while interrupts
+   are masked" theory is REFUTED for the death (zero bad frames, zero bytes
+   arriving). Candidates now: the 3.3 V rail sagging under CPU+disk load
+   (ESP8266 brownout → radio wedge → SDK reconnect with backoff), SDK modem
+   sleep losing the association, a weak RSSI inside the metal case. To
+   measure: after the flash, `esprst` on a dead link (does it return in
+   seconds?); find the ESP on the LAN and read `show stats`; try `set speed
+   80`; a 100 µF on the module's 3V3.
+2. Is FPGA 14 really the wire? (First test after the flash.)
+3. **Byte loss during real disk I/O is MEASURED and large**: a 64 s `csum`
+   of `set100k.mm` with pings in flight → 43 requests out, 36 frames back,
+   **14 of them corrupted (5 bad IP checksum, 9 short)**, on top of the
+   upstream losses. This is the io2 blind window. The 16-byte FIFO cannot
+   cover 170 ms; the FPGA overrun/high-water counters (0x0F5/0x0F6, once
+   flashed) will say how many bytes each disk op costs. Fix candidates, in
+   order of cost: raise the SD SPI clock (SD_CLK_DIV 64 → 8 shortens the
+   window 8×, and speeds up every disk access — but touches the boot path and
+   `SD_READ_LAT`), a DMA/interruptible io2 (microcode + cache coherence), or
+   rely on TCP retransmission and accept UDP loss during disk I/O.
+4. TCP: `excelsior/src/sys/net/tcp.m` (1492 lines) is untouched and still in
    the Kronos-only byte order; it needs the same conversion ip.m and udp.m got.
-4. DNS: nothing exists. A minimal resolver over udp (A records, one server,
+   Its MSS must be ≤ 536 (MTU 576) unless ip's buffers grow.
+5. DNS: nothing exists. A minimal resolver over udp (A records, one server,
    the ESP forwards to 8.8.8.8) is a one-file program.
-5. C world: k_run/c_run bridge has no sockets; decide the API (BSD-like over
+6. C world: k_run/c_run bridge has no sockets; decide the API (BSD-like over
    the Modula tcp) once tcp works.
 
 **First steps, in order.**
-1. RTL: an `esp_rst` output on FPGA 14 (add the pin to `kronos_onechip.qsf`),
-   one write-only bit at a free I/O offset next to the second UART (0x0F4 is
-   free; check the decode near line 521), open-drain, self-clearing after a
-   few ms. GHDL sim, flash, then from the OS `out(0F4h,1)` from a tiny
-   program and watch the link drop and come back (slnet/ping). That is also
-   the software ESP reset the user asked for.
-2. `/usr1/c2/net.@` script: `NETslip csr=740b trap=110b &`, `slnet`,
-   `ntp tz=2 -r`. Push with pushcod, mention in the runbook.
-3. Instability: instrument, then fix (FIFO in the DL11 is the expected
-   answer). Prove with a 30-minute ping loop while `ls -l` scrolls.
+1. ~~RTL: `esp_rst` on FPGA 14 at 0x0F4~~ DONE 2026-09-14 up to the flash
+   (`src/esp_reset.vhdl`, benches `sim/run_esp_checks.sh` 4/4 PASS, Quartus
+   clean). **USER: flash `output_files/kronos_onechip.pof` (md5 dbebbd07…,
+   `bash tools/flash.sh kronos_onechip --no-build`), unplug the Blaster,
+   power-cycle**, then `cd /usr1/c2; net; esprst` → the link must drop and
+   `ipping a=8 b=8 c=8 d=8` must answer again within ~10 s. That confirms
+   FPGA 14 = the wire. If `esprst` says "no pulse seen", the pin is not the
+   wire (try the beacon on the 2# DB9).
+2. ~~`net.@`~~ DONE, deployed, in the runbook (2.6).
+3. Instability: INSTRUMENTED and measured (see Where we are). Next: with the
+   new bitstream, `slstat -c`, run pings during `csum` of a multi-MB file,
+   read overrun/high-water; on a dead link try `esprst` first, then reach
+   the ESP console for RSSI/heap; decide between power decoupling, `set
+   speed 80`, and a keep-alive ping from a `netwatch` task that calls
+   `esprst` when N pings fail.
 4. tcp.m byte-order port, tested against slippeer.py extended with a TCP
    forwarder (or slattach as root), then on the board against the ESP's
    port-7777 console — the first TCP client is a `telnet 192.168.240.1 7777`
@@ -124,10 +182,11 @@ NAT corrupts a zero UDP checksum, bmv is not in the FPGA microcode).
 5. DNS client; then an HTTP GET program; then the C socket bridge.
 
 **Files.** `excelsior/src/sys/net/{ip,udp,tcp,netKernel}.m`,
-`vm/vhdl/onechipbook_kronos/os_util/{NETslip,slnet,ipping,ntp}.m`,
-`vm/vhdl/onechipbook_kronos/src/{OneChipBook,dl11_console}.vhdl`,
+`vm/vhdl/onechipbook_kronos/os_util/{NETslip,slnet,ipping,ntp,slstat,esprst,slregs}.m`
++ `net.@`, `vm/vhdl/onechipbook_kronos/src/{OneChipBook,dl11_console,esp_reset}.vhdl`,
+`sim/{run_esp_checks.sh,tb_dl11_fifo,tb_esp_reset}.vhdl`,
 `vm/int/tools/{slippeer.py,mkoverlay.sh,worldbuild.sh,overlays/net/}`,
-`doc/MIGRATION-RUNBOOK.md` steps 2.4-2.5.
+`doc/MIGRATION-RUNBOOK.md` steps 2.4-2.6.
 **Memories.** `onechipbook-rtc-wifi`, `fpga-hardware-inventory` (ESP section),
 `world-rebuild-closure`, `excelsior-handbook-and-worlds`.
 
@@ -136,6 +195,21 @@ NAT corrupts a zero UDP checksum, bmv is not in the FPGA microcode).
   unstable after console traffic.
 - 2026-09-14 — RST wire soldered (DB9#2 contact 3 → FPGA 14, unverified).
   Direction opened.
+- 2026-09-14 (session 1) — RTL: `esp_reset` (0x0F4) + 16-byte rx FIFO with
+  overrun/high-water counters (0x0F5-0x0F7) in the ESP's DL11; 4 GHDL benches
+  pass, full OneChipBook elaborates, Quartus 11,273 LE (93 %), slack +1.59 ns,
+  `.pof` built (md5 dbebbd07…) — **awaiting the user's flash**. Software:
+  NETslip MTU 576 + drain loop + counters + `_stats` op; `slstat`, `esprst`,
+  `slregs`, `net.@` compiled in the VM against the board's world and pushed
+  (all work; `esprst` correctly reports the missing register on the old
+  bitstream). Measured: `net` → `ipping 8.8.8.8` 3/3, `ntp` OK on the 2nd
+  try; after a `pushcod` the far side went silent (tx up, rx frozen, RCSR 40h,
+  module answers its own address) and **came back by itself after ~6 min**;
+  25 pings during small storms: 22/25, the 3 lost never reached the UART
+  (no bad frames). The "bytes lost while interrupts are masked" theory does
+  not explain the death — but it IS the second problem: during a 64 s disk-
+  bound `csum` with pings in flight, 14 of 36 incoming frames were corrupted
+  (5 bad checksum, 9 short). Two distinct faults, both now measurable.
 
 ---
 

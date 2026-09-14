@@ -73,7 +73,7 @@ begin
                   -- gettime must fall back to its fixed date exactly as before.
                   rtc_scl => rtc_scl, rtc_sda => rtc_sda,
                   -- link UART: RX parked at the idle level, TX ignored
-                  esp_txd => open, esp_rxd => '1',
+                  esp_txd => open, esp_rxd => '1', esp_rst => open,
                   dbg_adr => dbg_adr, dbg_stb => dbg_stb, dbg_we => dbg_we, dbg_dat => dbg_dat,
                   dbg_dati => dbg_dati, dbg_ack => dbg_ack);
 

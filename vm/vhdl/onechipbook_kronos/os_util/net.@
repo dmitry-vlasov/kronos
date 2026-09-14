@@ -1,0 +1,5 @@
+sleeptime 0
+NETslip csr=740b trap=110b &
+delay 2
+slnet
+ntp tz=2 -r

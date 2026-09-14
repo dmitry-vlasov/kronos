@@ -43,6 +43,7 @@ ghdl -a $STD  $W $READER $SRC/sd_disk_controller.vhdl $SRC/dl11_console.vhdl \
                 $SRC/font_rom.vhdl $SRC/vga_console.vhdl \
                 $SRC/ps2_keyboard.vhdl $SRC/console_selftest.vhdl $SRC/perf_report.vhdl \
                 $SRC/video_pll.vhdl $SRC/suspend_ctrl.vhdl $SRC/i2c_rtc.vhdl \
+                $SRC/esp_reset.vhdl \
                 $SRC/OneChipBook.vhdl tb_onechip.vhdl
 ghdl -e $STD  $W tb_onechip
 echo "-- run ($STOP) --"

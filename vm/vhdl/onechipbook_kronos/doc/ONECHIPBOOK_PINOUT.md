@@ -302,6 +302,15 @@ weak pull-ups on, so an absent module reads as a clean NACK): `src/i2c_rtc.vhdl`
 polls the DS3231 once a second and its reading feeds the io2 `gettime` in
 `src/sd_disk_controller.vhdl`. They are no longer spare pins.
 
+**FPGA 14 is CLAIMED too (2026-09-14): `esp_rst`.** The ESP-01S module's RST
+pin is soldered to contact 3 of the rear 2# DB9, which by the ribbon map above
+is P9 pin 5 = FPGA 14 through R20 (a convention row, not yet measured — the
+first `esprst` on the 2026-09-14 bitstream is the measurement). Open drain:
+`src/esp_reset.vhdl` drives it low for 20 ms on a write to I/O 0x0F4 and
+releases it otherwise; the module carries its own pull-up. 2# DB9 contacts
+1, 6 (RTC) and 3 (RST) are now spoken for; 2, 4, 7, 8 (FPGA 12, 16, 13, 15)
+remain free.
+
 Alternatives, if ever rebuilt: the 2# DB9 outside the case, or the expansion
 card once it exists.
 **Power it at 3.3 V, never from P9 pin 1 (+5 V).** The DS3231 datasheet allows

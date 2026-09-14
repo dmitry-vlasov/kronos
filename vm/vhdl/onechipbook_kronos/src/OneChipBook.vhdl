@@ -22,6 +22,10 @@ use ieee.std_logic_unsigned.all;
 --   0x030-0x035      RTC set (BCD): year, month, day, hour, minute, second
 --   0x036            write = commit those to the DS3231; read bit0 = busy
 --   0x0F0-0x0F3      SECOND UART (same DL11 layout) -- the ESP-01S link
+--   0x0F4            ESP RST: write = pulse the module's RST low 20 ms; read bit0 = busy
+--   0x0F5            ESP UART rx FIFO overrun count (bytes dropped); write = clear 0F5/0F6
+--   0x0F6            ESP UART rx FIFO high-water mark (deepest fill since clear)
+--   0x0F7            ESP UART rx FIFO current fill
 --   0xFB8-0xFBB      DL11 console (RCSR/RBUF/XCSR/XBUF)
 --   anything else    reads 0, writes ignored (always acks)
 
@@ -136,6 +140,9 @@ entity OneChipBook is
         -- second UART, to the ESP-01S in the board's factory socket P15
         esp_txd   : out  std_logic;
         esp_rxd   : in   std_logic;
+        -- the module's RST pin (FPGA 14 via the rear 2# DB9 contact 3): OPEN
+        -- DRAIN, '0' during a software reset pulse, 'Z' otherwise (esp_reset)
+        esp_rst   : out  std_logic;
         -- debug taps (unconnected in synthesis; used by the testbench)
         dbg_adr  : out   std_logic_vector(22 downto 0);
         dbg_stb  : out   std_logic;
@@ -278,6 +285,14 @@ architecture Behaviour of OneChipBook is
     signal esp_rdata  : std_logic_vector(31 downto 0);
     signal sel_esp    : std_logic;
     signal esp_stb    : std_logic;
+    -- ESP extension block 0x0F4-0x0F7: reset pulse + rx FIFO statistics
+    signal sel_espx     : std_logic;
+    signal espx_wr      : std_logic;
+    signal espx_rdata   : std_logic_vector(31 downto 0);
+    signal esp_rst_fire : std_logic;
+    signal esp_rst_busy : std_logic;
+    signal esp_stat_clr : std_logic;
+    signal esp_rx_ovr, esp_rx_hwm, esp_rx_fill : std_logic_vector(15 downto 0);
     signal con_byte   : std_logic_vector(7 downto 0);
     signal con_strobe : std_logic;
     signal con_rxd    : std_logic;
@@ -519,6 +534,8 @@ begin
     sel_rtcset   <= '1' when sel_iopage = '1' and cpu_adr(11 downto 3) = "000000110" else '0';
     -- second UART at 0x0F0-0x0F3, the DL11 register layout again
     sel_esp      <= '1' when sel_iopage = '1' and cpu_adr(11 downto 2) = "0000111100" else '0';
+    -- ESP extension registers 0x0F4-0x0F7 (free: the next word block after the UART)
+    sel_espx     <= '1' when sel_iopage = '1' and cpu_adr(11 downto 2) = "0000111101" else '0';
 
     -- Setting the clock from the machine. The OS writes the six fields and then
     -- commits, and i2c_rtc performs the I2C write at its next poll boundary --
@@ -575,6 +592,7 @@ begin
                 (X"0000" & timeout_sec) when sel_timeout = '1' else
                 (X"0000000" & "000" & rtc_set_busy) when sel_rtcset = '1' else
                 esp_rdata          when sel_esp = '1' else
+                espx_rdata         when sel_espx = '1' else
                 X"00000001"        when sel_legacy = '1' else
                 (others => '0');
 
@@ -661,15 +679,42 @@ begin
     -- BAUD_DIV follows CLK_HZ like every other time constant here.
     esp_stb <= sel_esp and cpu_cyc and cpu_stb and not io_ack;
 
+    -- RX_FIFO_DEPTH: the OS keeps interrupts off for whole disk transfers
+    -- (~170 ms per 4 KB read = ~1960 bytes at 115200), so a FIFO big enough
+    -- to ride that out would need ~2 KB, and every M4K is already spoken for.
+    -- 16 bytes of logic cells covers the ordinary interrupt latency and the
+    -- short di/ei sections; what it does NOT cover shows up in the overrun
+    -- counter at 0x0F5, which is the point -- measure first.
     esp : entity work.dl11_console
-        generic map (BAUD_DIV => CLK_HZ / 115200)
+        generic map (BAUD_DIV => CLK_HZ / 115200, RX_FIFO_DEPTH => 16)
         port map (clk => clk, reset => reset,
                   reg_adr => cpu_adr(1 downto 0), reg_dat_i => cpu_dat_o,
                   reg_dat_o => esp_rdata, reg_stb => esp_stb, reg_we => cpu_we,
                   rx_irq => esp_rx_irq, tx_irq => esp_tx_irq,
                   uart_txd => esp_txd, uart_rxd => esp_rxd,
+                  rx_ovr => esp_rx_ovr, rx_hwm => esp_rx_hwm, rx_fill => esp_rx_fill,
+                  stat_clr => esp_stat_clr,
                   tx_byte => open, tx_strobe => open, tx_idle => open,
                   tx_inj_ack => open, dbg_rx_ien => open, dbg_rbuf_rd => open);
+
+    -- ------------------------------------------------ ESP extension registers
+    -- 0x0F4 write = reset the module (esp_reset pulses RST low for 20 ms, open
+    -- drain, FPGA 14); read bit0 = pulse still in progress. 0x0F5 = rx FIFO
+    -- overrun count (write anything = clear 0x0F5 and 0x0F6), 0x0F6 = rx FIFO
+    -- high-water mark, 0x0F7 = current fill. Same one-cycle strobe idiom as the
+    -- sleep and RTC registers above.
+    espx_wr      <= sel_espx and cpu_cyc and cpu_stb and cpu_we and not io_ack;
+    esp_rst_fire <= espx_wr when cpu_adr(1 downto 0) = "00" else '0';
+    esp_stat_clr <= espx_wr when cpu_adr(1 downto 0) = "01" else '0';
+    espx_rdata   <= (X"0000000" & "000" & esp_rst_busy) when cpu_adr(1 downto 0) = "00" else
+                    (X"0000" & esp_rx_ovr)              when cpu_adr(1 downto 0) = "01" else
+                    (X"0000" & esp_rx_hwm)              when cpu_adr(1 downto 0) = "10" else
+                    (X"0000" & esp_rx_fill);
+
+    esprst : entity work.esp_reset
+        generic map (HOLD_CLKS => CLK_HZ / 50)          -- 20 ms whatever the PLL ratio
+        port map (clk => clk, reset => reset, fire => esp_rst_fire,
+                  busy => esp_rst_busy, rst_n => esp_rst);
 
     -- ------------------------------------------------ real-time clock
     -- The board has no RTC of its own, so the OS booted at the 1986 epoch and

@@ -14,6 +14,7 @@ set_global_assignment -name VHDL_FILE src/sdram_controller.vhdl
 set_global_assignment -name VHDL_FILE src/sd_reader.vhdl
 set_global_assignment -name VHDL_FILE src/sd_disk_controller.vhdl
 set_global_assignment -name VHDL_FILE src/dl11_console.vhdl
+set_global_assignment -name VHDL_FILE src/esp_reset.vhdl
 set_global_assignment -name VHDL_FILE src/suspend_ctrl.vhdl
 set_global_assignment -name VHDL_FILE src/OneChipBook.vhdl
 set_global_assignment -name VHDL_FILE src/font_rom.vhdl
@@ -156,6 +157,13 @@ set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to rtc_sda
 set_location_assignment PIN_236 -to esp_txd
 set_location_assignment PIN_237 -to esp_rxd
 set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to esp_rxd
+# ESP-01S RST (2026-09-14): soldered to contact 3 of the rear 2# DB9 = P9 pin 5
+# = FPGA 14 through R20 (100 R) -- by the ribbon convention in
+# doc/ONECHIPBOOK_PINOUT.md, to be confirmed by the first software reset.
+# OPEN DRAIN: esp_reset drives '0' or 'Z'; the module has its own pull-up on
+# RST. The weak pull-up only keeps the pin defined if no module is fitted.
+set_location_assignment PIN_14 -to esp_rst
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to esp_rst
 
 # PS/2 keyboard -- open-collector bus, so both lines need a pull-up
 set_location_assignment PIN_68 -to ps2_clk

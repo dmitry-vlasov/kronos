@@ -61,7 +61,9 @@ entity OneChipBookTop is
         rtc_sda   : inout std_logic;
         -- ESP-01S link UART on the factory socket P15 (FPGA 236/237)
         esp_txd   : out   std_logic;
-        esp_rxd   : in    std_logic
+        esp_rxd   : in    std_logic;
+        -- ESP-01S RST, open drain (FPGA 14 via the rear 2# DB9 contact 3)
+        esp_rst   : out   std_logic
     );
 end OneChipBookTop;
 
@@ -161,7 +163,7 @@ begin
             vga_hsync => vga_hsync, vga_vsync => vga_vsync,
             vga_r => vga_r, vga_g => vga_g, vga_b => vga_b,
             rtc_scl => rtc_scl, rtc_sda => rtc_sda,
-            esp_txd => esp_txd, esp_rxd => esp_rxd,
+            esp_txd => esp_txd, esp_rxd => esp_rxd, esp_rst => esp_rst,
             -- testbench-only taps: left open so the fitter prunes them
             dbg_adr => open, dbg_stb => open, dbg_we => open,
             dbg_dat => open, dbg_dati => open, dbg_ack => open);

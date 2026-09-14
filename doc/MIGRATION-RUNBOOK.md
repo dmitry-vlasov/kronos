@@ -524,6 +524,63 @@ Beyond this: TCP (`tcp.m`, 1492 lines, untested; it will need the same
 byte-order treatment), a DNS query over `udp` (same shape as `ntp`), and a
 bridge so C programs can use the stack.
 
+### 2.6 The link tools and the ESP reset (2026-09-14)
+
+Bring the link up in one command from a fresh boot, then measure:
+
+```
+cd /usr1/c2
+net                             -- = sleeptime 0; NETslip csr=740b trap=110b &; delay 2; slnet; ntp tz=2 -r
+ipping a=8 b=8 c=8 d=8          -- the first request after boot often gets no reply; the second does
+slstat                          -- NETslip's counters (frames/bytes in and out, bad IP checksum, short,
+                                --   ring full, too big) + the FPGA's rx-FIFO overrun/high-water/fill
+slstat -c                       -- ...and clear them
+slregs                          -- RCSR/XCSR of the ESP UART: 40h = armed, nothing pending; C0h = a byte
+                                --   is waiting that nobody reads (Kronos-side fault)
+esprst                          -- pulse the module's RST (needs the 2026-09-14 bitstream; on an older
+                                --   one it says "no pulse seen")
+```
+
+How the death looks (measured 2026-09-14 on the 2026-09-12 bitstream): after a
+`pushcod` the pings get no reply, `slstat` shows the tx counter rising and the
+rx bytes frozen, no bad frames, `slregs` says 40h, and `slping n=3` (polled,
+to the module's own 192.168.240.1) still gets answered — so the module's WiFi
+side is silent while its serial side is alive. **It came back by itself after
+about six minutes**; `esprst` is meant to make that seconds.
+
+The other, independent loss (measured the same day): while the link is alive
+and the CPU reads the disk for a minute (`csum /usr1/c2/set100k.mm` with
+`ipping ... n=120 &` running), 14 of 36 incoming frames arrived corrupted
+(`slstat`: bad sum 5, short 9). That is the io2 microcode polling the SD
+controller inside one instruction with interrupts blind for ~170 ms per 4 KB;
+the FPGA's overrun counter (0F5h) will put a byte count on it once the
+2026-09-14 bitstream is flashed.
+
+NETslip now has MTU 576 (ip's buffers are 576 bytes and `alloc` does not check
+the length — 600 was a latent overrun) and a private `doio` op `_stats`=2 that
+`slstat` calls through `netdrv.open("sl0")`: the driver's procedure runs in
+the caller's task, exactly as the kernel's ip calls it for a transmit.
+
+Compiling userland against the board's world without touching the card:
+
+```
+S=/tmp/stage; mkdir -p $S/u; cp os_util/{NETslip,esprst,slstat,slregs}.m $S/u/
+cp $W/world/xd0.dsk $S/; cp $W/world/xd1.dsk $S/          # the VM writes to its disks
+python3 mkxd.py create $S/stage.dsk --size-mb 8 --label stage; python3 mkxd.py import $S/stage.dsk $S
+KUSER=sys YES=1 KRONOS_YEAR=real XD0=$S/xd0.dsk XD1=$S/xd1.dsk XD2=$S/stage.dsk WAIT=240 LOG=$S/comp.log \
+CMDS="cd /usr1/u;{ SYM='/sym /usr/sym /sys' mxOUT=*=. } mx NETslip esprst slstat slregs" python3 vm/int/tools/vmdrive.py
+python3 mkxd.py export $S/stage.dsk /u $S/out --raw
+PORT=/dev/ttyUSB0 bash vm/uart/pushcod.sh /usr1/c2 $S/out/*.cod       # ~1 min for four small .cod
+SIMPLE=1 CONTENT_FILE=os_util/net.@ DEST=/usr1/c2/net.@ GAP=0.005 python3 vm/uart/rxstream.py   # text: rx, from /usr1/c
+```
+
+Flashing the 2026-09-14 bitstream (esp_rst on FPGA 14 at 0x0F4, rx FIFO +
+counters at 0x0F5-0x0F7): `bash tools/flash.sh kronos_onechip --no-build`
+programs `output_files/kronos_onechip.pof` (md5 `dbebbd07e0d0…`; the previous
+one is kept as `kronos_onechip_PREV_2026-09-12_rtc2053.pof`), then unplug the
+Blaster and power-cycle. First test: `net`, `esprst` (must say "RST low 20 ms,
+released"), `ipping a=8 b=8 c=8 d=8` answers again within ~10 s.
+
 ### The UART deploy loop (what this answered)
 
 Once the kernel on the board matches your build, iterate without a card:
