@@ -1114,7 +1114,10 @@ BEGIN
 
              (* check sequence number *)
 
-             ASSERT(s^.rwin=0);
+             (* 2026-09-19: was ASSERT(s^.rwin=0) = TRAP(3h).  A reused local
+                port or a late/duplicate SYN on the lossy link can land a
+                session here with a non-zero window; reset it rather than trap. *)
+             IF s^.rwin#0 THEN removesession(s,drv.reset,_reset); RETURN END;
 
              IF (len>0)OR(seq#s^.rack) THEN
                IF flags*_rst={} THEN acksend(s) END;
@@ -1172,8 +1175,9 @@ BEGIN
                 we must queue them for processing after the
                 ESTABLISHED state has been reached               *)
 
-    ELSE
-      ASSERT(FALSE)
+    ELSE                 (* 2026-09-19: an unexpected setup-state packet on the *)
+      os.send(ilock);    (* lossy link -- drop it, do not ASSERT(FALSE) = TRAP  *)
+      RETURN
     END
   ELSE
 
@@ -1311,8 +1315,9 @@ BEGIN
               nos.settout(s^.time,timeout2MSL);
               os.send(ilock);
               RETURN
-    ELSE
-      ASSERT(FALSE);
+    ELSE                 (* 2026-09-19: an unexpected data-state packet on the *)
+      os.send(ilock);    (* lossy link -- drop it, do not ASSERT(FALSE) = TRAP *)
+      RETURN
     END
   END;
   os.send(ilock)
@@ -1341,7 +1346,11 @@ BEGIN
                nos.settout(s^.time,synsendtout)
     |ESTABLISHED,
      FIN_WAIT_1 ,
-     FIN_WAIT_2 :
+     FIN_WAIT_2 ,
+     CLOSE_WAIT ,   (* 2026-09-19: these three close states were MISSING.  A  *)
+     CLOSING    ,   (* retransmit timer firing while a connection sits in one  *)
+     LAST_ACK   :   (* of them hit the ELSE = ASSERT(FALSE) = TRAP(3h), which  *)
+                    (* happens on every lossy close (~10% of fetches).         *)
                tcpretransmit(s);
                nos.settout(s^.time,tcprtimeout)
     |TIME_WAIT  :
@@ -1350,8 +1359,9 @@ BEGIN
     |CLOSED     :
                removesession(s,s^.rnid,s^.radr);
                os.wait(ilock)
-    ELSE
-      ASSERT(FALSE)
+    ELSE           (* SYN_RECEIVED / LISTEN: abandon the session, do not trap *)
+      removesession(s,drv.reset,_removed);
+      os.wait(ilock)
     END;
     os.send(ilock)
   END

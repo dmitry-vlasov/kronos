@@ -277,7 +277,7 @@ BEGIN
   pending:=FALSE
 END took;
 
-VAR pport,i,attempt,guard: INTEGER;
+VAR pport,i,guard: INTEGER;
 
 BEGIN
   IF helpwanted() THEN usage; HALT END;
@@ -332,67 +332,50 @@ BEGIN
      so a single connect/request/response often loses a piece -- a lost SYN-ACK
      ("no answer"), or a lost response ("no data").  Each attempt uses a fresh
      local port and session; we stop as soon as any bytes come back. *)
+  (* ---- ONE attempt per invocation ----
+     The board's per-task tcp has a rare race on RECONNECT (tearing one session
+     down then opening another in the same task) that traps ~1/15 of the time
+     on the flaky link -- always on a retry, never the first attempt.  With the
+     tcp ASSERT fixes it is contained (the OS survives) but still ugly, so wget
+     does ONE connect/fetch and leaves retrying to the user (or a shell loop):
+     each fresh `wget` process is its own tcp instance, so there is no in-task
+     reconnect and nothing to race. *)
   os.ini_signal(sig,{},0);
-  total:=0; attempt:=0;
-  LOOP
-    INC(attempt);
-    os.ini_signal(sig,{},0);        (* a clean signal per attempt: the previous
-                                       session's teardown left extra os.sends *)
-    closed:=FALSE; pending:=FALSE; dead:=FALSE; connected:=FALSE; inhdr:=bodyonly; hdrmatch:=0;
-    rcall.op:=tcp._callses; rcall.lnid:=20000 + (os.timer+attempt*7) MOD 10000;
-    rcall.rnid:=port; rcall.radr:=addr; rcall.ibsz:=4096; rcall.ipbsz:=16;
-    rcall.event:=onevent; rcall.eobj:=0; rcall.tout:=0; rcall.done:=conndone; rcall.obj:=0;
-    rcall.len:=0; rcall.mode:={};
-    tcp.doio(rcall);
-    IF rcall.res=err.ok THEN
-      (* Wait for a DEFINITE outcome -- connected (conndone) or a terminal event
-         (closed) -- not a fixed lull.  A SYN_SENT that never answers is torn
-         down by drainclose below (which reaches `dead`), never left lingering. *)
+  total:=0;
+  closed:=FALSE; pending:=FALSE; dead:=FALSE; connected:=FALSE; inhdr:=bodyonly; hdrmatch:=0;
+  rcall.op:=tcp._callses; rcall.lnid:=20000 + os.timer MOD 10000;
+  rcall.rnid:=port; rcall.radr:=addr; rcall.ibsz:=4096; rcall.ipbsz:=16;
+  rcall.event:=onevent; rcall.eobj:=0; rcall.tout:=0; rcall.done:=conndone; rcall.obj:=0;
+  rcall.len:=0; rcall.mode:={};
+  tcp.doio(rcall);
+  IF rcall.res=err.ok THEN
+    guard:=0;
+    WHILE (NOT connected) & (NOT closed) & (guard<CGMAX) DO
+      IF NOT waitsig(200) THEN INC(guard) END
+    END;
+    IF connected & (NOT closed) THEN
+      rsend.op:=tcp._send; rsend.sid:=rcall.sid; rsend.len:=lpos;
+      rsend.mode:=tcp._pushm; rsend.tout:=0; rsend.done:=ondone; rsend.obj:=0;
+      rsend.obuf.buf:=SYSTEM.ADR(line); rsend.obuf.pos:=0; rsend.obuf.len:=lpos; rsend.obuf.next:=NIL;
+      tcp.doio(rsend);
+      IF waitsig(200) THEN IF pending THEN took END END;
       guard:=0;
-      WHILE (NOT connected) & (NOT closed) & (guard<CGMAX) DO
-        IF NOT waitsig(200) THEN INC(guard) END
-      END;
-      IF connected & (NOT closed) THEN                  (* connected *)
-        rsend.op:=tcp._send; rsend.sid:=rcall.sid; rsend.len:=lpos;
-        rsend.mode:=tcp._pushm; rsend.tout:=0; rsend.done:=ondone; rsend.obj:=0;
-        rsend.obuf.buf:=SYSTEM.ADR(line); rsend.obuf.pos:=0; rsend.obuf.len:=lpos; rsend.obuf.next:=NIL;
-        tcp.doio(rsend);
-        IF waitsig(200) THEN IF pending THEN took END END;
-        (* Read until the peer closes (FIN -> _close) or THIS session's own
-           receive timeout resets it (_timeout -> dead).  Do NOT fake a close
-           on a waitsig lull: that leaves rrecv QUEUED inside tcp, and the next
-           retry would re-tie the same static record into a second session's
-           queue = arena corruption (the "KB memory" boot-string garbage).
-           rrecv.tout bounds a stalled read; `guard` is only a last resort. *)
-        guard:=0;
-        WHILE (NOT closed) & (guard<GMAX) DO
-          IF NOT pending THEN post END;
-          IF waitsig(200) THEN
-            IF pending THEN took END; guard:=0
-          ELSE INC(guard) END
-        END
+      WHILE (NOT closed) & (guard<GMAX) DO
+        IF NOT pending THEN post END;
+        IF waitsig(200) THEN
+          IF pending THEN took END; guard:=0
+        ELSE INC(guard) END
       END
-    END;
-    (* Close our side if tcp has not already freed the session (dead).  tcp's
-       finalizer (tcpstop) cancels every timer this instance leaves, so nothing
-       a lingering session owns can fire after we exit -- no wait-for-dead here. *)
-    IF NOT dead THEN
-      rclose.op:=tcp._closeses; rclose.sid:=rcall.sid; rclose.done:=ondone; rclose.obj:=0;
-      rclose.tout:=0; rclose.len:=0; rclose.mode:={};
-      tcp.doio(rclose);
-      IF rclose.res=err.ok THEN IF waitsig(80) THEN END END
-    END;
-    IF (total>0) OR (attempt>=4) THEN EXIT END;
-    (* Retry ONLY when the session went through tcp's free path (dead) -- then
-       its records and timers are gone and safe to reuse.  If it only lingered
-       (dead still FALSE), stop rather than reuse; tcpstop cleans it up at exit. *)
-    IF NOT dead THEN
-      tty.print('wget: link dropped it, stopping (try again)\n'); EXIT
-    END;
-    tty.print('wget: no data, retry %d ...\n',attempt)
+    END
+  END;
+  IF NOT dead THEN
+    rclose.op:=tcp._closeses; rclose.sid:=rcall.sid; rclose.done:=ondone; rclose.obj:=0;
+    rclose.tout:=0; rclose.len:=0; rclose.mode:={};
+    tcp.doio(rclose);
+    IF rclose.res=err.ok THEN IF waitsig(80) THEN END END
   END;
   IF total=0 THEN
-    tty.print('wget: no response after %d tries -- the ESP/hotspot dropped it\n',attempt)
+    tty.print('wget: no data -- the marginal link dropped it; run wget again\n')
   END;
   tty.print('\nwget: %d bytes\n',total)
 END wget.
