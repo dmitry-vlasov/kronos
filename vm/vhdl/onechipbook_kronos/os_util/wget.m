@@ -41,13 +41,8 @@ CONST BUFSZ = 1024;
                          being abandoned with rrecv still queued -- see the
                          fetch loop.  This is why every request had tout:=0 and
                          the retry then re-used a queued record = corruption. *)
-      GMAX  = 12;     (* inner-loop ceiling: consecutive waits with no progress
-                         before we give up (RTOUT fires well before this). *)
-      CONNTOUT = 300; (* connect deadline (~3 s): a SYN_SENT session that gets
-                         no SYN-ACK is torn down by tcp's OWN timer (_timeout),
-                         so we never race a late SYN-ACK by closesing it here.
-                         tcp deletes this timer the moment the connection is
-                         established (tcp.m established: delutimer s^.tran). *)
+      GMAX  = 12;     (* receive-loop ceiling: consecutive no-progress waits *)
+      CGMAX = 3;      (* connect ceiling: ~3 waits of 200 ticks (~4 s) *)
 
 VAR host   : ARRAY [0..255] OF CHAR;   (* the name (or dotted ip) as given *)
     path   : ARRAY [0..255] OF CHAR;
@@ -346,16 +341,15 @@ BEGIN
     closed:=FALSE; pending:=FALSE; dead:=FALSE; connected:=FALSE; inhdr:=bodyonly; hdrmatch:=0;
     rcall.op:=tcp._callses; rcall.lnid:=20000 + (os.timer+attempt*7) MOD 10000;
     rcall.rnid:=port; rcall.radr:=addr; rcall.ibsz:=4096; rcall.ipbsz:=16;
-    rcall.event:=onevent; rcall.eobj:=0; rcall.tout:=CONNTOUT; rcall.done:=conndone; rcall.obj:=0;
+    rcall.event:=onevent; rcall.eobj:=0; rcall.tout:=0; rcall.done:=conndone; rcall.obj:=0;
     rcall.len:=0; rcall.mode:={};
     tcp.doio(rcall);
     IF rcall.res=err.ok THEN
       (* Wait for a DEFINITE outcome -- connected (conndone) or a terminal event
-         (closed) -- not a fixed lull.  rcall.tout guarantees one of them, so a
-         SYN_SENT that never answers is torn down by tcp's locked timer, never
-         by us racing a late SYN-ACK with closeses. *)
+         (closed) -- not a fixed lull.  A SYN_SENT that never answers is torn
+         down by drainclose below (which reaches `dead`), never left lingering. *)
       guard:=0;
-      WHILE (NOT connected) & (NOT closed) & (guard<GMAX) DO
+      WHILE (NOT connected) & (NOT closed) & (guard<CGMAX) DO
         IF NOT waitsig(200) THEN INC(guard) END
       END;
       IF connected & (NOT closed) THEN                  (* connected *)
@@ -379,8 +373,9 @@ BEGIN
         END
       END
     END;
-    (* close this attempt's session -- but ONLY if tcp has not already freed it
-       (a reset/removed/timeout event did that; closing it again double-frees). *)
+    (* Close our side if tcp has not already freed the session (dead).  tcp's
+       finalizer (tcpstop) cancels every timer this instance leaves, so nothing
+       a lingering session owns can fire after we exit -- no wait-for-dead here. *)
     IF NOT dead THEN
       rclose.op:=tcp._closeses; rclose.sid:=rcall.sid; rclose.done:=ondone; rclose.obj:=0;
       rclose.tout:=0; rclose.len:=0; rclose.mode:={};
@@ -388,12 +383,11 @@ BEGIN
       IF rclose.res=err.ok THEN IF waitsig(80) THEN END END
     END;
     IF (total>0) OR (attempt>=4) THEN EXIT END;
-    (* Retry ONLY when the session is fully gone (dead = a terminal event
-       drained every queued request).  A failed attempt normally ends dead
-       (rrecv.tout -> _timeout, or closeses removed a SYN_SENT).  If it somehow
-       did not, stop rather than reuse records tcp still owns. *)
+    (* Retry ONLY when the session went through tcp's free path (dead) -- then
+       its records and timers are gone and safe to reuse.  If it only lingered
+       (dead still FALSE), stop rather than reuse; tcpstop cleans it up at exit. *)
     IF NOT dead THEN
-      tty.print('wget: session did not tear down; stopping\n'); EXIT
+      tty.print('wget: link dropped it, stopping (try again)\n'); EXIT
     END;
     tty.print('wget: no data, retry %d ...\n',attempt)
   END;

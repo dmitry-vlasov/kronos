@@ -1630,11 +1630,37 @@ BEGIN
   IF r#err.ok THEN HALT(1) END
 END install;
 
+(* 2026-09-19: cancel every netKernel timer this instance still has armed.
+   Each session's s^.time (retransmit / deadtimeout / 2MSL) has done=tcptimer,
+   and each queued request's r.time has done=usertimer -- BOTH are code in THIS
+   tcp instance.  When the importing program exits, its tcp instance unloads;
+   any timer left in the RESIDENT netKernel timer queue then fires t^.done into
+   unloaded code, inside the resident timer process = a whole-OS wedge (seen as
+   a TRAP after a program that reset/lost a connection on the flaky link, then
+   "Kronos unresponsive").  deltout/delutimer are idempotent removals; we do NOT
+   free the sessions (a small arena leak is harmless next to a wedge). *)
+PROCEDURE stoptimers(h: SESSION);
+  VAR s: SESSION; n: REQUEST; g: INTEGER;
+BEGIN
+  IF h=NIL THEN RETURN END;
+  s:=h; g:=0;
+  REPEAT
+    deltout(s^.time);
+    WHILE s^.rque#NIL DO n:=s^.rque; nos.untie(s^.rque); delutimer(n^.time) END;
+    n:=s^.tdon;
+    WHILE n#NIL DO delutimer(n^.time); n:=n^.f END;
+    s:=s^.f; INC(g)
+  UNTIL (s=h) OR (s=NIL) OR (g>4096)
+END stoptimers;
+
 PROCEDURE tcpstop;
 BEGIN
   IF ip.remove(ip.TCP)#err.ok THEN END;    (* 2026-09-14: as udp does; see install *)
   os.stop(tcptp ,TRUE);
-  os.stop(usertp,TRUE)
+  os.stop(usertp,TRUE);
+  stoptimers(main);                        (* 2026-09-19: no timer may outlive us *)
+  stoptimers(conn);
+  stoptimers(dead)
 END tcpstop;
 
 PROCEDURE init;
