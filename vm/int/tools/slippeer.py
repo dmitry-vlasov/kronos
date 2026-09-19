@@ -23,6 +23,14 @@ import os, random, select, socket, struct, sys, time
 END, ESC, ESC_END, ESC_ESC = 0xC0, 0xDB, 0xDC, 0xDD
 FIN, SYN, RST, PSH, ACK, URG = 1, 2, 4, 8, 16, 32
 MSS = 536                       # what we advertise and never exceed: the Kronos MTU is 576
+DROP_FIN = os.environ.get("SLIPPEER_DROP_FIN", "") not in ("", "0")
+RST_ON_DATA = os.environ.get("SLIPPEER_RST_ON_DATA", "") not in ("", "0")
+# ^ test aid (default OFF): the instant the Kronos sends application data
+# (its GET), reply RST instead of ACK -- models a server/NAT that resets an
+# ESTABLISHED connection after the request, the board's real reset case.
+# ^ test aid (default OFF): silently drop a pure FIN from the Kronos, modelling
+# the board's lossy link where the close handshake never completes, so a
+# graceful close leaves the session (and its queued receive) lingering.
 RTO = 1.0                       # stop-and-wait retransmit timer, seconds
 MAXTRIES = 8
 
@@ -103,6 +111,8 @@ class TcpConn:
         return True
     def segment_in(self, seq, ack, flags, win, payload):
         self.kwin = win
+        if DROP_FIN and (flags & FIN) and not payload:
+            self.log("tcp  DROPPING kronos FIN (lossy-close test)"); return
         if flags & RST:
             self.log("tcp  RST from kronos: closing %s:%d" % (self.dst, self.dport)); self.close(); return
         if self.state == "SYN_RCVD":
@@ -123,6 +133,10 @@ class TcpConn:
                     if self.peer_fin: self.close()
         # in-order data / FIN from the Kronos
         if seq == self.rcv_nxt:
+            if payload and RST_ON_DATA:
+                self.log("tcp  RST_ON_DATA: resetting after %d bytes from kronos" % len(payload))
+                self.peer.send(tcp_segment(self.dst, self.dport, self.ksrc, self.ksport,
+                                           self.snd_nxt, 0, RST, 0)); self.close(); return
             if payload:
                 self.rcv_nxt = (self.rcv_nxt + len(payload)) & 0xFFFFFFFF
                 try: self.sock.sendall(payload)

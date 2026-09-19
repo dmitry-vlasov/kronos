@@ -36,6 +36,18 @@ IMPORT  tty: Terminal;
 TYPE WORD = SYSTEM.WORD;
 
 CONST BUFSZ = 1024;
+      RTOUT = 500;    (* receive-stall timeout (~5 s at ~92 ticks/s): a stalled
+                         read RESETS the session (tcp's usertimeout) instead of
+                         being abandoned with rrecv still queued -- see the
+                         fetch loop.  This is why every request had tout:=0 and
+                         the retry then re-used a queued record = corruption. *)
+      GMAX  = 12;     (* inner-loop ceiling: consecutive waits with no progress
+                         before we give up (RTOUT fires well before this). *)
+      CONNTOUT = 300; (* connect deadline (~3 s): a SYN_SENT session that gets
+                         no SYN-ACK is torn down by tcp's OWN timer (_timeout),
+                         so we never race a late SYN-ACK by closesing it here.
+                         tcp deletes this timer the moment the connection is
+                         established (tcp.m established: delutimer s^.tran). *)
 
 VAR host   : ARRAY [0..255] OF CHAR;   (* the name (or dotted ip) as given *)
     path   : ARRAY [0..255] OF CHAR;
@@ -57,7 +69,7 @@ VAR host   : ARRAY [0..255] OF CHAR;   (* the name (or dotted ip) as given *)
     sig  : os.signal_rec;
     rcall,rsend,rrecv,rclose: tcp.request;
     buf  : ARRAY [0..BUFSZ-1] OF CHAR;
-    closed, pending, dead: BOOLEAN;   (* dead = tcp already freed the session *)
+    closed, pending, dead, connected: BOOLEAN;  (* dead = tcp already freed the session *)
     total: INTEGER;
 
 PROCEDURE ipbyte(x,i: INTEGER): INTEGER;
@@ -213,6 +225,10 @@ END resolve;
 (* ---------------------------------------------------------------- TCP ----- *)
 PROCEDURE ondone(w: WORD); BEGIN os.send(sig) END ondone;
 
+(* the connect request's own done: marks the connection up so we can tell a
+   real SYN-ACK from a terminal event without a fixed guess-the-timeout wait *)
+PROCEDURE conndone(w: WORD); BEGIN connected:=TRUE; os.send(sig) END conndone;
+
 PROCEDURE onevent(sid: SYSTEM.ADDRESS; obj: WORD; ev: INTEGER);
 BEGIN
   (* _reset/_removed/_timeout: tcp has torn the session down and FREED it, so
@@ -251,7 +267,7 @@ END show;
 
 PROCEDURE post;
 BEGIN
-  rrecv.op:=tcp._receive; rrecv.sid:=rcall.sid; rrecv.len:=BUFSZ; rrecv.tout:=0; rrecv.mode:={};
+  rrecv.op:=tcp._receive; rrecv.sid:=rcall.sid; rrecv.len:=BUFSZ; rrecv.tout:=RTOUT; rrecv.mode:={};
   rrecv.done:=ondone; rrecv.obj:=0;
   rrecv.ibuf:=SYSTEM.ADR(buf); rrecv.ipos:=0; rrecv.ilen:=-1;
   tcp.doio(rrecv);
@@ -260,11 +276,13 @@ END post;
 
 PROCEDURE took;
 BEGIN
-  IF rrecv.ilen>0 THEN show(buf,rrecv.ilen); INC(total,rrecv.ilen) END;
+  (* clamp: ilen must be within the buffer -- a stale/garbled record must not
+     drive show() past buf and trap out of range *)
+  IF (rrecv.ilen>0) & (rrecv.ilen<=BUFSZ) THEN show(buf,rrecv.ilen); INC(total,rrecv.ilen) END;
   pending:=FALSE
 END took;
 
-VAR pport,i,attempt: INTEGER;
+VAR pport,i,attempt,guard: INTEGER;
 
 BEGIN
   IF helpwanted() THEN usage; HALT END;
@@ -323,22 +341,41 @@ BEGIN
   total:=0; attempt:=0;
   LOOP
     INC(attempt);
-    closed:=FALSE; pending:=FALSE; dead:=FALSE; inhdr:=bodyonly; hdrmatch:=0;
+    os.ini_signal(sig,{},0);        (* a clean signal per attempt: the previous
+                                       session's teardown left extra os.sends *)
+    closed:=FALSE; pending:=FALSE; dead:=FALSE; connected:=FALSE; inhdr:=bodyonly; hdrmatch:=0;
     rcall.op:=tcp._callses; rcall.lnid:=20000 + (os.timer+attempt*7) MOD 10000;
     rcall.rnid:=port; rcall.radr:=addr; rcall.ibsz:=4096; rcall.ipbsz:=16;
-    rcall.event:=onevent; rcall.eobj:=0; rcall.tout:=0; rcall.done:=ondone; rcall.obj:=0;
+    rcall.event:=onevent; rcall.eobj:=0; rcall.tout:=CONNTOUT; rcall.done:=conndone; rcall.obj:=0;
     rcall.len:=0; rcall.mode:={};
     tcp.doio(rcall);
     IF rcall.res=err.ok THEN
-      IF waitsig(200) & (NOT closed) THEN               (* connected *)
+      (* Wait for a DEFINITE outcome -- connected (conndone) or a terminal event
+         (closed) -- not a fixed lull.  rcall.tout guarantees one of them, so a
+         SYN_SENT that never answers is torn down by tcp's locked timer, never
+         by us racing a late SYN-ACK with closeses. *)
+      guard:=0;
+      WHILE (NOT connected) & (NOT closed) & (guard<GMAX) DO
+        IF NOT waitsig(200) THEN INC(guard) END
+      END;
+      IF connected & (NOT closed) THEN                  (* connected *)
         rsend.op:=tcp._send; rsend.sid:=rcall.sid; rsend.len:=lpos;
         rsend.mode:=tcp._pushm; rsend.tout:=0; rsend.done:=ondone; rsend.obj:=0;
         rsend.obuf.buf:=SYSTEM.ADR(line); rsend.obuf.pos:=0; rsend.obuf.len:=lpos; rsend.obuf.next:=NIL;
         tcp.doio(rsend);
         IF waitsig(200) THEN IF pending THEN took END END;
-        WHILE NOT closed DO
+        (* Read until the peer closes (FIN -> _close) or THIS session's own
+           receive timeout resets it (_timeout -> dead).  Do NOT fake a close
+           on a waitsig lull: that leaves rrecv QUEUED inside tcp, and the next
+           retry would re-tie the same static record into a second session's
+           queue = arena corruption (the "KB memory" boot-string garbage).
+           rrecv.tout bounds a stalled read; `guard` is only a last resort. *)
+        guard:=0;
+        WHILE (NOT closed) & (guard<GMAX) DO
           IF NOT pending THEN post END;
-          IF waitsig(200) THEN took ELSE closed:=TRUE END
+          IF waitsig(200) THEN
+            IF pending THEN took END; guard:=0
+          ELSE INC(guard) END
         END
       END
     END;
@@ -351,6 +388,13 @@ BEGIN
       IF rclose.res=err.ok THEN IF waitsig(80) THEN END END
     END;
     IF (total>0) OR (attempt>=4) THEN EXIT END;
+    (* Retry ONLY when the session is fully gone (dead = a terminal event
+       drained every queued request).  A failed attempt normally ends dead
+       (rrecv.tout -> _timeout, or closeses removed a SYN_SENT).  If it somehow
+       did not, stop rather than reuse records tcp still owns. *)
+    IF NOT dead THEN
+      tty.print('wget: session did not tear down; stopping\n'); EXIT
+    END;
     tty.print('wget: no data, retry %d ...\n',attempt)
   END;
   IF total=0 THEN
