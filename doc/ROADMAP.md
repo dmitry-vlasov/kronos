@@ -326,6 +326,30 @@ minutes into seconds.
    fix is not on the board until its .cod is rebuilt AND pushed** -- check
    `ls -l` .cod dates against the fix commit time before believing a board
    claim.
+ - 2026-09-19 (the retry loop was ALSO unsound — two more bugs) — with the
+   rebuilt binary the user hit the "KB memory" garbage AGAIN: `wget google.com`
+   resolved, failed to fetch several times, then dumped garbage. Root cause was
+   NOT the `dead` flag but the retry loop reusing STATIC request records across
+   attempts. (1) Every request had `tout:=0`, so a stalled read was abandoned
+   with `rrecv` still QUEUED inside tcp; on the board's lossy link the graceful
+   close (FIN) never completed, the session lingered, and the next retry re-tied
+   the same `rrecv` into a second session's queue = the arena corruption. Proven
+   deterministically in vm/int: a silent server + `slippeer` dropping the FIN
+   made the OLD wget deliver one session's bytes to another's receive
+   (cross-talk); the fix (arm `rrecv.tout` so a stalled session RESETS itself
+   and drains the queue before any reuse; never fake a close on a lull; retry
+   only when the session is `dead`) ran 4 clean stalling retries with 4
+   "RST from kronos" and no cross-talk. (2) The board then showed a *contained*
+   `#TASK: TRAP(3h)` (OS survived — the fix had already turned the OS-killing
+   heap smash into a per-task trap) on the reset-then-retry path: wget's fixed
+   `waitsig(200)` connect wait raced a late SYN-ACK by `closeses`-ing a SYN_SENT
+   session itself. Fix: arm `rcall.tout` (tcp deletes it on establish, `established`
+   `delutimer s^.tran`) and make the connect wait event-driven on a `connected`
+   flag, so a stuck connect is torn down by tcp's own locked timer. New test
+   aids `SLIPPEER_DROP_FIN` / `SLIPPEER_RST_ON_DATA` (default off) model the
+   board's lossy close/reset. Board after redeploy (wget.cod 620 words): ~17
+   `wget google.com`/dotted-IP runs, retries and resets exercised, **0 crashes**;
+   several recovered to the 773 B 301 after 1-2 retries; `ps` clean.
 ---
 
 ## Direction 2 — The interprocessor communication bus
