@@ -306,6 +306,26 @@ minutes into seconds.
    wget pulled 4096 B from a google IP and google.com's 301 page (773 B) by
    name. No crash (the use-after-free fix holds). Residual = the WiFi signal
    (RSSI -77), physical: better antenna/AP; the software/firmware side is done.
+ - 2026-09-19 (the use-after-free fix was NEVER on the board) — the user still
+   saw boot strings ("Loaded OK", "KB memory") from `wget google.com`, so the
+   "fix holds" line above was premature: those earlier runs happened to close
+   via a clean FIN and never hit the reset path. Cause found by `ls -l` dates:
+   the board's `wget.cod` (Sep 14 23:33) and `tget.cod` (23:34) were compiled
+   ~9 min BEFORE the fix commit f8ed4b5 (23:42) and were never redeployed to
+   this SD -- they are the pre-`dead`-flag binaries that still `closesession`
+   a session tcp already freed = double-free = the boot-string garbage. (The
+   board's `tcp.cod` 16:53 is fine: it postdates the protocol-6 unregister /
+   take-over commit ac0c8b7 16:51; `4f02165` only added debug prints.) Rebuilt
+   both from HEAD in vm/int against `xd1_tcp` (KRONOS_YEAR=real, else mx trips
+   the "come back after" time guard; wget 595 words vs the stale 594),
+   `pushcod`'d to /usr1/c2. Verified on silicon: `tget 192.168.240.1:1` (a
+   closed local port -> a deterministic lwIP RST over the reliable SLIP hop)
+   now prints `[connection reset]` / `connect failed: 257` and returns to the
+   prompt with NO boot strings; two back-to-back `wget google.com` each pulled
+   the clean 773 B 301; `ps` clean afterwards. **Lesson: a committed source
+   fix is not on the board until its .cod is rebuilt AND pushed** -- check
+   `ls -l` .cod dates against the fix commit time before believing a board
+   claim.
 ---
 
 ## Direction 2 — The interprocessor communication bus
