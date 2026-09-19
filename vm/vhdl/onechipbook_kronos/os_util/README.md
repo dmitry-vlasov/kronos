@@ -199,6 +199,30 @@ The parser lives inline in each tool (`parseaddr`); `--help` is detected as
 `arg.flag('-','-')` (any `--x`) plus a `help` word, because the OS argument
 parser turns `--help` into the flag set {-,h,e,l,p}.
 
+## ping (2026-09-19): ICMP with names, RTT and a summary
+
+`ping` is `ipping` grown up: it resolves a hostname first (DNS over UDP to
+8.8.8.8 -- the same code as `wget`), then sends ICMP echo through the IP layer,
+times each round trip (`os.timer` ticks -> ms via `os.tick`, ~20 ms
+granularity, so a fast LAN reply may read 0 ms) and prints a min/avg/max/loss
+summary.  ICMP goes through `ip.install` (protocol 1), NOT tcp, so it is simple
+and robust -- none of tcp's traps apply.
+
+```
+ping google.com                # resolve, then 4 echoes with RTT
+ping 8.8.8.8 n=5
+ping                           # default: 4 echoes to the ESP (192.168.240.1)
+ping --help
+```
+
+`ipping` (dotted IP only, no names/RTT) and `slping` (polled, no IP layer, no
+`net`) stay as the lower-level diagnostics.  Verified: on the board `ping`
+replied 4/4 off the ESP with real RTT (min/avg/max 0/5/20 ms); the emulator
+showed the full path -- `ping 8.8.8.8` and `ping google.com` (resolved to
+172.217.x.x) both 100 %.  Internet echoes are subject to the same marginal-WiFi
+limit as `wget`/`dns` (`ipping` and `ping` lose to 8.8.8.8 together in a weak
+window).
+
 ## dns and wget (2026-09-14): names and HTTP
 
 `dns` resolves a hostname to an IPv4 address with a UDP A-record query (same
