@@ -298,6 +298,14 @@ minutes into seconds.
    cause = the ESP firmware's UDP/DNS NAPT (a KNOWN bug; its README points to
    the e1z0 fork). Shipped: `dns`/`wget` retry 8x with a random source port
    (-> ~5/10). Real fix = the e1z0 firmware or a stabler uplink.
+ - 2026-09-19 (ESP REFLASHED) — the user flashed the ESP with the e1z0 fork
+   (esptool, module on the CP2102, IO0->GND, EN->3V3, Kronos off; backup at
+   ~/stuff/esp-backup/). Firmware now `V1.1.1mod1`, config preserved, IP
+   192.168.1.109. **DNS fixed: ~1/10 -> reliable** (replies arrive, slstat rx
+   up, bad sum 0); ICMP and DNS now track each other. **Full HTTP on silicon**:
+   wget pulled 4096 B from a google IP and google.com's 301 page (773 B) by
+   name. No crash (the use-after-free fix holds). Residual = the WiFi signal
+   (RSSI -77), physical: better antenna/AP; the software/firmware side is done.
 ---
 
 ## Direction 2 — The interprocessor communication bus
