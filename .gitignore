@@ -58,3 +58,11 @@ vm/pcc-host/**/*.i
 
 # Claude Code local permissions (per machine)
 .claude/settings.local.json
+
+# --- local-only artefacts that must never be committed ---
+# Full dump of the ESP-01S stock AT firmware: it contains the WiFi credentials.
+/esp01s-AT-backup.bin
+# Third-party firmware tree, a git clone of its own (martin-ger/esp_slip_router).
+/esp_slip_router/
+# vm/uart/sercmd.py writes its last capture into the current directory.
+sercmd_last.bin
