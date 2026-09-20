@@ -10,6 +10,15 @@ programs.  Eleven correctness gates green on VM AND hardware; the
 toolchain itself now SELF-HOSTS on the machine (vm/pcc-host/rt2/).
 Full history in the entries below.
 
+**2026-08-29 CORRECTION: R10 shipped with a correctness bug** -- for
+string literals under 4 bytes its inline fast path leaked two words onto
+the expression stack, and `store` (= SaveAStack) then flushed them into
+the next call's frame, shifting every argument.  That is the whole of the
+`osScheduler: illegal process` / TRAP 4Ch memory corruption that had been
+blamed on a_asm/lnk and on the OS since July.  Fixed; see the 2026-08-29
+entry under Tiers.  Performance numbers above are unaffected (the leak
+only ever occurred on the W == 0 path, which emits no `move`).
+
 ## The measured problem
 
 Dhrystone 1.1, same algorithm in both languages, same machine:
@@ -180,6 +189,30 @@ timings + kmm. Native (on-board) port of aopt = later, once proven.
   measurements: ~4% VM instructions, ~0 board wall-clock (T2's board
   delta was NEGATIVE).  Re-verified: all 9 gates + dry3 green in the VM
   on the sound ABI; corpus identity gate 50/50 for the aopt C port.
+- 2026-08-29: **R10 HAD A CORRECTNESS BUG AND IT WAS THE `illegal
+  process` / TRAP 4Ch MEMORY CORRUPTION.**  The inline fast path pushed
+  the word move's two operands (`dst;shr2` and `lsta Mlit`) *before* the
+  `if (W > 0)` that emits `li W; move`.  A literal under 4 bytes ("",
+  "x", "xy") has W == 0, so nothing consumed them and **two words were
+  left on the expression stack**.  `store` is SaveAStack -- it flushes
+  the WHOLE stack into the callee's frame -- so the next call's frame
+  ended two words high and the callee read the leftovers as its
+  arguments.  In clib that call is `strcat(p, seed2)` inside `tmpnam`
+  (after `strcpy(p, P_tmpdir)`, and P_tmpdir is ""), which therefore got
+  **the string pool's WORD address as its destination**; `sxb` divides a
+  byte address by 4, so it wrote at ~G/4 -- straight into whatever module
+  was loaded down there -- clobbering a procedure table, then a wild `CL`,
+  then the timer trap vector, then `osScheduler: illegal process`.
+  `tmpfile()` is what a_asm uses for its Pass1 scratch files, which is
+  why a_asm/lnk looked guilty for weeks.  FIX: emit the two operands only
+  together with the `move` (rt3/aopt.c + rt2/aopt.c + bin/aopt.py, both
+  the memory-convention and the `-f` E-stack shape).  Only clib was
+  affected in this tree (tmpnam and strftime); all 17 toolchain modules
+  re-cross-build byte-identical, only aopt.o changes.  littest.c grew
+  `argck` checks -- it had the "" and "xy" cases already but its own
+  `ck()` calls right after them were the ones being fed garbage, and a
+  nonzero garbage `cond` reads as "true", so the gate passed while
+  testing nothing.
 - 2026-08-26: **R11 CLOSED ON HARDWARE -- NEAR-PARITY: dry3 =
   14079/13957/13955 (mean ~13997), i.e. C at 1.066x of Modula's 14925
   (best-vs-best 1.060x)** -- from 2.01x at campaign start. wptest +

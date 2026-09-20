@@ -45,8 +45,9 @@ On the machine (`cd /usr1/c3`):
 
 Rules learned the hard way: run the compiler as `p_code` (the module with
 main); `ct` (KRONOS2/BUG4) only for the p_* modules, `ck` for the rest;
-one module per VM boot (`PER=1`) -- the OS can die (4Dh) after a few big
-compiles in one session.  A fractional float literal only assembles
+`PER=3` is fine (chunking was only ever a workaround for the crash that
+was root-caused and fixed on 2026-08-29 -- an aopt R10 expression-stack
+leak, see OPTIMIZATION.md; the OS was never at fault).  A fractional float literal only assembles
 correctly natively since the ANSI clib's `strtod` (the 1988 one returned
 0) and the `%.9e` FCON format.
 

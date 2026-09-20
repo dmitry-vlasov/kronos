@@ -185,10 +185,15 @@ def strcpy_intrinsic(lines, stats):
                 out.extend(lines[i:j+5])        # slow: the whole original site
                 out.append('\tjump\t%s\n' % end)
                 out.append('%s:\n' % fast)
-                out.extend(dst)
-                out.append(' shr2\n')
-                out.append(lines[i+1])          # lsta = src word address
+                # `move` ALONE consumes the two word addresses below.  A
+                # literal under 4 bytes has W == 0 and no `move`, so emitting
+                # them would leave two words on the expression stack, and the
+                # next `store` (SaveAStack) flushes the WHOLE stack into the
+                # callee's frame -- shifting every argument by two slots.
                 if W > 0:
+                    out.extend(dst)
+                    out.append(' shr2\n')
+                    out.append(lines[i+1])      # lsta = src word address
                     out.append('\tli\t%d\n' % W)
                     out.append('\tmove\n')
                 for off, val in tail:
@@ -239,10 +244,10 @@ def strcpy_intrinsic(lines, stats):
                 out.append(' drop\n')
                 out.append('\tjump\t%s\n' % end)
                 out.append('%s:\n' % fast)
-                out.extend(dst)                 # dst again
-                out.append(' shr2\n')           # as a word address
-                out.append(lines[i])            # lsta = src word address
-                if W > 0:
+                if W > 0:                       # see the note on the shape above
+                    out.extend(dst)             # dst again
+                    out.append(' shr2\n')       # as a word address
+                    out.append(lines[i])        # lsta = src word address
                     out.append('\tli\t%d\n' % W)
                     out.append('\tmove\n')
                 for off, val in tail:           # statically-known tail bytes

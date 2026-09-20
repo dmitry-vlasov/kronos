@@ -437,10 +437,18 @@ static void strcpy_intrinsic()
     for (x = i; x <= j + 4; x++) oline(lraw[x], lrlen[x]);
     ogen2("\tjump\t", end, "\n");
     ogen1(fast, ":\n");
-    for (x = 0; x < w; x++) oline(lraw[i+3+x], lrlen[i+3+x]);
-    ostr(" shr2\n");
-    oline(lraw[i+1], lrlen[i+1]);
+    /* The word move's two operands (dst word address, literal word address)
+       are consumed by `move` ALONE.  A literal shorter than 4 bytes gives
+       W == 0 and no `move`, so emitting them anyway leaves two words on the
+       expression stack -- and the next `store` (= SaveAStack) flushes the
+       WHOLE stack into the callee's frame, shifting every argument by two
+       slots.  That is how strcpy(p, "") in tmpnam handed strcat a pool WORD
+       address as its destination, and strcat then scribbled over whatever
+       loaded module lived at a quarter of it.  Emit them only with the move. */
     if (W > 0) {
+     for (x = 0; x < w; x++) oline(lraw[i+3+x], lrlen[i+3+x]);
+     ostr(" shr2\n");
+     oline(lraw[i+1], lrlen[i+1]);
      ogennum("\tli\t", W, "\n");
      ostr("\tmove\n");
     }
@@ -493,10 +501,10 @@ static void strcpy_intrinsic()
     ostr(" drop\n");
     ogen2("\tjump\t", end, "\n");
     ogen1(fast, ":\n");
-    for (x = 0; x < w; x++) oline(lraw[i+2+x], lrlen[i+2+x]);
-    ostr(" shr2\n");
-    oline(lraw[i], lrlen[i]);
-    if (W > 0) {
+    if (W > 0) {                        /* see the note on the shape above */
+     for (x = 0; x < w; x++) oline(lraw[i+2+x], lrlen[i+2+x]);
+     ostr(" shr2\n");
+     oline(lraw[i], lrlen[i]);
      ogennum("\tli\t", W, "\n");
      ostr("\tmove\n");
     }

@@ -21,6 +21,23 @@ wipe()
  for (i = 0; i < 80; i++) buf[i] = 0x55;
 }
 
+/* The fast path must leave the expression stack EMPTY.  `store` flushes the
+   WHOLE stack into the callee's frame, so anything the intrinsic forgets to
+   pop shifts every argument of the NEXT call by that many slots.  A literal
+   under 4 bytes emits no `move`, and R10 used to push the move's two word
+   addresses anyway -- which is how clib's tmpnam (strcpy(p, "") then
+   strcat(p, seed2)) handed strcat a POOL WORD ADDRESS as its destination and
+   let it scribble over a loaded module (fixed 2026-08-29). */
+argck(name, a, b)
+char *name;
+int a, b;
+{
+ if (a != 11 || b != 22) {
+  fails++;
+  printf("FAIL %s: args a=%d b=%d want 11 22\n", name, a, b);
+ }
+}
+
 main()
 {
  char *p;
@@ -63,6 +80,15 @@ main()
  wipe();
  strcpy(buf, "line\012end");
  ck("esc", buf[4] == 10 && buf[8] == 0 && strcmp(buf, "line\012end") == 0);
+
+ /* the copy must not leak expression-stack words into the next call */
+ wipe(); strcpy(buf, "");     argck("args0", 11, 22);
+ wipe(); strcpy(buf, "x");    argck("args1", 11, 22);
+ wipe(); strcpy(buf, "xy");   argck("args2", 11, 22);
+ wipe(); strcpy(buf, "abc");  argck("args3", 11, 22);
+ wipe(); strcpy(buf, "abcd"); argck("args4", 11, 22);
+ wipe(); strcpy(buf, "abcdefg"); argck("args7", 11, 22);
+ wipe(); p = buf + 1; strcpy(p, ""); argck("args0m", 11, 22);
 
  /* return value must still be dst -- value context is NOT rewritten,
     so this exercises the untouched call path */

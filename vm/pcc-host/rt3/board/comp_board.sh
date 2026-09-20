@@ -25,6 +25,11 @@ for m in ${MODS:?set MODS}; do
       echo "!!! ERROR in: $step" | tee -a $LOG; ok=0; break; fi
   done
   b "ls -l $m.o" 120 | tee -a $LOG | grep -E "rwx|bytes" | head -2
+  # Drop the intermediates -- hygiene, matching closure.sh, which has always
+  # done this.  Only the .o is wanted here.  (NB: a directory-size limit is
+  # NOT why: a /c3 padded to 180 files compiles and links fine in the VM.
+  # See rt3/board/README.md.)  rm ASKS unless given -q.
+  [ -z "${KEEPTMP:-}" ] && b "rm -q $m.i $m.a" 120 >> $LOG 2>&1
   [ $ok = 0 ] && exit 1
 done
 echo "COMP OK" | tee -a $LOG
