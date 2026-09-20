@@ -80,6 +80,18 @@ entity OneChipBook is
         -- src/suspend_ctrl.vhdl. Default idle window ~1 s at 21.477 MHz -- well
         -- over the 20 ms tick period so ordinary between-tick idle never trips.
         SUSPEND_EN          : boolean := false;
+        -- Bring-up scaffolding, each behind its own switch so a normal build does not pay for it:
+        --   WITH_PERF   the SDRAM/cache performance counters, their serial report and LED view
+        --   WITH_PANIC  the 64-byte capture of the panic printer + io2 counters for the LED readout
+        WITH_PERF             : boolean := false;
+        WITH_PANIC            : boolean := false;
+        -- The interprocessor bus (doc/BUS.md, vm/vhdl/kbus): this machine is node 0,
+        -- makes the bus clock (clk/2) and holds the arbiter. Registers at I/O-page
+        -- offsets 0E0h-0EFh, the data window at 7F4000h-7F4FFFh (uncached hole),
+        -- interrupt line 3 (trap 13h). OFF: no logic, every slot pin stays hi-Z.
+        WITH_KBUS             : boolean := false;
+        KBUS_TX_AW            : natural := 0;        -- 0 = a WMV paces the transmitter
+        KBUS_RX_AW            : natural := 8;        -- 256-word receive buffer (2 M4K)
         -- Power-on default sleep timeout, in SECONDS. The OS can change it at
         -- runtime by writing the I/O register at word 0x7FF020 (via out(0x20,s));
         -- 0 disables auto-sleep. 1200 = 20 min.
@@ -147,6 +159,14 @@ entity OneChipBook is
         -- '0' during a reset pulse or hold, 'Z' otherwise):
         --   (0) FPGA 14  (1) FPGA 12  (2) FPGA 13  (3) FPGA 15  (4) FPGA 16
         esp_rst   : out  std_logic_vector(4 downto 0);
+        -- interprocessor bus on the expansion slot (contacts per doc/BUS.md section 4)
+        xb_clk     : out   std_logic;
+        xb_bd      : inout std_logic_vector(7 downto 0);
+        xb_frame_n : inout std_logic;
+        xb_vld_n   : inout std_logic;
+        xb_rdy_n   : inout std_logic;
+        xb_req_n   : in    std_logic_vector(3 downto 1) := "111";
+        xb_gnt_n   : out   std_logic_vector(3 downto 1);
         -- debug taps (unconnected in synthesis; used by the testbench)
         dbg_adr  : out   std_logic_vector(22 downto 0);
         dbg_stb  : out   std_logic;
@@ -260,6 +280,41 @@ architecture Behaviour of OneChipBook is
     -- ever restored.)
     constant RAM_TOP  : std_logic_vector(22 downto 0) := "11111110000000000000000"; -- 0x7F0000 = 31.75 MB
     signal sel_oor    : std_logic;                 -- CPU access at/above RAM_TOP
+    -- interprocessor bus
+    signal sel_kreg, sel_kwin, sel_kbus : std_logic;
+    signal kbus_stb, kbus_ack, kbus_irq : std_logic;
+    signal kbus_rdata : std_logic_vector(31 downto 0);
+    signal kb_bd_o    : std_logic_vector(7 downto 0);
+    signal kb_own, kb_frame_o, kb_vld_o, kb_rdy_o, kb_rdy_oe : std_logic;
+    signal kb_areq, kb_agnt : std_logic_vector(3 downto 0);
+    -- a component, not a direct entity instance: with WITH_KBUS = false nothing is
+    -- bound, so the simulation scripts need not know the kbus sources at all
+    component kbus_node
+        generic (
+            NODE_ID : natural; SYNC2X : boolean; MASTER : boolean; N_NODES : positive;
+            TX_BUF_AW : natural; RX_BUF_AW : natural; RD_LAT : natural; TX_TRIES : natural;
+            CNT_W : natural; KNOCK_MAP : boolean; KNOCK_INFO : boolean; T_PKT : natural);
+        port (
+            cclk, crst, stb, we, win : in std_logic;
+            adr   : in  std_logic_vector(3 downto 0);
+            dat_i : in  std_logic_vector(31 downto 0);
+            dat_o : out std_logic_vector(31 downto 0);
+            ack, irq : out std_logic;
+            bclk_i : in  std_logic;
+            bclk_o : out std_logic;
+            bd_i   : in  std_logic_vector(7 downto 0);
+            bd_o   : out std_logic_vector(7 downto 0);
+            own_oe : out std_logic;
+            frame_i : in std_logic; frame_o : out std_logic;
+            vld_i   : in std_logic; vld_o   : out std_logic;
+            rdy_i   : in std_logic; rdy_o   : out std_logic; rdy_oe : out std_logic;
+            req_o   : out std_logic;
+            gnt_i   : in  std_logic;
+            arb_req_n : in  std_logic_vector(3 downto 0);
+            arb_gnt_n : out std_logic_vector(3 downto 0);
+            dbg_tstate : out std_logic_vector(3 downto 0);
+            dbg_rstate : out std_logic_vector(2 downto 0));
+    end component;
     signal oor_ack    : std_logic := '0';
 
     -- SDRAM controller bus (arbitrated CPU / disk DMA)
@@ -480,7 +535,7 @@ begin
     -- The link UART's receiver. At 115200 a byte lands every 87 us, far too
     -- fast to poll from a task, so it gets one of the two spare CPU interrupts.
     cpu_ireq(2) <= esp_rx_irq;
-    cpu_ireq(3) <= '0';
+    cpu_ireq(3) <= kbus_irq;          -- the interprocessor bus (trap 13h); '0' without it
 
     process (clk)
     begin
@@ -573,8 +628,17 @@ begin
     -- writes dropped, one-cycle ack -- like unmapped memory. This is what lets
     -- memory_top() find the top of RAM on hardware (real SDRAM backs the full 2MB).
     sel_oor <= '1' when cpu_cyc = '1' and cpu_stb = '1' and sel_iopage = '0'
-                        and cpu_adr >= RAM_TOP else '0';
-    cpu_stb_sdram <= cpu_cyc and cpu_stb and not sel_iopage and not sel_oor;
+                        and sel_kwin = '0' and cpu_adr >= RAM_TOP else '0';
+    cpu_stb_sdram <= cpu_cyc and cpu_stb and not sel_iopage and not sel_oor and not sel_kwin;
+
+    -- Interprocessor bus: 16 registers in the I/O page, and a 4K-word window in the
+    -- hole above RAM where every address is the same register, so that one WMV
+    -- moves a whole payload. The window sits at 7F4000h, clear of 7F0000h, which
+    -- memory_top() probes. The node makes its own ack: a header or payload write
+    -- is HELD until the engine has taken it, which the one-cycle io_ack cannot do.
+    sel_kreg <= '1' when WITH_KBUS and sel_iopage = '1' and cpu_adr(11 downto 4) = X"0E" else '0';
+    sel_kwin <= '1' when WITH_KBUS and cpu_adr(22 downto 12) = "11111110100" else '0';
+    sel_kbus <= sel_kreg or sel_kwin;
 
     -- one ack (and one register strobe) per I/O-page transaction
     process (clk)
@@ -583,7 +647,7 @@ begin
             if reset = '1' then
                 io_ack <= '0'; oor_ack <= '0'; diag_wrote <= '0';
             else
-                io_ack  <= sel_iopage and cpu_cyc and cpu_stb and not io_ack;
+                io_ack  <= sel_iopage and not sel_kreg and cpu_cyc and cpu_stb and not io_ack;
                 oor_ack <= sel_oor    and cpu_cyc and cpu_stb and not oor_ack;
                 if sel_legacy = '1' and cpu_stb = '1' and cpu_we = '1' then
                     diag_wrote <= '1';
@@ -602,11 +666,45 @@ begin
                 (others => '0');
 
     cpu_dat_i <= (others => '0') when sel_oor = '1' else
+                 kbus_rdata      when sel_kbus = '1' else
                  io_rdata        when sel_iopage = '1' else
                  sdc_dat_o;
-    cpu_ack   <= oor_ack when sel_oor = '1' else
-                 io_ack  when sel_iopage = '1' else
+    cpu_ack   <= oor_ack  when sel_oor = '1' else
+                 kbus_ack when sel_kbus = '1' else
+                 io_ack   when sel_iopage = '1' else
                  (sdc_ack and not granted_dma);
+
+    g_kbus : if WITH_KBUS generate
+        kbus_stb <= sel_kbus and cpu_cyc and cpu_stb and not kbus_ack;
+        kb_areq  <= xb_req_n & '1';                    -- bit 0 = this node, wired inside
+        kbus : kbus_node
+            generic map (NODE_ID => 0, SYNC2X => true, MASTER => true, N_NODES => 4,
+                         TX_BUF_AW => KBUS_TX_AW, RX_BUF_AW => KBUS_RX_AW, RD_LAT => 1,
+                         TX_TRIES => 8, CNT_W => 4, KNOCK_MAP => false, KNOCK_INFO => false,
+                         T_PKT => 0)
+            port map (
+                cclk => clk, crst => reset, stb => kbus_stb, we => cpu_we, win => sel_kwin,
+                adr => cpu_adr(3 downto 0), dat_i => cpu_dat_o, dat_o => kbus_rdata,
+                ack => kbus_ack, irq => kbus_irq,
+                bclk_i => '0', bclk_o => xb_clk,
+                bd_i => xb_bd, bd_o => kb_bd_o, own_oe => kb_own,
+                frame_i => xb_frame_n, frame_o => kb_frame_o,
+                vld_i => xb_vld_n, vld_o => kb_vld_o,
+                rdy_i => xb_rdy_n, rdy_o => kb_rdy_o, rdy_oe => kb_rdy_oe,
+                req_o => open, gnt_i => '1',
+                arb_req_n => kb_areq, arb_gnt_n => kb_agnt,
+                dbg_tstate => open, dbg_rstate => open);
+        xb_bd      <= kb_bd_o    when kb_own = '1'    else (others => 'Z');
+        xb_frame_n <= kb_frame_o when kb_own = '1'    else 'Z';
+        xb_vld_n   <= kb_vld_o   when kb_own = '1'    else 'Z';
+        xb_rdy_n   <= kb_rdy_o   when kb_rdy_oe = '1' else 'Z';
+        xb_gnt_n   <= kb_agnt(3 downto 1);
+    end generate;
+    g_no_kbus : if not WITH_KBUS generate
+        kbus_stb <= '0'; kbus_ack <= '0'; kbus_irq <= '0'; kbus_rdata <= (others => '0');
+        xb_clk <= 'Z'; xb_bd <= (others => 'Z');
+        xb_frame_n <= 'Z'; xb_vld_n <= 'Z'; xb_rdy_n <= 'Z'; xb_gnt_n <= (others => 'Z');
+    end generate;
     -- No bus error: memory_top detects the top of RAM via the non-cacheable
     -- out-of-range READ returning 0 (above), whose NEQ mismatch stops the fill --
     -- the reference VM's primary mechanism. Driving err instead raises a HARDWARE
@@ -787,12 +885,17 @@ begin
     -- switched OFF, which is backwards for scaffolding and is what polluted an
     -- ordinary session. ~4s between reports keeps it unobtrusive when it is on.
     perf_en <= not sw(7);
+    g_perf_rep : if WITH_PERF generate
     perf_rep : entity work.perf_report
         generic map (PERIOD => CLK_HZ * 4)
         port map (clk => clk, reset => reset, enable => perf_en,
                   samerow => m_samerow, avgcyc => m_avgcyc, txnrate => m_txnrate,
                   tx_ready => con_tx_idle, tx_ack => perf_ack, cpu_busy => con_stb,
                   tx_byte => perf_ch, tx_stb => perf_stb);
+    end generate;
+    g_no_perf_rep : if not WITH_PERF generate
+        perf_ch <= (others => '0'); perf_stb <= '0';
+    end generate;
 
     -- ------------------------------------------------ PS/2 keyboard (M5)
     -- Console INPUT. After "Loaded OK" the OS waits on the console, so this is
@@ -1039,6 +1142,7 @@ begin
     -- report how many of op#2's ~1024 words had transferred when the CPU derailed
     -- (near 1024 = it finished the transfer and died in PROCESSING; well under =
     -- it died mid-transfer).
+    g_panic : if WITH_PANIC generate
     process (clk)
     begin
         if rising_edge(clk) then
@@ -1077,10 +1181,12 @@ begin
             end if;
         end if;
     end process;
+    end generate;
 
     -- ------------------------------------------------ performance counters
     -- CPU traffic only: DMA grants are excluded, so this measures the cache's
     -- miss stream and not the disk's.
+    g_perf_cnt : if WITH_PERF generate
     perf : process (clk)
         variable txn  : boolean;
         variable same : boolean;
@@ -1138,6 +1244,7 @@ begin
             end if;
         end if;
     end process;
+    end generate;
 
     -- ------------------------------------------------ DIP-selected LED readout
     -- sw(7:6) = view, sw(5:0) = index. led(7:0) = the selected byte.

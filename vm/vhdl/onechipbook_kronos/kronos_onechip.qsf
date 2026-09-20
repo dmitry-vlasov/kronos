@@ -178,3 +178,38 @@ set_location_assignment PIN_68 -to ps2_clk
 set_location_assignment PIN_67 -to ps2_data
 set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to ps2_clk
 set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to ps2_data
+
+# ---- interprocessor bus (doc/BUS.md section 4): the sources, and the slot pins of
+# ---- the proposed table. With WITH_KBUS => false in OneChipBookTop the pins stay hi-Z.
+set_global_assignment -name VHDL_FILE ../kbus/rtl/kbus_pkg.vhdl
+set_global_assignment -name VHDL_FILE ../kbus/rtl/kbus_arbiter.vhdl
+set_global_assignment -name VHDL_FILE ../kbus/rtl/kbus_engine.vhdl
+set_global_assignment -name VHDL_FILE ../kbus/rtl/kbus_sync.vhdl
+set_global_assignment -name VHDL_FILE ../kbus/rtl/kbus_dpram.vhdl
+set_global_assignment -name VHDL_FILE ../kbus/rtl/kbus_regs.vhdl
+set_global_assignment -name VHDL_FILE ../kbus/rtl/kbus_node.vhdl
+set_location_assignment PIN_144 -to xb_clk
+set_location_assignment PIN_162 -to xb_bd[0]
+set_location_assignment PIN_163 -to xb_bd[1]
+set_location_assignment PIN_164 -to xb_bd[2]
+set_location_assignment PIN_165 -to xb_bd[3]
+set_location_assignment PIN_166 -to xb_bd[4]
+set_location_assignment PIN_167 -to xb_bd[5]
+set_location_assignment PIN_168 -to xb_bd[6]
+set_location_assignment PIN_169 -to xb_bd[7]
+set_location_assignment PIN_178 -to xb_frame_n
+set_location_assignment PIN_177 -to xb_vld_n
+set_location_assignment PIN_176 -to xb_rdy_n
+set_location_assignment PIN_122 -to xb_req_n[1]
+set_location_assignment PIN_123 -to xb_gnt_n[1]
+set_location_assignment PIN_124 -to xb_req_n[2]
+set_location_assignment PIN_126 -to xb_gnt_n[2]
+set_location_assignment PIN_127 -to xb_req_n[3]
+set_location_assignment PIN_128 -to xb_gnt_n[3]
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to xb_frame_n
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to xb_vld_n
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to xb_rdy_n
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to xb_req_n[1]
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to xb_req_n[2]
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to xb_req_n[3]
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to xb_bd

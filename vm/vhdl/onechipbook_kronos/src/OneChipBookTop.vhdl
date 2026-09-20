@@ -64,7 +64,16 @@ entity OneChipBookTop is
         esp_rxd   : in    std_logic;
         -- ESP-01S RST, open drain, on one of the rear 2# DB9's spare lines:
         -- (0) FPGA 14 (1) FPGA 12 (2) FPGA 13 (3) FPGA 15 (4) FPGA 16
-        esp_rst   : out   std_logic_vector(4 downto 0)
+        esp_rst   : out   std_logic_vector(4 downto 0);
+        -- interprocessor bus on the expansion slot (doc/BUS.md section 4); hi-Z while
+        -- WITH_KBUS is false below
+        xb_clk     : out   std_logic;                      -- FPGA 144 = contact 42
+        xb_bd      : inout std_logic_vector(7 downto 0);   -- FPGA 162-169 = contacts 26-33
+        xb_frame_n : inout std_logic;                      -- FPGA 178 = contact 40
+        xb_vld_n   : inout std_logic;                      -- FPGA 177 = contact 39
+        xb_rdy_n   : inout std_logic;                      -- FPGA 176 = contact 38
+        xb_req_n   : in    std_logic_vector(3 downto 1);   -- FPGA 122 / 124 / 127 = contacts 1 / 3 / 6
+        xb_gnt_n   : out   std_logic_vector(3 downto 1)    -- FPGA 123 / 126 / 128 = contacts 2 / 5 / 7
     );
 end OneChipBookTop;
 
@@ -152,7 +161,17 @@ begin
             SUSPEND_DEFAULT_SEC => 1200,
             -- Clean board: diagnostics off. Normal mode shows only LED1 (sleep
             -- blink) and LED9 (panic); LED2..LED8 stay dark.
-            SUSPEND_DIAG        => false)
+            SUSPEND_DIAG        => false,
+            -- Bring-up scaffolding, OFF since 2026-09-19 to make room for the
+            -- interprocessor bus (doc/BUS.md): the SDRAM/cache performance counters
+            -- with their serial report (338 LE) and the 64-byte panic capture with
+            -- its LED/DIP readout (736 LE). Set to true to get either back; the
+            -- panic LED (LED9) works regardless.
+            WITH_PERF           => false,
+            WITH_PANIC          => false,
+            -- The interprocessor bus node (doc/BUS.md). false = no logic at all and
+            -- every slot pin hi-Z, i.e. exactly the machine as it was.
+            WITH_KBUS           => false)
         port map (
             clk => clk_sys, clk_ref => clk, rst_n => rst_n, led => led, sw => sw,
             sd_sclk => sd_sclk, sd_mosi => sd_mosi, sd_cs => sd_cs, sd_miso => sd_miso,
@@ -165,6 +184,8 @@ begin
             vga_r => vga_r, vga_g => vga_g, vga_b => vga_b,
             rtc_scl => rtc_scl, rtc_sda => rtc_sda,
             esp_txd => esp_txd, esp_rxd => esp_rxd, esp_rst => esp_rst,
+            xb_clk => xb_clk, xb_bd => xb_bd, xb_frame_n => xb_frame_n, xb_vld_n => xb_vld_n,
+            xb_rdy_n => xb_rdy_n, xb_req_n => xb_req_n, xb_gnt_n => xb_gnt_n,
             -- testbench-only taps: left open so the fitter prunes them
             dbg_adr => open, dbg_stb => open, dbg_we => open,
             dbg_dat => open, dbg_dati => open, dbg_ack => open);
