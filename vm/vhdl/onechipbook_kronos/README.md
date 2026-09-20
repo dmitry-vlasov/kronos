@@ -178,6 +178,7 @@ as it did before the RTC existed. `sim/tb_i2c_rtc.vhdl` tests all three cases an
 ```sh
 cd sim && bash compile_onechip.sh          # boots the modelled SD boot chain
 bash run_sdram_checks.sh                        # SDRAM controller / suspend checks
+bash run_sd_checks.sh                           # SD reader: strict card, mutants, io2 (~3 min)
 
 # unit benches (GHDL, VHDL-93 + synopsys packages)
 STD="--std=93 -fsynopsys -fexplicit -frelaxed"

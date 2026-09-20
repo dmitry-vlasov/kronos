@@ -10,6 +10,26 @@ use ieee.numeric_std.all;
 -- rejected (v1 card) ACMD41 is sent with arg 0 (HCS/window bits are reserved
 -- there); if ACMD41 gets nowhere for ACMD_MAX/2 rounds, falls back to CMD1.
 --
+-- EVERY command is preceded by: CS high + 8 clocks, CS low + 8 clocks, then
+-- 0xFF polls until the card shows ready (skipped for CMD0, when DO means
+-- nothing yet). This is not decoration. The spec gives a card N_RC >= 8 clocks
+-- between the end of a response and the next command, and a card that uses them
+-- does not see a command byte sent sooner. This reader used to send CMD8 in the
+-- clock after CMD0's R1 and ACMD41 in the clock after CMD55's: such a card lost
+-- the first byte of each, so CMD8 (48 00 00 01 AA 87) became a malformed frame
+-- -- "illegal command", i.e. "I am a v1 card" -- and ACMD41 (69 40 00 00 00 77)
+-- became 40 00 00 00 77 FF, a perfectly good CMD0, answered 0x01 for ever. That
+-- is how a healthy 4 GB SDHC card came to be written off as a fake in July
+-- 2026, while a more forgiving 1 GB card booted the machine for months.
+-- sim/sd_model_strict.vhdl is that card; sim/run_sd_checks.sh keeps both the
+-- failure and the fix reproducible. On the board (2026-09-20) both cards boot.
+--
+-- CMD0 is retried (with a fresh 80 clocks) up to CMD0_MAX times, about a second,
+-- if it is not answered 0x01: a card still waking up after power-on, or caught
+-- mid-transfer by an FPGA reset (which does not power-cycle the card), often
+-- needs more than one. With no card in the slot this also turns a 48 s wait
+-- into a 1 s one.
+--
 -- OneChipBook SD pins (see kronos_onechip.qsf): SCLK=63, MOSI/CMD=64,
 -- MISO/DAT0=62, CS/DAT3=65.
 -- SPI clock = clk / (2*CLK_DIV); at the 21.477 MHz system clock, CLK_DIV=64 =>
@@ -22,7 +42,10 @@ entity sd_reader is
         CLK_DIV_FAST : integer := 8;    -- faster SPI divider used AFTER init (data reads);
                                         -- init MUST stay slow (<=400kHz) but reads may go fast
         POLL_MAX : integer := 1000000;  -- response poll timeout (SPI bytes) before error
-        ACMD_MAX : integer := 5000      -- ACMD41 init retries before error (~5 s @ 168 kHz)
+        ACMD_MAX : integer := 5000;     -- ACMD41 init retries before error (~5 s @ 168 kHz)
+        CMD0_MAX : integer := 600       -- CMD0 retries before error (~1 s @ 168 kHz): all
+                                        -- the patience a card slow to wake after power-up
+                                        -- gets, since a failed init is not retried
     );
     port (
         clk        : in  std_logic;                      -- system clock
@@ -85,6 +108,8 @@ architecture rtl of sd_reader is
     -- control FSM
     type state_t is (
         ST_RESET, ST_POWERUP, ST_SEND, ST_RESP, ST_AFTER_R1,
+        -- the gap every command starts with (see the header), and the CMD0 retry
+        ST_DESEL, ST_SEL, ST_RETRY0,
         ST_EXTRA, ST_TOKEN, ST_DATA, ST_CRC, ST_NEXT, ST_IDLE, ST_FAIL,
         -- CMD24 write: gap byte, 0xFE start token, 512 data bytes, 2 CRC
         -- bytes, the data-response token, then wait out the card's busy
@@ -113,6 +138,7 @@ architecture rtl of sd_reader is
     signal card_v2  : std_logic := '1';  -- CMD8 accepted (0 = v1/legacy card)
     signal use_cmd1 : std_logic := '0';  -- ACMD41 gave up -> legacy CMD1 init
     signal powerup  : integer range 0 to 9 := 0;
+    signal cmd0_try : integer range 0 to CMD0_MAX := 0;
     signal err_r    : std_logic := '0';
     signal cs_r     : std_logic := '1';
     signal dbg_f    : std_logic_vector(5 downto 0) := (others => '0');
@@ -202,6 +228,7 @@ begin
             if reset = '1' then
                 state <= ST_RESET; cs_r <= '1'; ready <= '0'; err_r <= '0';
                 tx_byte <= x"FF"; init_ph <= 0; sdhc <= '0'; powerup <= 0;
+                cmd0_try <= 0;
             else
                 case state is
 
@@ -215,7 +242,8 @@ begin
                     when ST_POWERUP =>
                         if spi_done = '1' then
                             if powerup = 9 then
-                                cs_r <= '0'; init_ph <= 0; state <= ST_NEXT;
+                                -- CS stays high: ST_DESEL/ST_SEL select the card
+                                init_ph <= 0; state <= ST_NEXT;
                             else
                                 powerup <= powerup + 1; tx_byte <= x"FF"; spi_start <= '1';
                             end if;
@@ -226,9 +254,9 @@ begin
                         cmd_step <= 0; r1 <= x"FF"; extra <= (others => '0');
                         case init_ph is
                             when 0 => load_cmd(cmd_idx,cmd_arg,cmd_crc,"000000",x"00000000",x"95");  -- CMD0
-                                      kind <= K_INIT_NEXT; extra_n <= 0; state <= ST_SEND;
+                                      kind <= K_INIT_NEXT; extra_n <= 0; cs_r <= '1'; state <= ST_DESEL;
                             when 1 => load_cmd(cmd_idx,cmd_arg,cmd_crc,"001000",x"000001AA",x"87");  -- CMD8
-                                      kind <= K_EXTRA_NEXT; extra_n <= 4; state <= ST_SEND;
+                                      kind <= K_EXTRA_NEXT; extra_n <= 4; cs_r <= '1'; state <= ST_DESEL;
                             when 2 => if use_cmd1 = '1' then                                         -- legacy CMD1 init (last resort)
                                           load_cmd(cmd_idx,cmd_arg,cmd_crc,"000001",x"00000000",x"F9");
                                           kind <= K_ACMD41;
@@ -236,15 +264,15 @@ begin
                                           load_cmd(cmd_idx,cmd_arg,cmd_crc,"110111",x"00000000",x"65");
                                           kind <= K_INIT_NEXT;
                                       end if;
-                                      extra_n <= 0; state <= ST_SEND;
+                                      extra_n <= 0; cs_r <= '1'; state <= ST_DESEL;
                             when 3 => if card_v2 = '1' then  -- ACMD41: HCS + 2.7-3.6V window (v2)
                                           load_cmd(cmd_idx,cmd_arg,cmd_crc,"101001",x"40FF8000",x"17");
                                       else                   -- v1 card: HCS/window bits are RESERVED, must be 0
                                           load_cmd(cmd_idx,cmd_arg,cmd_crc,"101001",x"00000000",x"E5");
                                       end if;
-                                      kind <= K_ACMD41; extra_n <= 0; state <= ST_SEND;
+                                      kind <= K_ACMD41; extra_n <= 0; cs_r <= '1'; state <= ST_DESEL;
                             when 4 => load_cmd(cmd_idx,cmd_arg,cmd_crc,"111010",x"00000000",x"75");  -- CMD58
-                                      kind <= K_EXTRA_NEXT; extra_n <= 4; state <= ST_SEND;
+                                      kind <= K_EXTRA_NEXT; extra_n <= 4; cs_r <= '1'; state <= ST_DESEL;
                             when others => ready <= '1'; state <= ST_IDLE;
                         end case;
 
@@ -256,14 +284,50 @@ begin
                             if sdhc = '1' then cmd_arg <= lba;
                             else cmd_arg <= std_logic_vector(shift_left(unsigned(lba), 9)); end if;
                             cmd_crc <= x"FF"; kind <= K_WRITE; extra_n <= 0;
-                            state <= ST_SEND;
+                            cs_r <= '1'; state <= ST_DESEL;
                         elsif rd_req = '1' then
                             ready <= '0'; cmd_step <= 0; r1 <= x"FF";
                             cmd_idx <= "010001";           -- CMD17
                             if sdhc = '1' then cmd_arg <= lba;
                             else cmd_arg <= std_logic_vector(shift_left(unsigned(lba), 9)); end if;
                             cmd_crc <= x"FF"; kind <= K_READ; extra_n <= 0;
-                            state <= ST_SEND;
+                            cs_r <= '1'; state <= ST_DESEL;
+                        end if;
+
+                    -- The gap before every command. CS was raised by whoever
+                    -- came here: clock one byte with the card deselected ...
+                    when ST_DESEL =>
+                        if spi_busy = '0' and spi_start = '0' and spi_done = '0' then
+                            tx_byte <= x"FF"; spi_start <= '1';
+                        elsif spi_done = '1' then
+                            cs_r <= '0'; poll_cnt <= 0; state <= ST_SEL;
+                        end if;
+
+                    -- ... then select it and clock 0xFF until it answers 0xFF,
+                    -- i.e. is neither busy nor still finishing the last command.
+                    -- At least one byte always goes out, so with ST_DESEL that
+                    -- is >= 16 clocks since the last response (N_RC needs 8).
+                    -- Before CMD0 the card is not in SPI mode and DO means
+                    -- nothing: one byte, then go.
+                    when ST_SEL =>
+                        if spi_busy = '0' and spi_start = '0' and spi_done = '0' then
+                            tx_byte <= x"FF"; spi_start <= '1';
+                        elsif spi_done = '1' then
+                            if rx_byte = x"FF" or init_ph = 0 then
+                                state <= ST_SEND;
+                            elsif poll_cnt >= POLL_MAX then
+                                err_r <= '1'; state <= ST_FAIL;   -- busy for ever
+                            else
+                                poll_cnt <= poll_cnt + 1;
+                            end if;
+                        end if;
+
+                    -- CMD0 was not answered 0x01: start over from the 80 clocks
+                    when ST_RETRY0 =>
+                        if cmd0_try = CMD0_MAX then
+                            err_r <= '1'; state <= ST_FAIL;
+                        else
+                            cmd0_try <= cmd0_try + 1; state <= ST_RESET;
                         end if;
 
                     -- send the 6 command bytes
@@ -293,6 +357,8 @@ begin
                         elsif spi_done = '1' then
                             if rx_byte(7) = '0' then
                                 r1 <= rx_byte; state <= ST_AFTER_R1;
+                            elsif init_ph = 0 and poll_cnt >= 15 then
+                                state <= ST_RETRY0;      -- N_CR is 8 bytes at most
                             elsif poll_cnt >= POLL_MAX then
                                 err_r <= '1'; state <= ST_FAIL;
                             else
@@ -337,6 +403,11 @@ begin
                                 if r1 = x"00" then state <= ST_WPRE;
                                 else err_r <= '1'; state <= ST_FAIL; end if;
                         end case;
+                        -- CMD0 must put the card in idle; anything else is a card
+                        -- that was not listening yet (overrides the advance above)
+                        if init_ph = 0 and r1 /= x"01" then
+                            init_ph <= 0; state <= ST_RETRY0;
+                        end if;
 
                     -- read extra_n trailing bytes (R3/R7), then advance init
                     when ST_EXTRA =>

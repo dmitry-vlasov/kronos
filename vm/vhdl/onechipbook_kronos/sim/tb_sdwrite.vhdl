@@ -39,7 +39,7 @@ architecture sim of tb_sdwrite is
     signal reg_stb   : std_logic := '0';
     signal reg_we    : std_logic := '0';
 
-    signal dma_adr : std_logic_vector(18 downto 0);
+    signal dma_adr : std_logic_vector(22 downto 0);   -- 23-bit bus since the 32MB RAM extension
     signal dma_dat : std_logic_vector(31 downto 0);
     signal dma_stb, dma_we : std_logic;
     signal boot_done, boot_fail, busy_o : std_logic;

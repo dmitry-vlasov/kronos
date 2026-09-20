@@ -18,7 +18,7 @@ architecture sim of tb_io2 is
     signal reg_dat_o : std_logic_vector(31 downto 0);
     signal reg_stb   : std_logic := '0';
     signal reg_we    : std_logic := '0';
-    signal dma_adr   : std_logic_vector(18 downto 0);
+    signal dma_adr   : std_logic_vector(22 downto 0);   -- 23-bit bus since the 32MB RAM extension
     signal dma_dat   : std_logic_vector(31 downto 0);
     signal dma_stb, dma_we : std_logic;
     signal dma_ack   : std_logic := '0';
@@ -73,7 +73,7 @@ begin
         procedure do_read(sec : integer; tag : string) is begin
             regwrite("010", 4096);   -- LEN bytes
             regwrite("000", sec);    -- SEC
-            regwrite("110", 1);      -- DSK
+            regwrite("110", 0);      -- DSK (unit 0: the image the card model serves)
             regwrite("011", 4);      -- CMD = read (dispatches)
             nwords := 0; csum := (others => '0'); guard := 0;
             loop
