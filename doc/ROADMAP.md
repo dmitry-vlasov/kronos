@@ -650,6 +650,14 @@ section), `vm/vhdl/onechipbook_kronos/src/OneChipBook.vhdl` (address map),
   and simulated (one wrong + one stuck line caught), not yet on the board.
   **Direction 3: the §4/§5b contact table is now being soldered — sign-off
   is overdue; the self-test is the verification.**
+- 2026-10-24 — **THE CARRIER'S WIRING IS PROVEN ON SILICON: beacon self-test
+  `| ALL OK` on all 15 pads**, steady line after line (host running
+  expansion_beacon_epcs4.pof, the 20K running wirecheck_20k.fs). First run:
+  13/15 — RDY# had landed on contact 37 instead of 38 (right column, wrong
+  row) and VLD#'s wire was open at the header end (`???` = a floating wire
+  picking up its neighbours' traffic); both resoldered. This also proves the
+  header position, the row/contact numbering of §5b and the ground. The 47 R
+  are deferred (one card). Next: +5 V chain from the slot, then packets.
 
 ---
 
