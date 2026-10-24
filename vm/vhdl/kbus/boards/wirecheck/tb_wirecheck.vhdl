@@ -16,7 +16,7 @@ architecture sim of tb_wirecheck is
     constant BIT_T : time := 1 sec / 2400;
     type int_arr is array (0 to 14) of integer;
     -- what the model puts on each 20K pin: the Cyclone number, 0 = idle, -1 = stuck low
-    constant SEND : int_arr := (144, 178, 177, 176, 162, 163, 164, 999, 166, 167, -1, 169, 122, 123, 0);
+    constant SEND : int_arr := (144, 178, 175, 176, 162, 163, 164, 999, 166, 167, -1, 169, 122, 123, 0);
     signal got : string(1 to 1000) := (others => ' ');
     signal got_len : integer := 0;
 begin
@@ -80,7 +80,7 @@ begin
     main : process
         variable l : string(1 to 1000);
         variable n : integer;
-        constant WANT : string := "77:144 ok 76:178 ok 75:177 ok 74:176 ok 73:162 ok 72:163 ok 71:164 ok "
+        constant WANT : string := "77:144 ok 76:178 ok 48:175 ok 74:176 ok 73:162 ok 72:163 ok 71:164 ok "
             & "27:999 !! 28:166 ok 29:167 ok 30:LOW !! 31:169 ok 41:122 ok 42:123 ok 86:--- ok | 02 WRONG" & CR & LF;
         variable found : boolean;
     begin

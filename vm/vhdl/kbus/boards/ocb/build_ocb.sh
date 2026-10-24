@@ -12,8 +12,8 @@ Q=${QUARTUS_BIN:-$HOME/altera/11.0/quartus/bin}
 v=${1:-fast}
 # VLD_PIN=175: VLD# on contact 37 (FPGA 175) instead of contact 39 (FPGA 177) -- 2026-10-24,
 # VLD# on 177 arrives smeared by ~3 us at the 20K (an RC on that path); this tells which side.
-vp=${VLD_PIN:-177}
-tag=$v; [ "$vp" != 177 ] && tag=${v}_vld$vp
+vp=${VLD_PIN:-175}          # the carrier has VLD# on contact 37 (FPGA 175) since 2026-10-24
+tag=$v; [ "$vp" != 175 ] && tag=${v}_vld$vp
 # SWAP=1: VLD# goes out on BD0's pin (162) and BD0 on the VLD# pin above -- the signal on a
 # known-good path, and a known-good signal on the suspect path. No soldering needed.
 b0=162

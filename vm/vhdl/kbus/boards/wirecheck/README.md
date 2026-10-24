@@ -11,7 +11,7 @@ Proves every wire between the OneChipBook's internal slot and the Tang Nano
    `openFPGALoader -b tangnano20k work/wirecheck_20k/impl/pnr/wirecheck_20k.fs`
 3. A terminal on the 20K's UART at 115200 shows, once a second:
 
-       77:144 ok 76:178 ok 75:177 ok 74:176 ok 73:162 ok 72:163 ok 71:164 ok 27:165 ok 28:166 ok 29:167 ok 30:168 ok 31:169 ok 41:122 ok 42:123 ok 86:--- ok | ALL OK
+       77:144 ok 76:178 ok 48:175 ok 74:176 ok 73:162 ok 72:163 ok 71:164 ok 27:165 ok 28:166 ok 29:167 ok 30:168 ok 31:169 ok 41:122 ok 42:123 ok 86:--- ok | ALL OK
 
    `20K pad : what it hears`. `ddd` a Cyclone pin number; `---` no edge, line
    high; `LOW` no edge, line low; `???` edges but no valid frame. Two pads

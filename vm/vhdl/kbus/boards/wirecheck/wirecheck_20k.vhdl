@@ -5,7 +5,7 @@
 -- prints, once a second on its UART (115200), what each pin hears against what
 -- the wiring table of doc/BUS.md section 5b says it should hear:
 --
---   77:144 ok 76:178 ok 75:177 ok ... 41:122 ok 42:123 ok 86:--- ok | ALL OK
+--   77:144 ok 76:178 ok 48:175 ok ... 41:122 ok 42:123 ok 86:--- ok | ALL OK
 --
 --   ddd   the beacon frame decoded on that pin     ---  no edge at all, line high (idle)
 --   LOW   no edge, line low (shorted, or a dead driver)   ???  edges but no valid frame
@@ -33,8 +33,8 @@ architecture rtl of wirecheck_20k is
     constant NL : integer := 15;
     type int_arr is array (0 to NL - 1) of integer;
     -- 20K pin, and the Cyclone pin the beacon must be heard from (0 = must be idle)
-    constant PINS   : int_arr := (77, 76, 75, 74, 73, 72, 71, 27, 28, 29, 30, 31, 41, 42, 86);
-    constant EXPECT : int_arr := (144, 178, 177, 176, 162, 163, 164, 165, 166, 167, 168, 169, 122, 123, 0);
+    constant PINS   : int_arr := (77, 76, 48, 74, 73, 72, 71, 27, 28, 29, 30, 31, 41, 42, 86);
+    constant EXPECT : int_arr := (144, 178, 175, 176, 162, 163, 164, 165, 166, 167, 168, 169, 122, 123, 0);
 
     type bcd_arr is array (0 to NL - 1) of std_logic_vector(11 downto 0);
     signal digits : bcd_arr;

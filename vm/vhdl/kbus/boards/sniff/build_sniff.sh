@@ -5,7 +5,7 @@ set -e
 cd "$(dirname "$0")"
 GW=${GW_SH:-$HOME/Downloads/Gowin_V1.9.9.03_Education_linux/IDE/bin/gw_sh}
 # VLD_PAD=48: VLD# on the 20K's spare pad 48 instead of pad 75 (2026-10-24: is pad 75 the slow one?)
-vp=${VLD_PAD:-75}; tag=sniff_20k; [ "$vp" != 75 ] && tag=sniff_20k_vld$vp
+vp=${VLD_PAD:-48}; tag=sniff_20k; [ "$vp" != 48 ] && tag=sniff_20k_vld$vp
 [ -n "${SWAP:-}" ] && tag0=${tag}_swap || tag0=$tag
 W=work/$tag0; rm -rf "$W"; mkdir -p "$W"
 sed -E "s/^IO_LOC \"vld_n\" [0-9]+;/IO_LOC \"vld_n\" $vp;/" sniff_20k.cst > "$W/pins.cst"

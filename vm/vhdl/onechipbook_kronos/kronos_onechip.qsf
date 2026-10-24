@@ -198,7 +198,7 @@ set_location_assignment PIN_167 -to xb_bd[5]
 set_location_assignment PIN_168 -to xb_bd[6]
 set_location_assignment PIN_169 -to xb_bd[7]
 set_location_assignment PIN_178 -to xb_frame_n
-set_location_assignment PIN_177 -to xb_vld_n
+set_location_assignment PIN_175 -to xb_vld_n   # contact 37 (was 177/contact 39 until 2026-10-24, see doc/BUS.md 5b)
 set_location_assignment PIN_176 -to xb_rdy_n
 set_location_assignment PIN_122 -to xb_req_n[1]
 set_location_assignment PIN_123 -to xb_gnt_n[1]

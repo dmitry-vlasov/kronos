@@ -658,6 +658,26 @@ section), `vm/vhdl/onechipbook_kronos/src/OneChipBook.vhdl` (address map),
   picking up its neighbours' traffic); both resoldered. This also proves the
   header position, the row/contact numbering of §5b and the ground. The 47 R
   are deferred (one card). Next: +5 V chain from the slot, then packets.
+- 2026-10-24 — **FIRST PACKETS THROUGH THE SLOT: the OneChipBook and the 20K
+  exchange packets both ways with zero errors** — bench pair (host
+  `bench_ocb_slow` with no Kronos, BCLK 1.07 MHz; the 20K `card1`), ~3,500
+  packets/s each way (~450 KB/s each way), B/M/D/E/X zero on both sides.
+  Getting there: the first run refused every packet (both sides F climbing,
+  no receiver error ever counted). Ruled out in turn with purpose-built
+  bitstreams: BCLK double clocking (`boards/bclkcount/`: own 1,073,828 vs
+  sampled 1,073,829, CLEAN); the logic (`boards/sniff/` simulated clean at
+  the flashed clock). The sniffer on silicon showed `VLD#` arriving ~2.5
+  BCLK late and narrowed on contact 39 → pad 75 while data and FRAME# were on
+  time; a signal swap (`SWAP=1`: VLD# over BD0's path) proved the signal good
+  and the path bad; the walking-zero test (`boards/walk/`) then showed the
+  rework had left the wire on pin 39 instead of 37 and RDY# disconnected.
+  Fixed: **VLD# now contact 37 / FPGA 175 → pad 48** (BUS.md 5b), RDY#
+  restored; all pin files updated. The original 39/75 smearing was never
+  isolated (the 39 → pad 48 route was never tested at speed). Side note: the
+  20K's USB debugger (BL616) misbehaves since the module runs on slot power —
+  came up as "Bouffalo CDC DEMO" once, dropped off USB once, and its UART
+  loses characters; the cure so far is OneChipBook off, replug USB, OneChipBook
+  on. Next: the 10.7 MHz run, an overnight soak, then the host with Kronos.
 
 ---
 

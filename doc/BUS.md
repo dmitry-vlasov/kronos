@@ -313,7 +313,7 @@ numbers are its FPGA pin numbers, printed next to the pads):
 | `BD6` | 32 | even / 16 | 168 | 47 R | 30 |
 | `BD7` | 33 | odd / 17 | 169 | 47 R | 31 |
 | `RDY#` | 38 | even / 19 | 176 | 47 R | 74 |
-| `VLD#` | 39 | odd / 20 | 177 | 47 R | 75 |
+| `VLD#` | **37** | odd / 19 | **175** | 47 R | **48** |
 | `FRAME#` | 40 | even / 20 | 178 | 47 R | 76 |
 | `REQ1#` | 1 | odd / 1 | 122 | 47 R | 41 |
 | `GNT1#` | 2 | even / 1 | 123 | — | 42 |
@@ -337,6 +337,17 @@ substitute if ever wanted.** These values are the
 host's `.qsf` on this branch (`xb_*`) on one side and `boards/tangnano20k.cst`
 (the `card1` build) on the other, so the bench bitstream for the 20K runs on
 this carrier unchanged.
+
+**`VLD#` moved, 2026-10-24.** The original route (contact 39 / FPGA 177 → pad
+75) passed the 2400-baud beacon test but carried `VLD#` smeared by ~3 µs at
+bus speed. It now runs contact 37 (FPGA 175) → pad 48 on a fresh wire;
+contact 39 and pad 75 are unused. Pad 48 used to hold `REQ2#` in the 20K's
+bench pin file; that unused line moved to pad 51. The host `.qsf`
+(`xb_vld_n`), `boards/tangnano20k.cst`, the sniffer and the wire check
+follow. During the rework one wire landed on the wrong header pin and `RDY#`
+came loose; the walking-zero test (`boards/walk/`) found both in one run. It
+is the check to run after any rework of the carrier: expected
+`77 73 72 71 27 28 29 30 31 48 74 none 76 41 42 none`.
 
 **Power.** Contacts 45 and 47 joined -> PTC (0.5 A hold; lying flat) ->
 1N5822 anode, cathode (the band) -> the 20K's `5V` pad; the 100 uF between
