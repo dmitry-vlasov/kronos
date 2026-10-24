@@ -65,8 +65,8 @@ entity OneChipBookTop is
         -- ESP-01S RST, open drain, on one of the rear 2# DB9's spare lines:
         -- (0) FPGA 14 (1) FPGA 12 (2) FPGA 13 (3) FPGA 15 (4) FPGA 16
         esp_rst   : out   std_logic_vector(4 downto 0);
-        -- interprocessor bus on the expansion slot (doc/BUS.md section 4); hi-Z while
-        -- WITH_KBUS is false below
+        -- interprocessor bus on the expansion slot (doc/BUS.md sections 4, 5b); hi-Z
+        -- if WITH_KBUS below is set to false
         xb_clk     : out   std_logic;                      -- FPGA 144 = contact 42
         xb_bd      : inout std_logic_vector(7 downto 0);   -- FPGA 162-169 = contacts 26-33
         xb_frame_n : inout std_logic;                      -- FPGA 178 = contact 40
@@ -169,9 +169,11 @@ begin
             -- panic LED (LED9) works regardless.
             WITH_PERF           => false,
             WITH_PANIC          => false,
-            -- The interprocessor bus node (doc/BUS.md). false = no logic at all and
-            -- every slot pin hi-Z, i.e. exactly the machine as it was.
-            WITH_KBUS           => false)
+            -- The interprocessor bus node (doc/BUS.md): node 0, the arbiter and BCLK
+            -- on the slot. ON since 2026-10-25 -- this is what the board runs
+            -- (kronos_onechip_kbus_epcs4.pof, proven with the 20K on the internal
+            -- slot). false = no logic at all and every slot pin hi-Z.
+            WITH_KBUS           => true)
         port map (
             clk => clk_sys, clk_ref => clk, rst_n => rst_n, led => led, sw => sw,
             sd_sclk => sd_sclk, sd_mosi => sd_mosi, sd_cs => sd_cs, sd_miso => sd_miso,
