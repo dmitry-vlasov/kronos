@@ -14,6 +14,10 @@ v=${1:-fast}
 # VLD# on 177 arrives smeared by ~3 us at the 20K (an RC on that path); this tells which side.
 vp=${VLD_PIN:-177}
 tag=$v; [ "$vp" != 177 ] && tag=${v}_vld$vp
+# SWAP=1: VLD# goes out on BD0's pin (162) and BD0 on the VLD# pin above -- the signal on a
+# known-good path, and a known-good signal on the suspect path. No soldering needed.
+b0=162
+if [ -n "${SWAP:-}" ]; then b0=$vp; vp=162; tag=${tag}_swap; fi
 case $v in fast) div=1 ;; slow) div=10 ;; *) echo "fast|slow"; exit 1 ;; esac
 W=work/$tag; rm -rf "$W"; mkdir -p "$W"
 R=../../../../rtl
@@ -48,7 +52,7 @@ set_location_assignment PIN_49  -to led[6]
 set_location_assignment PIN_50  -to led[7]
 set_location_assignment PIN_240 -to led[8]
 set_location_assignment PIN_144 -to xb_clk
-set_location_assignment PIN_162 -to xb_bd[0]
+set_location_assignment PIN_$b0 -to xb_bd[0]
 set_location_assignment PIN_163 -to xb_bd[1]
 set_location_assignment PIN_164 -to xb_bd[2]
 set_location_assignment PIN_165 -to xb_bd[3]
