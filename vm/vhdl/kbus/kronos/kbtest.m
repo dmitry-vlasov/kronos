@@ -14,13 +14,16 @@ MODULE kbtest; (* the interprocessor bus from the Kronos -- 2026-10-24 *)
      kbtest pat        print four pattern words (to compare with kbus_pattern)
 
    Transmit is unbuffered on this node: each write to the window is held until
-   the bus has taken the word, so the loop below IS the transmitter. A packet
-   the other side refuses (its receive buffer is full) is retried here, after a
-   short wait, up to eight times.                                            *)
+   the bus has taken the word -- and the bus waits only 64 bus clocks (~5 us)
+   for the next one before it aborts the packet. So the payload is computed
+   into buf FIRST and then moved to the window with one block move; computing
+   each word just before writing it (the first version) aborted every packet
+   with data. A packet the other side refuses is retried, up to eight times. *)
 
 IMPORT  sys: SYSTEM;
 IMPORT  std: Terminal;
 IMPORT  arg: tskArgs;
+IMPORT  low: lowLevel;
 
 PROCEDURE inp(reg: INTEGER): INTEGER;   CODE 90h END inp;
 PROCEDURE out(reg,val: INTEGER);        CODE 91h END out;
@@ -34,6 +37,7 @@ TYPE  WORDP = POINTER TO INTEGER;
 VAR   win: WORDP;
       n, sent, sfail, retries, got, bad, wrong, dup, guard: INTEGER;
       lastseq: ARRAY [0..15] OF INTEGER;
+      buf: ARRAY [0..255] OF INTEGER;                   (* the payload being sent *)
 
 PROCEDURE bit(x,i: INTEGER): BOOLEAN;
 BEGIN RETURN i IN BITSET(x) END bit;
@@ -109,11 +113,12 @@ END pause;
 PROCEDURE send(chan,len,seq: INTEGER): BOOLEAN;
   VAR st,i,try,res: INTEGER;
 BEGIN
+  FOR i := 0 TO len-1 DO buf[i] := pattern(ME,seq,chan,i) END;
   FOR try := 1 TO 8 DO
     guard := 0;
     WHILE bit(inp(STAT),0) & (guard < 100000) DO IF rx() THEN END; INC(guard) END;
     out(TXHDR, header(PEER,chan,len,seq));
-    FOR i := 0 TO len-1 DO win^ := pattern(ME,seq,chan,i) END;
+    IF len > 0 THEN low.move(win, sys.ADR(buf), len) END;    (* one block move *)
     guard := 0;
     LOOP
       st := inp(STAT);
