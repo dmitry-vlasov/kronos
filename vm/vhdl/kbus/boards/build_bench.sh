@@ -50,6 +50,15 @@ W=work/$tag; rm -rf "$W"; mkdir -p "$W"
 cp $board.cst "$W/pins.cst"
 # VLD_PAD=48: VLD# on another pad (2026-10-24: the 20K carrier's VLD# path moved to pad 48)
 if [ -n "${VLD_PAD:-}" ]; then
+    # whatever already sits on that pad moves to pad 51 (on the 20K: REQ2#, unused in a
+    # two-node bench; 51 = the audio amp's enable, an ordinary I/O -- 52/53 are config pins)
+    python3 - "$W/pins.cst" "$VLD_PAD" <<'PY'
+import re, sys
+p, pad = sys.argv[1], sys.argv[2]
+s = open(p).read()
+s = re.sub(r'^(IO_LOC "(?!vld_n")[^"]+") ' + pad + ';', r'\1 51;', s, flags=re.M)
+open(p, 'w').write(s)
+PY
     sed -i -E "s/^IO_LOC \"vld_n\" [0-9A-Z]+;/IO_LOC \"vld_n\" $VLD_PAD;/" "$W/pins.cst"
     grep -q "\"vld_n\" $VLD_PAD;" "$W/pins.cst" || { echo "could not move vld_n"; exit 1; }
 fi
