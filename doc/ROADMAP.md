@@ -678,6 +678,13 @@ section), `vm/vhdl/onechipbook_kronos/src/OneChipBook.vhdl` (address map),
   came up as "Bouffalo CDC DEMO" once, dropped off USB once, and its UART
   loses characters; the cure so far is OneChipBook off, replug USB, OneChipBook
   on. Next: the 10.7 MHz run, an overnight soak, then the host with Kronos.
+- 2026-10-24 — **10.7 MHz: clean.** Host `bench_ocb_fast_vld175` ↔ 20K
+  `card1`: the 20K sent 13,493 and received 10,733 packets per second for
+  ~80 s (~1.9 M packets) with F/B/M/D/E/X all zero. Both rates are exactly
+  the exercisers' own pacing (GAP 2000 clocks: 27 MHz / 2000 and 21.48 MHz /
+  2000), so the bus was not the limit: ~3.4 MB/s carried, about a third of
+  the 10.7 MB/s wire. Still to check: the host's own report line at this rate,
+  and an overnight soak.
 
 ---
 
