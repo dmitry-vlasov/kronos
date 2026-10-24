@@ -80,7 +80,7 @@ period=$(python3 -c "print(round(1e9/$hz,3))")
 {
     echo "set_device -name $dev $part"
     for f in kbus_pkg kbus_arbiter kbus_engine kbus_sync kbus_dpram kbus_regs kbus_node \
-             kbus_exerciser kbus_bench_report kbus_bench_top; do
+             kbus_exerciser kbus_bench_report kbus_alive kbus_bench_top; do
         echo "add_file -type vhdl ../../../rtl/$f.vhdl"
     done
     echo "add_file -type vhdl bench_$board.vhdl"

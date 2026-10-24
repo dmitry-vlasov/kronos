@@ -33,7 +33,7 @@ set_global_assignment -name SDC_FILE bench.sdc
 set_parameter -name BCLK_DIV $div
 Q
 for f in kbus_pkg kbus_arbiter kbus_engine kbus_sync kbus_dpram kbus_regs kbus_node \
-         kbus_exerciser kbus_bench_report kbus_bench_top; do
+         kbus_exerciser kbus_bench_report kbus_alive kbus_bench_top; do
     echo "set_global_assignment -name VHDL_FILE $R/$f.vhdl"
 done
 echo "set_global_assignment -name VHDL_FILE ../../bench_ocb.vhdl"

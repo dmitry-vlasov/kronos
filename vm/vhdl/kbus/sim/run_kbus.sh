@@ -10,20 +10,25 @@ STD="--std=93"
 OUT=${KBUS_WORK:-work_kbus}
 rm -rf "$OUT" && mkdir -p "$OUT"
 rc=0
+command_not_found_handle() { echo "   WRONG: \"$1\" is not a command (script bug)"; rc=1; return 127; }
 
 TB=tb_kbus      # which bench 'expect' runs: tb_kbus (engine level) or tb_kbus_regs (CPU level)
 build() {   # $1 = rtl dir, $2 = workdir
     mkdir -p "$2"
     ghdl -a $STD --workdir="$2" "$1"/kbus_pkg.vhdl "$1"/kbus_arbiter.vhdl "$1"/kbus_engine.vhdl \
          "$1"/kbus_sync.vhdl "$1"/kbus_dpram.vhdl "$1"/kbus_regs.vhdl "$1"/kbus_node.vhdl \
-         "$1"/kbus_exerciser.vhdl "$1"/kbus_bench_report.vhdl "$1"/kbus_bench_top.vhdl \
+         "$1"/kbus_exerciser.vhdl "$1"/kbus_bench_report.vhdl "$1"/kbus_alive.vhdl \
+         "$1"/kbus_bench_top.vhdl ../boards/ocb/bench_ocb.vhdl \
          kbus_tb_pkg.vhdl kbus_node_sim.vhdl tb_kbus.vhdl \
-         kbus_cpu_sim.vhdl kbus_regnode_sim.vhdl tb_kbus_regs.vhdl tb_kbus_exer.vhdl &&
+         kbus_cpu_sim.vhdl kbus_regnode_sim.vhdl tb_kbus_regs.vhdl tb_kbus_exer.vhdl \
+         tb_kbus_alive.vhdl tb_kbus_slotpair.vhdl &&
     ghdl -e $STD --workdir="$2" tb_kbus && ghdl -e $STD --workdir="$2" tb_kbus_regs &&
-    ghdl -e $STD --workdir="$2" tb_kbus_exer
+    ghdl -e $STD --workdir="$2" tb_kbus_exer &&
+    ghdl -e $STD --workdir="$2" tb_kbus_alive && ghdl -e $STD --workdir="$2" tb_kbus_slotpair
 }
 run() {     # $1 = workdir, rest = generics; returns 0 on PASS
     local w=$1; shift
+    [ "${1:-}" = none ] && shift
     ( cd "$w" && timeout 300 ghdl -r $STD --workdir=. $TB "$@" --stop-time=200ms 2>&1 ) \
         | grep -av metavalue > "$w/last.log"
     grep -aq '\*\*\* PASS' "$w/last.log"
@@ -63,6 +68,12 @@ expect PASS "no buffers, ideal wires, 600 packets"   "$OUT/good" -gHOSTBUF=0 -gS
 echo "== the bench link: two CPU-less bench tops (what goes into the boards) + a CPU node"
 TB=tb_kbus_exer
 expect PASS "exercisers, slow bus clock, serial report"  "$OUT/good"
+echo "== the slot bench as built (bench_ocb + card1), and the card's alive gate"
+TB=tb_kbus_slotpair
+expect PASS "slot pair, BCLK 10.7 MHz"                   "$OUT/good" none
+expect PASS "slot pair, BCLK 1.07 MHz"                   "$OUT/good" -gBCLK_DIV=10
+TB=tb_kbus_alive
+expect PASS "a card drives nothing without BCLK"         "$OUT/good" none
 TB=tb_kbus
 if [ "${WAVE:-0}" = 1 ]; then
     ( cd "$OUT/good" && ghdl -r $STD --workdir=. tb_kbus --wave=kbus.ghw --stop-time=200ms >/dev/null 2>&1 )
@@ -138,6 +149,10 @@ mutant "a whole received packet is announced before its CRC" kbus_regs.vhdl \
                         wp <= (others => '0');|||                    if rx_sop = '1' then
                         avail_t <= not avail_t;
                         wp <= (others => '0');" early -gHOSTBUF=0
+echo "== mutant of the alive gate (run against its own bench)"
+TB=tb_kbus_alive
+mutant "the card ignores the alive gate" kbus_bench_top.vhdl \
+       "brst <= rst or not alive;|||brst <= rst;@@@bd      <= bd_o    when own_oe = '1' and alive = '1' else|||bd      <= bd_o    when own_oe = '1' else@@@req_n(i) <= req_o when i = NODE_ID and alive = '1' else 'Z';|||req_n(i) <= req_o when i = NODE_ID else 'Z';" alive none
 echo "== mutants of the exerciser (run against the bench-link bench)"
 TB=tb_kbus_exer
 mutant "the exerciser does not compare what it receives" kbus_exerciser.vhdl \

@@ -705,6 +705,17 @@ section), `vm/vhdl/onechipbook_kronos/src/OneChipBook.vhdl` (address map),
   converter. Handling rules since: charger on while the 20K is slot-powered,
   ASP ribbon off before power-on, the 20K's USB only while the host is on,
   only a passive image in the 20K's flash.
+- 2026-10-25 — **Card safeguard: a card drives nothing unless BCLK runs.**
+  `rtl/kbus_alive.vhdl` (BCLK toggled within ~10 us of the card's own clock)
+  gates every card output enable and holds the card's bus logic in reset;
+  `kbus_bench_top` uses it, BUS.md §5 makes it a rule for every card.
+  `tb_kbus_alive`: no BCLK for 3 ms → every line undriven (checked as
+  levels every 10 us); BCLK on → the card requests the bus; BCLK off →
+  released within 20 us; a mutant without the gate fails. `run_kbus.sh` now
+  also runs the slot-pair bench at both rates and the alive bench (44
+  checks, all as expected) and fails on an unknown command (a misplaced
+  call had been skipped silently). The 20K card bitstreams were rebuilt with
+  the gate (ungated ones kept as *_UNGATED.fs).
 
 ---
 

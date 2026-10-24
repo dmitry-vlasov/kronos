@@ -232,6 +232,16 @@ The cheaper factors, in the order to take them if X → G ever needs more:
   then releases it; the pull-up only holds. An unconfigured or reconfiguring
   FPGA floats high on every pin, i.e. looks like an idle, absent node — cards
   can be reflashed with the bus live.
+- **A card drives nothing unless the master's BCLK is running** (2026-10-25,
+  `rtl/kbus_alive.vhdl`). A card gates every output enable (BD, FRAME#,
+  VLD#, RDY#, its REQ#) with `alive` and holds its bus logic in reset while
+  it is '0'; `alive` = BCLK toggled within the last ~10 us of the card's own
+  clock. Reason, learned on silicon: a USB-powered card driving its lines
+  into a switched-off host half-powers the host through its pin clamps
+  (LEDs glow, the ESP lights up, a "power cycle" does not reset anything).
+  A host running a bitstream without the bus makes no BCLK either, so the
+  card stays silent there too. `tb_kbus_alive` checks it; a mutant without
+  the gate must fail it.
 - **Ownership rule.** BD/FRAME#/VLD# belong to the node whose GNT# is low.
   The arbiter moves the grant only when FRAME# has been high for a cycle, and
   the new owner waits one more cycle before driving. RDY# belongs to the
