@@ -43,11 +43,16 @@ esac
 dst=${DST:-$dst}            # e.g. DST=0001: a two-node bench, send to node 0 only
 div=$(( hz / 26000000 )); [ $div -lt 1 ] && div=1          # ~13 MHz: 27 MHz / 2, 50 MHz / 4
 [ "$slow" = slow ] && div=$(( hz / 2000000 ))               # ~1 MHz
-tag=${board}_${role}${slow:+_slow}${DST:+_to$DST}${HYST:+_hyst$HYST}
+tag=${board}_${role}${slow:+_slow}${DST:+_to$DST}${HYST:+_hyst$HYST}${VLD_PAD:+_vld$VLD_PAD}
 W=work/$tag; rm -rf "$W"; mkdir -p "$W"
 
 # HYST=high: input hysteresis on the BCLK pin (against a slow / ringing clock edge)
 cp $board.cst "$W/pins.cst"
+# VLD_PAD=48: VLD# on another pad (2026-10-24: the 20K carrier's VLD# path moved to pad 48)
+if [ -n "${VLD_PAD:-}" ]; then
+    sed -i -E "s/^IO_LOC \"vld_n\" [0-9A-Z]+;/IO_LOC \"vld_n\" $VLD_PAD;/" "$W/pins.cst"
+    grep -q "\"vld_n\" $VLD_PAD;" "$W/pins.cst" || { echo "could not move vld_n"; exit 1; }
+fi
 if [ -n "${HYST:-}" ]; then
     H=$(echo $HYST | tr a-z A-Z)
     sed -i -E "/^IO_PORT \"bclk\"/ s/;\s*$/ HYSTERESIS=$H;/" "$W/pins.cst"
