@@ -1,0 +1,19 @@
+// Tang Nano 20K on the internal-slot carrier: the 15 bus pins as INPUTS, listening to
+// the host's beacon. Order of w[] = PINS in wirecheck_20k.vhdl.
+IO_LOC "clk" 4;        IO_PORT "clk" IO_TYPE=LVCMOS33 PULL_MODE=NONE;
+IO_LOC "uart_tx" 69;   IO_PORT "uart_tx" IO_TYPE=LVCMOS33;
+IO_LOC "w[0]" 77;   IO_PORT "w[0]" IO_TYPE=LVCMOS33 PULL_MODE=UP;    // BCLK
+IO_LOC "w[1]" 76;   IO_PORT "w[1]" IO_TYPE=LVCMOS33 PULL_MODE=UP;    // FRAME#
+IO_LOC "w[2]" 48;   IO_PORT "w[2]" IO_TYPE=LVCMOS33 PULL_MODE=UP;    // VLD#
+IO_LOC "w[3]" 74;   IO_PORT "w[3]" IO_TYPE=LVCMOS33 PULL_MODE=UP;    // RDY#
+IO_LOC "w[4]" 73;   IO_PORT "w[4]" IO_TYPE=LVCMOS33 PULL_MODE=UP;    // BD0
+IO_LOC "w[5]" 72;   IO_PORT "w[5]" IO_TYPE=LVCMOS33 PULL_MODE=UP;    // BD1
+IO_LOC "w[6]" 71;   IO_PORT "w[6]" IO_TYPE=LVCMOS33 PULL_MODE=UP;    // BD2
+IO_LOC "w[7]" 27;   IO_PORT "w[7]" IO_TYPE=LVCMOS33 PULL_MODE=UP;    // BD3
+IO_LOC "w[8]" 28;   IO_PORT "w[8]" IO_TYPE=LVCMOS33 PULL_MODE=UP;    // BD4
+IO_LOC "w[9]" 29;   IO_PORT "w[9]" IO_TYPE=LVCMOS33 PULL_MODE=UP;    // BD5
+IO_LOC "w[10]" 30;  IO_PORT "w[10]" IO_TYPE=LVCMOS33 PULL_MODE=UP;   // BD6
+IO_LOC "w[11]" 31;  IO_PORT "w[11]" IO_TYPE=LVCMOS33 PULL_MODE=UP;   // BD7
+IO_LOC "w[12]" 41;  IO_PORT "w[12]" IO_TYPE=LVCMOS33 PULL_MODE=UP;   // REQ1#
+IO_LOC "w[13]" 42;  IO_PORT "w[13]" IO_TYPE=LVCMOS33 PULL_MODE=UP;   // GNT1#
+IO_LOC "w[14]" 86;  IO_PORT "w[14]" IO_TYPE=LVCMOS33 PULL_MODE=UP;   // RST# (contact 15)

@@ -1,0 +1,150 @@
+# kbus — the Kronos interprocessor bus, model and checks
+
+Design: `doc/BUS.md`. This directory holds the first executable form of it:
+the protocol engine and the arbiter as synthesizable VHDL, and a GHDL
+testbenches that try to break them. No board has seen this code yet.
+
+```
+rtl/kbus_pkg.vhdl       header layout, CRC-16/CCITT, result codes
+rtl/kbus_arbiter.vhdl   round-robin arbiter, REQ#/GNT#, optional watchdog (the BUS_MASTER role)
+rtl/kbus_engine.vhdl    one node's protocol engine: word streams in and out, one
+                        transmit attempt per packet, all timeouts; runs on BCLK's
+                        two edges (a card) or on a 2x clock in one domain (the host)
+rtl/kbus_regs.vhdl      what a CPU sees: ONE register map for every node, with or
+                        without packet buffers, hardware retry, separate CPU clock
+rtl/kbus_dpram.vhdl     the packet buffer (infers M4K / BSRAM)
+rtl/kbus_sync.vhdl      two-flop crossing for the few bits that cross clock domains
+rtl/kbus_node.vhdl      engine + registers (+ arbiter and bus clock): what a board instantiates
+rtl/kbus_exerciser.vhdl a driver without a CPU: sends and checks kbus_pattern packets for ever
+rtl/kbus_bench_report.vhdl  its counters as one line of text on a UART, once a second
+rtl/kbus_bench_top.vhdl node + exerciser + report with real tri-state pins: a bench-link board
+boards/                 bench-link bitstreams for Tang Nano 20K / 9K and Primer 25K (build_bench.sh)
+sim/kbus_node_sim.vhdl  engine-level node: wire model (delay, skew, setup/hold police,
+                        dying node, bit flips), packet producer with retry, checking consumer
+sim/tb_kbus.vhdl        engine level: three nodes, bus monitor, scenarios S1..S17
+sim/kbus_cpu_sim.vhdl   a CPU with the driver a real OS would run (the same for all nodes)
+sim/kbus_regnode_sim.vhdl, sim/tb_kbus_regs.vhdl
+                        CPU level: host on the 2x clock (0, 1 or 2 buffers) + two cards
+                        on their own clocks, scenarios R1..R11
+sim/tb_kbus_exer.vhdl   two bench tops + a CPU node on one set of wires
+sim/run_kbus.sh         everything below, ~8 min
+fit/fit_host.sh         Quartus 11.0 synthesis + fit of the host's node alone (EP1C12)
+```
+
+    bash sim/run_kbus.sh            # WAVE=1 also writes work_kbus/good/kbus.ghw for gtkwave
+    bash fit/fit_host.sh 0 8        # host node, transmit unbuffered, 256-word receive buffer
+    boards/build_bench.sh tangnano20k master slow   # a bench-link bitstream (Gowin gw_sh)
+
+What the script demands:
+
+1. **The design passes** both benches: engine level on ideal, moderate and
+   near-limit wires, with one node a whole cycle late, in both clocking modes
+   and through a 1500-packet soak; CPU level with the host unbuffered, with a
+   receive buffer, with both, near the timing limit, and through 600-packet
+   soaks.
+2. **The bench can fail**: data landing inside a receiver's setup window, and a
+   rogue driver on the data lines, must both be caught.
+3. **Mutants die**: nineteen copies of the RTL, each with one rule removed, must
+   each fail some scenario — nine in the engine (CRC not checked, RDY# ignored,
+   acknowledge sampled early, a "ready" level taken for an acknowledge, no
+   stall timeout, address not checked, "not armed" ignored, grant withdrawal
+   ignored, CRC never re-initialised) and ten in the register layer (a write
+   beyond LEN passed on, a header accepted while busy, channel mask ignored,
+   bad packets handed over, no hardware retry, CANCEL ignored by the buffer or
+   by the engine, no interrupt, a CPU access that may wait for ever, a packet
+   announced before its CRC).
+4. **Margins survive**: three ownership rules can be removed today without any
+   failure, because registered inputs and outputs already put 8–9 idle cycles
+   between two owners (the bench measures and checks the gap). They stay in
+   the RTL; if one of those lines ever reports FAIL, a margin has been eaten.
+
+The scenarios: single packet; empty and maximum (255-word) packets; every pair
+of nodes; all nodes requesting at once; back-to-back bursts; slow consumer
+(flow control by RDY#); slow producer (gaps by VLD# — the unbuffered host);
+both; receiver not armed (refuse, knock, back-off, deliver); a damaged payload
+bit (NAK, retry, no duplicate); a lost acknowledge (retry recognised as a
+duplicate by SEQ); producer and consumer stalls beyond the timeout; an absent
+destination; receiver and sender vanishing mid-packet; a packet that overstays
+(arbiter withdraws the grant); random soak. Global invariants at the end: no
+packet acknowledged with wrong contents, no receiver overrun, no undefined
+level sampled, never two drivers, no setup/hold violation.
+
+Engine-level scenarios are listed above; the CPU-level ones: identity
+registers; every pair through the registers; all CPUs sending at once; a slow
+host (long gaps between window accesses); a damaged bit into a card (hardware
+retry, the driver never notices) and into the host; channel protection; driver
+mistakes (flagged, never on the wire); CANCEL out of every corner; polling
+instead of interrupts; a wedged bus (FRAME# stuck low must not hang a CPU);
+random soak.
+
+Numbers the model established (BCLK 12.886 MHz, 77.6 ns):
+
+- a packet occupies the bus for **17 + 4·LEN cycles**, measured (header 4,
+  accept ~3, CRC 2, acknowledge signature ~8): 21 cycles = 1.6 µs for one
+  word, 1037 = 80 µs for the maximum; between packets 8–9 idle cycles
+  (different owners), ~22 (same owner). A 64 KB frame = 63 packets ≈ 5.2 ms.
+- the round trip "emit → the other side reacts → act on it" is 4 cycles, one
+  word, which is why flow control is per word and needs exactly two words of
+  storage in a receiver.
+- nothing depends on cycle alignment between nodes: a node may be a whole
+  cycle late. The only electrical requirement is that transitions stay out of
+  each receiver's setup/hold window.
+- **the acknowledge is a signature, not a level**: RDY# high while the receiver
+  checks the CRC, then low. Found by the bench: a receiver that has lost count
+  (a damaged LEN byte) keeps saying "ready" = low, which a level-sampled
+  acknowledge took for an ACK — a silently lost packet. The two sample points
+  have a 4-cycle window (`T_ACKHI` 1..4 all pass).
+- an unbuffered host costs bus time: the same 90 packets took 216 frames on
+  the wire against 174 with buffers, because every delivery to it starts with
+  a refused attempt (knock → arm → retry).
+
+What it costs on the host FPGA (EP1C12, Quartus 11.0, `fit/fit_host.sh`,
+2026-09-19; the host had 763 LE and 0 M4K free):
+
+| host node | LE | M4K |
+|---|---|---|
+| no buffers | 867 (engine 514, registers 287, arbiter 64) | 0 |
+| receive buffer only | **865** | **2** |
+| both buffers | 1053 | 4 |
+
+So it does NOT fit today's host as it stands, and the receive buffer is free in
+logic — once two M4Ks exist, "receive buffered, transmit unbuffered" is the
+configuration to use. Area-optimised synthesis made it worse (913). What is
+left to squeeze, in order of pain: one shifter shared by transmit and receive
+(−32), the arbiter moved to a card (−64), a one-word receive path and no
+transmit shifter on the host (−75, halves the host's own throughput).
+
+## The bench link (first hardware)
+
+No CPU, no OS, no disk: `kbus_bench_top` = bus node + exerciser + serial report.
+One board is the **master** (node 0: makes BCLK from its crystal, holds the
+arbiter), one or two are **cards** (nodes 1, 2), joined by the 26-way ribbon of
+doc/BUS.md §5a. Built and timing-clean on all three boards (2026-09-20, Gowin
+V1.9.9.03, ~1750 LUT = 9 % / 21 % / 8 %; bus clock domain ≥ 57 MHz against 13):
+
+    boards/build_bench.sh tangnano20k master slow    # BCLK ~1 MHz: first, under the analyser
+    boards/build_bench.sh tangnano9k  card1
+    boards/build_bench.sh primer25k   card2
+    openFPGALoader -b tangnano20k boards/work/tangnano20k_master_slow/impl/pnr/*.fs   # SRAM load
+
+Pins: `boards/*.cst` (20K = the plan of BUS.md §9a; 25K = PMODs j6 + j5, BCLK
+on H5; 9K = header pins 25-30, 33-35, 40-42, 48, 49, 76, 77, BCLK on 35).
+Button 1 = reset, button 2 held = receive only. Each board prints once a second
+at 115200:
+
+    K1 T01A4 F0000 R019F B0000 M0000 D0000 E00000000 X0
+
+T sent + acknowledged, F given up after the hardware's 8 tries, R received
+good, B announced but bad, **M CRC good but contents wrong (must stay 0)**, D
+duplicates (only after a lost acknowledge), E the node's error counters (CRC /
+aborts / failed sends / overruns), X driver misuse. A healthy link: T and R
+climbing, all else zero. LEDs: clk heartbeat, BCLK heartbeat, rx blink, tx
+blink, sticky "something was wrong", sticky "a send was given up" (the 25K's
+two LEDs show rx blink and the sticky error). The payload is `kbus_pattern`
+(kbus_pkg): a pure function of the header, the same in the testbenches, in
+the exerciser, and — one day — in a driver on the Kronos.
+
+Not here yet: the hardware-served channels (BUS.md §8: CTRL / remote boot,
+framebuffer, audio), broadcast (DST 15), multi-packet queues on the cards, the
+anything loaded into a board. (The node IS in `OneChipBook.vhdl` since 2026-09-19, behind
+`WITH_KBUS`, default off; the full host closes timing with it on — see doc/BUS.md §8.)

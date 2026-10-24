@@ -361,12 +361,36 @@ passing between cores plus the pixel and audio streams for the GPU and the
 sound card. This is the design the user calls VERY important; everything in
 directions 3, 4, 5 and 7 hangs off it.
 
-**Where we are.** Design only. The July design (`tang9k-card-design` memory,
-written for a single write-only video card) is superseded in scope but its
-electrical findings stand. No RTL, no simulation.
+**Where we are.** Design decided and modelled. `doc/BUS.md` (2026-09-19): an
+8-bit synchronous multi-master packet bus with channels, central arbiter as a
+role (host in the machine), hardware CRC/ACK/retry, a hardware-served control
+channel on the cards; all four user decisions taken the same day. The protocol
+engine and the arbiter exist as synthesizable VHDL with a self-checking GHDL
+testbench in `vm/vhdl/kbus/`, the CPU register layer on top of them, and a
+standalone Quartus fit of the host's node: **865 LE + 2 M4K, which the host
+does not have today (763 LE, 0 M4K)** — see the status log for the way out.
+**No hardware-served channels, no board-level integration, no hardware yet.** The July design
+(`tang9k-card-design` memory, written for a single write-only video card) is
+superseded in scope but its electrical findings stand.
 
 **Fixed facts.**
-- 42 usable GPIO (contacts 1-40 minus contact 4, plus 44 and 46); contact 4 is
+- **The host FPGA is full** (fit of 2026-09-14): 11,297 / 12,060 LE = 763
+  free, **M4K 52 / 52**, PLL 1 / 2, the last spare interrupt line is
+  `cpu_ireq(3)`. The host's bus endpoint must be ≤ ~400 LE and unbuffered
+  unless M4Ks are freed elsewhere (TLB 512 → 256 entries frees 2).
+- **Primer 25K Dock — the board is here** (user's photo, 2026-09-19): SDRAM
+  module on the 40-pin header, **no SD slot, no HDMI**, USB-C JTAG+UART,
+  three 12-pin PMODs = 3 x (8 signals + 2 GND + 2 x 3.3 V) = 24 signals (ball
+  names in BUS.md §2, from the LiteX platform file). The user's **PMOD-TF
+  CARD v2 (microSD) occupies one PMOD, leaving 16 signals**: the bus is
+  capped at 8 data bits, its 15 pins fit with one to spare, and the 25K boots
+  from its own SD.
+- The 100 Ω series resistors sit at the HOST pins only; card ↔ card between
+  the two slots is plain copper. A carrier connects only the contacts it
+  chooses, so the wires could also be split into private links (BUS.md §3,
+  candidate C) — "multi-drop" is per wire, not a law for the whole bus.
+- 41 usable GPIO (contacts 1-40 minus contact 4 and minus RESET on 15, plus
+  42, 44 and 46 — the earlier "42" counted contact 4); contact 4 is
   slot-dependent (FPGA 125 external / 121 internal) — do not use; contact 15
   is the board RESET (FPGA 153, active low, also driven by FN+R); only two
   ground contacts (41, 43); every line has a 100 Ω series resistor on the
@@ -430,6 +454,268 @@ section), `vm/vhdl/onechipbook_kronos/src/OneChipBook.vhdl` (address map),
 
 **Status log.**
 - 2026-09-14 — Direction opened. No design document yet.
+- 2026-09-19 — First step done as a DRAFT: `doc/BUS.md`. Inputs measured
+  first: host fit 94 % LE and 52/52 M4K (so the host endpoint is small and
+  unbuffered, all intelligence in the cards), the 25K Dock's 24 IO and no SD
+  (so 8 data bits, 15 pins per card, boot over the bus). Open questions 1-4
+  are answered in the draft (1: 8-bit packet bus; 2: host arbitrates,
+  round-robin, REQ/GNT, "message waiting" = a bus request; 3: packets only,
+  card memory through hardware-served channel 0; 4: own SD or `BOOT_HOLD` +
+  channel-0 load); question 5 stays open until hardware. Next: the user's
+  decisions in BUS.md §12 (section renumbered later the same day), then the BFM (first step 2).
+- 2026-09-19 — The 25K arrived; the user showed it with the SDRAM module and
+  a PMOD microSD module. BUS.md decision 4 RESOLVED (X boots from its own SD;
+  one PMOD for SD, two for the bus, 15 of 16 signals). Decisions 1-3 still
+  open. New open point: which PMOD balls are GCLK-capable (BCLK).
+- 2026-09-19 — The user asked whether a 16-bit bus is possible if the 25K
+  boots over the bus. Answered in BUS.md §4a: it fits (23 pins) only by
+  giving up X's SD and every clean pin of the 20K (its 40-pin header = 34 IO,
+  16-21 unencumbered), and buys nothing measurable — the host is slower than
+  the 8-bit wire, DOOM's fps is X's CPU, the bus is ~20 % loaded. If X → G
+  ever needs more: DDR payload between the Gowin cards first (no pins), then
+  25.8 MHz, width last.
+- 2026-09-19 — **The user decided: the bus is 8 bits wide.** BUS.md §11 now
+  holds a historical note from the repo's own 1991 architecture manual
+  (`excelsior/src/users/filippov/doc/ar1.doc`): Kronos 2.2 = Q-bus 22, 16
+  data bits, two bus cycles per 32-bit word; 2.5 = 0.5-2 MB local memory +
+  16-bit Multibus-1 for devices; 2.6 = own synchronous 32-bit local bus with
+  an "interprocessor link adapter" board. Same shape as ours: full-width
+  local memory, a narrow shared bus behind an adapter. Still open in §12:
+  packet bus vs links (1), host receive buffer (2), carrier parts (3).
+- 2026-09-19 — The user asked whether 16 wires connect two Kronos instances:
+  15 signals (14 without a shared RST#) + grounds. Consequence folded into
+  BUS.md §4/§7/§10: arbiter + clock source become a ROLE (`BUS_MASTER`
+  generic), so the first hardware step is a bench link between two Gowin
+  boards, before the full host FPGA and its 100 R pins are involved.
+- 2026-09-19 — The user has ordered 26-wire flat cables. BUS.md §5a proposes
+  the ribbon pinout (17 signals + 9 grounds, BCLK and strobes ground-flanked,
+  room for a second REQ/GNT pair = a three-board bench bus) and the PMOD
+  adapter rule for the 25K (3.3 V pins unconnected). To check on arrival:
+  connector pitch (2.54 mm assumed) and keyed headers. For direction 3/7: a
+  ribbon towards the slot only if ≤ 10-15 cm.
+- 2026-09-19 — **Found while detailing decision 2: the host can probably free
+  5 M4K at no CPU cost.** The VGA text RAM (6400 x 9) sits in 18 M4K as nine
+  4096x1 bit-planes x 2; sliced 512 deep (`max_depth` on `tram`) it needs 13.
+  Not yet built — the fit-only build of BUS.md §10 step 2 confirms or kills
+  it. If it holds, the host endpoint gets real RX/TX packet buffers and the
+  TLB stays at 512 entries.
+- 2026-09-19 — **The user decided: shared packet bus (BUS.md candidate B).**
+  On the host buffer the user's direction is larger than the question: move
+  ALL video to the 20K and spend the freed M4Ks on buffers and cache. BUS.md
+  §9a works it out: the laptop LCD and the VGA connector hang on the
+  Cyclone's VGA pins only, so the 20K's picture must come back through the
+  slot as video (PCLK on contact 8 + HS + VS + 8-bit palette index, 11
+  contacts card → host, + 1 wire of console bytes host → card;
+  `vga_console.vhdl` moves to the 20K unchanged; host keeps a 1-M4K palette
+  and ~30 LE). Gain 25 M4K + ~770 LE; price = the screen depends on the 20K,
+  27 of the 20K's 34 header IO, a 65 MHz signal over the slot. The bus does
+  not wait for it. **For direction 3: reserve 12 more contacts. For direction
+  4: new open question below.** Decision 3 (carrier parts) was re-explained
+  to the user, answer pending.
+- 2026-09-19 — **Decision 3 taken: series resistors (47 R) and pull-ups go on
+  every card; the clock buffer is a socket with a bypass jumper, decided
+  later by the oscilloscope.** All four BUS.md decisions are now answered
+  (shared bus, 8 bits, buffered host endpoint with staged M4K sources, carrier
+  parts). Next: the BFM + GHDL testbench (first step 2), then the fit-only
+  host build. For direction 7: the user has ordered three 1N5822 (one per
+  board, as the 2026-09-10 power decision wants); the polyfuses and the +5 V
+  budget measurement are still open.
+- 2026-09-19 — **The 20K's header is worked out (BUS.md §9a): all 34 IO are
+  3.3 V, 17 are clean, and bus 15 + video 11 + console wire 1 = 27 fit** with
+  every bidirectional bus line on a clean pin (BCLK on 77 = GCLKT_1). Source
+  worth remembering: the Gowin IDE ships a bank/clock table per package
+  (`IDE/data/device/<chip>/<package>.json`). The same table closes the 25K
+  question: every PMOD has a GCLK ball, so the SD module can stay put. Parts:
+  SN74AHC14N is not obtainable — use the FPGA pin's input hysteresis first,
+  74AC14 (DIP) if a chip is needed, never 74HC14/HCT14/ACT14. For direction
+  7: the user can get 0.5 A-hold PTC fuses locally — fine for the 9K, thin
+  for the 20K and the 25K (hold current derates in a warm case, ~0.5-1 Ω adds
+  0.2-0.4 V drop on top of the diode's 0.4 V); measure each board's 5 V
+  current with a USB meter first, prefer 0.75-1.1 A parts if obtainable.
+- 2026-09-19 — The user rejected the 640x480 graphics mode of the video
+  return path: **the Kronos keeps the panel's full 1024x768**. BUS.md §9a
+  now has one wire format and the scaler-compatibility unknown is gone.
+- 2026-09-19 — **First step 2 DONE: the bus model, `vm/vhdl/kbus/`**
+  (`bash sim/run_kbus.sh`, ~40 s, GHDL --std=93). `kbus_engine` (one node's
+  protocol engine: word streams in/out, one attempt per packet, every
+  timeout) + `kbus_arbiter` (round robin, one packet per grant, watchdog),
+  both synthesizable; testbench = three nodes on modelled wires with delay,
+  clock skew, a setup/hold police, dying nodes and bit flips; 18 scenarios
+  over every failure path of BUS.md §6, four delay/skew sets, a 1500-packet
+  soak. **Proven able to fail**: a setup-window violation, a rogue driver and
+  seven RTL mutants are all caught; the first version of the bench let five
+  broken designs through, which is how the setup/hold check and the
+  back-to-back burst scenario came to exist. Findings: the round trip is 4
+  cycles = one word, so a receiver needs exactly two words of storage; a
+  packet costs 14 + 4·LEN cycles (64 KB frame ≈ 5.1 ms); nothing depends on
+  cycle alignment between nodes (a node a whole cycle late works), so BCLK
+  needs no phase trim; three ownership rules are pure margin (8-9 idle cycles
+  between owners without them) and stay as insurance. BUS.md §6 now carries
+  the model's numbers instead of guesses. Not committed (a parallel session
+  shares the working tree). Next: the CPU register layer of BUS.md §8 on top
+  of the engine, then the fit-only host build (the step that can veto).
+- 2026-09-19 — **Register layer DONE and the host fit MEASURED.**
+  `kbus_regs` (one register map for every node; optional packet buffers,
+  hardware retry with back-off, CANCEL, MISUSE flag, no access can hang the
+  CPU) + `kbus_node` (what a board instantiates; host = one clock domain on a
+  2x clock, cards = own CPU clock) + a second bench with three CPUs running
+  ONE driver. `run_kbus.sh` now has 36 checks (~6 min): 12 passing
+  configurations, 2 that must fail, 19 mutants that must die, 3 margins.
+  Two findings that changed things: **(1) a protocol hole** — a receiver that
+  lost count (damaged LEN byte) kept RDY# low = "ready", which a level-sampled
+  acknowledge took for an ACK = a packet lost in silence; the acknowledge is
+  now a signature (RDY# high during the CRC check, then low), window measured
+  at 4 cycles. **(2) the host fit** (Quartus 11.0, node alone, EP1C12): 867 LE
+  unbuffered, **865 LE + 2 M4K with a receive buffer**, 1053 LE + 4 M4K with
+  both — against 763 LE / 0 M4K free. It does not fit as the host stands; the
+  engine was slimmed once already (shared CRC, no transmit buffer, header
+  stored once) and area-optimised synthesis is worse. Host blocks worth
+  knowing: sd_disk_controller 2180 LE, vga_console 796 LE + 26 M4K,
+  ps2_keyboard 409, i2c_rtc 404, the ESP UART 352 (FIFO in registers),
+  perf_report 149, suspend_ctrl 71. **Consequence for the order of work:**
+  the first hardware is the Gowin bench link (needs nothing from the host);
+  the host's bus bring-up bitstream drops `vga_console` (serial console only);
+  the final machine gets the room from the video return path. **Decision for
+  the user:** which of those, or perf_report + suspend out and a 99 %-full
+  chip. Packet cost re-measured: 17 + 4*LEN cycles, 64 KB frame = 5.2 ms.
+- 2026-09-19 — **The host CAN make room and keep its screen — measured.** Four
+  full compiles of the host in a scratch copy (the user asked for the test;
+  nothing flashed, the working project untouched): baseline 11,297 LE / 52
+  M4K (reproduces the September report); text RAM re-sliced = 13 M4Ks instead
+  of 18 (+10 LE; `max_depth` works in Quartus 11.0; the fitter then relaxes
+  the microcode ROM 16 → 18, so 49 used now, 47 under pressure); performance
+  instrumentation out = -338 LE; **panic capture out = -736 LE** (64 bytes in
+  plain registers + LED/DIP readout, a relic of the days without a serial
+  console). All out: 10,233 LE = **1,827 free**, CPU Fmax 26.63-28.16 MHz
+  against 25.77, same CPU-internal worst path everywhere. The bus node with
+  a receive buffer (865 LE + 2 M4K) then fits with ~960 LE to spare and the
+  chip is LESS full than today. The change (generics `WITH_PERF`,
+  `WITH_PANIC`) was first kept as a patch, NOT applied — it was applied in
+  the next entry. So the earlier "drop the
+  console for bus bring-up" is unnecessary. Decision for the user: apply the
+  patch to the host project (loses the LED panic dump; a panic would then
+  show only on the panic LED).
+- 2026-09-19 — **The bus node is in the host design and the host closes
+  timing with it (the veto step has passed).** The user said go on: the trim
+  patch is applied (`WITH_PERF => false`, `WITH_PANIC => false` explicit in
+  `OneChipBookTop.vhdl`), and `kbus_node` sits in `OneChipBook.vhdl` behind
+  `WITH_KBUS` (default off): registers at I/O offsets 0E0h-0E8h, data window
+  7F4000h-7F4FFFh (uncached hole, clear of memory_top's probe at 7F0000h),
+  interrupt line 3 = trap 13h, own ack (writes are held), node 0 + arbiter +
+  BCLK = clk/2 on FPGA 144, 256-word receive buffer, slot pins per BUS.md §4
+  in the .qsf with weak pull-ups. Two full scratch compiles: bus OFF = 10,233
+  LE, identical to the trimmed build (the code costs nothing when off); bus
+  ON = **11,114 LE (946 free, 92 %), 51/52 M4K, CPU Fmax 28.54 MHz, pixel
+  70.96 MHz, no critical warnings** — less full and faster than the September
+  build. The host's GHDL sim still analyses and elaborates without the kbus
+  sources (component, not entity instance). NOT flashed, NOT committed (a
+  parallel session shares the tree). **For direction 3: the pin table in the
+  .qsf is the PROPOSAL of BUS.md §4 — sign it off before anything is wired.
+  For direction 5: the driver's addresses and trap number are fixed above.**
+  Next for this direction: a CPU-less exerciser for the Gowin bench link.
+- 2026-09-20 — **The bench link is ready to be wired.** `kbus_exerciser` (a
+  driver without a CPU, through the same registers a CPU uses; payload =
+  `kbus_pattern`, now in the synthesizable package and proven identical to
+  the old testbench function on 640,256 points), `kbus_bench_report` (one
+  text line per second on a UART: sent / given up / received / bad / WRONG
+  CONTENTS / duplicates / error counters / misuse), `kbus_bench_top` (node +
+  exerciser + report, real tri-state pins), and `kbus_node` got `BCLK_DIV`
+  (a ~1 MHz bus for the first bring-up under the analyser). Third bench
+  `tb_kbus_exer`: two bench tops (one master on the slow clock) + a CPU node
+  on one set of wires, ~290 packets, no error; the exerciser notices a
+  falsified word with a good CRC. `run_kbus.sh` = 40 checks (22 mutants), all
+  as expected. **Real builds: `vm/vhdl/kbus/boards/build_bench.sh <board>
+  <role> [slow]` makes bitstreams for the Tang Nano 20K, 9K and Primer 25K
+  (Gowin V1.9.9.03 gw_sh); all three build, ~1750 LUT (9 % / 21 % / 8 %), bus
+  clock domain >= 57 MHz against 13.** Pins in `boards/*.cst` (20K = BUS.md
+  §9a; 25K = PMOD j6 + j5, BCLK on H5, needs the dual-purpose-pin options;
+  9K = header 25-30, 33-35, 40-42, 48, 49, 76, 77, BCLK on 35 = GCLKT_4).
+  Nothing loaded into any board. **The user's step: choose two boards, wire
+  the ribbon of BUS.md §5a with 47 R in series on each card, load `master
+  slow` + `card1`, watch both UARTs at 115200.** Unknown: the polarity of the
+  25K Dock's two LEDs (assumed active low).
+- 2026-10-24 — **The 20K is soldered onto the internal-slot carrier** (user's
+  photos: perfboard cut to the bay, 2x25 right-angle header on the edge, HDMI
+  connector removed for height — the keyboard leaves < 1 cm, the assembly is
+  ~9 mm; SD-slot side up, buttons/LEDs facing the carrier, a USB-C breakout
+  underneath). The user asked for the wiring scheme and the power wiring
+  (has a 1N5822 and a 100 uF). Delivered as BUS.md §5b: contact -> Cyclone ->
+  47 R -> 20K pad for all 15 signals (values = the host .qsf and the 20K
+  bench .cst, so `card1` runs unchanged), GND 41+43, +5 V 45+47 -> PTC ->
+  1N5822 -> 5V pad + 100 uF, cut header pins 48/50 (+/-12 V), the multimeter
+  method to find contact 1, part heights, and a three-stage order (signals on
+  USB power first). New `boards/wirecheck/`: a 20K bitstream that decodes the
+  host's expansion_beacon on all 15 pins at once and prints a per-wire verdict
+  (`77:144 ok ... | ALL OK`) — the "beacon self-test" of first step 3, built
+  and simulated (one wrong + one stuck line caught), not yet on the board.
+  **Direction 3: the §4/§5b contact table is now being soldered — sign-off
+  is overdue; the self-test is the verification.**
+- 2026-10-24 — **THE CARRIER'S WIRING IS PROVEN ON SILICON: beacon self-test
+  `| ALL OK` on all 15 pads**, steady line after line (host running
+  expansion_beacon_epcs4.pof, the 20K running wirecheck_20k.fs). First run:
+  13/15 — RDY# had landed on contact 37 instead of 38 (right column, wrong
+  row) and VLD#'s wire was open at the header end (`???` = a floating wire
+  picking up its neighbours' traffic); both resoldered. This also proves the
+  header position, the row/contact numbering of §5b and the ground. The 47 R
+  are deferred (one card). Next: +5 V chain from the slot, then packets.
+- 2026-10-24 — **FIRST PACKETS THROUGH THE SLOT: the OneChipBook and the 20K
+  exchange packets both ways with zero errors** — bench pair (host
+  `bench_ocb_slow` with no Kronos, BCLK 1.07 MHz; the 20K `card1`), ~3,500
+  packets/s each way (~450 KB/s each way), B/M/D/E/X zero on both sides.
+  Getting there: the first run refused every packet (both sides F climbing,
+  no receiver error ever counted). Ruled out in turn with purpose-built
+  bitstreams: BCLK double clocking (`boards/bclkcount/`: own 1,073,828 vs
+  sampled 1,073,829, CLEAN); the logic (`boards/sniff/` simulated clean at
+  the flashed clock). The sniffer on silicon showed `VLD#` arriving ~2.5
+  BCLK late and narrowed on contact 39 → pad 75 while data and FRAME# were on
+  time; a signal swap (`SWAP=1`: VLD# over BD0's path) proved the signal good
+  and the path bad; the walking-zero test (`boards/walk/`) then showed the
+  rework had left the wire on pin 39 instead of 37 and RDY# disconnected.
+  Fixed: **VLD# now contact 37 / FPGA 175 → pad 48** (BUS.md 5b), RDY#
+  restored; all pin files updated. The original 39/75 smearing was never
+  isolated (the 39 → pad 48 route was never tested at speed). Side note: the
+  20K's USB debugger (BL616) misbehaves since the module runs on slot power —
+  came up as "Bouffalo CDC DEMO" once, dropped off USB once, and its UART
+  loses characters; the cure so far is OneChipBook off, replug USB, OneChipBook
+  on. Next: the 10.7 MHz run, an overnight soak, then the host with Kronos.
+- 2026-10-24 — **10.7 MHz: clean.** Host `bench_ocb_fast_vld175` ↔ 20K
+  `card1`: the 20K sent 13,493 and received 10,733 packets per second for
+  ~80 s (~1.9 M packets) with F/B/M/D/E/X all zero. Both rates are exactly
+  the exercisers' own pacing (GAP 2000 clocks: 27 MHz / 2000 and 21.48 MHz /
+  2000), so the bus was not the limit: ~3.4 MB/s carried, about a third of
+  the 10.7 MB/s wire. Still to check: the host's own report line at this rate,
+  and an overnight soak.
+- 2026-10-25 — **KRONOS ON THE BUS: the OneChipBook running Excelsior exchanged
+  packets with the 20K in both directions, zero errors.** Host bitstream =
+  the everyday Kronos + `WITH_KBUS` (11,197 LE, 28.3 MHz, BCLK 12.9 MHz); the
+  20K = the bench exerciser at 100 packets/s; on the Kronos `kbtest`
+  (`vm/vhdl/kbus/kronos/kbtest.m`, Modula-2, compiled with mx in the
+  emulator against the board's world): **sent 1000 ok, 0 given up, 21
+  retries; received all of the 20K's packets good, 0 bad / wrong / dup**,
+  every word checked against kbus_pattern. Two lessons on the way: (1) the
+  unbuffered host transmitter waits only 64 BCLK (~5 us) per payload word, so
+  a driver must compute the payload first and move it to the window in one
+  block (`lowLevel.move`); computing each word on the fly aborted every packet
+  with data (first run: exactly the 16 empty packets of 1000 got through).
+  (2) A packaging mistake of mine (mkxd export to a file name makes a
+  directory) put an empty kbtest.cod on the board → loader error 80h "no
+  memory". Separately, the machine stopped configuring its FPGA one night
+  (all LEDs on, nothing helped) and recovered after charging and unplugging
+  the USB-Blaster ribbon: probably a drained battery with the 20K on the boost
+  converter. Handling rules since: charger on while the 20K is slot-powered,
+  ASP ribbon off before power-on, the 20K's USB only while the host is on,
+  only a passive image in the 20K's flash.
+- 2026-10-25 — **Card safeguard: a card drives nothing unless BCLK runs.**
+  `rtl/kbus_alive.vhdl` (BCLK toggled within ~10 us of the card's own clock)
+  gates every card output enable and holds the card's bus logic in reset;
+  `kbus_bench_top` uses it, BUS.md §5 makes it a rule for every card.
+  `tb_kbus_alive`: no BCLK for 3 ms → every line undriven (checked as
+  levels every 10 us); BCLK on → the card requests the bus; BCLK off →
+  released within 20 us; a mutant without the gate fails. `run_kbus.sh` now
+  also runs the slot-pair bench at both rates and the alive bench (44
+  checks, all as expected) and fails on an unknown command (a misplaced
+  call had been skipped silently). The 20K card bitstreams were rebuilt with
+  the gate (ungated ones kept as *_UNGATED.fs).
 
 ---
 
@@ -507,7 +793,22 @@ is 320x240, exactly the scaled DOOM frame.
    toolchain) with the in-package SDRAM as RAM.
 3. Does the GPU expose a framebuffer window on the bus, a command queue, or
    both (direction 2 decides the transport, this direction the semantics).
+5. **Video return path (from direction 2, 2026-09-19, BUS.md §9a):** move
+   `vga_console` to the 20K and return video to the Cyclone's VGA pins over
+   11 slot contacts, freeing 25 M4K + ~770 LE on the host. The 20K's pins
+   are settled (all 3.3 V, pin plan in BUS.md §9a; no speaker on the 20K —
+   the amp pins carry video). **User's requirement 2026-09-19: native
+   1024x768 always, as now — no 640x480 mode.** One wire format (1024x768@60,
+   today's totals, 8-bit palette index); the 20K scales DOOM up; full-
+   resolution graphics needs a 786 KB framebuffer in the 20K's SDRAM with
+   line-buffered scanout, and GPU-side fill/copy/scroll. Still needed: a
+   probe-bitstream pair proving eight lines at 65 MHz card → host.
 4. 25K: HDMI or not; how many of its 75 IO are left after SDRAM + slot bus.
+   (From direction 2, 2026-09-19: **the 25K has arrived.** No HDMI and no SD
+   on the Dock; 3 PMOD = 24 signals; the user's PMOD-TF CARD v2 takes one,
+   the bus of `doc/BUS.md` takes 15 of the other 16. So nothing is left for a
+   TFT or a PMOD HDMI while the 25K is a bus node — its display is the GPU
+   card, over the bus. Console = the debugger UART on B3/C3.)
 
 **First steps.** (1) Port the 9K PSRAM design to the 20K (CPU + SDRAM + SD +
 console), measure dhrystones. (2) GPU v1 = framebuffer in BSRAM + HDMI

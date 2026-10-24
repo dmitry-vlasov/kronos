@@ -105,6 +105,10 @@ architecture Behaviour of vga_console is
     -- memory blocks at all.
     type text_ram_t is array(0 to ROWS * STRIDE - 1) of std_logic_vector(8 downto 0);
     signal tram    : text_ram_t;
+    -- 6400 x 9 = 57,600 bits fit 13 M4Ks (512 x 9 each); left alone Quartus builds nine
+    -- 1-bit planes of two 4096-deep blocks = 18. Same contents, different packing.
+    attribute max_depth : natural;
+    attribute max_depth of tram : signal is 512;
     signal char_q  : std_logic_vector(8 downto 0);
     signal rd_addr : integer range 0 to ROWS * STRIDE - 1 := 0;
     signal wr_addr : integer range 0 to ROWS * STRIDE - 1 := 0;
