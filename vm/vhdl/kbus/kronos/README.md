@@ -18,9 +18,11 @@ exchanges `kbus_pattern` packets with the 20K's bench exerciser (node 1).
     KUSER=sys YES=1 KRONOS_YEAR=real XD0=<copy of world xd0> XD1=<copy of world xd1> XD2=$S/stage.dsk \
       CMDS="cd /usr1/u;{ SYM='/sym /usr/sym /sys' mxOUT=*=. } mx kbtest;kbtest pat" \
       python3 vm/int/tools/vmdrive.py
-    python3 vm/vhdl/onechipbook_kronos/mkxd.py export $S/stage.dsk /u/kbtest.cod kbtest.cod
+    mkdir -p out; python3 vm/vhdl/onechipbook_kronos/mkxd.py export $S/stage.dsk /u/kbtest.cod out
+    ls -l out/kbtest.cod      # a FILE of ~1.5 KB -- export creates a directory if given a file name
 
-`kbtest pat` must print `pat 5B588828 37B13AD8 E34E77C7 FB8BC2FA` (checked
+On the board, after `vm/uart/pushcod.sh /usr1/c2 out/kbtest.cod`, `csum` must
+match the PC's (`kbtest.cod 1492 50251` for the 2026-10-24 build). `kbtest pat` must print `pat 5B588828 37B13AD8 E34E77C7 FB8BC2FA` (checked
 2026-10-24 against the VHDL algorithm). A plain `kbtest` in the emulator stops
 with TRAP 3h: the emulator traps on I/O addresses it does not model
 (`INP 0E0 ???`); the real I/O page answers every address.
