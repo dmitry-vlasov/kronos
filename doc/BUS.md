@@ -323,8 +323,17 @@ numbers are its FPGA pin numbers, printed next to the pads):
 | **never** | 48, 50 | even / 24, 25 | +12 V, -12 V | **cut these two header pins** | — |
 | unused | 49, 44, 46, 4, 3, 5-14, 16-25, 34-37 | | | | |
 
-The 47 R sit on the 12 lines the 20K can drive (BD0-7, the three strobes,
-REQ1#); BCLK, GNT1# and RST# are inputs and get none. These values are the
+The 47 R column is where the resistors of decision 3 belong — on the 12
+lines the 20K can drive (BD0-7, the three strobes, REQ1#); BCLK, GNT1# and
+RST# are inputs and get none. **Deferred (2026-10-24, the user has none):
+with a single card in the slot every line already carries the motherboard's
+100 R, which caps any host-vs-card contention at ~25 mA (~18 mA with the 47 R),
+and the wires are electrically short — the resistors were for card-vs-card
+contention (no 100 R anywhere, 60+ mA) and for the ribbon bench. Wire
+straight through, but bridge two adjacent holes per line with a stub so a
+resistor can replace it; fit them when the 9K or the 25K joins (on that
+card's lines at least). `DRIVE=4` on the 20K's bus outputs is the software
+substitute if ever wanted.** These values are the
 host's `.qsf` on this branch (`xb_*`) on one side and `boards/tangnano20k.cst`
 (the `card1` build) on the other, so the bench bitstream for the 20K runs on
 this carrier unchanged.
