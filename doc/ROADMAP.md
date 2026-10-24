@@ -685,6 +685,26 @@ section), `vm/vhdl/onechipbook_kronos/src/OneChipBook.vhdl` (address map),
   2000), so the bus was not the limit: ~3.4 MB/s carried, about a third of
   the 10.7 MB/s wire. Still to check: the host's own report line at this rate,
   and an overnight soak.
+- 2026-10-25 — **KRONOS ON THE BUS: the OneChipBook running Excelsior exchanged
+  packets with the 20K in both directions, zero errors.** Host bitstream =
+  the everyday Kronos + `WITH_KBUS` (11,197 LE, 28.3 MHz, BCLK 12.9 MHz); the
+  20K = the bench exerciser at 100 packets/s; on the Kronos `kbtest`
+  (`vm/vhdl/kbus/kronos/kbtest.m`, Modula-2, compiled with mx in the
+  emulator against the board's world): **sent 1000 ok, 0 given up, 21
+  retries; received all of the 20K's packets good, 0 bad / wrong / dup**,
+  every word checked against kbus_pattern. Two lessons on the way: (1) the
+  unbuffered host transmitter waits only 64 BCLK (~5 us) per payload word, so
+  a driver must compute the payload first and move it to the window in one
+  block (`lowLevel.move`); computing each word on the fly aborted every packet
+  with data (first run: exactly the 16 empty packets of 1000 got through).
+  (2) A packaging mistake of mine (mkxd export to a file name makes a
+  directory) put an empty kbtest.cod on the board → loader error 80h "no
+  memory". Separately, the machine stopped configuring its FPGA one night
+  (all LEDs on, nothing helped) and recovered after charging and unplugging
+  the USB-Blaster ribbon: probably a drained battery with the 20K on the boost
+  converter. Handling rules since: charger on while the 20K is slot-powered,
+  ASP ribbon off before power-on, the 20K's USB only while the host is on,
+  only a passive image in the 20K's flash.
 
 ---
 
