@@ -10,8 +10,12 @@ set -e
 cd "$(dirname "$0")"
 Q=${QUARTUS_BIN:-$HOME/altera/11.0/quartus/bin}
 v=${1:-fast}
+# VLD_PIN=175: VLD# on contact 37 (FPGA 175) instead of contact 39 (FPGA 177) -- 2026-10-24,
+# VLD# on 177 arrives smeared by ~3 us at the 20K (an RC on that path); this tells which side.
+vp=${VLD_PIN:-177}
+tag=$v; [ "$vp" != 177 ] && tag=${v}_vld$vp
 case $v in fast) div=1 ;; slow) div=10 ;; *) echo "fast|slow"; exit 1 ;; esac
-W=work/$v; rm -rf "$W"; mkdir -p "$W"
+W=work/$tag; rm -rf "$W"; mkdir -p "$W"
 R=../../../../rtl
 {
 cat <<Q
@@ -29,7 +33,7 @@ for f in kbus_pkg kbus_arbiter kbus_engine kbus_sync kbus_dpram kbus_regs kbus_n
     echo "set_global_assignment -name VHDL_FILE $R/$f.vhdl"
 done
 echo "set_global_assignment -name VHDL_FILE ../../bench_ocb.vhdl"
-cat <<'Q'
+cat <<Q
 set_location_assignment PIN_28  -to clk
 set_location_assignment PIN_153 -to rst_n
 set_location_assignment PIN_60  -to sw8
@@ -53,7 +57,7 @@ set_location_assignment PIN_167 -to xb_bd[5]
 set_location_assignment PIN_168 -to xb_bd[6]
 set_location_assignment PIN_169 -to xb_bd[7]
 set_location_assignment PIN_178 -to xb_frame_n
-set_location_assignment PIN_177 -to xb_vld_n
+set_location_assignment PIN_$vp -to xb_vld_n
 set_location_assignment PIN_176 -to xb_rdy_n
 set_location_assignment PIN_122 -to xb_req_n[1]
 set_location_assignment PIN_123 -to xb_gnt_n[1]
@@ -71,7 +75,7 @@ printf 'create_clock -name clk -period 46.560 [get_ports {clk}]\nderive_clock_un
 echo "PROJECT_REVISION = \"bench_ocb\"" > "$W/bench_ocb.qpf"
 ( cd "$W" && "$Q/quartus_sh" --flow compile bench_ocb > build.log 2>&1 ) || { grep -a "^Error" "$W/build.log" | head -12; exit 1; }
 # --flow compile does not refresh the EPCS image: make it explicitly
-( cd "$W" && "$Q/quartus_cpf" -c -d EPCS4 output_files/bench_ocb.sof output_files/bench_ocb_$v.pof > cpf.log 2>&1 )
-echo "== built -> $W/output_files/bench_ocb_$v.pof"
+( cd "$W" && "$Q/quartus_cpf" -c -d EPCS4 output_files/bench_ocb.sof output_files/bench_ocb_$tag.pof > cpf.log 2>&1 )
+echo "== built -> $W/output_files/bench_ocb_$tag.pof"
 grep -E "Total logic elements|Total memory bits|Total pins" "$W/output_files/bench_ocb.fit.summary"
 grep -a -m1 -i "Fmax\|MHz" "$W/output_files/bench_ocb.sta.rpt" | head -1 || true
