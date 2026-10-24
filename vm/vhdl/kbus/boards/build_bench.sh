@@ -43,9 +43,16 @@ esac
 dst=${DST:-$dst}            # e.g. DST=0001: a two-node bench, send to node 0 only
 div=$(( hz / 26000000 )); [ $div -lt 1 ] && div=1          # ~13 MHz: 27 MHz / 2, 50 MHz / 4
 [ "$slow" = slow ] && div=$(( hz / 2000000 ))               # ~1 MHz
-tag=${board}_${role}${slow:+_slow}${DST:+_to$DST}
+tag=${board}_${role}${slow:+_slow}${DST:+_to$DST}${HYST:+_hyst$HYST}
 W=work/$tag; rm -rf "$W"; mkdir -p "$W"
 
+# HYST=high: input hysteresis on the BCLK pin (against a slow / ringing clock edge)
+cp $board.cst "$W/pins.cst"
+if [ -n "${HYST:-}" ]; then
+    H=$(echo $HYST | tr a-z A-Z)
+    sed -i -E "/^IO_PORT \"bclk\"/ s/;\s*$/ HYSTERESIS=$H;/" "$W/pins.cst"
+    grep -q "HYSTERESIS=$H" "$W/pins.cst" || { echo "could not set hysteresis"; exit 1; }
+fi
 sed -e "s/@BOARD@/$board/g; s/@BOARDNAME@/$name/g; s/@NODE_ID@/$id/g; s/@MASTER@/$master/g" \
     -e "s/@BCLK_DIV@/$div/g; s/@CLK_HZ@/$hz/g; s/@GAP@/2000/g; s/@DST_MASK@/$dst/g" \
     -e "s/@BTN_ACTIVE@/$btn/g; s/@LED_ACTIVE@/$ledact/g; s/@LED_HI@/$ledhi/g; s/@LED_MAP@/$ledmap/g" \
@@ -62,7 +69,7 @@ period=$(python3 -c "print(round(1e9/$hz,3))")
         echo "add_file -type vhdl ../../../rtl/$f.vhdl"
     done
     echo "add_file -type vhdl bench_$board.vhdl"
-    echo "add_file -type cst ../../$board.cst"
+    echo "add_file -type cst pins.cst"
     echo "add_file -type sdc bench.sdc"
     echo "set_option -top_module bench_$board"
     echo "set_option -output_base_name $tag"
