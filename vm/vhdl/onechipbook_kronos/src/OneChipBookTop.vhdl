@@ -70,7 +70,7 @@ entity OneChipBookTop is
         xb_clk     : out   std_logic;                      -- FPGA 144 = contact 42
         xb_bd      : inout std_logic_vector(7 downto 0);   -- FPGA 162-169 = contacts 26-33
         xb_frame_n : inout std_logic;                      -- FPGA 178 = contact 40
-        xb_vld_n   : inout std_logic;                      -- FPGA 177 = contact 39
+        xb_vld_n   : inout std_logic;                      -- FPGA 175 = contact 37 (was 177/39)
         xb_rdy_n   : inout std_logic;                      -- FPGA 176 = contact 38
         xb_req_n   : in    std_logic_vector(3 downto 1);   -- FPGA 122 / 124 / 127 = contacts 1 / 3 / 6
         xb_gnt_n   : out   std_logic_vector(3 downto 1)    -- FPGA 123 / 126 / 128 = contacts 2 / 5 / 7
