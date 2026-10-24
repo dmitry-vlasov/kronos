@@ -43,9 +43,10 @@ esac
 dst=${DST:-$dst}            # e.g. DST=0001: a two-node bench, send to node 0 only
 div=$(( hz / 26000000 )); [ $div -lt 1 ] && div=1          # ~13 MHz: 27 MHz / 2, 50 MHz / 4
 [ "$slow" = slow ] && div=$(( hz / 2000000 ))               # ~1 MHz
-tag=${board}_${role}${slow:+_slow}${DST:+_to$DST}${HYST:+_hyst$HYST}${VLD_PAD:+_vld$VLD_PAD}
+tag=${board}_${role}${slow:+_slow}${DST:+_to$DST}${HYST:+_hyst$HYST}${VLD_PAD:+_vld$VLD_PAD}${GAP:+_gap$GAP}
 W=work/$tag; rm -rf "$W"; mkdir -p "$W"
 
+# GAP=270000: send only every GAP clocks (default 2000) -- a gentle partner for a Kronos
 # HYST=high: input hysteresis on the BCLK pin (against a slow / ringing clock edge)
 cp $board.cst "$W/pins.cst"
 # VLD_PAD=48: VLD# on another pad (2026-10-24: the 20K carrier's VLD# path moved to pad 48)
@@ -68,7 +69,7 @@ if [ -n "${HYST:-}" ]; then
     grep -q "HYSTERESIS=$H" "$W/pins.cst" || { echo "could not set hysteresis"; exit 1; }
 fi
 sed -e "s/@BOARD@/$board/g; s/@BOARDNAME@/$name/g; s/@NODE_ID@/$id/g; s/@MASTER@/$master/g" \
-    -e "s/@BCLK_DIV@/$div/g; s/@CLK_HZ@/$hz/g; s/@GAP@/2000/g; s/@DST_MASK@/$dst/g" \
+    -e "s/@BCLK_DIV@/$div/g; s/@CLK_HZ@/$hz/g; s/@GAP@/${GAP:-2000}/g; s/@DST_MASK@/$dst/g" \
     -e "s/@BTN_ACTIVE@/$btn/g; s/@LED_ACTIVE@/$ledact/g; s/@LED_HI@/$ledhi/g; s/@LED_MAP@/$ledmap/g" \
     bench_board.vhdl.in > "$W/bench_$board.vhdl"
 period=$(python3 -c "print(round(1e9/$hz,3))")
