@@ -634,6 +634,22 @@ section), `vm/vhdl/onechipbook_kronos/src/OneChipBook.vhdl` (address map),
   the ribbon of BUS.md §5a with 47 R in series on each card, load `master
   slow` + `card1`, watch both UARTs at 115200.** Unknown: the polarity of the
   25K Dock's two LEDs (assumed active low).
+- 2026-10-24 — **The 20K is soldered onto the internal-slot carrier** (user's
+  photos: perfboard cut to the bay, 2x25 right-angle header on the edge, HDMI
+  connector removed for height — the keyboard leaves < 1 cm, the assembly is
+  ~9 mm; SD-slot side up, buttons/LEDs facing the carrier, a USB-C breakout
+  underneath). The user asked for the wiring scheme and the power wiring
+  (has a 1N5822 and a 100 uF). Delivered as BUS.md §5b: contact -> Cyclone ->
+  47 R -> 20K pad for all 15 signals (values = the host .qsf and the 20K
+  bench .cst, so `card1` runs unchanged), GND 41+43, +5 V 45+47 -> PTC ->
+  1N5822 -> 5V pad + 100 uF, cut header pins 48/50 (+/-12 V), the multimeter
+  method to find contact 1, part heights, and a three-stage order (signals on
+  USB power first). New `boards/wirecheck/`: a 20K bitstream that decodes the
+  host's expansion_beacon on all 15 pins at once and prints a per-wire verdict
+  (`77:144 ok ... | ALL OK`) — the "beacon self-test" of first step 3, built
+  and simulated (one wrong + one stuck line caught), not yet on the board.
+  **Direction 3: the §4/§5b contact table is now being soldered — sign-off
+  is overdue; the self-test is the verification.**
 
 ---
 

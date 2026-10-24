@@ -274,6 +274,94 @@ of a 2x13 IDC connector (pitch assumed 2.54 mm — check the cables):
   2x6 right-angle male headers, **both 3.3 V pins (6, 12) of each PMOD left
   unconnected**, all four PMOD grounds to the ribbon grounds.
 
+### 5b. The internal-slot carrier of the 20K — wiring (2026-10-24)
+
+The carrier exists (user's photos, 2026-10-24): a perfboard cut to the bay, a
+2x25 right-angle male header on its edge for the motherboard's internal
+socket, the Tang Nano 20K soldered flat onto it **with its HDMI connector
+removed** (the keyboard sits < 1 cm above the bay; the assembly is ~9 mm
+tall), the module's SD-slot side up, and a USB-C breakout on the carrier's
+underside for programming and the UART. Buttons and LEDs of the module face
+the carrier and are out of reach: power-on is the only reset, the UART the
+only output. Parts at hand: 1N5822 Schottky, 100 uF electrolytic; a 0.5 A
+PTC from the local shop; 47 R resistors (decision 3).
+
+**Which header pin is which contact.** The TR's contact table pairs odd and
+even numbers; on a two-row header the natural reading is *column k = contacts
+2k-1 (one row) and 2k (the other row)*. Verify before soldering, machine OFF,
+multimeter on continuity to a known ground (the DB9 shell): the two GND
+contacts 41 and 43 are **two adjacent pins in one row** (columns 21, 22), with
+three more columns beyond them towards the header's end (45/47 = +5 V, 49 =
+audio in that row; 48 = +12 V, 50 = -12 V in the other). Twenty columns lie on
+the other side of the GND pair, towards contact 1. (If the two GND pins have
+one pin between them, the rows are numbered 1-25 / 26-50 instead — then count
+from that.) With the machine ON the +5 V and +/-12 V pins confirm it. The
+beacon self-test below is the final proof of every wire.
+
+**The wires** (slot contact -> Cyclone pin -> part -> 20K pad; the 20K's pad
+numbers are its FPGA pin numbers, printed next to the pads):
+
+| signal | contact | row / column | Cyclone | in series | 20K pad |
+|---|---|---|---|---|---|
+| `BCLK` | 42 | even / 21 | 144 | — | **77** |
+| `BD0` | 26 | even / 13 | 162 | 47 R | 73 |
+| `BD1` | 27 | odd / 14 | 163 | 47 R | 72 |
+| `BD2` | 28 | even / 14 | 164 | 47 R | 71 |
+| `BD3` | 29 | odd / 15 | 165 | 47 R | 27 |
+| `BD4` | 30 | even / 15 | 166 | 47 R | 28 |
+| `BD5` | 31 | odd / 16 | 167 | 47 R | 29 |
+| `BD6` | 32 | even / 16 | 168 | 47 R | 30 |
+| `BD7` | 33 | odd / 17 | 169 | 47 R | 31 |
+| `RDY#` | 38 | even / 19 | 176 | 47 R | 74 |
+| `VLD#` | 39 | odd / 20 | 177 | 47 R | 75 |
+| `FRAME#` | 40 | even / 20 | 178 | 47 R | 76 |
+| `REQ1#` | 1 | odd / 1 | 122 | 47 R | 41 |
+| `GNT1#` | 2 | even / 1 | 123 | — | 42 |
+| `RST#` | 15 | odd / 8 | 153 (the board reset) | — ; input only, optional | 86 |
+| GND | 41 **and** 43 | odd / 21, 22 | — | — ; short, both | GND (two pads) |
+| +5 V | 45 **and** 47 | odd / 23, 24 | — | PTC -> 1N5822 -> | 5V |
+| **never** | 48, 50 | even / 24, 25 | +12 V, -12 V | **cut these two header pins** | — |
+| unused | 49, 44, 46, 4, 3, 5-14, 16-25, 34-37 | | | | |
+
+The 47 R sit on the 12 lines the 20K can drive (BD0-7, the three strobes,
+REQ1#); BCLK, GNT1# and RST# are inputs and get none. These values are the
+host's `.qsf` on this branch (`xb_*`) on one side and `boards/tangnano20k.cst`
+(the `card1` build) on the other, so the bench bitstream for the 20K runs on
+this carrier unchanged.
+
+**Power.** Contacts 45 and 47 joined -> PTC (0.5 A hold; lying flat) ->
+1N5822 anode, cathode (the band) -> the 20K's `5V` pad; the 100 uF between
+that pad and GND, + on the 5V side, as close to the module as it goes (plus a
+100 nF ceramic if one is around). The module sees ~4.4 V: fine (its 3.3 V and
+1.0 V are bucks). GND from both 41 and 43 to two of the module's GND pads,
+short. Heights: the DO-201 diode on its side ~5.5 mm, the capacitor **on its
+side** (standing it is 11 mm and fouls the keyboard), the PTC disc on its
+side, resistors flat. Two consequences of this scheme: the carrier's USB-C
+carries ~4.4 V on VBUS whenever the OneChipBook is on (the diode blocks any
+flow back into the slot, so plugging the PC in is fine); and the 20K must not
+be run from USB with the OneChipBook OFF while plugged in — its outputs would
+push ~20 mA per line into the unpowered Cyclone through 100 R + 47 R.
+
+**Order.** (1) GND and the 15 signal wires only; the 20K on USB power; the
+beacon self-test (below) until it says ALL OK. (2) The +5 V chain; the
+self-test again on slot power. (3) The host bitstream with `WITH_KBUS` and
+the first packets.
+
+**The beacon self-test — `boards/wirecheck/`.** The host runs its
+`expansion_beacon_epcs4.pof` (every slot line transmits its own Cyclone pin
+number, "Pddd\r\n" at 2400 8N1 — flash it as in July 2026, after saving the
+.pof you are running); the 20K runs `wirecheck_20k.fs` (SRAM load over the
+carrier's USB-C) and prints once a second at 115200:
+
+    77:144 ok 76:178 ok 75:177 ok 74:176 ok 73:162 ok 72:163 ok 71:164 ok 27:165 ok 28:166 ok 29:167 ok 30:168 ok 31:169 ok 41:122 ok 42:123 ok 86:--- ok | ALL OK
+
+`ddd` = the Cyclone pin heard on that 20K pad; `---` = no edge, line high;
+`LOW` = no edge, line low (a short, or no wire and the pull-up missing);
+`???` = edges but no valid frame (crosstalk, a cold joint). Two pads showing
+each other's numbers = two wires swapped. 86 must read `---`: contact 15 is the
+beacon's own reset input. Simulated against a modelled beacon with one wrong
+and one stuck line (`tb_wirecheck.vhdl`). Nothing in it drives a pin.
+
 ## 6. The packet
 
 ```
@@ -617,8 +705,11 @@ once; direction 4 owns the work.
    (generic `WITH_KBUS`, default off) and the full host closes at 28.5 MHz
    with 946 LE to spare. Nothing flashed; the pin table it uses is still
    only proposed (direction 3).
-3. **Bench link between Gowin boards** — *the bitstreams exist (2026-09-20),
-   the wiring is the user's.* `vm/vhdl/kbus/boards/build_bench.sh <board>
+3. **Bench link between Gowin boards** — *the bitstreams exist (2026-09-20);
+   the 9K `card1` bench was confirmed alive on silicon the same day (its
+   report line at 115200, counters zero with no partner). On 2026-10-24 the
+   user chose to go straight to the slot: the 20K is soldered on the internal
+   carrier, wiring per §5b, self-test `boards/wirecheck/`.* `vm/vhdl/kbus/boards/build_bench.sh <board>
    <role> [slow]` builds a CPU-less bench node (bus node + exerciser + serial
    report) for the Tang Nano 20K, the 9K and the Primer 25K, as master or as
    card 1 / 2, at ~13 MHz or ~1 MHz; all three build and close timing
