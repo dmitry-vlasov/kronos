@@ -40,9 +40,10 @@ case $role in
     card2)  id=2; master=false; dst=0003 ;;
     *) echo "unknown role $role"; exit 1 ;;
 esac
+dst=${DST:-$dst}            # e.g. DST=0001: a two-node bench, send to node 0 only
 div=$(( hz / 26000000 )); [ $div -lt 1 ] && div=1          # ~13 MHz: 27 MHz / 2, 50 MHz / 4
 [ "$slow" = slow ] && div=$(( hz / 2000000 ))               # ~1 MHz
-tag=${board}_${role}${slow:+_slow}
+tag=${board}_${role}${slow:+_slow}${DST:+_to$DST}
 W=work/$tag; rm -rf "$W"; mkdir -p "$W"
 
 sed -e "s/@BOARD@/$board/g; s/@BOARDNAME@/$name/g; s/@NODE_ID@/$id/g; s/@MASTER@/$master/g" \
