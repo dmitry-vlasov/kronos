@@ -899,6 +899,19 @@ else (probes, wire tests) stays SRAM-only.
    traffic during a computation. Until fixed: no UART pushes to the 20K.
 3. Does the GPU expose a framebuffer window on the bus, a command queue, or
    both (direction 2 decides the transport, this direction the semantics).
+7. **IGD480 on the 20K? (2026-10-25)** The original Kronos bitmap display
+   (`excelsior/src/sys/drvvm/IGD480.m`, Leo 1990; a model in
+   `vm/int/src/IGD480.h`, disabled): 480x360, 4 bit planes (16 colours from a
+   12-bit palette), planes 512x512 at word 1F8000h (128 KB), registers at
+   1F0000h (scroll/pan, palette, vertical-blank). Excelsior's whole graphics
+   stack sits on it (BMG, Screen, the pmWnd/pmWM/pmPUP window manager, PCX,
+   the MOUSEqq mouse). **The 20K's RAM ends exactly at 1F0000h** (7936 KB), so
+   the 20K could carry a REAL IGD480 in its own address space (BSRAM planes)
+   and run the original graphics software unchanged, its picture going to the
+   laptop screen over the return path (480x360 doubled = 960x720 inside the
+   required 1024x768). On the host the region is RAM (31.75 MB) — a kernel
+   memory hole would be needed. 16 colours do not serve DOOM, so it would be
+   a second mode beside the DOOM framebuffer. User asked 2026-10-25.
 5. **Video return path (from direction 2, 2026-09-19, BUS.md §9a):** move
    `vga_console` to the 20K and return video to the Cyclone's VGA pins over
    11 slot contacts, freeing 25 M4K + ~770 LE on the host. The 20K's pins
@@ -1186,23 +1199,27 @@ path: 3, 4 (bus side), 5 and 7 wait for its protocol. Direction 4 can start
 the 20K CPU port and the HDMI scanout before the bus exists. Direction 6 can
 start the compiler work (pointer model, VM timedemo) before any hardware.
 
-## Suggested order for the next weeks (revised 2026-10-25)
+## Suggested order for the next weeks (revised 2026-10-25, night)
 
-Done since 2026-09-14: direction 2's design, RTL, carrier and driver (the bus
-works from Excelsior); direction 3's internal-slot table; direction 7's first
-carrier. Direction 1 last moved 2026-09-14 (TCP on silicon, NAT inbound
-lossy).
+Done on 2026-10-25: direction 4 step 1 (Excelsior on the 20K, in its flash,
+22,935 dhrystones), direction 2 step 1 (T_STALL 1024 + TXABT: host aborts
+386 -> 0), direction 5 step 2 (IP over the bus, ping 10/10 both ways), and
+`kbusd` + `/usr1/rc.@` at boot on the host (the 20K's card images are
+ready: `~/dev/kronos-backups/2026-10-25-tang20k-card/` v5).
 
-1. Direction 2, step 1: the T_STALL / abort-reason host bitstream — small,
-   closes the one open defect of the bus.
-2. Direction 4, step 1: a Kronos core on the 20K with the bus node — the
-   first time two Excelsior machines share the bus; it gives directions 2
-   and 5 a real peer.
-3. Direction 5, step 2: IP over the bus on `kbusd` (in parallel with 2,
-   against a loopback until the 20K core exists).
-4. Direction 4, step 2 with direction 3: the video return path — new pin
+1. **Direction 4: the 20K's CPU fault under console-RX bursts** (its open
+   question 6: TRAP 4Ch in rx3, hangs after) — blocks UART pushes to the
+   20K and makes the second machine untrustworthy under load. Stress test
+   first, then GHDL with rxd traffic.
+2. Direction 2, open question 7: CRC errors host -> card (~1 in 50 full
+   packets, all recovered) — the 47 Ω series resistors with direction 3.
+3. Direction 5: the host as a real gateway (`net` + `kbnet` together, ip
+   forwarding or a NAT on the host so the 20K reaches the internet), then
+   UDP/TCP between the two machines; `kbusd` into the kernel later.
+4. Direction 4 step 2 with direction 3: the video return path — new pin
    plan, the 65 MHz probe pair, then `vga_console` on the 20K (frees the
-   host's M4Ks: buffered bus TX, bigger cache).
+   host's M4Ks: buffered bus TX, bigger cache). Decide the IGD480 question
+   (direction 4, open question 7) before the framebuffer layout.
 5. Direction 6: DOOM compiles in the VM, timedemo number (independent; can
    start any time).
 6. Direction 1: the NAT-inbound loss, when the WiFi link matters again.
