@@ -723,6 +723,15 @@ section), `vm/vhdl/onechipbook_kronos/src/OneChipBook.vhdl` (address map),
   most likely the 50 Hz timer interrupt stretching a block move past the
   64-BCLK (~5 us) word limit; a driver should keep interrupts off for the
   move. Merged into master the same day (ac75aee); WITH_KBUS on by default.
+- 2026-10-25 — **The bus as Excelsior devices: `kbusd` works on the first
+  run.** `kbusd &` registers `kbo0` (send) and `kbi0` (receive) and takes
+  interrupt line 3; `kbdtest` (BIO only) against the 20K's exerciser: n=1000
+  → 1000 sent ok, 226 received good; n=100000 → 100000 sent ok, 9946
+  received good; 0 failed / wrong / dup in both. Throughput through the file
+  system is ~1000 messages/s (two FS calls per message: write + a READY
+  poll) against ~2500/s with direct register access (kbtest) — the per-call
+  cost of the device API. Next for the driver: one write carrying many
+  packets (bulk, e.g. a frame), and driver counters in `kbusd stat`.
 
 ---
 
