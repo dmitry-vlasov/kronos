@@ -883,19 +883,20 @@ else (probes, wire tests) stays SRAM-only.
 2. ~~20K port of the Kronos CPU~~ — DONE 2026-10-25 from the 9K PSRAM port,
    see the log. Left open: no RTC on the 20K (its clock starts at 00:00 —
    take the time from the host over the bus later?).
-6. **BUG (2026-10-25 night): on the 20K, SD READS HANG AFTER AN SD WRITE in
-   the same boot.** Fresh boot: reads fine; `rx3` writes a file (the data
-   lands correctly — read back right in the next boot); from then on any read
-   that misses the OS cache hangs — even a stock `cat` of an untouched file —
-   and the console goes dead until a reload. `ls` (cached blocks) and
-   re-running an already loaded program still work. The card is the 4 GB
-   SDHC one (the card that needed the N_RC fix to boot); the host (other
-   card) writes all day. Suspects: the reader stuck in sticky ST_FAIL after a
-   write (busy/response timing of this card at the 20K's SPI clock), or the
-   sd_disk_controller write path at 30.857 MHz. Next: the same card in the
-   OneChipBook (card or RTL?), and a GHDL run of write-then-read against a
-   card model that keeps MISO busy after CMD24. Blocks UART pushes to the 20K
-   (rx3 writes, then unhex/csum must read) and any disk write on it.
+6. **BUG (2026-10-25 night), RE-DIAGNOSED: the 20K's CPU faults under a
+   burst of console-receive interrupts — NOT the SD card.** First seen as
+   "reads hang after a write" (rx3 pushes), but a plain `cp` of 25 KB followed
+   by an uncached `cat` works; what breaks the machine is `rx3`, i.e. ~1.7 KB/s
+   of console input: on one run rx3 itself died `#TASK 30: TRAP(4Ch) E-stack
+   over/underflow` right after `go` (kbusd not even running), on others it
+   finished (MATCH) and the next uncached read hung for ever. The same rx3.cod
+   runs all day on the host. The CPU core is the host's (Kronos/Decode/ALU
+   identical up to renames), so the suspects are what differs: the split I/D
+   data cache (DataCacheFM_split, from the 9K port), sdram20k, Gowin RAM
+   inference (DistrRam/BlockRam), the 20K top's interrupt wiring. Next: a
+   stress test that needs no file transfer (console input flood while a
+   program computes and checks), then a GHDL run of the 20K top with rxd
+   traffic during a computation. Until fixed: no UART pushes to the 20K.
 3. Does the GPU expose a framebuffer window on the bus, a command queue, or
    both (direction 2 decides the transport, this direction the semantics).
 5. **Video return path (from direction 2, 2026-09-19, BUS.md §9a):** move
