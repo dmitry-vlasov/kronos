@@ -11,7 +11,13 @@ MODULE kbnet; (* bind the IP layer to the bus link kb0  --  2026-10-25 *)
      made it 192.168.240.2 -- keeps it, and kb0 becomes its gateway to net 10.
 
    ip.m is classful and keeps ONE address per machine, so the host is reached
-   from a card as 192.168.240.2 and a card from the host as 10.0.0.(N+1). *)
+   from a card as 192.168.240.2 and a card from the host as 10.0.0.(N+1).
+
+   ip cannot unbind a link: after `kill` of kbusd the binding points at a dead
+   kb0 (kbusd's stop makes it answer err.undef), and a new kbusd + kbnet gets
+   "already bound". IP over the bus then needs a reboot. The same goes for an
+   ICMP owner that dies without ip.remove: ip calls freed code from kbusd's
+   input process and kills it (pingd now removes itself, 2026-10-25).      *)
 
 IMPORT  SYSTEM;
 IMPORT  err: defErrors;
