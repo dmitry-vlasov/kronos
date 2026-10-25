@@ -69,7 +69,11 @@ entity TangNano20K is
         WITH_KBUS    : boolean := true;
         KBUS_NODE    : natural := 1;
         KBUS_TX_AW   : natural := 8;         -- 256-word transmit buffer
-        KBUS_RX_AW   : natural := 8          -- 256-word receive buffer
+        KBUS_RX_AW   : natural := 8;         -- 256-word receive buffer
+        -- true = NOT the Kronos machine: the CPU and the disk stay in reset and
+        -- src/mem_bist.vhdl tests the SDRAM for ever, printing a line per pass
+        -- on the console (build.sh MEMTEST=1; ROADMAP direction 4 q. 6)
+        MEMTEST      : boolean := false
     );
     port (
         clk_27mhz : in    std_logic;
@@ -148,6 +152,11 @@ architecture Behaviour of TangNano20K is
     signal dd_lba : std_logic_vector(31 downto 0);
     signal rep_byte : std_logic_vector(7 downto 0);
     signal rep_stb : std_logic;
+    signal dr_byte, mt_byte : std_logic_vector(7 downto 0);
+    signal dr_stb, mt_stb : std_logic;
+    signal mt_adr : std_logic_vector(20 downto 0);
+    signal mt_dat : std_logic_vector(31 downto 0);
+    signal mt_we, mt_stbm : std_logic;
     -- LATCHED, because the events are one-clock strobes a lamp cannot show
     -- (the 9K's invisible-LED lesson)
     signal tx_seen, disk_seen : std_logic := '0';
@@ -238,7 +247,8 @@ begin
 
     -- The CPU stays in reset until the boot sector is in memory and the
     -- SDRAM is initialised, then BOOT_DELAY_S more.
-    cpu_reset <= reset or (not boot_done) or (not mem_ready) or hold_cpu;
+    cpu_reset <= '1' when MEMTEST else
+                 reset or (not boot_done) or (not mem_ready) or hold_cpu;
 
     hold : process (clk)
     begin
@@ -351,11 +361,16 @@ begin
         end if;
     end process;
 
-    mem_adr   <= dma_adr(ADDR_BITS-1 downto 0) when granted_dma = '1' else cpu_adr;
-    mem_dat_i <= dma_dat when granted_dma = '1' else cpu_dat_o;
-    mem_we    <= dma_we  when granted_dma = '1' else cpu_we;
-    mem_stb   <= dma_stb when granted_dma = '1' else cpu_stb_mem;
-    mem_cyc   <= dma_stb when granted_dma = '1' else cpu_stb_mem;
+    mem_adr   <= mt_adr when MEMTEST else
+                 dma_adr(ADDR_BITS-1 downto 0) when granted_dma = '1' else cpu_adr;
+    mem_dat_i <= mt_dat when MEMTEST else
+                 dma_dat when granted_dma = '1' else cpu_dat_o;
+    mem_we    <= mt_we  when MEMTEST else
+                 dma_we  when granted_dma = '1' else cpu_we;
+    mem_stb   <= mt_stbm when MEMTEST else
+                 dma_stb when granted_dma = '1' else cpu_stb_mem;
+    mem_cyc   <= mt_stbm when MEMTEST else
+                 dma_stb when granted_dma = '1' else cpu_stb_mem;
     dma_ack   <= mem_ack and granted_dma;
 
     mem : entity work.sdram20k
@@ -374,7 +389,7 @@ begin
 
     -- ------------------------------------------------ disk
     -- held in reset until the memory can take the boot DMA
-    disk_reset <= reset or (not mem_ready);
+    disk_reset <= '1' when MEMTEST else reset or (not mem_ready);
     disk_stb   <= sel_disk and cpu_cyc and cpu_stb and not io_ack;
     dl11_stb   <= sel_dl11 and cpu_cyc and cpu_stb and not io_ack;
 
@@ -480,7 +495,23 @@ begin
                   st => dd_st, rst => dd_rst, busy => disk_busy, err => disk_dbg(0),
                   wdn => dd_wdn, rrs => dd_rrs, ops => dd_ops, fail => dd_fail, lba => dd_lba,
                   tx_ready => dl11_tx_idle, tx_ack => dl11_tx_ack, cpu_busy => dl11_stb,
-                  tx_byte => rep_byte, tx_stb => rep_stb);
+                  tx_byte => dr_byte, tx_stb => dr_stb);
+
+    rep_byte <= mt_byte when MEMTEST else dr_byte;
+    rep_stb  <= mt_stb  when MEMTEST else dr_stb;
+
+    g_memtest : if MEMTEST generate
+        bist : entity work.mem_bist
+            port map (clk => clk, reset => reset, ready => mem_ready,
+                      wb_adr => mt_adr, wb_dat_o => mt_dat, wb_dat_i => mem_dat_o,
+                      wb_we => mt_we, wb_stb => mt_stbm, wb_ack => mem_ack,
+                      tx_ready => dl11_tx_idle, tx_ack => dl11_tx_ack,
+                      tx_byte => mt_byte, tx_stb => mt_stb);
+    end generate;
+    g_nomemtest : if not MEMTEST generate
+        mt_adr <= (others => '0'); mt_dat <= (others => '0');
+        mt_we <= '0'; mt_stbm <= '0'; mt_byte <= (others => '0'); mt_stb <= '0';
+    end generate;
 
     -- ------------------------------------------------ LEDs (active low)
     diag : process (clk)

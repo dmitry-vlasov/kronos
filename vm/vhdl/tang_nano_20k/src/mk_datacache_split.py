@@ -296,5 +296,13 @@ s = s.replace('-- TANG NANO 9K FORK of ../../5.0/cpu/DataCacheFM.vhdl -- direct-
 --
 -- TANG NANO 9K FORK of ../../5.0/cpu/DataCacheFM.vhdl -- direct-mapped,''', 1)
 
+# ICACHE_OFF=1 (build.sh CACHE=off): the fetch port never caches either. The
+# ram_top_blk gate covers the DATA port only, so CACHE_TOP=0 alone still left
+# every instruction fetch cached -- not the "nothing cacheable" it was taken
+# for in the bisection of ROADMAP direction 4 q. 6.
+if os.environ.get('ICACHE_OFF'):
+    sub("    cache_en1 <= tlb_off or (tlb_hit1 and tlb_data1(tlb_tag_ce));",
+        "    cache_en1 <= '0';   -- ICACHE_OFF: a bisection build, never shipped")
+
 open(OUT, 'w').write(s)
 print('wrote %s (%d lines)' % (OUT, len(s.split('\n'))))

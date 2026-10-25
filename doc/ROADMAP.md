@@ -943,6 +943,27 @@ else (probes, wire tests) stays SRAM-only.
      hardware disk report, `build.sh CLK_MHZ=27 | CACHE_TOP=0`; reproducer =
      a 120 KB rx3 transfer (CONTENT_FILE of random hex, GAP=0.0006) then
      `cat /usr1/kb/kbnet.m`. A wedged 20K UART needs a power cycle.
+   **2026-10-26 — re-diagnosed again, now with controls (see the log):**
+   the trigger is the file WRITE, not console input (a 100-byte transfer
+   does it; 96 KB of console input without a write does not; `cp` does not);
+   the "hang" is not a hang: after the trigger a program starts with EMPTY
+   ARGUMENTS (`cat` reads the terminal and eats every other keystroke, `cat
+   -h` prints no help, `cat > o1` writes the next keystroke) — i.e. MEMORY
+   CONTENT is damaged, with the disk and the OS otherwise alive. It survives
+   CACHE_TOP=0 (data uncached; the I-cache was still on — the comment in
+   build.sh was wrong), so the suspects are the instruction cache's
+   coherence (a program loaded where the previous one's code sat must have
+   every word snoop-invalidated), the SDRAM path under the CPU's own access
+   pattern, and the core on Gowin. The SDRAM alone passes a hardware BIST
+   (`MEMTEST=1`, 45 passes × 7.75 MB, 0 errors, loose timing); the tight
+   variant and the `CACHE=noi` build (data cached, fetches not) are built and
+   wait for a power cycle (the 20K's UART died again). The VM (7.5 MB, same
+   volumes) is clean. UART-free reproducer compiled: `/usr1/kb/wtest.cod`
+   (vm/uart/m2/wtest.m: rx3's create/write/flush/close loop, no keyboard) —
+   to be pushed with `vm/uart/push20k_staged.sh` (three boots: rx3, unhex,
+   csum, because each write may damage the next program). `CACHE=off`
+   (nothing cached) does not boot past `Loaded OK` on silicon; its GHDL boot
+   sim was still running at the end of the session.
 3. Does the GPU expose a framebuffer window on the bus, a command queue, or
    both (direction 2 decides the transport, this direction the semantics).
 7. **IGD480 on the 20K? (2026-10-25)** The original Kronos bitmap display
@@ -1059,6 +1080,47 @@ pins), `doc/BUS.md` §5b/§9a;
   ways, 0 failed / wrong / dup. The card rule now allows a
   kbus_alive-gated bitstream in flash; the handling routine drops the
   reload step.
+- 2026-10-26 — **q. 6 narrowed with controls: the file write is the trigger,
+  the damage is memory content, the SDRAM alone is clean.** First, the
+  harness: `rx3send.py` had been broken by the previous session's DEBUG edit
+  (it exited after the first retry, every time) — fixed; new
+  `vm/uart/trial20k.py` (one open port for a whole trial: rx3 transfer, shell
+  commands, `cat` with hang detection, Ctrl-] report) and
+  `tang_nano_20k/load20k.sh` (SRAM load + `sys` login, verified, retried).
+  On silicon, fresh boot each: 120 KB transfer on the flash build → rx3
+  `TRAP(4Ch)` at the first `go` 4/4; a **100-byte** transfer (one chunk,
+  console idle during the write) → the same TRAP 3/3 when the file exists,
+  and when it is new: MATCH 3/3 then `cat` "hangs" 2/3; `PAUSE=5` s before
+  the chunk changes nothing. Controls: rxstress 3 × 32000 bytes with no
+  write — clean; rx3 started and broken at `ready` (create only) — clean;
+  `cp` then `cat` — clean; the same 64 KB transfer in vm/int (7.5 MB, the
+  20K's own volumes) — clean 2/2. In the "hung" state `ls -l`, `dt`, `ps`,
+  `csum` run, `cat` of anything does not — and `echo abcdefghijkl` reached
+  the shell as `coacegik`, `cat > o1` wrote 1 byte, `cat -h` printed no
+  help: **the program had started with empty arguments and was reading the
+  terminal** (and `kill` works once typed with doubled keys). Not a stuck
+  device, not a stuck loader: memory content. After the trigger the csums
+  of eight files on both volumes still match the card image, so the disk
+  path is intact. It reproduces with `CACHE_TOP=0` — which, it turned out,
+  leaves the instruction cache ON (build.sh's comment fixed; new knobs
+  `CACHE=off` = nothing cached, `CACHE=noi` = data only). `CACHE=off` does
+  not boot past `Loaded OK` on silicon (op count frozen), like
+  `CACHE=unified`. **Hardware RAM test**: `src/mem_bist.vhdl` + `build.sh
+  MEMTEST=1` (CPU and disk held in reset, the tester owns the SDRAM port,
+  one console line per pass, checked in GHDL by `sim/run_mem_bist.sh` with
+  two negative controls): 45 passes over all 2M words, four phases each
+  (sequential and scrambled, address-in-data, keys rotating), **0 errors**
+  — with ≥2 idle cycles per access. The tight variant (next request in the
+  ack cycle, stb held, as the cache drives it) is sim-clean and built; its
+  silicon run printed `MT .` and then the 20K's UART died (USBDEVFS_RESET
+  did not revive it) — **needs the power cycle**. Ready for after it:
+  `fs/memtest_tight.fs`, `fs/noi.fs`, and `wtest.cod` (vm/uart/m2/wtest.m,
+  compiled with mx in the VM where it runs clean) pushed by
+  `vm/uart/push20k_staged.sh`. Next: (1) tight BIST on silicon; (2)
+  `CACHE=noi`: if it boots and `rx3 → cat` is clean, the I-cache coherence
+  is the bug; (3) `wtest n=20` then `cat`: the trigger without the UART;
+  (4) the `CACHE=off` GHDL boot sim (if it reaches the login screen, the
+  uncached non-boot is a hardware-only fault with no OS write needed).
 
 ---
 

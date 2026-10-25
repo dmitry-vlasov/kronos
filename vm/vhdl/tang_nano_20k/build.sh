@@ -22,26 +22,44 @@ FS=impl/pnr/kronos20k.fs
 # CACHE=unified builds the 9K's shipped UNIFIED direct-mapped cache instead of the
 # split I/D one (same entity, same file name, so the tcl is unchanged) -- a
 # bisection knob for the 20K's hang after rx3 transfers (ROADMAP dir 4 q. 6).
+# CACHE=off caches nothing at all (data AND instruction port); CACHE=noi caches
+# data only.
 if [ "${CACHE:-split}" = unified ]; then
     python3 src/mk_datacache_dm.py 31 src/DataCacheFM_split.vhdl
+elif [ "${CACHE:-split}" = off ]; then
+    # NOTHING cached, fetches included (CACHE_TOP=0 gates only the data port)
+    ICACHE_OFF=1 python3 src/mk_datacache_split.py 0 src/DataCacheFM_split.vhdl
+elif [ "${CACHE:-split}" = noi ]; then
+    # data cached as shipped, instruction fetches NOT (the coherence suspect)
+    ICACHE_OFF=1 python3 src/mk_datacache_split.py 31 src/DataCacheFM_split.vhdl
 else
-    # CACHE_TOP=0 makes NOTHING cacheable (the gate sits at the bottom of RAM):
-    # every access goes to the SDRAM -- slow, but a clean "is it the cache?" test
+    # CACHE_TOP=0 makes no DATA cacheable (the gate sits at the bottom of RAM)
+    # -- but instruction fetches stay cached; CACHE=off is the clean test
     python3 src/mk_datacache_split.py ${CACHE_TOP:-31} src/DataCacheFM_split.vhdl
 fi
 rm -f "$FS"
 # CLK_MHZ=27 builds the same design at 27 MHz (PLL IDIV=FBDIV=7) from a copy of
 # the top level -- a bisection knob for the 20K's hang (ROADMAP dir 4 q. 6).
 # Every time-derived constant follows CLK_HZ, so nothing else changes.
+# MEMTEST=1 builds a RAM tester instead of the machine: the CPU and the disk stay
+# in reset and src/mem_bist.vhdl sweeps the SDRAM for ever, one console line per
+# pass (same q. 6). SRAM only (--sram); never put it in the flash.
 TCL=kronos20k.tcl
-if [ -n "${CLK_MHZ:-}" ]; then
-    [ "$CLK_MHZ" = 27 ] || { echo "CLK_MHZ: only 27 is wired up"; exit 2; }
+if [ -n "${CLK_MHZ:-}" ] || [ -n "${MEMTEST:-}" ]; then
+    [ -z "${CLK_MHZ:-}" ] || [ "$CLK_MHZ" = 27 ] || { echo "CLK_MHZ: only 27 is wired up"; exit 2; }
     mkdir -p impl/variant
-    sed -e 's/CLK_HZ       : integer := 30857142;/CLK_HZ       : integer := 27000000;/' \
-        -e 's/PLL_IDIV     : integer := 6; /PLL_IDIV     : integer := 7; /' \
-        src/TangNano20K.vhdl > impl/variant/TangNano20K.vhdl
-    grep -q 'CLK_HZ       : integer := 27000000;' impl/variant/TangNano20K.vhdl &&
-    grep -q 'PLL_IDIV     : integer := 7;' impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
+    cp src/TangNano20K.vhdl impl/variant/TangNano20K.vhdl
+    if [ -n "${CLK_MHZ:-}" ]; then
+        sed -i -e 's/CLK_HZ       : integer := 30857142;/CLK_HZ       : integer := 27000000;/' \
+               -e 's/PLL_IDIV     : integer := 6; /PLL_IDIV     : integer := 7; /' impl/variant/TangNano20K.vhdl
+        grep -q 'CLK_HZ       : integer := 27000000;' impl/variant/TangNano20K.vhdl &&
+        grep -q 'PLL_IDIV     : integer := 7;' impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
+    fi
+    if [ -n "${MEMTEST:-}" ]; then
+        [ "${1:-}" = --flash ] && { echo "MEMTEST: SRAM only"; exit 2; }
+        sed -i 's/MEMTEST      : boolean := false/MEMTEST      : boolean := true/' impl/variant/TangNano20K.vhdl
+        grep -q 'MEMTEST      : boolean := true' impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
+    fi
     sed 's|add_file -type vhdl src/TangNano20K.vhdl|add_file -type vhdl impl/variant/TangNano20K.vhdl|' kronos20k.tcl > impl/variant/k.tcl
     TCL=impl/variant/k.tcl
 fi
