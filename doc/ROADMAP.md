@@ -419,6 +419,9 @@ what it gets) — no second Kronos core is on the bus yet.
    255-word ones; all recovered by the retry, all of reason ABORTED): a
    transmitter stall (the unbuffered host TX gives each payload word only
    64 BCLK) or a grant glitch? Today's registers cannot tell them apart.
+   **Evidence 2026-10-25 (direction 4, host <-> 20K bulk two-way):** host TX
+   386 aborted tries per 800 full packets, the 20K's buffered TX 0 on the
+   same bus at the same time — the stall, not the grant, is the suspect.
 2. Host TX stays unbuffered (no M4K to spare) until the video moves to the
    20K (§9a frees 25 M4K); is a longer T_STALL enough meanwhile?
 3. With a second card on the bus: the deferred 47 Ω series resistors (§5b),
@@ -934,6 +937,18 @@ pins), `doc/BUS.md` §5b/§9a;
   reboot; 20K = new k20 volume `xd2-v2-kbusd-devnodes.dsk` (backups dir) to
   be written over the card's partition 3. Waiting for: card swap + host
   power cycle, then the two-way `rx &`/`tx` run and a kill/restart test.
+- 2026-10-25 — **All proven on silicon after the card swap + host reboot.**
+  kbusd made `/dev/kbo0`/`/dev/kbi0` by itself on both machines; `kbusd stat`
+  with no argument shows real counters. **Two-way, `rx &` + `tx` on each
+  machine: 1000 each way sent, 1000 each way received good, 0 failed, 0
+  wrong, 0 dup, 0 given up** (refusals waited out: 58 / 166 retries).
+  **Kill + restart works on both** (after 2000 messages; no `:` opens).
+  **Bulk two-way, 100 x 8 full 255-word packets each way: 800/800 both
+  ways, 0 wrong / dup / given up.** The failed tries are telling: host TX
+  386 ABORTED + 12 not acked for 800 packets, the 20K's (buffered) TX 0
+  aborted (263 refused = host ring full, waited out) — the aborts are the
+  host's unbuffered transmitter alone, which is direction 2's T_STALL
+  hypothesis (its q. 1). Direction 4 step 1 is complete.
 
 ---
 
