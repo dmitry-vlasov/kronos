@@ -358,6 +358,26 @@ begin
         check(n_rx_dup(0) + n_rx_dup(1) + n_rx_dup(2) = s_dup(0) + s_dup(1) + s_dup(2),
               "R10: a duplicate without any acknowledge loss");
 
+        if HOSTBUF < 2 then                         -- an unbuffered host TX can stall
+            banner("R12 TXABT names the cause: a producer stall, then a cancel");
+            wr_gap(0) <= 2 * 1024 + 600;            -- CPU cycles: past T_STALL BCLK
+            cmd(0, 0, 2, 42, 5, 1); wait_done(0); expect(0, R_ABORT);
+            wr_gap(0) <= 0;
+            cmd(0, 9, 0, 0, 0, 1); wait_done(0);
+            check(c_result(0) mod 16 = 1, "R12: reason " & integer'image(c_result(0) mod 16)
+                  & ", expected 1 (the producer had no word)");
+            check((c_result(0) / 256) mod 256 = 5, "R12: words left "
+                  & integer'image((c_result(0) / 256) mod 256) & ", expected 5");
+            check((c_result(0) / 65536) mod 16 = 1, "R12: abort count "
+                  & integer'image((c_result(0) / 65536) mod 16) & ", expected 1");
+            settle;
+            cmd(0, 2, 2, 43, 20, 1); wait_done(0);
+            cmd(0, 9, 0, 0, 0, 1); wait_done(0);
+            check(c_result(0) mod 16 = 8, "R12: reason after CANCEL "
+                  & integer'image(c_result(0) mod 16) & ", expected 8");
+            settle;
+        end if;
+
         check(n_word_bad(0) + n_word_bad(1) + n_word_bad(2) = 0,
               "a packet passed its CRC with wrong contents");
         check(n_x(0) + n_x(1) + n_x(2) = 0, "an undefined level was sampled");

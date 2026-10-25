@@ -75,6 +75,8 @@ architecture rtl of kbus_node is
     signal tx_valid, tx_ready, tx_cancel, tx_idle, tx_done : std_logic;
     signal tx_data, rx_hdr, rx_data : std_logic_vector(31 downto 0);
     signal tx_result : std_logic_vector(1 downto 0);
+    signal tx_why    : std_logic_vector(3 downto 0);
+    signal tx_wleft  : std_logic_vector(7 downto 0);
     signal q_src  : std_logic_vector(3 downto 0);
     signal q_chan, q_len : std_logic_vector(7 downto 0);
     signal rx_free : std_logic;
@@ -123,7 +125,7 @@ begin
             req_o => e_req, gnt_i => e_gnt,
             tx_valid => tx_valid, tx_data => tx_data, tx_ready => tx_ready,
             tx_cancel => tx_cancel, tx_idle => tx_idle,
-            tx_done => tx_done, tx_result => tx_result,
+            tx_done => tx_done, tx_result => tx_result, tx_why => tx_why, tx_wleft => tx_wleft,
             rx_q_valid => open, rx_q_src => q_src, rx_q_chan => q_chan, rx_q_len => q_len,
             rx_q_ok => q_ok, rx_free => rx_free,
             rx_sop => rx_sop, rx_hdr => rx_hdr, rx_valid => rx_valid, rx_data => rx_data,
@@ -143,7 +145,7 @@ begin
             bclk => eclk, bce => bce, brst => brst,
             tx_valid => tx_valid, tx_data => tx_data, tx_ready => tx_ready,
             tx_cancel => tx_cancel, tx_idle => tx_idle,
-            tx_done => tx_done, tx_result => tx_result,
+            tx_done => tx_done, tx_result => tx_result, tx_why => tx_why, tx_wleft => tx_wleft,
             rx_q_src => q_src, rx_q_chan => q_chan, rx_q_len => q_len, rx_q_ok => q_ok,
             rx_free => rx_free,
             rx_sop => rx_sop, rx_hdr => rx_hdr, rx_valid => rx_valid, rx_data => rx_data,

@@ -453,8 +453,10 @@ built around that number.
   cards, the driver on the host). Broadcasts are unacknowledged (not in the
   model yet).
 - **Every wait is a counter.** No accept after a header: 16 cycles. RDY# high
-  or VLD# high (the host CPU took an interrupt in the middle of a WMV) for 64
-  cycles mid-packet: the sender gives up, FRAME# rises early and the receiver
+  or VLD# high (the host CPU took an interrupt in the middle of a WMV) for 1024
+  cycles mid-packet (`T_STALL`; 64 until 2026-10-25, when the host's
+  unbuffered transmitter tripped it on ~half its full packets; receivers wait
+  4 x `T_STALL`): the sender gives up, FRAME# rises early and the receiver
   drops what it has. A packet that overstays the arbiter's watchdog has its
   grant withdrawn, and a sender aborts on that too. A receiver whose sender
   vanishes, and a sender whose receiver vanishes, both time out. A dead node
@@ -506,6 +508,7 @@ a data window:
 | 6 `TXHDR` w | the header word = start a packet |
 | 7 `RXHDR` r | header of the packet being / having been received |
 | 8 `ERRCNT` rw | CRC errors, aborted receptions, failed transmissions, overruns |
+| 9 `TXABT` r | why the transmitter aborted since the last TXHDR: no word from the producer, receiver held RDY#, grant withdrawn, cancelled; payload words still unsent; abort count (ID version 2, 2026-10-25) |
 | window | every address aliases it: a write is a payload word out, a read a payload word in, so **one WMV moves a payload** |
 
 One driver algorithm serves every node (the testbench runs exactly one): *send*

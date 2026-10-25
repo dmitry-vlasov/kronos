@@ -110,7 +110,7 @@ mutant "sender samples the acknowledge too early" kbus_engine.vhdl \
 mutant "sender takes a 'ready' level for an acknowledge" kbus_engine.vhdl \
        "if tcnt = T_ACKHI and rdy_q = '0' then|||if false then" ackhi
 mutant "sender never gives up on a stall" kbus_engine.vhdl \
-       "elsif tcnt = T_STALL then|||elsif tcnt = 1000 then" stall
+       "elsif tcnt = T_STALL then|||elsif false then" stall
 mutant "receiver accepts packets for other nodes" kbus_engine.vhdl \
        "if bd_q(7 downto 4) /= MY_ID then|||if false then" addr
 mutant "receiver ignores 'not armed'" kbus_engine.vhdl \

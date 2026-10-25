@@ -28,6 +28,7 @@
 --
 -- Registers (adr, win = '0'); the data window is win = '1', any address:
 --   0 ID      r   3:0 node, 4 tx buffered, 5 rx buffered, 6 bus master, 7 async, 15:8 version
+--                 (1; 2 since TXABT)
 --   1 STAT    r   0 TX_BUSY, 1 TX_DONE, 3:2 TX_RESULT (kbus_pkg TXR_*), 4 RX_PKT,
 --                 5 RX_VALID (a word can be read without waiting), 6 RX_DONE, 7 RX_OK,
 --                 8 KNOCK, 9 ARM, 10 MISUSE, 15:12 attempts used, 23:16 words left to read
@@ -39,6 +40,10 @@
 --   7 RXHDR   r   header of the packet being / having been received
 --   8 ERRCNT  rw  7:0 CRC errors, 15:8 aborted receptions, 23:16 failed transmissions,
 --                 31:24 overruns; saturating, any write clears
+--   9 TXABT   r   why the transmitter ABORTED since the last TXHDR (OR over the
+--                 hardware tries): 0 no word from the producer, 1 the receiver held
+--                 RDY#, 2 the grant was withdrawn, 3 cancelled; 15:8 payload words
+--                 still unsent at the last abort; 19:16 aborts (saturating)
 -- MISUSE = the driver did something the hardware refused to pass on: TXHDR while
 -- busy, a window write beyond LEN, a window read with nothing to read, or an
 -- access that waited longer than 2**15 CPU cycles.
@@ -82,6 +87,8 @@ entity kbus_regs is
         tx_idle   : in  std_logic;
         tx_done   : in  std_logic;
         tx_result : in  std_logic_vector(1 downto 0);
+        tx_why    : in  std_logic_vector(3 downto 0) := (others => '0');
+        tx_wleft  : in  std_logic_vector(7 downto 0) := (others => '0');
         rx_q_src  : in  std_logic_vector(3 downto 0);
         rx_q_chan : in  std_logic_vector(7 downto 0);
         rx_q_len  : in  std_logic_vector(7 downto 0);
@@ -131,6 +138,9 @@ architecture rtl of kbus_regs is
     signal tx_res  : std_logic_vector(1 downto 0) := "00";
     signal tx_att  : unsigned(3 downto 0) := (others => '0');
     signal tx_left : unsigned(7 downto 0) := (others => '0');
+    signal abt_why : std_logic_vector(3 downto 0) := (others => '0');
+    signal abt_left: std_logic_vector(7 downto 0) := (others => '0');
+    signal abt_n   : unsigned(3 downto 0) := (others => '0');
     signal rx_pkt, rx_done_f, rx_ok_f : std_logic := '0';
     signal rx_left : unsigned(7 downto 0) := (others => '0');
     signal knock_f, misuse : std_logic := '0';
@@ -159,6 +169,9 @@ architecture rtl of kbus_regs is
     signal knock_src_b : std_logic_vector(3 downto 0) := (others => '0');
     signal knock_chan_b : std_logic_vector(7 downto 0) := (others => '0');
     signal tx_res_b : std_logic_vector(1 downto 0) := "00";
+    signal abt_why_b : std_logic_vector(3 downto 0) := (others => '0');
+    signal abt_left_b: std_logic_vector(7 downto 0) := (others => '0');
+    signal abt_n_b   : unsigned(3 downto 0) := (others => '0');
     signal tx_att_b : unsigned(3 downto 0) := (others => '0');
     signal rxb_hdr  : std_logic_vector(31 downto 0) := (others => '0');
     signal rxb_busy : std_logic := '0';
@@ -223,6 +236,7 @@ begin
                 ie_tx <= '0'; ie_rx <= '0'; ie_knock <= '0'; arm <= '0';
                 chmask <= (others => '0');
                 tx_busy <= '0'; tx_done_f <= '0'; tx_kicked <= '0'; tx_left <= (others => '0');
+                abt_why <= (others => '0'); abt_left <= (others => '0'); abt_n <= (others => '0');
                 rx_pkt <= '0'; rx_done_f <= '0'; rx_ok_f <= '0'; rx_left <= (others => '0');
                 knock_f <= '0'; misuse <= '0'; kmap <= (others => '0');
                 c_crc <= (others => '0'); c_abort <= (others => '0');
@@ -245,6 +259,7 @@ begin
                 if TXBUF and ev(4) = '1' then                   -- the streamer is finished
                     tx_busy <= '0'; tx_kicked <= '0'; tx_done_f <= '1';
                     tx_res <= tx_res_b; tx_att <= tx_att_b;
+                    abt_why <= abt_why_b; abt_left <= abt_left_b; abt_n <= abt_n_b;
                     if tx_res_b /= TXR_OK then c_txfail <= bump(c_txfail); end if;
                 end if;
                 if RXBUF and ev(5) = '1' then                   -- a whole good packet is waiting
@@ -260,6 +275,10 @@ begin
                             tx_busy <= '0'; tx_done_f <= '1'; tx_res <= tx_result;
                             tx_att <= to_unsigned(1, 4); tx_left <= (others => '0');
                             if tx_result /= TXR_OK then c_txfail <= bump(c_txfail); end if;
+                            if tx_result = TXR_ABORT then
+                                abt_why <= abt_why or tx_why; abt_left <= tx_wleft;
+                                if abt_n /= 15 then abt_n <= abt_n + 1; end if;
+                            end if;
                         end if;
                         cancel_lvl <= '0';
                     elsif tx_idle = '1' then
@@ -323,6 +342,8 @@ begin
                                 elsif tx_took = '1' then
                                     tx_busy <= '1'; tx_done_f <= '0';
                                     tx_left <= unsigned(dat_i(23 downto 16));
+                                    abt_why <= (others => '0'); abt_left <= (others => '0');
+                                    abt_n <= (others => '0');
                                     twp <= to_unsigned(1, TXAW);
                                     if TXBUF and dat_i(23 downto 16) = x"00" then
                                         tx_kicked <= '1'; go_t <= not go_t;
@@ -366,7 +387,7 @@ begin
                                 dat_r(3 downto 0) <= std_logic_vector(to_unsigned(NODE_ID, 4));
                                 dat_r(4) <= b2s(TXBUF); dat_r(5) <= b2s(RXBUF);
                                 dat_r(6) <= b2s(MASTER); dat_r(7) <= b2s(ASYNC);
-                                dat_r(15 downto 8) <= x"01";
+                                dat_r(15 downto 8) <= x"02";   -- 2: TXABT exists
                             when x"1" =>
                                 dat_r(0) <= tx_busy; dat_r(1) <= tx_done_f;
                                 dat_r(3 downto 2) <= tx_res;
@@ -391,6 +412,10 @@ begin
                                 dat_r(CNT_W + 7 downto 8)       <= std_logic_vector(c_abort);
                                 dat_r(CNT_W + 15 downto 16)     <= std_logic_vector(c_txfail);
                                 dat_r(CNT_W + 23 downto 24)     <= std_logic_vector(c_over);
+                            when x"9" =>
+                                dat_r(3 downto 0)   <= abt_why;
+                                dat_r(15 downto 8)  <= abt_left;
+                                dat_r(19 downto 16) <= std_logic_vector(abt_n);
                             when others => null;
                         end case;
                     end if;
@@ -469,6 +494,8 @@ begin
                         when B_IDLE =>
                             if go_b /= go_p then
                                 tries <= (others => '0');
+                                abt_why_b <= (others => '0'); abt_left_b <= (others => '0');
+                                abt_n_b <= (others => '0');
                                 rp <= (others => '0'); ra <= (others => '0');
                                 qcnt <= RD_LAT;
                                 bs <= B_FETCH;
@@ -499,6 +526,10 @@ begin
                                 end if;
                             end if;
                         when B_WAITDONE =>
+                            if tx_done = '1' and tx_result = TXR_ABORT then
+                                abt_why_b <= abt_why_b or tx_why; abt_left_b <= tx_wleft;
+                                if abt_n_b /= 15 then abt_n_b <= abt_n_b + 1; end if;
+                            end if;
                             if tx_done = '1' then
                                 if tx_result = TXR_OK or tries = TX_TRIES - 1 then
                                     tx_res_b <= tx_result; tx_att_b <= tries + 1;

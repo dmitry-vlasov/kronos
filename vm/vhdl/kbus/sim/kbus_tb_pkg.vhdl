@@ -17,6 +17,7 @@ package kbus_tb_pkg is
     constant R_NAK     : integer := 2;
     constant R_ABORT   : integer := 3;
     constant R_TIMEOUT : integer := 9;     -- testbench only: the engine never answered
+    constant T_STALL_E : integer := 1024;  -- kbus_engine's T_STALL default (bus cycles)
 
     -- The payload is a pure function of what the header carries, so a receiver
     -- can check every word with no side channel to the sender.

@@ -12,6 +12,7 @@
 --   5 write CHMASK = c_chan
 --   6 send (c_dst), CANCEL after c_len CPU cycles          -> c_result = the TX result
 --   7 read ERRCNT                                          -> c_result = its value
+--   9 read TXABT                                           -> c_result = its value
 --   8 send a packet with one WRONG payload word (its CRC is right): the receiver's
 --     own checker must notice
 library ieee;
@@ -298,6 +299,9 @@ begin
                         poison := 1;
                         xmit(c_dst, c_chan, c_len, c_seq, c_len, 0, res, n);
                         poison := -1;
+                    when 9 =>
+                        rd('0', 9, d);
+                        res := to_integer(unsigned(d(30 downto 0)));
                     when others =>
                         rd('0', A_ERRCNT, d);
                         res := to_integer(unsigned(d(30 downto 0)));

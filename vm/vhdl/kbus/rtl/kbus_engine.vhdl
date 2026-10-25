@@ -67,7 +67,9 @@ entity kbus_engine is
         NODE_ID  : natural range 0 to 14 := 0;
         SYNC2X   : boolean := false;
         T_ACCEPT : natural := 16;    -- cycles to wait for the accept after the header
-        T_STALL  : natural := 64;    -- longest pause inside a packet before giving up
+        T_STALL  : natural := 1024;  -- longest pause inside a packet before giving up
+                                     -- (was 64: the host's unbuffered TX tripped it,
+                                     -- 386 of 800 full packets, 2026-10-25)
         T_ACKHI  : natural := 3;     -- cycles into the status phase where RDY# must be HIGH
         T_STATUS : natural := 7);    --   ... and where it must be LOW for an ACK
     port (
@@ -96,6 +98,11 @@ entity kbus_engine is
         tx_idle   : out std_logic;
         tx_done   : out std_logic;
         tx_result : out std_logic_vector(1 downto 0);
+        -- why the last packet ended ABORT (valid with tx_done): 0 the producer had
+        -- no word, 1 the receiver held RDY#, 2 the grant went, 3 cancelled; and
+        -- the payload words not sent yet
+        tx_why    : out std_logic_vector(3 downto 0);
+        tx_wleft  : out std_logic_vector(7 downto 0);
         -- receive stream
         rx_q_valid : out std_logic;
         rx_q_src   : out std_logic_vector(3 downto 0);
@@ -157,6 +164,8 @@ architecture rtl of kbus_engine is
     signal tflush   : unsigned(7 downto 0) := (others => '0');   -- payload words not yet taken
     signal tcnt     : integer range 0 to T_MAX := 0;
     signal tres     : std_logic_vector(1 downto 0) := TXR_OK;
+    signal twhy     : std_logic_vector(3 downto 0) := (others => '0');
+    signal twleft   : unsigned(7 downto 0) := (others => '0');
     signal gnt_armed : std_logic := '0';
     signal tx_own   : std_logic;
     signal revoked  : std_logic;                         -- GNT# withdrawn mid-packet
@@ -262,6 +271,13 @@ begin
             tres   <= r;
             tstate <= T_END;
         end procedure;
+
+        procedure abort(why : std_logic_vector(3 downto 0)) is
+        begin
+            twhy   <= why;
+            twleft <= twords;
+            give_up(TXR_ABORT);
+        end procedure;
     begin
         if rising_edge(clk) then
             if ce = '1' then
@@ -283,6 +299,8 @@ begin
                                 tsh    <= tx_data;
                                 twords <= unsigned(tx_data(23 downto 16));
                                 tflush <= unsigned(tx_data(23 downto 16));
+                                twhy   <= (others => '0');
+                                twleft <= (others => '0');
                                 tstate <= T_REQ;
                             end if;
 
@@ -304,7 +322,7 @@ begin
 
                         when T_ACC =>                   -- header sent; wait for the accept
                             if revoked = '1' then
-                                give_up(TXR_ABORT);
+                                abort("0100");
                             elsif rdy_q = '0' then
                                 if twords = 0 then
                                     tbyte  <= 0;
@@ -324,7 +342,7 @@ begin
                         when T_DATA =>
                             tsh <= x"00" & tsh(31 downto 8);
                             if revoked = '1' then
-                                give_up(TXR_ABORT);
+                                abort("0100");
                             elsif tbyte /= 3 then
                                 tbyte <= tbyte + 1;
                             elsif twords = 1 then       -- that was the last word
@@ -342,11 +360,11 @@ begin
 
                         when T_PAUSE =>                 -- VLD# high: receiver or producer not ready
                             if revoked = '1' then
-                                give_up(TXR_ABORT);
+                                abort("0100");
                             elsif rdy_q = '0' and tx_valid = '1' then
                                 load_word;
                             elsif tcnt = T_STALL then
-                                give_up(TXR_ABORT);
+                                abort("00" & rdy_q & not tx_valid);
                             else
                                 tcnt <= tcnt + 1;
                             end if;
@@ -395,6 +413,8 @@ begin
                         when T_DONE =>
                             tx_done   <= '1';
                             tx_result <= tres;
+                            tx_why    <= twhy;
+                            tx_wleft  <= std_logic_vector(twleft);
                             gnt_armed <= '0';
                             tstate    <= T_IDLE;
                     end case;
@@ -407,9 +427,11 @@ begin
                                 null;                   -- nothing to stop, or already stopping
                             when T_REQ | T_FLUSH =>
                                 tres   <= TXR_ABORT;
+                                twhy   <= "1000";
+                                twleft <= twords;
                                 tstate <= T_DONE;
                             when others =>              -- on the bus: end the packet properly
-                                give_up(TXR_ABORT);
+                                abort("1000");
                         end case;
                     end if;
                 end if;

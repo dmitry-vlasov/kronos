@@ -416,7 +416,7 @@ begin
 
         banner("S11 producer stalls longer than T_STALL: abort, retry");
         snap;
-        prod_stall_at(1) <= 3; prod_stall_len(1) <= 100;
+        prod_stall_at(1) <= 3; prod_stall_len(1) <= T_STALL_E + 40;
         send(1, 0, 46, 10, 5); wait_done(1); expect(1, R_OK, 2, 2);
         prod_stall_at(1) <= -1; prod_stall_len(1) <= 0;
         check(n_rxabort(0) = s_abort(0) + 1 and n_rx_bad(0) = s_bad(0) + 1
@@ -424,7 +424,7 @@ begin
 
         banner("S12 consumer stalls longer than T_STALL: sender gives up, retries");
         snap;
-        cons_stall_at(2) <= 2; cons_stall_len(2) <= 200;
+        cons_stall_at(2) <= 2; cons_stall_len(2) <= T_STALL_E + 140;
         send(0, 2, 47, 10, 8); wait_done(0); expect(0, R_OK, 2, 5);
         cons_stall_at(2) <= -1; cons_stall_len(2) <= 0;
         check(n_rx_ok(2) = s_ok(2) + 1 and n_rx_dup(2) = s_dup(2), "S12: delivery");

@@ -64,7 +64,7 @@ IMPORT  bio: BIO;
 TYPE ADDRESS = SYSTEM.ADDRESS;
 
 CONST ID = 0E0h; STAT = 0E1h; CTL = 0E2h; ACK = 0E3h; CHMASK = 0E4h;
-      TXHDR = 0E6h; RXHDR = 0E7h; ERRCNT = 0E8h;
+      TXHDR = 0E6h; RXHDR = 0E7h; ERRCNT = 0E8h; TXABT = 0E9h;  (* TXABT: ID version >= 2 *)
       IE_RX = 2; ARM = 8;                      (* CTL bits *)
       VECTOR = 13h * 2;                        (* interrupt line 3 -> Ipt 13h *)
       NSLOT = 8;
@@ -81,6 +81,10 @@ VAR win  : ADDRESS;                            (* the data window, 7F4000h *)
     lastseq: ARRAY [0..15] OF INTEGER;         (* duplicate filter, per source *)
     txseq  : ARRAY [0..15] OF INTEGER;         (* next SEQ, per destination *)
     txn, txretry, txfail, rxn, rxdup, rxfull: INTEGER;   (* the CONTROL 1 order *)
+    abt: ARRAY [0..4] OF INTEGER;     (* aborted tries by TXABT: 0 no word from the CPU,
+                                         1 receiver held RDY#, 2 grant withdrawn,
+                                         3 cancelled; 4 of them before the first word *)
+    hasabt: BOOLEAN;                  (* the bitstream has TXABT *)
     why: ARRAY [0..4] OF INTEGER;     (* failed tries: 0 no TX_DONE, 1 refused,
                                          2 not acknowledged, 3 aborted, 4 TX_BUSY stuck *)
     tbuf : ARRAY [0..255] OF INTEGER;          (* a payload, word-aligned *)
@@ -172,7 +176,7 @@ END in_doio;
 
 (* one packet of n words from tbuf; TRUE when acknowledged *)
 PROCEDURE packet(hdr,n: INTEGER): BOOLEAN;
-  VAR try,busy,st,guard,res: INTEGER; m: BITSET;
+  VAR try,busy,st,ab,guard,res: INTEGER; m: BITSET;
 BEGIN
   try := 1; busy := 0;
   WHILE try <= TRIES DO
@@ -206,6 +210,11 @@ BEGIN
     out(ACK, 1);
     IF bit(st,1) & (res = 0) THEN INC(txn); RETURN TRUE END;
     IF NOT bit(st,1) THEN INC(why[0]) ELSE INC(why[res]) END;
+    IF bit(st,1) & (res = 3) & hasabt THEN       (* ABORTED: ask the node why *)
+      ab := inp(TXABT);
+      FOR guard := 0 TO 3 DO IF bit(ab,guard) THEN INC(abt[guard]) END END;
+      IF field(ab,8,8) = n THEN INC(abt[4]) END
+    END;
     INC(txretry);
     IF bit(st,1) & (res = 1) & (busy < BUSY) THEN
       (* refused: the receiver's ring is full -- wait for its reader *)
@@ -256,6 +265,15 @@ BEGIN
   r.len := 24
 END counters;
 
+PROCEDURE aborts(VAR r: req.REQUEST);          (* CONTROL 3: the 5 abt[] counters *)
+  VAR a: ADDRESS; i: INTEGER;
+BEGIN
+  IF (r.len < 20) OR (r.pos MOD 4 # 0) THEN r.res := err.bad_parm; RETURN END;
+  a := r.buf + r.pos DIV 4;
+  FOR i := 0 TO 4 DO a^ := abt[i]; a := a + 1 END;
+  r.len := 20
+END aborts;
+
 PROCEDURE reasons(VAR r: req.REQUEST);         (* CONTROL 2: the 5 why[] counters *)
   VAR a: ADDRESS; i: INTEGER;
 BEGIN
@@ -273,6 +291,7 @@ BEGIN
   |req.WRITE: send(r)
   |req.CONTROL: IF    r.op DIV 256 = 1 THEN counters(r)
                 ELSIF r.op DIV 256 = 2 THEN reasons(r)
+                ELSIF r.op DIV 256 = 3 THEN aborts(r)
                 ELSE  r.res := err.inv_op END
   ELSE        r.res := err.inv_op
   END
@@ -309,6 +328,16 @@ BEGIN
     std.print('kbusd: failed tries -- no TX_DONE %d, refused %d, not acked %d, aborted %d, busy stuck %d\n',
               c[0], c[1], c[2], c[3], c[4])
   END;
+  IF field(inp(ID),8,8) < 2 THEN
+    std.print('kbusd: (this bitstream cannot say why a send aborted: no TXABT)\n')
+  ELSE
+    r.op := req.CONTROL + 3*256; r.buf := SYSTEM.ADR(c); r.pos := 0; r.len := 20;
+    bio.doio(f, r);
+    IF r.res = err.ok THEN
+      std.print('kbusd: aborted because -- no word from the CPU %d, receiver busy %d, grant withdrawn %d, cancelled %d; before the first word %d\n',
+                c[0], c[1], c[2], c[3], c[4])
+    END
+  END;
   bio.close(f)
 END stat;
 
@@ -337,7 +366,8 @@ BEGIN
   FOR i := 0 TO 15 DO lastseq[i] := -1; txseq[i] := 0 END;
   head := 0; tail := 0; count := 0; rxoff := FALSE;
   txn := 0; txretry := 0; txfail := 0; rxn := 0; rxdup := 0; rxfull := 0;
-  FOR i := 0 TO 4 DO why[i] := 0 END;
+  FOR i := 0 TO 4 DO why[i] := 0; abt[i] := 0 END;
+  hasabt := field(inp(ID),8,8) >= 2;
   os.ini_signal(rdy, os.break + os.sendup, 0);
 
   (* register first, then take the interrupt (NETslip's rule) *)
