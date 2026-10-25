@@ -51,9 +51,10 @@ how, 2026-09-07..13), `vm/vhdl/onechipbook_kronos/doc/ONECHIPBOOK_PINOUT.md`
   the perf counters and the panic capture.
 - **The Tang Nano 20K is soldered onto a carrier in the internal slot**
   (HDMI connector removed for height): 15 bus wires + slot +5 V through PTC
-  and a 1N5822, wiring proven pin by pin (BUS.md §5b). Its flash holds only
-  the passive wire-check image; for bus work it gets the bench exerciser
-  loaded into SRAM over its USB. The 9K and the 25K (+64 MB SDRAM) are on
+  and a 1N5822, wiring proven pin by pin (BUS.md §5b). **Since 2026-10-25
+  its flash holds the Kronos machine** (`tang_nano_20k/impl/pnr/kronos20k.fs`):
+  it boots Excelsior from its own microSD whenever the slot gets power. The
+  bench exerciser, when wanted, is loaded into SRAM over its USB on top. The 9K and the 25K (+64 MB SDRAM) are on
   the bench, not connected.
 - **Kronos software talks over the bus:** `kbusd` (devices `kbo0`/`kbi0`) and
   `kbdtest` live in `/usr1/c2` on the board; 100,000 messages and bulk 255-
@@ -69,10 +70,10 @@ how, 2026-09-07..13), `vm/vhdl/onechipbook_kronos/doc/ONECHIPBOOK_PINOUT.md`
 - **Handling rules for the board with the 20K inside** (learned from a night
   when it stopped configuring): charger connected while the 20K is slot-
   powered; unplug the USB-Blaster ASP ribbon before power-on; plug the 20K's
-  USB only while the host is on and unplug it before switching off; after a
-  host power cycle the 20K must be reloaded (otherwise every send is
-  REFUSED). Routine: OneChipBook off, replug the 20K's USB, OneChipBook on,
-  load the 20K.
+  USB only while the host is on and unplug it before switching off. With
+  the Kronos image in its flash the 20K needs no reload after a host power
+  cycle (it boots with the host); only an SRAM-loaded image (the bench
+  exerciser) is lost and must be loaded again.
 
 ---
 
@@ -835,8 +836,8 @@ in-package SDRAM (`src/sdram20k.vhdl`, open rows, CL2, clock out at 180°) and
 December world from its own microSD (image + README in
 `~/dev/kronos-backups/2026-10-25-tang20k-card/`) to `username:`, mounts its
 k20 volume (`kbusd`, `kbdtest`) at `/usr1`, 22,935 dhrystones (8 runs).
-Loaded to SRAM only (`console.py --flash impl/pnr/kronos20k.fs`); the flash
-keeps the passive image. The 9K runs Excelsior from PSRAM (branch `tang-nano-9k-psram`,
+In the 20K's flash since 2026-10-25 (`./build.sh --flash`); `console.py
+--flash impl/pnr/kronos20k.fs` loads a test build into SRAM. The 9K runs Excelsior from PSRAM (branch `tang-nano-9k-psram`,
 `vm/vhdl/tang_nano_9k/`, untracked on master; restored with the SD fix,
 bitstream in `~/dev/kronos-backups/2026-09-20-tang9k-excelsior-sdfix/`). The
 20K's 828 Kbit BSRAM holds a whole 320x200x8 frame, which removed the
@@ -847,8 +848,10 @@ needs no floating point; audio = 8-voice MAC mixer with SFX uploaded once;
 vertical 200→240 scaler; NOT CPU math offload over the bus.
 
 **Rule for every card bitstream:** use `kbus_alive` (`vm/vhdl/kbus/rtl/`) so
-the card drives nothing until BCLK runs (BUS.md §5), and keep only a passive
-image in the 20K's flash.
+the card drives nothing until BCLK runs (BUS.md §5). A bitstream that does
+that — every bus output gated by `kbus_alive` (with the 2026-10-25 power-up
+fix) — may live in a card's flash (user's decision 2026-10-25); anything
+else (probes, wire tests) stays SRAM-only.
 
 **Open questions.**
 1. What the 9K is for: sound card (MP3 in hardware is a large RTL job; a
@@ -949,6 +952,14 @@ pins), `doc/BUS.md` §5b/§9a;
   aborted (263 refused = host ring full, waited out) — the aborts are the
   host's unbuffered transmitter alone, which is direction 2's T_STALL
   hypothesis (its q. 1). Direction 4 step 1 is complete.
+- 2026-10-25 — **The 20K's flash now holds the Kronos machine** (user's
+  decision; `./build.sh --flash`, the passive wire-check image saved in
+  `~/dev/kronos-backups/2026-10-24-wirecheck-20k/`). Proven: after a
+  OneChipBook power cycle with the 20K's USB unplugged, the 20K had booted
+  Excelsior from slot power alone (`username:` waiting, `sys` login, `kbusd`
+  up as node 1, clean counters) — no reload. The card rule now allows a
+  kbus_alive-gated bitstream in flash; the handling routine drops the
+  reload step.
 
 ---
 

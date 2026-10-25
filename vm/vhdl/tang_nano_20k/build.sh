@@ -3,10 +3,12 @@
 #
 #   ./build.sh            # synthesise + place & route -> impl/pnr/kronos20k.fs
 #   ./build.sh --sram     # ...then load it to SRAM (lost on power-off)
+#   ./build.sh --flash    # ...then write it to the flash (boots with the host)
 #
-# There is deliberately NO --flash: the 20K's flash keeps only a passive image
-# (ROADMAP direction 4, rule for every card bitstream), because the module is
-# slot-powered on the OneChipBook's carrier and comes up before the host.
+# The module is slot-powered on the OneChipBook's carrier and comes up before
+# the host, so only a bitstream whose every bus output is gated by kbus_alive
+# may go into its flash (ROADMAP direction 4, rule for every card bitstream).
+# This one is; it has been in the flash since 2026-10-25.
 #
 # The cache is regenerated first (RAM_TOP_BLK 31 = the top level's default),
 # so it cannot drift from src/mk_datacache_dm.py's fix or from 5.0.
@@ -38,6 +40,10 @@ case "${1:-}" in
     --sram)
         openFPGALoader -b tangnano20k "$FS"
         echo "loaded to SRAM -- lost on power-off"
+        ;;
+    --flash)
+        openFPGALoader -b tangnano20k -f --verify "$FS"
+        echo "written to flash -- the 20K boots it with the host"
         ;;
     '')
         echo "built $FS   (./build.sh --sram to load it)"
