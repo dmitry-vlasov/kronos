@@ -61,8 +61,9 @@ how, 2026-09-07..13), `vm/vhdl/onechipbook_kronos/doc/ONECHIPBOOK_PINOUT.md`
 - The 9K runs a whole Excelsior machine on its own (branch
   `tang-nano-9k-psram`, 22,831 dhrystones). **So does the 20K since
   2026-10-25** (`vm/vhdl/tang_nano_20k/`, 7.75 MB in-package SDRAM, own SD
-  card with the December world, **22,935 dhrystones**, bus node built in but
-  not yet used from its OS); the 25K has no Kronos port yet.
+  card with the December world, **22,935 dhrystones**, its own `kbusd` as
+  bus node 1: **host ↔ 20K messages between two Excelsior machines, 0
+  wrong**); the 25K has no Kronos port yet.
 - The self-hosting C toolchain (pcc, ANSI front end) runs on the board and
   compiles Metamath; DOOM has not been compiled for Kronos yet.
 - **Handling rules for the board with the 20K inside** (learned from a night
@@ -425,6 +426,17 @@ what it gets) — no second Kronos core is on the bus yet.
 4. Reset and boot over the bus (§9): does a card boot from its own SD or
    receive SYSTEM.BOOT from the host? Card JTAG from the host (direction 5
    q. 3).
+5. **(From direction 4, 2026-10-25) The `:kbo0` form does not work, even as
+   `sys`:** `kbdtest` with its default `:kbo0`/`:kbi0` gets `87h` (bad_desc)
+   on every write, and `kbusd stat` (default `:kbo0`) gets an OK answer with
+   uncleared memory in it (`sent 204587 ...`, the same on host and 20K). Through
+   device nodes (`kbusd stat /usr1/c2/kbo0`, `kbdtest ... /usr1/c2/kbo0
+   /usr1/c2/kbi0`) both are right. Fix the defaults to the node paths, or
+   find why the `:` open yields a descriptor BIO calls bad.
+6. **(From direction 4) `kbdtest` stops draining when it exits**, so in a
+   two-machine run the faster side's last sends are refused (ring full). A
+   drain-until-quiet tail (e.g. poll until N idle polls in a row) would make
+   the symmetric run come out at 0 failures.
 
 **First steps, in order (from here).**
 1. **Next host bitstream:** T_STALL 64 → ~1024 BCLK for the host's
@@ -895,6 +907,18 @@ pins), `doc/BUS.md` §5b/§9a;
   lines on the console are tty1..8 answering not-ready, as on the
   OneChipBook. **Next = second half: `kbusd` on both machines, 20K ↔ host
   messages** (needs the host on its bus build and the 20K loaded after it).
+- 2026-10-25 — **First step DONE: two Excelsior machines talk over the bus.**
+  `kbusd` on both (host node 0 from `/usr1/c2`, 20K node 1 from its own
+  `/usr1/kb`, device nodes made with `mknode`), `kbdtest` on both at once
+  (20K: `kbdtest me=1 peer=0 n=1000 /usr1/kb/kbo0 /usr1/kb/kbi0 &`, host:
+  `kbdtest n=1000 /usr1/c2/kbo0 /usr1/c2/kbi0`): host → 20K 1000/1000 sent,
+  20K → host 732 sent; **every packet that arrived was right: 1009 + 732
+  good, 0 wrong, 0 dup.** The 268 failed 20K sends are flow control, not
+  errors: the host's ring was full (721 refusals) because each `kbdtest`
+  drains only between its own sends and not at all after it exits. Two
+  `kbusd` defects found for direction 2 (its open questions 5 and 6).
+  **Next = step 2 (GPU v1)**, or first a `kbdtest` drain mode for a 0-failure
+  symmetric run.
 
 ---
 
