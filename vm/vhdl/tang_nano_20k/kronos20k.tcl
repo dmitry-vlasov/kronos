@@ -30,6 +30,7 @@ foreach f {kbus_pkg kbus_arbiter kbus_engine kbus_sync kbus_dpram kbus_regs kbus
 }
 
 add_file -type vhdl src/sdram20k.vhdl
+add_file -type vhdl src/disk_report.vhdl
 add_file -type vhdl src/TangNano20K.vhdl
 
 add_file -type cst  tangnano20k.cst

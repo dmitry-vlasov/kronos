@@ -897,6 +897,23 @@ else (probes, wire tests) stays SRAM-only.
    stress test that needs no file transfer (console input flood while a
    program computes and checks), then a GHDL run of the 20K top with rxd
    traffic during a computation. Until fixed: no UART pushes to the 20K.
+   **Narrowed 2026-10-25 late:** (1) 120 KB of console input with rx3 NOT
+   writing (answer 'r' to every chunk): 30/30 rounds clean, no trap; `cp`
+   (write) then the same: clean; `cp` then `cat`: clean. Only a real rx3
+   transfer (write + bio.flush per chunk, between console bursts) leaves the
+   next disk-using task waiting for ever. (2) **The OS stays alive** — the 20K
+   answers pings over the bus all through the "hang". (3) **The disk hardware
+   is idle**: new `disk_report` (Ctrl-] on the console prints, from hardware:
+   `DSK c=06 r=0D b=0 e=0 w=00 i=00 o=0128 f=0007 ...` = controller D_IDLE,
+   reader idle, no error/watchdog/re-init, op count FROZEN) — the OS stops
+   issuing disk ops; a software wait, not a stuck controller. (4) The same
+   rx3 transfer + uncached `cat` on the HOST: fine. (5) CACHE=unified (the
+   9K's unified cache) does not even finish booting on the 20K, so that
+   bisection is void. Next: bisect the CPU clock (27 / 25.7 MHz), and look at
+   what XD.m / the disk cache wait on (the OS's CASH ASYNC writer).
+   **Also 2026-10-25 late: the 20K's serial link died completely** (no boot
+   text, no disk_report line; JTAG and the bus node fine; FTDI USB reset did
+   not help) — needs a power cycle of the 20K.
 3. Does the GPU expose a framebuffer window on the bus, a command queue, or
    both (direction 2 decides the transport, this direction the semantics).
 7. **IGD480 on the 20K? (2026-10-25)** The original Kronos bitmap display

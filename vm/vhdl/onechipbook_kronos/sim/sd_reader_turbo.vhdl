@@ -37,6 +37,7 @@ entity sd_reader is
         data_valid : out std_logic;
         ready      : out std_logic;
         error      : out std_logic;
+        dbg_state  : out std_logic_vector(4 downto 0);   -- the real reader's state number; 0 here
         sd_clk     : out std_logic;
         sd_cs      : out std_logic;
         sd_mosi    : out std_logic;
@@ -136,4 +137,5 @@ begin
             end if;
         end if;
     end process;
+    dbg_state <= (others => '0');
 end architecture turbo;

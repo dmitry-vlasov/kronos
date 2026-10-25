@@ -19,7 +19,14 @@ cd "$(dirname "$0")"
 GW=${GW_SH:-$HOME/Downloads/Gowin_V1.9.9.03_Education_linux/IDE/bin/gw_sh}
 FS=impl/pnr/kronos20k.fs
 
-python3 src/mk_datacache_split.py 31 src/DataCacheFM_split.vhdl
+# CACHE=unified builds the 9K's shipped UNIFIED direct-mapped cache instead of the
+# split I/D one (same entity, same file name, so the tcl is unchanged) -- a
+# bisection knob for the 20K's hang after rx3 transfers (ROADMAP dir 4 q. 6).
+if [ "${CACHE:-split}" = unified ]; then
+    python3 src/mk_datacache_dm.py 31 src/DataCacheFM_split.vhdl
+else
+    python3 src/mk_datacache_split.py 31 src/DataCacheFM_split.vhdl
+fi
 rm -f "$FS"
 LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libfreetype.so.6 "$GW" kronos20k.tcl > build.log 2>&1 || true
 if [ ! -f "$FS" ]; then

@@ -69,6 +69,7 @@ entity sd_reader is
         data_valid : out std_logic;                      -- 1-cycle strobe per byte (512/sector)
         ready      : out std_logic;                      -- init done, idle, accepts rd_req
         error      : out std_logic;                      -- init or read failed (sticky)
+        dbg_state : out std_logic_vector(4 downto 0);  -- state_t'pos, for on-chip reports (may be left open)
         sd_clk     : out std_logic;
         sd_cs      : out std_logic;
         sd_mosi    : out std_logic;
@@ -554,4 +555,5 @@ begin
         end if;
     end process;
 
+    dbg_state <= std_logic_vector(to_unsigned(state_t'pos(state), 5));
 end rtl;

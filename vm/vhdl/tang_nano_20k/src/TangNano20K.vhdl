@@ -142,6 +142,12 @@ architecture Behaviour of TangNano20K is
     signal dma_stb, dma_we, dma_ack : std_logic;
     signal boot_done, boot_fail, disk_busy : std_logic;
     signal disk_dbg : std_logic_vector(1 downto 0);
+    signal dd_st, dd_rst : std_logic_vector(4 downto 0);
+    signal dd_ops, dd_fail : std_logic_vector(15 downto 0);
+    signal dd_wdn, dd_rrs : std_logic_vector(7 downto 0);
+    signal dd_lba : std_logic_vector(31 downto 0);
+    signal rep_byte : std_logic_vector(7 downto 0);
+    signal rep_stb : std_logic;
     -- LATCHED, because the events are one-clock strobes a lamp cannot show
     -- (the 9K's invisible-LED lesson)
     signal tx_seen, disk_seen : std_logic := '0';
@@ -385,7 +391,9 @@ begin
             dma_adr => dma_adr, dma_dat => dma_dat, dma_stb => dma_stb,
             dma_we => dma_we, dma_ack => dma_ack,
             boot_done => boot_done, boot_fail => boot_fail, busy_o => disk_busy,
-            dbg_o => disk_dbg,
+            dbg_o => disk_dbg, dbg_st => dd_st, dbg_rst => dd_rst,
+            dbg_ops => dd_ops, dbg_fail => dd_fail, dbg_wdn => dd_wdn,
+            dbg_rrs => dd_rrs, dbg_lba => dd_lba,
             sd_clk => sd_clk, sd_cs => sd_cs, sd_mosi => sd_mosi, sd_miso => sd_miso);
 
     -- ------------------------------------------------ interprocessor bus
@@ -459,9 +467,20 @@ begin
             reg_we => cpu_we,
             rx_irq => dl11_rx_irq, tx_irq => dl11_tx_irq,
             uart_txd => uart_txd, uart_rxd => uart_rxd,
+            tx_inj => rep_byte, tx_inj_stb => rep_stb,
             tx_idle => dl11_tx_idle, tx_inj_ack => dl11_tx_ack,
             tx_byte => dl11_tx_byte, tx_strobe => dl11_tx_stb,
             dbg_rx_ien => dl11_rx_ien, dbg_rbuf_rd => dl11_rbuf_rd);
+
+    -- Ctrl-] on the console prints the disk path's state, no CPU involved
+    -- (src/disk_report.vhdl; for the hang after rx3 transfers, 2026-10-25)
+    dreport : entity work.disk_report
+        generic map (BAUD_DIV => BAUD_DIV)
+        port map (clk => clk, reset => reset, rxd => uart_rxd,
+                  st => dd_st, rst => dd_rst, busy => disk_busy, err => disk_dbg(0),
+                  wdn => dd_wdn, rrs => dd_rrs, ops => dd_ops, fail => dd_fail, lba => dd_lba,
+                  tx_ready => dl11_tx_idle, tx_ack => dl11_tx_ack, cpu_busy => dl11_stb,
+                  tx_byte => rep_byte, tx_stb => rep_stb);
 
     -- ------------------------------------------------ LEDs (active low)
     diag : process (clk)

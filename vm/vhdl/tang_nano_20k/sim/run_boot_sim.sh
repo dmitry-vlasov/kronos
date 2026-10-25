@@ -51,11 +51,11 @@ K=../../kbus/rtl
 $G -a $STD  $W $K/kbus_pkg.vhdl $K/kbus_arbiter.vhdl $K/kbus_engine.vhdl $K/kbus_sync.vhdl \
                  $K/kbus_dpram.vhdl $K/kbus_regs.vhdl $K/kbus_node.vhdl $K/kbus_alive.vhdl \
                  $K/kbus_exerciser.vhdl $K/kbus_bench_report.vhdl $K/kbus_bench_top.vhdl
-$G -a $STD  $W ../src/TangNano20K.vhdl tb_kronos20k.vhdl
+$G -a $STD  $W ../src/disk_report.vhdl ../src/TangNano20K.vhdl tb_kronos20k.vhdl
 case $G in
     ghdl|ghdl-mcode) $G -e $STD $W tb_kronos20k; RUN="$G -r $STD $W tb_kronos20k" ;;
     *)               $G -e $STD $W -o $WB/tb_kronos20k tb_kronos20k; RUN="$WB/tb_kronos20k --max-stack-alloc=0"; ulimit -s unlimited ;;
 esac
 echo "-- run $STOP, RAM_TOP_BLK=$BLK --"
-$RUN -gRAM_TOP_BLK=$BLK ${HOST:+-gWITH_HOST=true} $STOP 2>&1 \
+$RUN -gRAM_TOP_BLK=$BLK ${HOST:+-gWITH_HOST=true} ${DSK_AT:+-gDSK_AT_MS=$DSK_AT} $STOP 2>&1 \
     | grep --line-buffered -aE "CONSOLE|HB |PROTOCOL|DEADBUS|failure|error" | head -400

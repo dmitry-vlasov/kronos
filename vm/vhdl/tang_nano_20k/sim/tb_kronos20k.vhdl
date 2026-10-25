@@ -18,7 +18,8 @@ use ieee.numeric_std.all;
 -- boot must look exactly as without it. Without WITH_HOST, BCLK stays low and
 -- the node must keep every pin high-Z (checked at the end).
 entity tb_kronos20k is
-    generic (RAM_TOP_BLK : integer := 2; WITH_HOST : boolean := false);
+    generic (RAM_TOP_BLK : integer := 2; WITH_HOST : boolean := false;
+             DSK_AT_MS : integer := 0);   -- > 0: send Ctrl-] then (disk_report)
 end tb_kronos20k;
 
 architecture tb of tb_kronos20k is
@@ -42,7 +43,20 @@ begin
     bclk <= 'H'; frame_n <= 'H'; vld_n <= 'H'; rdy_n <= 'H';
     bd <= (others => 'H'); req_n <= (others => 'H'); gnt_n <= (others => 'H');
     clk27 <= not clk27 after 18.5 ns;
-    rxd   <= '1';
+    -- the console input: idle, or one Ctrl-] at DSK_AT_MS (disk_report's trigger)
+    rx_drv : process
+        constant bt : time := 17361 ns;   -- 57600 baud
+        constant c  : std_logic_vector(7 downto 0) := x"1D";
+    begin
+        rxd <= '1';
+        if DSK_AT_MS > 0 then
+            wait for DSK_AT_MS * 1 ms;
+            rxd <= '0'; wait for bt;                       -- start
+            for i in 0 to 7 loop rxd <= c(i); wait for bt; end loop;
+            rxd <= '1';                                    -- stop
+        end if;
+        wait;
+    end process;
 
     dut : entity work.TangNano20K
         generic map (BOOT_DELAY_S => 0, RAM_TOP_BLK => RAM_TOP_BLK)

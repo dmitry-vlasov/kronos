@@ -107,6 +107,16 @@ entity sd_disk_controller is
         -- debug (may be left open): 0 = the SD reader's error, live;
         -- 1 = the watchdog has fired at least once (latched until reset)
         dbg_o     : out std_logic_vector(1 downto 0);
+        -- for an on-chip report (may be left open): this FSM's and the reader's
+        -- state numbers, ops started / ended in error, watchdog firings,
+        -- reader re-inits, and the last LBA given to the reader
+        dbg_st    : out std_logic_vector(4 downto 0);
+        dbg_rst   : out std_logic_vector(4 downto 0);
+        dbg_ops   : out std_logic_vector(15 downto 0);
+        dbg_fail  : out std_logic_vector(15 downto 0);
+        dbg_wdn   : out std_logic_vector(7 downto 0);
+        dbg_rrs   : out std_logic_vector(7 downto 0);
+        dbg_lba   : out std_logic_vector(31 downto 0);
         -- SD card SPI
         sd_clk    : out std_logic;
         sd_cs     : out std_logic;
@@ -217,6 +227,10 @@ architecture rtl of sd_disk_controller is
     constant WDOG_MAX : integer := WDOG_CYCLES;
     signal wdog      : integer range 0 to WDOG_MAX := 0;
     signal wdog_hit  : std_logic := '0';
+    signal c_ops, c_fail : unsigned(15 downto 0) := (others => '0');
+    signal c_wdn, c_rrs  : unsigned(7 downto 0) := (others => '0');
+    signal busy_q        : std_logic := '0';
+    signal rdr_state     : std_logic_vector(4 downto 0);
     signal wr_active : std_logic := '0';
     signal tsel      : integer range 0 to 5 := 0;   -- gettime word index
 
@@ -292,6 +306,7 @@ begin
     sd : entity work.sd_reader
         generic map (CLK_DIV => CLK_DIV)
         port map (clk => clk, reset => rdr_reset, rd_req => rd_req, lba => lba,
+                  dbg_state => rdr_state,
                   data => s_data, data_valid => s_dvalid, ready => s_ready, error => s_error,
                   wr_req => wr_req, wr_data => wsh(7 downto 0), wr_next => wr_next_i,
             -- hold the card's clock while we are still waiting on the CPU
@@ -302,6 +317,31 @@ begin
     boot_fail <= boot_fail_r;
     busy_o    <= r_busy;
     dbg_o     <= wdog_hit & s_error;
+    dbg_st    <= std_logic_vector(to_unsigned(st_t'pos(st), 5));
+    dbg_rst   <= rdr_state;
+    dbg_ops   <= std_logic_vector(c_ops);
+    dbg_fail  <= std_logic_vector(c_fail);
+    dbg_wdn   <= std_logic_vector(c_wdn);
+    dbg_rrs   <= std_logic_vector(c_rrs);
+    dbg_lba   <= lba;
+
+    -- the counters: an op starts on busy rising and ends on busy falling, when
+    -- r_result already holds its verdict (both are set in the same cycle)
+    process (clk)
+    begin
+        if rising_edge(clk) then
+            busy_q <= r_busy;
+            if reset = '1' then
+                c_ops <= (others => '0'); c_fail <= (others => '0');
+                c_wdn <= (others => '0'); c_rrs <= (others => '0');
+            else
+                if r_busy = '1' and busy_q = '0' then c_ops <= c_ops + 1; end if;
+                if r_busy = '0' and busy_q = '1' and r_result = '0' then c_fail <= c_fail + 1; end if;
+                if r_busy = '1' and wdog = WDOG_MAX and c_wdn /= 255 then c_wdn <= c_wdn + 1; end if;
+                if rdr_clear = '1' and c_rrs /= 255 then c_rrs <= c_rrs + 1; end if;
+            end if;
+        end if;
+    end process;
 
     dma_stb <= dma_pend;
     dma_we  <= '1';
