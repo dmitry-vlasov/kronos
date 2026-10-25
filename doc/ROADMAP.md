@@ -416,7 +416,9 @@ what it gets) — no second Kronos core is on the bus yet.
   Blaster); ask before anything that needs hands.
 
 **Open questions.**
-1. **Residual aborts** (~2 % of first tries on small packets, ~7 % on full
+1. ~~**Residual aborts**~~ — ANSWERED 2026-10-25: the stall (T_STALL 64 was
+   too short for the unbuffered host TX); at 1024 they are gone. Was:
+   **Residual aborts** (~2 % of first tries on small packets, ~7 % on full
    255-word ones; all recovered by the retry, all of reason ABORTED): a
    transmitter stall (the unbuffered host TX gives each payload word only
    64 BCLK) or a grant glitch? Today's registers cannot tell them apart.
@@ -443,6 +445,13 @@ what it gets) — no second Kronos core is on the bus yet.
    that way now). Reproduced in vm/int with a 30-line driver + client; the
    park wait and the interrupt coroutine were ruled out the same way. Root
    cause in BIO's `_spec` path is OPEN (an OS-library bug — direction 5).
+7. **CRC errors host -> card (2026-10-25, after the aborts were gone):** 15
+   per 800 full 255-word packets at the 20K, 0 in the other direction, all
+   NAKed and retried. Suspects: the deferred 47 Ω series resistors of §5b
+   (reflections on the host's outgoing BD lines), BCLK-to-data skew at the
+   card. Next: a long one-way host -> 20K bulk run to get a rate, then try
+   the series resistors (or a slower BCLK as a control) — direction 3 owns
+   the carrier.
 6. ~~`kbdtest` stops draining when it exits~~ — FIXED 2026-10-25: drain until
    q idle polls, `tx`/`rx` modes for a two-process two-way run, and kbusd
    waits out refusals (receiver ring full) for ~1 s before using its TRIES.
@@ -764,6 +773,21 @@ what it gets) — no second Kronos core is on the bus yet.
   OK"); `vm/vhdl/kbus/kronos/build_kronos.sh` compiles in the emulator and
   refuses missing/empty outputs. (The host's ERRCNT counters are 4 bits
   wide, CNT_W => 4: `0F` = saturated.)
+- 2026-10-25 — **Step 1 DONE on silicon: T_STALL 64 -> 1024 BCLK and the
+  abort reason (register 9 TXABT, ID version 2).** Engine: every ABORT
+  records its cause (no word from the producer / receiver held RDY# / grant
+  withdrawn / cancelled) and the unsent words; regs latch it (both paths);
+  kbusd counts it, `kbusd stat` prints it. Sim: new R12 checks a producer
+  stall and a cancel; S11/S12 sized from T_STALL; the "never gives up"
+  mutant had silently stopped being one (its 1000 was now under the limit)
+  — fixed; `run_kbus.sh` all as expected. Host 11,279 LE (94 %), 28.23 MHz;
+  the 20K got the same engine (flash). **Result, host <-> 20K bulk two-way,
+  800 full packets each way: host ABORTED tries 386 -> 0** (0 of every
+  cause), 800/800 both ways, 0 wrong. **Now visible: 15 CRC errors at the
+  20K on packets FROM the host (NAK + retry, all recovered), 0 the other
+  way** — ~1 in 50 full packets, ~2e-5 per byte, host -> card only: signal
+  integrity on the host's outgoing lines (open question 7). Images:
+  `~/dev/kronos-backups/2026-10-25-kbus2-txabt/`.
 
 ---
 
