@@ -1,0 +1,41 @@
+ECHO='TBI'
+.BASE='0'
+BIN='. /bin /usr/bin'
+ETC='. /etc /usr/etc'
+TTY='/dev/tty0'
+FNT='. /fnt'
+KEY='/dev/key0'
+SCR='/dev/scr0'
+SHELL='shell'
+CPD='/dev/mou0'
+STK='1'
+mxCPU=2
+/ipr/LEXICON err /etc/SYSERR.ENG /etc/SYSERR.RUS
+/ipr/TT2ANSI 1 177570b 70b
+/ipr/TT2ANSI 2 177600b 100b
+/ipr/TT2ANSI 3 177610b 110b
+/ipr/TT2ANSI 4 177620b 120b
+/ipr/TT2ANSI 5 177630b 130b
+/ipr/TT2ANSI 6 177640b 140b
+/ipr/TT2ANSI 7 177650b 150b
+/ipr/TT2ANSI 8 177660b 160b
+
+/ipr/MOUSEqq 0 177670b 170b
+
+/ipr/IGD480
+MSG='/dev/ENGLISH'
+CMASK='--++++-+---'
+STK='10'
+mou /usr1 /dev/xd2
+human -i
+/usr1/rc
+STK='1'
+{TTY=/dev/tty0 KEY=/dev/key0} login &
+{TTY=/dev/tty1 KEY=/dev/key1} login &
+{TTY=/dev/tty2 KEY=/dev/key2} login &
+{TTY=/dev/tty3 KEY=/dev/key3} login &
+{TTY=/dev/tty4 KEY=/dev/key4} login &
+{TTY=/dev/tty5 KEY=/dev/key5} login &
+{TTY=/dev/tty6 KEY=/dev/key6} login &
+{TTY=/dev/tty7 KEY=/dev/key7} login &
+{TTY=/dev/tty8 KEY=/dev/key8} login &

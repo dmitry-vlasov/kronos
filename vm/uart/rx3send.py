@@ -59,6 +59,8 @@ while pos < len(CONTENT):
         time.sleep(0.25)          # let the board reach key.read
         blast(chunk)
         m = wait_re(r"cs (-?\d+)\r?\n", 30, mark)   # \r?: console lines end CR LF
+        if os.environ.get("DEBUG"):        # DEBUG=1: show what the board answered
+            print("CS-REPLY:", repr(bytes(buf[mark:])[-200:]), "want", want, flush=True)
         mark = len(buf)
         if m and int(m.group(1)) == want:
             os.write(fd, b"k"); break
@@ -69,7 +71,9 @@ while pos < len(CONTENT):
                   % (pos, tries, got, want)); os.close(fd); sys.exit(1)
         os.write(fd, b"r")
         if not wait_re(r"go", 30, mark):     # board re-announces the chunk
-            print("ERR: no 'go' after retry at pos %d" % pos); os.close(fd); sys.exit(1)
+            print("ERR: no 'go' after retry at pos %d" % pos)
+        if os.environ.get("DEBUG"): print("BOARD:", repr(bytes(buf[-600:])))
+        os.close(fd); sys.exit(1)
         mark = len(buf)
     pos += len(chunk); nchunk += 1
     if nchunk % 10 == 0:

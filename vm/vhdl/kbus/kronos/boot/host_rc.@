@@ -1,0 +1,4 @@
+cd /usr1/c
+sleeptime 0
+cd /
+/usr1/c2/kbusd &

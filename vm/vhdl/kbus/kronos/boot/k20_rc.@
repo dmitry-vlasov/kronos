@@ -1,0 +1,4 @@
+/usr1/kb/kbusd &
+delay 2
+/usr1/kb/kbnet
+/usr1/kb/pingd -q &
