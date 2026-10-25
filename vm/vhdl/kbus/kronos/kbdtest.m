@@ -125,6 +125,7 @@ BEGIN
     bio.open(fo, ":kbo0", "w"); bio.check_io(TRUE);
     bio.open(fi, ":kbi0", "r"); bio.check_io(TRUE)
   END;
+  bio.check_io(FALSE);              (* a refused send is counted, not fatal *)
   FOR i := 0 TO 15 DO lastseq[i] := -1 END;
   sent := 0; sfail := 0; got := 0; wrong := 0; dup := 0;
   bseq := 0;
