@@ -1010,8 +1010,9 @@ as peers: a GPU device (framebuffer/blit/palette/flip), a sound device
 that have none, and the tools to flash a card's bitstream from the Kronos
 itself.
 
-**Where we are (2026-10-25).** **The bus driver exists and works on the
-board**: `kbusd` (`vm/vhdl/kbus/kronos/kbusd.m`, a user-space driver started
+**Where we are (2026-10-25).** **IP runs over the bus** (step 2, log):
+ping both ways between the OneChipBook and the 20K. **The bus driver exists
+and works on the board**: `kbusd` (`vm/vhdl/kbus/kronos/kbusd.m`, a user-space driver started
 with `kbusd &`, not yet a kernel module) registers `kbo0` (write = send to
 the node/channel in word 0; one write is split into 255-word packets) and
 `kbi0` (read = next received message, header + payload; READY / WAIT work),
@@ -1059,6 +1060,21 @@ README, build_kronos.sh), `excelsior/src/sys/{os,net}/`, `doc/sys1..sys4.doc`,
 - 2026-10-25 — `kbusd` + `kbdtest` written and proven on the board (in
   direction 2's work; details in its log): devices kbo0/kbi0, bulk writes,
   interrupt-driven receive, counters; 0 failed messages.
+- 2026-10-25 (night) — **Step 2 DONE on silicon: IP over the bus between two
+  Excelsior machines.** `kbusd` is also the netdrv link `kb0` (NETslip's
+  structure; one IP frame <= 576 bytes = one packet on channel 1; its own
+  ring, dropped not refused when full; node from the IP destination,
+  10.0.0.(N+1)); `kbnet` binds ip (a card = 10.0.0.(N+1), every other net via
+  the host; a host that already has an address gets kb0 as its gateway to
+  net 10); `pingd` answers ICMP echo (ip has no ICMP). After a reboot:
+  host `kbusd & ; kbnet ; pingd &`, 20K `kbusd & ; kbnet` -> **`ipping
+  10.0.0.1 n=10` on the 20K: 10/10; `ipping 10.0.0.2 n=10` on the host
+  (pingd on the 20K): 10/10.** Lessons: an ICMP owner that dies without
+  ip.remove makes ip call freed code and kills kbusd's input process (pingd
+  now removes itself; `pingd -f` takes over a stale owner); ip cannot
+  unbind a link, so IP needs a reboot after a kbusd restart. Not yet: the
+  host as a GATEWAY (net + kbnet with WiFi up) and forwarding the 20K's
+  traffic to the internet (ip.m does not forward), UDP/TCP between the two.
 
 ---
 
