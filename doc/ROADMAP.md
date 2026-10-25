@@ -937,6 +937,12 @@ else (probes, wire tests) stays SRAM-only.
      dhrystones) of rx3-transfer + cat; then look at what the loader /
      osFiles wait on after a task that used Keyboard exits (rx3 =
      key.ready/key.wait/key.read).
+   * Tools for it (in the repo): `vm/uart/rxstress.py` (no-write console
+     stress, ends rx3 with ^C), `vm/uart/rx3send.py` with DEBUG=1 (shows the
+     board's replies), Ctrl-] on the 20K console (`sercmd.py "\x1d"`) =
+     hardware disk report, `build.sh CLK_MHZ=27 | CACHE_TOP=0`; reproducer =
+     a 120 KB rx3 transfer (CONTENT_FILE of random hex, GAP=0.0006) then
+     `cat /usr1/kb/kbnet.m`. A wedged 20K UART needs a power cycle.
 3. Does the GPU expose a framebuffer window on the bus, a command queue, or
    both (direction 2 decides the transport, this direction the semantics).
 7. **IGD480 on the 20K? (2026-10-25)** The original Kronos bitmap display
