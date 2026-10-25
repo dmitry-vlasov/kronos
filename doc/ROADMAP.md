@@ -957,7 +957,9 @@ pins), `doc/BUS.md` §5b/§9a;
   `~/dev/kronos-backups/2026-10-24-wirecheck-20k/`). Proven: after a
   OneChipBook power cycle with the 20K's USB unplugged, the 20K had booted
   Excelsior from slot power alone (`username:` waiting, `sys` login, `kbusd`
-  up as node 1, clean counters) — no reload. The card rule now allows a
+  up as node 1, clean counters) — no reload — and then the two-way run
+  against the host (`rx &` + `tx`, 1000 each way) came out 1000/1000 both
+  ways, 0 failed / wrong / dup. The card rule now allows a
   kbus_alive-gated bitstream in flash; the handling routine drops the
   reload step.
 
