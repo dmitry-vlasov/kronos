@@ -37,15 +37,34 @@ WITH_PERF and WITH_PANIC are off in that build.
 
 ## kbusd -- the driver (2026-10-25)
 
-`kbusd &` registers `kbo0` (send) and `kbi0` (receive), takes interrupt line 3
-(vector 13h) and arms the node's receive interrupt; `kill <task>` stops it
-cleanly (CTL cleared, vector restored). Message format and bulk writes: the
-header comment of `kbusd.m`. `kbusd stat [KBO0]`: registers, counters, and the
-failed transmit tries by reason. Device nodes: `mknode kbo0 kbo0`,
-`mknode kbi0 kbi0`. `kbdtest [n=N] [bulk] KBO0 KBI0` exercises it through
-BIO only. Measured on the board: plain 1000 messages and bulk 200 x 8
+`kbusd &` registers `kbo0` (send) and `kbi0` (receive), makes the device
+nodes `/dev/kbo0` and `/dev/kbi0` if they are missing (as the superuser, once
+per system disk), takes interrupt line 3 (vector 13h) and arms the node's
+receive interrupt; `kill <task>` stops it cleanly (CTL cleared, vector
+restored). Message format and bulk writes: the header comment of `kbusd.m`.
+`kbusd stat [KBO0]`: registers, counters, and the failed transmit tries by
+reason. `kbdtest [n=N] [me=N] [peer=N] [bulk] [tx|rx] [KBO0 KBI0]` exercises
+it through BIO only; every path defaults to `/dev/kbo0` / `/dev/kbi0`.
+
+**Never open the devices as `:kbo0` / `:kbi0`.** BIO's `:` open succeeds but
+every write then fails with 87h (bad_desc), CONTROL answers OK with garbage,
+and the open leaves a reference behind that keeps the driver's task from
+ever being removed: `kill` leaves it in `stop`, still holding the names, and
+only a reboot frees them (a new `kbusd` fails with 8Dh). Reproduced in vm/int
+with a 30-line driver and client (2026-10-25); through a device node the
+same driver writes and dies cleanly. The fault is in BIO's `_spec` path,
+not in kbusd.
+
+A refusal (the receiver's ring of 8 messages is full) is flow control: the
+sender waits it out for up to ~1 s (BUSY tries) before the 8 TRIES kept for
+real failures are used. Still, one process cannot read while it is inside a
+write, so two machines that each send and receive in one process can refuse
+each other; for a two-way run use `kbdtest rx &` plus `kbdtest tx` on each.
+
+Measured on the board: plain 1000 messages and bulk 200 x 8
 full packets, 0 failed / wrong / dup; aborted first tries ~2 % (plain) and
-~7 % (255-word packets), all recovered by the retry.
+~7 % (255-word packets), all recovered by the retry. Host <-> Tang Nano 20K
+(two Excelsior machines, 2026-10-25): 1009 + 732 received good, 0 wrong.
 
 Build with `build_kronos.sh OUTDIR kbusd.m kbdtest.m` (it refuses an empty
 or missing .cod). Two traps found on the way: `lowLevel.move`'s code is cold

@@ -37,11 +37,15 @@ MODULE kbusd; (* the interprocessor bus as two Excelsior devices -- 2026-10-25 *
    waits only 64 BCLK (~5 us) for each word, so the payload goes into the
    window with ONE block move, with interrupts off for that move.
 
-   Device nodes: `mknode /dev/kbo0 kbo0` and `mknode /dev/kbi0 kbi0` (or open
-   ":kbo0" / ":kbi0" as the superuser).
+   A refusal (the receiver's ring is full) is flow control, not an error: it
+   is retried for up to BUSY tries (~1 s) before the TRIES budget is touched.
+   Device nodes: kbusd makes /dev/kbo0 and /dev/kbi0 itself when they are
+   missing (that needs the superuser once per system disk; by hand:
+   `mknode /dev/kbo0 kbo0`, `mknode /dev/kbi0 kbi0`). Use the nodes: the
+   ":kbo0" form fails (2026-10-25: 87h on every write, garbage from CONTROL).
    `kbusd stat [KBO0]` prints the node's registers and the driver's counters
-   (KBO0 = a path to the kbo0 node, default ":kbo0"): sent, retries, given up,
-   received, duplicates, ring full, and the failed tries by reason.
+   (KBO0 = a path to the kbo0 node, default /dev/kbo0): sent, retries, given
+   up, received, duplicates, ring full, and the failed tries by reason.
    Options for measurements: -n leaves interrupts on during a send, -c skips
    the warm-up before each header (see `packet`).                           *)
 
@@ -65,6 +69,7 @@ CONST ID = 0E0h; STAT = 0E1h; CTL = 0E2h; ACK = 0E3h; CHMASK = 0E4h;
       VECTOR = 13h * 2;                        (* interrupt line 3 -> Ipt 13h *)
       NSLOT = 8;
       TRIES = 8;
+      BUSY = 1000;                             (* refusals waited out, ~1 ms each *)
 
 VAR win  : ADDRESS;                            (* the data window, 7F4000h *)
     me   : INTEGER;                            (* this node's number *)
@@ -167,9 +172,10 @@ END in_doio;
 
 (* one packet of n words from tbuf; TRUE when acknowledged *)
 PROCEDURE packet(hdr,n: INTEGER): BOOLEAN;
-  VAR try,st,guard,res: INTEGER; m: BITSET;
+  VAR try,busy,st,guard,res: INTEGER; m: BITSET;
 BEGIN
-  FOR try := 1 TO TRIES DO
+  try := 1; busy := 0;
+  WHILE try <= TRIES DO
     guard := 0;
     WHILE bit(inp(STAT),0) & (guard < 100000) DO INC(guard) END;   (* TX_BUSY *)
     IF guard >= 100000 THEN INC(why[4]) END;
@@ -201,7 +207,13 @@ BEGIN
     IF bit(st,1) & (res = 0) THEN INC(txn); RETURN TRUE END;
     IF NOT bit(st,1) THEN INC(why[0]) ELSE INC(why[res]) END;
     INC(txretry);
-    guard := 0; WHILE guard < 200 * try DO INC(guard) END        (* back off *)
+    IF bit(st,1) & (res = 1) & (busy < BUSY) THEN
+      (* refused: the receiver's ring is full -- wait for its reader *)
+      INC(busy); guard := 0; WHILE guard < 2000 DO INC(guard) END
+    ELSE
+      guard := 0; WHILE guard < 200 * try DO INC(guard) END;     (* back off *)
+      INC(try)
+    END
   END;
   INC(txfail);
   RETURN FALSE
@@ -282,7 +294,7 @@ PROCEDURE stat;
 BEGIN
   std.print('kbusd: id %$4h  stat %$8h  errcnt %$8h\n',
             inp(ID) MOD 10000h, inp(STAT), inp(ERRCNT));
-  IF HIGH(arg.words) >= 1 THEN bio.open(f, arg.words[1], "w") ELSE bio.open(f, ":kbo0", "w") END;
+  IF HIGH(arg.words) >= 1 THEN bio.open(f, arg.words[1], "w") ELSE bio.open(f, "/dev/kbo0", "w") END;
   IF NOT bio.done THEN std.print('kbusd: no driver to ask (%s)\n', bio.ename); RETURN END;
   r.op := req.CONTROL + 256; r.buf := SYSTEM.ADR(c); r.pos := 0; r.len := 24;
   bio.doio(f, r);
@@ -299,6 +311,16 @@ BEGIN
   END;
   bio.close(f)
 END stat;
+
+PROCEDURE node(path,dev: ARRAY OF CHAR);       (* make the device node if missing *)
+BEGIN
+  bio.check_io(FALSE);
+  bio.mknode(path, dev);
+  IF NOT bio.done & (bio.error # err.duplicate) THEN
+    std.print('kbusd: cannot make %s (error %h) -- mknode %s %s as the superuser\n',
+              path, bio.error, path, dev)
+  END
+END node;
 
 VAR i: INTEGER; m: BITSET; a: ADDRESS;
 
@@ -323,6 +345,7 @@ BEGIN
   IF i # err.ok THEN std.print('kbusd: kbo0: error %h (already running?)\n', i); HALT(i) END;
   i := fs.define_driver("kbi0", "", 0, fs.spec, in_doio);
   IF i # err.ok THEN std.print('kbusd: kbi0: error %h\n', i); HALT(i) END;
+  node("/dev/kbo0", "kbo0"); node("/dev/kbi0", "kbi0");
 
   m := di();
     os.new_process(interrupt, SYSTEM.ADR(wsp), SIZE(wsp), driver);

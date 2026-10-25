@@ -431,12 +431,17 @@ what it gets) — no second Kronos core is on the bus yet.
    on every write, and `kbusd stat` (default `:kbo0`) gets an OK answer with
    uncleared memory in it (`sent 204587 ...`, the same on host and 20K). Through
    device nodes (`kbusd stat /usr1/c2/kbo0`, `kbdtest ... /usr1/c2/kbo0
-   /usr1/c2/kbi0`) both are right. Fix the defaults to the node paths, or
-   find why the `:` open yields a descriptor BIO calls bad.
-6. **(From direction 4) `kbdtest` stops draining when it exits**, so in a
-   two-machine run the faster side's last sends are refused (ring full). A
-   drain-until-quiet tail (e.g. poll until N idle polls in a row) would make
-   the symmetric run come out at 0 failures.
+   /usr1/c2/kbi0`) both are right. **DEFAULTS FIXED 2026-10-25** (kbusd
+   makes `/dev/kbo0`, `/dev/kbi0`; stat and kbdtest default to them).
+   **Worse than it looked:** a `:` open also leaks a reference that keeps the
+   driver task from being removed — `kill` leaves it `stop` for ever, holding
+   kbo0/kbi0, so a new kbusd fails 8Dh until a reboot (host task 28 is stuck
+   that way now). Reproduced in vm/int with a 30-line driver + client; the
+   park wait and the interrupt coroutine were ruled out the same way. Root
+   cause in BIO's `_spec` path is OPEN (an OS-library bug — direction 5).
+6. ~~`kbdtest` stops draining when it exits~~ — FIXED 2026-10-25: drain until
+   q idle polls, `tx`/`rx` modes for a two-process two-way run, and kbusd
+   waits out refusals (receiver ring full) for ~1 s before using its TRIES.
 
 **First steps, in order (from here).**
 1. **Next host bitstream:** T_STALL 64 → ~1024 BCLK for the host's
@@ -919,6 +924,16 @@ pins), `doc/BUS.md` §5b/§9a;
   `kbusd` defects found for direction 2 (its open questions 5 and 6).
   **Next = step 2 (GPU v1)**, or first a `kbdtest` drain mode for a 0-failure
   symmetric run.
+- 2026-10-25 — **The user chose: fix the `:kbo0` defaults and the rest first.**
+  kbusd makes `/dev/kbo0`/`/dev/kbi0` itself; stat/kbdtest default to them;
+  kbdtest stops on an open that fails, drains until quiet, has `tx`/`rx`
+  modes; kbusd waits out refusals (~1 s, BUSY) before its 8 TRIES. Found:
+  the `:` open also makes the driver task unkillable (vm/int repro;
+  direction 2 q. 5). New binaries: host `/usr1/c2` (pushed, csum 6716 /
+  5801 checked) — but the old kbusd there is stuck in `stop` until a host
+  reboot; 20K = new k20 volume `xd2-v2-kbusd-devnodes.dsk` (backups dir) to
+  be written over the card's partition 3. Waiting for: card swap + host
+  power cycle, then the two-way `rx &`/`tx` run and a kill/restart test.
 
 ---
 

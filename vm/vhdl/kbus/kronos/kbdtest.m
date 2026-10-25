@@ -1,9 +1,8 @@
 MODULE kbdtest; (* the bus through kbusd's devices, against the 20K's exerciser *)
 
-(*   kbdtest [n=COUNT] [me=N] [peer=N] [bulk] [OUT IN]
-                                         default OUT = ":kbo0", IN = ":kbi0"
-     (the ":name" form needs the superuser; otherwise make device nodes:
-      mknode /usr1/c2/kbo0 kbo0; mknode /usr1/c2/kbi0 kbi0)
+(*   kbdtest [n=COUNT] [me=N] [peer=N] [q=POLLS] [bulk] [tx|rx] [OUT IN]
+                                 default OUT = /dev/kbo0, IN = /dev/kbi0
+     (kbusd makes those nodes; a path that does not open stops the test)
    Sends COUNT messages to node 1 with kbus_pattern payloads (lengths 0..63,
    channels 16..31, its own SEQ numbers), reads and checks every message that
    arrives in between, and prints the totals. Needs kbusd running.
@@ -12,7 +11,13 @@ MODULE kbdtest; (* the bus through kbusd's devices, against the 20K's exerciser 
    me/peer (default 0 and 1): this node's number and the destination. The
    test is symmetric -- two Kronos machines each run it with the numbers
    swapped (host: kbdtest; the 20K card: kbdtest me=1 peer=0) and each
-   checks the other's patterns.                                             *)
+   checks the other's patterns.
+   After its sends it keeps receiving until q (default 50000) polls in a row
+   find nothing. But while a process is inside a write it reads nothing, so
+   two machines that both send AND receive in one process can fill each
+   other's rings and refuse each other. For a clean two-way run split it:
+   `kbdtest rx &` (only receives, until quiet) and `kbdtest tx` (only sends)
+   on each machine.                                                         *)
 
 IMPORT  SYSTEM;
 IMPORT  bio: BIO;
@@ -25,7 +30,8 @@ VAR ME, PEER: INTEGER;
     obuf: ARRAY [0..8*255] OF INTEGER;
     ibuf: ARRAY [0..255] OF INTEGER;
     lastseq: ARRAY [0..15] OF INTEGER;
-    n, i, sent, sfail, got, wrong, dup, polls, bseq: INTEGER;
+    n, i, sent, sfail, got, wrong, dup, bseq, quiet: INTEGER;
+    tx, rx: BOOLEAN;
     ctr: ARRAY [0..5] OF INTEGER;
     rq: req.REQUEST;
 
@@ -122,33 +128,62 @@ BEGIN
   bseq := (bseq + 8) MOD 16
 END sendbulk;
 
+(* receive until LIM polls in a row find nothing; LIM is FIRST until the
+   first message arrives, then QUIET *)
+PROCEDURE drain(first: INTEGER);
+  VAR idle, lim, before: INTEGER;
+BEGIN
+  idle := 0; lim := first;
+  WHILE idle < lim DO
+    before := got + wrong + dup;
+    receive;
+    IF got + wrong + dup > before THEN idle := 0; lim := quiet ELSE INC(idle) END
+  END
+END drain;
+
+PROCEDURE opn(VAR f: bio.FILE; path, mode: ARRAY OF CHAR);
+BEGIN
+  bio.open(f, path, mode);
+  IF NOT bio.done THEN
+    std.print('kbdtest: cannot open %s: error %h -- is kbusd running?\n', path, bio.error);
+    HALT(1)
+  END
+END opn;
+
 VAR words: INTEGER;
 
 BEGIN
   IF arg.flag('-','-') OR word("help") THEN
-    std.print('kbdtest [n=COUNT] [me=N] [peer=N] [bulk] [OUT IN]   -- the bus through kbusd (kbo0/kbi0)\n'); HALT
+    std.print('kbdtest [n=COUNT] [me=N] [peer=N] [q=POLLS] [bulk] [tx|rx] [OUT IN]   -- the bus through kbusd\n'); HALT
   END;
   IF NOT arg.number("n", n) THEN n := 1000 END;
   IF NOT arg.number("me", ME) THEN ME := 0 END;
   IF NOT arg.number("peer", PEER) THEN PEER := 1 END;
-  words := HIGH(arg.words) + 1; IF word("bulk") THEN DEC(words) END;
-  IF words >= 2 THEN                          (* the paths are the LAST two words *)
-    bio.open(fo, arg.words[HIGH(arg.words)-1], "w"); bio.check_io(TRUE);
-    bio.open(fi, arg.words[HIGH(arg.words)],   "r"); bio.check_io(TRUE)
-  ELSE
-    bio.open(fo, ":kbo0", "w"); bio.check_io(TRUE);
-    bio.open(fi, ":kbi0", "r"); bio.check_io(TRUE)
-  END;
+  IF NOT arg.number("q", quiet) THEN quiet := 50000 END;
+  tx := word("tx"); rx := word("rx");
+  words := HIGH(arg.words) + 1;
+  IF word("bulk") THEN DEC(words) END;
+  IF tx THEN DEC(words) END;
+  IF rx THEN DEC(words) END;
   bio.check_io(FALSE);              (* a refused send is counted, not fatal *)
+  IF words >= 2 THEN                          (* the paths are the LAST two words *)
+    opn(fo, arg.words[HIGH(arg.words)-1], "w");
+    opn(fi, arg.words[HIGH(arg.words)],   "r")
+  ELSE
+    opn(fo, "/dev/kbo0", "w");
+    opn(fi, "/dev/kbi0", "r")
+  END;
   FOR i := 0 TO 15 DO lastseq[i] := -1 END;
   sent := 0; sfail := 0; got := 0; wrong := 0; dup := 0;
   bseq := 0;
-  IF word("bulk") THEN
-    FOR i := 0 TO n - 1 DO sendbulk; receive END
+  IF rx THEN
+    drain(1000000)                  (* the peer may start a while later *)
+  ELSIF word("bulk") THEN
+    FOR i := 0 TO n - 1 DO sendbulk; IF NOT tx THEN receive END END
   ELSE
-    FOR i := 0 TO n - 1 DO send(i); receive END
+    FOR i := 0 TO n - 1 DO send(i); IF NOT tx THEN receive END END
   END;
-  FOR polls := 1 TO 20000 DO receive END;
+  IF NOT (tx OR rx) THEN drain(quiet) END;
   std.print('kbdtest: sent %d ok, %d failed; received %d good, %d wrong, %d dup\n',
             sent, sfail, got, wrong, dup);
   rq.op := req.CONTROL + 256; rq.buf := SYSTEM.ADR(ctr); rq.pos := 0; rq.len := 24;
