@@ -40,7 +40,10 @@ MODULE kbusd; (* the interprocessor bus as two Excelsior devices -- 2026-10-25 *
    Device nodes: `mknode /dev/kbo0 kbo0` and `mknode /dev/kbi0 kbi0` (or open
    ":kbo0" / ":kbi0" as the superuser).
    `kbusd stat [KBO0]` prints the node's registers and the driver's counters
-   (KBO0 = a path to the kbo0 node, default ":kbo0").                        *)
+   (KBO0 = a path to the kbo0 node, default ":kbo0"): sent, retries, given up,
+   received, duplicates, ring full, and the failed tries by reason.
+   Options for measurements: -n leaves interrupts on during a send, -c skips
+   the warm-up before each header (see `packet`).                           *)
 
 IMPORT  SYSTEM;
 IMPORT  cod: defCodes;
@@ -73,11 +76,16 @@ VAR win  : ADDRESS;                            (* the data window, 7F4000h *)
     lastseq: ARRAY [0..15] OF INTEGER;         (* duplicate filter, per source *)
     txseq  : ARRAY [0..15] OF INTEGER;         (* next SEQ, per destination *)
     txn, txretry, txfail, rxn, rxdup, rxfull: INTEGER;   (* the CONTROL 1 order *)
+    why: ARRAY [0..4] OF INTEGER;     (* failed tries: 0 no TX_DONE, 1 refused,
+                                         2 not acknowledged, 3 aborted, 4 TX_BUSY stuck *)
     tbuf : ARRAY [0..255] OF INTEGER;          (* a payload, word-aligned *)
     driver, ipted: ADDRESS;                    (* the interrupt coroutine *)
     wsp  : ARRAY [0..255] OF INTEGER;
     oldv0, oldv1: SYSTEM.WORD;                 (* the vector we replaced *)
     park : os.signal_rec;
+    nodi : BOOLEAN;                            (* -n: leave interrupts on during the move *)
+    cold : BOOLEAN;                            (* -c: do NOT warm the move up (for comparison) *)
+    scratch: INTEGER;
 
 PROCEDURE inp(reg: INTEGER): INTEGER;   CODE 90h END inp;
 PROCEDURE out(reg,val: INTEGER);        CODE 91h END out;
@@ -164,10 +172,24 @@ BEGIN
   FOR try := 1 TO TRIES DO
     guard := 0;
     WHILE bit(inp(STAT),0) & (guard < 100000) DO INC(guard) END;   (* TX_BUSY *)
-    m := di();
+    IF guard >= 100000 THEN INC(why[4]) END;
+    (* Warm the move up. The bus starts sending the moment the header is written
+       and then waits only 64 BCLK (~128 CPU cycles) for the first payload word;
+       a send reached through BIO and the file system finds lowLevel.move's code
+       out of the caches, and fetching it took longer than that: 106 of 1000
+       packets aborted. Moving one word to a scratch variable first brings the
+       code (and tbuf's first line) in: 2 of 1000. Measured on the board
+       2026-10-25. *)
+    IF NOT cold THEN low.move(SYSTEM.ADR(scratch), SYSTEM.ADR(tbuf), 1) END;
+    IF nodi THEN
       out(TXHDR, hdr);
-      IF n > 0 THEN low.move(win, SYSTEM.ADR(tbuf), n) END;
-    ei(m);
+      IF n > 0 THEN low.move(win, SYSTEM.ADR(tbuf), n) END
+    ELSE
+      m := di();
+        out(TXHDR, hdr);
+        IF n > 0 THEN low.move(win, SYSTEM.ADR(tbuf), n) END;
+      ei(m)
+    END;
     guard := 0;
     LOOP
       st := inp(STAT);
@@ -177,6 +199,7 @@ BEGIN
     res := field(st,2,4) MOD 4;
     out(ACK, 1);
     IF bit(st,1) & (res = 0) THEN INC(txn); RETURN TRUE END;
+    IF NOT bit(st,1) THEN INC(why[0]) ELSE INC(why[res]) END;
     INC(txretry);
     guard := 0; WHILE guard < 200 * try DO INC(guard) END        (* back off *)
   END;
@@ -221,13 +244,24 @@ BEGIN
   r.len := 24
 END counters;
 
+PROCEDURE reasons(VAR r: req.REQUEST);         (* CONTROL 2: the 5 why[] counters *)
+  VAR a: ADDRESS; i: INTEGER;
+BEGIN
+  IF (r.len < 20) OR (r.pos MOD 4 # 0) THEN r.res := err.bad_parm; RETURN END;
+  a := r.buf + r.pos DIV 4;
+  FOR i := 0 TO 4 DO a^ := why[i]; a := a + 1 END;
+  r.len := 20
+END reasons;
+
 PROCEDURE out_doio(VAR r: req.REQUEST);
 BEGIN
   r.res := err.ok;
   CASE r.op MOD 256 OF
   |req.NOP:
   |req.WRITE: send(r)
-  |req.CONTROL: IF r.op DIV 256 = 1 THEN counters(r) ELSE r.res := err.inv_op END
+  |req.CONTROL: IF    r.op DIV 256 = 1 THEN counters(r)
+                ELSIF r.op DIV 256 = 2 THEN reasons(r)
+                ELSE  r.res := err.inv_op END
   ELSE        r.res := err.inv_op
   END
 END out_doio;
@@ -257,6 +291,12 @@ BEGIN
               c[0], c[1], c[2], c[3], c[4], c[5])
   ELSE std.print('kbusd: CONTROL failed: %h\n', r.res)
   END;
+  r.op := req.CONTROL + 2*256; r.buf := SYSTEM.ADR(c); r.pos := 0; r.len := 20;
+  bio.doio(f, r);
+  IF r.res = err.ok THEN
+    std.print('kbusd: failed tries -- no TX_DONE %d, refused %d, not acked %d, aborted %d, busy stuck %d\n',
+              c[0], c[1], c[2], c[3], c[4])
+  END;
   bio.close(f)
 END stat;
 
@@ -270,9 +310,12 @@ BEGIN
     HALT(1)
   END;
   me := field(inp(ID),0,4);
+  nodi := arg.flag('-','n');
+  cold := arg.flag('-','c');
   FOR i := 0 TO 15 DO lastseq[i] := -1; txseq[i] := 0 END;
   head := 0; tail := 0; count := 0; rxoff := FALSE;
   txn := 0; txretry := 0; txfail := 0; rxn := 0; rxdup := 0; rxfull := 0;
+  FOR i := 0 TO 4 DO why[i] := 0 END;
   os.ini_signal(rdy, os.break + os.sendup, 0);
 
   (* register first, then take the interrupt (NETslip's rule) *)
@@ -290,7 +333,10 @@ BEGIN
     out(CTL, IE_RX + ARM);
   ei(m);
   env.final(stop);
-  std.print('kbusd: node %d, kbo0 (send) and kbi0 (receive) up\n', me);
+  std.print('kbusd: node %d, kbo0 (send) and kbi0 (receive) up', me);
+  IF nodi THEN std.print(' (-n: interrupts stay on during a send)') END;
+  IF cold THEN std.print(' (-c: the move NOT warmed up)') END;
+  std.print('\n');
   env.become_ipr;
   os.ini_signal(park, {}, 0);
   LOOP os.wait(park) END

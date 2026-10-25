@@ -92,7 +92,11 @@ BEGIN
                     + ((BITSET(chan)<<8) * {8..15}) + (BITSET(PEER) * {0..3}));
   FOR j := 0 TO len - 1 DO obuf[j + 1] := pattern(ME,seq,chan,j) END;
   bio.write(fo, SYSTEM.ADR(obuf), (len + 1) * 4);
-  IF bio.done THEN INC(sent) ELSE INC(sfail) END
+  IF bio.done THEN INC(sent)
+  ELSE
+    IF sfail = 0 THEN std.print('kbdtest: write: error %h (%s), %d bytes went\n', bio.error, bio.ename, bio.iolen) END;
+    INC(sfail)
+  END
 END send;
 
 (* bulk: 8 packets of 255 words to PEER in one write, SEQs bseq..bseq+7 *)
@@ -106,7 +110,11 @@ BEGIN
     FOR j := 0 TO 254 DO obuf[1 + p*255 + j] := pattern(ME,(bseq + p) MOD 16,chan,j) END
   END;
   bio.write(fo, SYSTEM.ADR(obuf), (1 + 8*255) * 4);
-  IF bio.done THEN INC(sent, 8) ELSE INC(sfail) END;
+  IF bio.done THEN INC(sent, 8)
+  ELSE
+    IF sfail = 0 THEN std.print('kbdtest: bulk write: error %h (%s), %d bytes went\n', bio.error, bio.ename, bio.iolen) END;
+    INC(sfail)
+  END;
   bseq := (bseq + 8) MOD 16
 END sendbulk;
 
@@ -118,9 +126,9 @@ BEGIN
   END;
   IF NOT arg.number("n", n) THEN n := 1000 END;
   words := HIGH(arg.words) + 1; IF word("bulk") THEN DEC(words) END;
-  IF words >= 2 THEN
-    bio.open(fo, arg.words[words-2], "w"); bio.check_io(TRUE);
-    bio.open(fi, arg.words[words-1], "r"); bio.check_io(TRUE)
+  IF words >= 2 THEN                          (* the paths are the LAST two words *)
+    bio.open(fo, arg.words[HIGH(arg.words)-1], "w"); bio.check_io(TRUE);
+    bio.open(fi, arg.words[HIGH(arg.words)],   "r"); bio.check_io(TRUE)
   ELSE
     bio.open(fo, ":kbo0", "w"); bio.check_io(TRUE);
     bio.open(fi, ":kbi0", "r"); bio.check_io(TRUE)

@@ -34,3 +34,22 @@ false), full compile, then `quartus_cpf -c -d EPCS4`. Built 2026-10-24:
 11,197 LE (93 %), CPU domain 28.3 MHz (needs 25.77), video 70.5 MHz, no
 critical warnings, VLD# on FPGA 175. BCLK = CPU clock / 2 = 12.9 MHz.
 WITH_PERF and WITH_PANIC are off in that build.
+
+## kbusd -- the driver (2026-10-25)
+
+`kbusd &` registers `kbo0` (send) and `kbi0` (receive), takes interrupt line 3
+(vector 13h) and arms the node's receive interrupt; `kill <task>` stops it
+cleanly (CTL cleared, vector restored). Message format and bulk writes: the
+header comment of `kbusd.m`. `kbusd stat [KBO0]`: registers, counters, and the
+failed transmit tries by reason. Device nodes: `mknode kbo0 kbo0`,
+`mknode kbi0 kbi0`. `kbdtest [n=N] [bulk] KBO0 KBI0` exercises it through
+BIO only. Measured on the board: plain 1000 messages and bulk 200 x 8
+full packets, 0 failed / wrong / dup; aborted first tries ~2 % (plain) and
+~7 % (255-word packets), all recovered by the retry.
+
+Build with `build_kronos.sh OUTDIR kbusd.m kbdtest.m` (it refuses an empty
+or missing .cod). Two traps found on the way: `lowLevel.move`'s code is cold
+after a trip through BIO, and the transmitter waits only 64 BCLK for the
+first word -- the driver warms the move up before each header (106 -> 2
+aborts per 1000); and an emulator stopped too soon leaves a 0-byte .cod on
+the staging image.

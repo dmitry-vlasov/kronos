@@ -19,6 +19,10 @@ sc() { timeout ${2:-60} python3 $U/sercmd.py "$1"$'\r' ${3:-6} 2>&1 | tr -d '\03
 reset_board() { timeout 30 python3 $U/sercmd.py $'\x03\x03\x03\x03' 4 > /dev/null 2>&1; }
 fail=0
 for f in "$@"; do
+  # Refuse what cannot be a program: a directory (mkxd export to a file name makes
+  # one) or an empty file (an emulator stopped before it flushed the .cod). Both
+  # used to "push OK" and left an empty .cod on the board -> loader error 80h.
+  if [ ! -f "$f" ] || [ ! -s "$f" ]; then echo "PUSH REFUSED $f: not a regular, non-empty file"; fail=1; continue; fi
   n=$(basename "$f"); h=$W/${n%.*}.hex; xxd -p "$f" > $h
   want=$(python3 -c "b=open('$f','rb').read(); print(len(b), sum(b)%65521)")
   sc 'cd /usr1/c' 30 3 > /dev/null

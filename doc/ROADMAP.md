@@ -732,6 +732,23 @@ section), `vm/vhdl/onechipbook_kronos/src/OneChipBook.vhdl` (address map),
   poll) against ~2500/s with direct register access (kbtest) — the per-call
   cost of the device API. Next for the driver: one write carrying many
   packets (bulk, e.g. a frame), and driver counters in `kbusd stat`.
+- 2026-10-25 — **Bulk writes and counters work; retries understood in part.**
+  Driven over the console UART by Claude (`ps`/`kill` swap the driver
+  without a reboot). One write now carries many packets (bulk 200 x 8 full
+  packets: 1600 sent, 0 failed); `kbusd stat` shows sent / retries / given up
+  / received / duplicates / ring full and the failed tries by reason — all
+  of them are ABORTED (none refused / NAKed). Cause #1 found: after a trip
+  through BIO the block-move code is out of the caches and the first payload
+  word misses the transmitter's 64-BCLK window — warming the move up before
+  each header cut aborts from 106 to 2 per 1000. Left: ~7 % aborted tries on
+  full 255-word packets (recovered by the retry); stall vs. grant glitch
+  cannot be told apart with today's registers. **Next host bitstream:
+  T_STALL 64 -> ~1024 BCLK for the unbuffered host transmitter and the abort
+  reason in STAT.** Also fixed: `pushcod.sh` refuses directories and empty
+  files (an emulator stopped too early had left a 0-byte .cod that "pushed
+  OK"); `vm/vhdl/kbus/kronos/build_kronos.sh` compiles in the emulator and
+  refuses missing/empty outputs. (The host's ERRCNT counters are 4 bits
+  wide, CNT_W => 4: `0F` = saturated.)
 
 ---
 
