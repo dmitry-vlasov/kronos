@@ -1,13 +1,18 @@
 MODULE kbdtest; (* the bus through kbusd's devices, against the 20K's exerciser *)
 
-(*   kbdtest [n=COUNT] [bulk] [OUT IN]   default OUT = ":kbo0", IN = ":kbi0"
+(*   kbdtest [n=COUNT] [me=N] [peer=N] [bulk] [OUT IN]
+                                         default OUT = ":kbo0", IN = ":kbi0"
      (the ":name" form needs the superuser; otherwise make device nodes:
       mknode /usr1/c2/kbo0 kbo0; mknode /usr1/c2/kbi0 kbi0)
    Sends COUNT messages to node 1 with kbus_pattern payloads (lengths 0..63,
    channels 16..31, its own SEQ numbers), reads and checks every message that
    arrives in between, and prints the totals. Needs kbusd running.
    bulk: each write is 8 full packets (8 x 255 words) in ONE call, COUNT
-   writes; then the driver's counters (CONTROL 1) are printed too.          *)
+   writes; then the driver's counters (CONTROL 1) are printed too.
+   me/peer (default 0 and 1): this node's number and the destination. The
+   test is symmetric -- two Kronos machines each run it with the numbers
+   swapped (host: kbdtest; the 20K card: kbdtest me=1 peer=0) and each
+   checks the other's patterns.                                             *)
 
 IMPORT  SYSTEM;
 IMPORT  bio: BIO;
@@ -15,9 +20,8 @@ IMPORT  req: defRequest;
 IMPORT  std: Terminal;
 IMPORT  arg: tskArgs;
 
-CONST ME = 0; PEER = 1;
-
-VAR fo, fi: bio.FILE;
+VAR ME, PEER: INTEGER;
+    fo, fi: bio.FILE;
     obuf: ARRAY [0..8*255] OF INTEGER;
     ibuf: ARRAY [0..255] OF INTEGER;
     lastseq: ARRAY [0..15] OF INTEGER;
@@ -122,9 +126,11 @@ VAR words: INTEGER;
 
 BEGIN
   IF arg.flag('-','-') OR word("help") THEN
-    std.print('kbdtest [n=COUNT] [OUT IN]   -- the bus through kbusd (kbo0/kbi0)\n'); HALT
+    std.print('kbdtest [n=COUNT] [me=N] [peer=N] [bulk] [OUT IN]   -- the bus through kbusd (kbo0/kbi0)\n'); HALT
   END;
   IF NOT arg.number("n", n) THEN n := 1000 END;
+  IF NOT arg.number("me", ME) THEN ME := 0 END;
+  IF NOT arg.number("peer", PEER) THEN PEER := 1 END;
   words := HIGH(arg.words) + 1; IF word("bulk") THEN DEC(words) END;
   IF words >= 2 THEN                          (* the paths are the LAST two words *)
     bio.open(fo, arg.words[HIGH(arg.words)-1], "w"); bio.check_io(TRUE);

@@ -1,0 +1,485 @@
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.std_logic_arith.all;
+use ieee.std_logic_unsigned.all;
+
+-- ============================================================================
+-- Kronos on the Tang Nano 20K, with the 8 MB in-package SDRAM as system memory.
+--
+-- This is the Tang Nano 9K machine (branch tang-nano-9k-psram,
+-- vm/vhdl/tang_nano_9k/src/TangNano9K.vhdl, 22,831 dhrystones on silicon) with
+-- one substitution:
+--
+--   psram_controller -> sdram20k   (the GW2AR-18's 2M x 32 SDRAM: one Kronos
+--                                   word per column, open rows, no IP core)
+--
+-- and the board's facts:
+--
+--   * The 20K sits on the OneChipBook's internal-slot carrier with its buttons
+--     and LEDs facing the carrier (doc/BUS.md 5b), so the reset is POWER-ON
+--     only and the UART (the BL616's second interface, pins 69/70) is the only
+--     output. The LEDs are kept, with the 9K's meanings, for a bench board.
+--   * The address map is the 9K's exactly: 8 MB = 21-bit word addresses,
+--     RAM_TOP = 0x1F0000, the I/O page at 0x1FF000. So the split-cache
+--     generator's non-cacheable gate and every OS-visible constant carry over.
+--   * It is NODE 1 of the interprocessor bus (doc/BUS.md), the card side of
+--     the same kbus_node the host runs as node 0, with the host's register
+--     map: registers at I/O words 0E0h-0E8h, the payload window at 7F4000h --
+--     which a 21-bit machine sees as 0x1FF0E0 and 0x1F4000, inside its own
+--     I/O page and the uncached hole above RAM. So the host's kbusd binary
+--     drives this node unchanged.
+--   * kbus_alive gates EVERYTHING: until the host's BCLK runs, the node is
+--     held in reset and every bus pin is high-Z (a card driving an unpowered
+--     host half-powers it -- seen 2026-10-24). Meanwhile the CPU still gets
+--     an answer: reads 0, a one-cycle ack, so kbusd reports "no bus node"
+--     instead of hanging the machine on a node that never acks.
+--
+-- The I/O decode, the CPU/DMA arbiter and the interrupt wiring are carried over
+-- VERBATIM from the 9K top, which carried them verbatim from OneChipBook.vhdl:
+-- debugged on silicon twice, not re-derived.
+-- ============================================================================
+
+entity TangNano20K is
+    generic (
+        -- Every time-derived constant follows from this: the UART divisor,
+        -- the OS's 50 Hz tick, the SD controller's watchdog and every SDRAM
+        -- timing (sdram20k converts nanoseconds with it).
+        -- 27 MHz * 8 / 7 = 30.857 MHz -- the 9K's clock, as a starting point
+        -- on a faster part.
+        CLK_HZ       : integer := 30857142;
+        PLL_IDIV     : integer := 6;         -- CLK = 27 * (FBDIV+1) / (IDIV+1)
+        PLL_FBDIV    : integer := 7;
+        PLL_ODIV     : integer := 32;        -- VCO = CLK * ODIV = 987 MHz (500..1250)
+        SD_CLK_DIV   : integer := 64;        -- SPI = clk/(2*DIV)
+        BOOT_SECTORS : integer := 8;
+        DISK_4KB     : integer := 197;
+        DISK1_4KB    : integer := 5210;
+        -- Hold the CPU after configuration so a console opened right after
+        -- `openFPGALoader` sees the first line. An OBSERVATION AID, nothing
+        -- more: the 9K's notorious 15 s hold turned out to be covering the SD
+        -- N_RC bug (fixed in sd_reader, f511645), not a memory-system need,
+        -- and this board has no PSRAM burst buffer to flush. Simulation sets 0.
+        BOOT_DELAY_S : integer := 3;
+        -- Top of RAM in 64K-word blocks, 31 = 7.75 MB. A generic only so that
+        -- simulation can shrink it (memory_top() writes and reads back all of
+        -- RAM before the first console line). MUST MATCH the cache generator's
+        -- argument (src/mk_datacache_split.py, run by build.sh).
+        RAM_TOP_BLK  : integer := 31;
+        SDRAM_INIT_US : integer := 200;
+        WITH_KBUS    : boolean := true;
+        KBUS_NODE    : natural := 1;
+        KBUS_TX_AW   : natural := 8;         -- 256-word transmit buffer
+        KBUS_RX_AW   : natural := 8          -- 256-word receive buffer
+    );
+    port (
+        clk_27mhz : in    std_logic;
+        led       : out   std_logic_vector(5 downto 0); -- active low
+        uart_txd  : out   std_logic;
+        uart_rxd  : in    std_logic;
+        -- TF card, SPI mode
+        sd_clk    : out   std_logic;
+        sd_mosi   : out   std_logic;
+        sd_cs     : out   std_logic;
+        sd_miso   : in    std_logic;
+        -- in-package SDRAM. THESE NAMES ARE FIXED: GowinSynthesis binds the
+        -- GW2AR's internal SDRAM die by port name; they get no IO_LOC.
+        O_sdram_clk   : out   std_logic;
+        O_sdram_cke   : out   std_logic;
+        O_sdram_cs_n  : out   std_logic;
+        O_sdram_cas_n : out   std_logic;
+        O_sdram_ras_n : out   std_logic;
+        O_sdram_wen_n : out   std_logic;
+        O_sdram_dqm   : out   std_logic_vector(3 downto 0);
+        O_sdram_addr  : out   std_logic_vector(10 downto 0);
+        O_sdram_ba    : out   std_logic_vector(1 downto 0);
+        IO_sdram_dq   : inout std_logic_vector(31 downto 0);
+        -- the interprocessor bus (doc/BUS.md 5b: the internal-slot carrier)
+        bclk      : in    std_logic;
+        bd        : inout std_logic_vector(7 downto 0);
+        frame_n   : inout std_logic;
+        vld_n     : inout std_logic;
+        rdy_n     : inout std_logic;
+        req_n     : out   std_logic;
+        gnt_n     : in    std_logic
+    );
+end TangNano20K;
+
+architecture Behaviour of TangNano20K is
+
+    constant ADDR_BITS : integer := 21;                 -- Kronos WORD address
+    constant TICK_DIV  : integer := CLK_HZ / 50;        -- OS 50 Hz tick
+    constant BAUD_DIV  : integer := CLK_HZ / 57600;
+
+    -- memory_top() sizes RAM by writing a block top and reading it back, so
+    -- there must be a page above this that is neither RAM nor the I/O page,
+    -- and it must be a 64K-word multiple. 0x1F0000..0x1FEFFF is dead, the I/O
+    -- page is 0x1FF000 (rg_io = 0xFFFFF000 truncated to 21 bits).
+    constant RAM_TOP : std_logic_vector(ADDR_BITS-1 downto 0) :=
+        conv_std_logic_vector(RAM_TOP_BLK * 65536, ADDR_BITS);
+
+    signal clk, reset, cpu_reset : std_logic;
+    -- power-on reset: the configured fabric starts with this at zero
+    signal por_ctr : std_logic_vector(7 downto 0) := (others => '0');
+
+    signal cpu_adr   : std_logic_vector(ADDR_BITS-1 downto 0);
+    signal cpu_dat_i, cpu_dat_o : std_logic_vector(31 downto 0);
+    signal cpu_we, cpu_stb, cpu_cyc, cpu_ack, cpu_err, cpu_lock : std_logic;
+    signal cpu_halted, cpu_idle : std_logic;
+    signal cpu_ireq  : std_logic_vector(3 downto 0);
+
+    signal sel_iopage, sel_disk, sel_dl11, sel_legacy, sel_oor : std_logic;
+    signal cpu_stb_mem : std_logic;
+    signal io_ack, oor_ack : std_logic := '0';
+    signal io_rdata  : std_logic_vector(31 downto 0);
+
+    signal mem_adr   : std_logic_vector(ADDR_BITS-1 downto 0);
+    signal mem_dat_i, mem_dat_o : std_logic_vector(31 downto 0);
+    signal mem_we, mem_stb, mem_cyc, mem_ack, mem_ready : std_logic;
+    signal granted_dma : std_logic := '0';
+
+    signal dma_adr   : std_logic_vector(22 downto 0);
+    signal dma_dat   : std_logic_vector(31 downto 0);
+    signal dma_stb, dma_we, dma_ack : std_logic;
+    signal boot_done, boot_fail, disk_busy : std_logic;
+    -- LATCHED, because the events are one-clock strobes a lamp cannot show
+    -- (the 9K's invisible-LED lesson)
+    signal tx_seen, disk_seen : std_logic := '0';
+    signal dsk_rdata : std_logic_vector(31 downto 0);
+
+    signal dl11_rdata : std_logic_vector(31 downto 0);
+    signal dl11_rx_irq, dl11_tx_irq, dl11_tx_idle, dl11_tx_ack : std_logic;
+    signal dl11_tx_byte : std_logic_vector(7 downto 0);
+    signal dl11_tx_stb, dl11_rx_ien, dl11_rbuf_rd : std_logic;
+
+    component rPLL
+        generic (
+            FCLKIN : string := "100.0"; DEVICE : string := "GW1N-4";
+            DYN_IDIV_SEL : string := "false"; IDIV_SEL : integer := 0;
+            DYN_FBDIV_SEL : string := "false"; FBDIV_SEL : integer := 0;
+            DYN_ODIV_SEL : string := "false"; ODIV_SEL : integer := 8;
+            PSDA_SEL : string := "0000"; DYN_DA_EN : string := "false";
+            DUTYDA_SEL : string := "1000";
+            CLKOUT_FT_DIR : bit := '1'; CLKOUTP_FT_DIR : bit := '1';
+            CLKOUT_DLY_STEP : integer := 0; CLKOUTP_DLY_STEP : integer := 0;
+            CLKOUTD3_SRC : string := "CLKOUT"; CLKFB_SEL : string := "internal";
+            CLKOUT_BYPASS : string := "false"; CLKOUTP_BYPASS : string := "false";
+            CLKOUTD_BYPASS : string := "false"; CLKOUTD_SRC : string := "CLKOUT";
+            DYN_SDIV_SEL : integer := 2);
+        port (
+            CLKIN : in std_logic; CLKFB : in std_logic := '0';
+            IDSEL, FBDSEL, ODSEL : in std_logic_vector(5 downto 0);
+            RESET : in std_logic := '0'; RESET_P : in std_logic := '0';
+            PSDA, FDLY, DUTYDA : in std_logic_vector(3 downto 0);
+            LOCK, CLKOUT, CLKOUTD, CLKOUTP, CLKOUTD3 : out std_logic);
+    end component;
+
+    signal cpu_clk, sdram_clk, pll_lock : std_logic;
+
+    signal disk_reset : std_logic;
+    signal hold_cpu : std_logic := '1';
+    signal hold_ctr : integer range 0 to CLK_HZ * BOOT_DELAY_S + 1 := 0;
+    signal disk_stb, dl11_stb : std_logic;
+
+    -- interprocessor bus
+    signal sel_kreg, sel_kwin, sel_kbus : std_logic;
+    signal kbus_stb, kbus_ack, kbus_irq, kb_ack, kb_irq : std_logic;
+    signal kbus_rdata, kb_rdata : std_logic_vector(31 downto 0);
+    signal kb_alive, kb_rst, kb_dead_ack : std_logic := '0';
+    signal kb_bd_o : std_logic_vector(7 downto 0);
+    signal kb_own, kb_frame_o, kb_vld_o, kb_rdy_o, kb_rdy_oe, kb_req_o : std_logic;
+    signal kb_bclk_x, kb_frame_x, kb_vld_x, kb_rdy_x, kb_gnt_x : std_logic;
+    signal kb_bd_x : std_logic_vector(7 downto 0);
+
+    signal tick : std_logic := '0';
+    signal tick_ctr : integer range 0 to TICK_DIV-1 := 0;
+
+begin
+
+    clk <= cpu_clk;
+
+    -- One PLL, two outputs at the same frequency: CLKOUT runs everything,
+    -- CLKOUTP (PSDA_SEL "1000" = 8 x 22.5 = 180 degrees) is the SDRAM's own
+    -- clock pin -- see the CLOCKING note in sdram20k.vhdl for why the half-
+    -- cycle shift is the whole of the interface timing.
+    pll : rPLL
+        generic map (FCLKIN => "27", DEVICE => "GW2AR-18C",
+                     IDIV_SEL => PLL_IDIV, FBDIV_SEL => PLL_FBDIV,
+                     ODIV_SEL => PLL_ODIV, PSDA_SEL => "1000",
+                     DUTYDA_SEL => "1000")
+        port map (CLKIN => clk_27mhz, CLKFB => '0',
+                  IDSEL => "000000", FBDSEL => "000000", ODSEL => "000000",
+                  RESET => '0', RESET_P => '0',
+                  PSDA => "0000", FDLY => "0000", DUTYDA => "0000",
+                  LOCK => pll_lock, CLKOUT => cpu_clk,
+                  CLKOUTD => open, CLKOUTP => sdram_clk, CLKOUTD3 => open);
+
+    O_sdram_clk <= sdram_clk;
+
+    -- Power-on reset, held until the PLL has locked and 255 clocks more. There
+    -- is no reset button within reach on the carrier.
+    process (clk)
+    begin
+        if rising_edge(clk) then
+            if pll_lock = '0' then
+                por_ctr <= (others => '0');
+            elsif por_ctr /= X"FF" then
+                por_ctr <= por_ctr + 1;
+            end if;
+        end if;
+    end process;
+    reset <= '1' when por_ctr /= X"FF" else '0';
+
+    -- The CPU stays in reset until the boot sector is in memory and the
+    -- SDRAM is initialised, then BOOT_DELAY_S more.
+    cpu_reset <= reset or (not boot_done) or (not mem_ready) or hold_cpu;
+
+    hold : process (clk)
+    begin
+        if rising_edge(clk) then
+            if reset = '1' then
+                hold_ctr <= 0;
+                hold_cpu <= '1';
+            elsif hold_ctr >= CLK_HZ * BOOT_DELAY_S then
+                hold_cpu <= '0';
+            else
+                hold_ctr <= hold_ctr + 1;
+            end if;
+        end if;
+    end process;
+
+    cpu : entity work.Kronos
+        generic map (address_size => ADDR_BITS)
+        port map (
+            rs_mode => "01", halt => '0', halted => cpu_halted, idle => cpu_idle,
+            ireq => cpu_ireq, clk_i => clk, rst_i => cpu_reset,
+            adr_o => cpu_adr, dat_i => cpu_dat_i, dat_o => cpu_dat_o,
+            we_o => cpu_we, stb_o => cpu_stb, cyc_o => cpu_cyc,
+            ack_i => cpu_ack, err_i => cpu_err, lock_o => cpu_lock);
+
+    -- ------------------------------------------------ interrupts
+    -- Line 0 = console receive (level, clears on RBUF read) -> trap 0Ch;
+    -- line 1 = the 50 Hz tick (pulse, latched in Decode) -> trap 01h.
+    cpu_ireq(0) <= dl11_rx_irq;
+    cpu_ireq(1) <= tick;
+    cpu_ireq(2) <= '0';
+    cpu_ireq(3) <= kbus_irq;           -- the interprocessor bus (trap 13h)
+
+    process (clk)
+    begin
+        if rising_edge(clk) then
+            tick <= '0';
+            if reset = '1' then
+                tick_ctr <= 0;
+            elsif tick_ctr = TICK_DIV-1 then
+                tick_ctr <= 0;
+                tick     <= '1';
+            else
+                tick_ctr <= tick_ctr + 1;
+            end if;
+        end if;
+    end process;
+
+    -- ------------------------------------------------ I/O page decode
+    sel_iopage <= '1' when cpu_adr(ADDR_BITS-1 downto 12) = "111111111" else '0';
+    sel_disk   <= '1' when sel_iopage = '1' and cpu_adr(11 downto 3) = "000000010" else '0';
+    sel_dl11   <= '1' when sel_iopage = '1' and cpu_adr(11 downto 2) = "1111101110" else '0';
+    sel_legacy <= '1' when sel_iopage = '1' and cpu_adr(11 downto 0) = X"000" else '0';
+
+    -- Out of range (>= RAM_TOP, not I/O): reads 0, writes dropped, one-cycle
+    -- ack -- what lets memory_top() find the top of RAM. cpu_err stays low:
+    -- a memory-fault trap during early boot derails the CPU.
+    sel_oor <= '1' when cpu_cyc = '1' and cpu_stb = '1' and sel_iopage = '0'
+                        and sel_kwin = '0' and cpu_adr >= RAM_TOP else '0';
+    cpu_stb_mem <= cpu_cyc and cpu_stb and not sel_iopage and not sel_oor
+                   and not sel_kwin;
+
+    -- Interprocessor bus, decoded as on the host: 16 registers at I/O words
+    -- 0E0h.., and a 4K-word window where every address is the payload register
+    -- (one WMV moves a payload) at 7F4000h = 0x1F4000 here, clear of RAM_TOP.
+    -- The node makes its own ack (a payload write is HELD until the engine has
+    -- taken it), so io_ack must not answer for it.
+    sel_kreg <= '1' when WITH_KBUS and sel_iopage = '1' and cpu_adr(11 downto 4) = X"0E" else '0';
+    sel_kwin <= '1' when WITH_KBUS and cpu_adr(ADDR_BITS-1 downto 12) = "111110100" else '0';
+    sel_kbus <= sel_kreg or sel_kwin;
+
+    process (clk)
+    begin
+        if rising_edge(clk) then
+            if reset = '1' then
+                io_ack <= '0'; oor_ack <= '0';
+            else
+                io_ack  <= sel_iopage and not sel_kreg and cpu_cyc and cpu_stb and not io_ack;
+                oor_ack <= sel_oor    and cpu_cyc and cpu_stb and not oor_ack;
+            end if;
+        end if;
+    end process;
+
+    io_rdata <= dsk_rdata   when sel_disk = '1'   else
+                dl11_rdata  when sel_dl11 = '1'   else
+                X"00000001" when sel_legacy = '1' else
+                (others => '0');
+
+    cpu_dat_i <= (others => '0') when sel_oor = '1'    else
+                 kbus_rdata      when sel_kbus = '1'   else
+                 io_rdata        when sel_iopage = '1' else
+                 mem_dat_o;
+    cpu_ack   <= oor_ack  when sel_oor = '1'    else
+                 kbus_ack when sel_kbus = '1'   else
+                 io_ack   when sel_iopage = '1' else
+                 (mem_ack and not granted_dma);
+    cpu_err   <= '0';
+
+    -- ------------------------------------------------ memory arbiter
+    -- Disk DMA gets the bus only between CPU transactions; one word per grant.
+    process (clk)
+    begin
+        if rising_edge(clk) then
+            if reset = '1' then
+                granted_dma <= '0';
+            elsif granted_dma = '1' then
+                if mem_ack = '1' then granted_dma <= '0'; end if;
+            elsif dma_stb = '1' and cpu_stb_mem = '0' then
+                granted_dma <= '1';
+            end if;
+        end if;
+    end process;
+
+    mem_adr   <= dma_adr(ADDR_BITS-1 downto 0) when granted_dma = '1' else cpu_adr;
+    mem_dat_i <= dma_dat when granted_dma = '1' else cpu_dat_o;
+    mem_we    <= dma_we  when granted_dma = '1' else cpu_we;
+    mem_stb   <= dma_stb when granted_dma = '1' else cpu_stb_mem;
+    mem_cyc   <= dma_stb when granted_dma = '1' else cpu_stb_mem;
+    dma_ack   <= mem_ack and granted_dma;
+
+    mem : entity work.sdram20k
+        generic map (CLK_HZ => CLK_HZ, ADDR_BITS => ADDR_BITS,
+                     T_INIT_US => SDRAM_INIT_US)
+        port map (
+            clk => clk, reset => reset,
+            wb_adr => mem_adr, wb_dat_i => mem_dat_i, wb_dat_o => mem_dat_o,
+            wb_we => mem_we, wb_stb => mem_stb, wb_cyc => mem_cyc,
+            wb_ack => mem_ack, ready => mem_ready,
+            stat_req => open, stat_hit => open,
+            sd_cke => O_sdram_cke, sd_cs_n => O_sdram_cs_n,
+            sd_ras_n => O_sdram_ras_n, sd_cas_n => O_sdram_cas_n,
+            sd_we_n => O_sdram_wen_n, sd_dqm => O_sdram_dqm,
+            sd_a => O_sdram_addr, sd_ba => O_sdram_ba, sd_dq => IO_sdram_dq);
+
+    -- ------------------------------------------------ disk
+    -- held in reset until the memory can take the boot DMA
+    disk_reset <= reset or (not mem_ready);
+    disk_stb   <= sel_disk and cpu_cyc and cpu_stb and not io_ack;
+    dl11_stb   <= sel_dl11 and cpu_cyc and cpu_stb and not io_ack;
+
+    disk : entity work.sd_disk_controller
+        generic map (CLK_DIV => SD_CLK_DIV, BOOT_SECTORS => BOOT_SECTORS,
+                     DISK_4KB => DISK_4KB, DISK1_4KB => DISK1_4KB,
+                     CLK_HZ => CLK_HZ)
+        port map (
+            clk => clk, reset => disk_reset,
+            reg_adr => cpu_adr(2 downto 0), reg_dat_i => cpu_dat_o,
+            reg_dat_o => dsk_rdata,
+            reg_stb => disk_stb,
+            reg_we => cpu_we,
+            dma_adr => dma_adr, dma_dat => dma_dat, dma_stb => dma_stb,
+            dma_we => dma_we, dma_ack => dma_ack,
+            boot_done => boot_done, boot_fail => boot_fail, busy_o => disk_busy,
+            sd_clk => sd_clk, sd_cs => sd_cs, sd_mosi => sd_mosi, sd_miso => sd_miso);
+
+    -- ------------------------------------------------ interprocessor bus
+    g_kbus : if WITH_KBUS generate
+        -- the pins as the logic sees them (to_X01: a pulled-up line reads 'H'
+        -- in simulation)
+        kb_bclk_x  <= to_X01(bclk);
+        kb_frame_x <= to_X01(frame_n);
+        kb_vld_x   <= to_X01(vld_n);
+        kb_rdy_x   <= to_X01(rdy_n);
+        kb_gnt_x   <= to_X01(gnt_n);
+        kb_bd_x    <= to_X01(bd);
+
+        alive : entity work.kbus_alive
+            port map (clk => clk, bclk => kb_bclk_x, alive => kb_alive);
+        kb_rst <= reset or not kb_alive;
+
+        kbus_stb <= sel_kbus and cpu_cyc and cpu_stb and not kb_ack and not kb_rst;
+
+        node : entity work.kbus_node
+            generic map (NODE_ID => KBUS_NODE, SYNC2X => false, MASTER => false,
+                         N_NODES => 4, TX_BUF_AW => KBUS_TX_AW, RX_BUF_AW => KBUS_RX_AW,
+                         RD_LAT => 1, T_PKT => 0)
+            port map (
+                cclk => clk, crst => kb_rst, stb => kbus_stb, we => cpu_we,
+                win => sel_kwin, adr => cpu_adr(3 downto 0), dat_i => cpu_dat_o,
+                dat_o => kb_rdata, ack => kb_ack, irq => kb_irq,
+                bclk_i => kb_bclk_x, bclk_o => open, ce_r_o => open,
+                bd_i => kb_bd_x, bd_o => kb_bd_o, own_oe => kb_own,
+                frame_i => kb_frame_x, frame_o => kb_frame_o,
+                vld_i => kb_vld_x, vld_o => kb_vld_o,
+                rdy_i => kb_rdy_x, rdy_o => kb_rdy_o, rdy_oe => kb_rdy_oe,
+                req_o => kb_req_o, gnt_i => kb_gnt_x, arb_gnt_n => open,
+                dbg_tstate => open, dbg_rstate => open);
+
+        -- while the bus is dead the node is in reset and never acks: answer
+        -- for it, like unmapped memory (reads 0, one-cycle ack)
+        process (clk)
+        begin
+            if rising_edge(clk) then
+                kb_dead_ack <= sel_kbus and cpu_cyc and cpu_stb and kb_rst
+                               and not kb_dead_ack;
+            end if;
+        end process;
+        kbus_ack   <= kb_dead_ack when kb_rst = '1' else kb_ack;
+        kbus_rdata <= (others => '0') when kb_rst = '1' else kb_rdata;
+        kbus_irq   <= kb_irq and not kb_rst;
+
+        -- nothing leaves the card unless BCLK runs
+        bd      <= kb_bd_o    when kb_own = '1'    and kb_alive = '1' else (others => 'Z');
+        frame_n <= kb_frame_o when kb_own = '1'    and kb_alive = '1' else 'Z';
+        vld_n   <= kb_vld_o   when kb_own = '1'    and kb_alive = '1' else 'Z';
+        rdy_n   <= kb_rdy_o   when kb_rdy_oe = '1' and kb_alive = '1' else 'Z';
+        req_n   <= kb_req_o   when kb_alive = '1' else 'Z';
+    end generate;
+    g_no_kbus : if not WITH_KBUS generate
+        kbus_stb <= '0'; kbus_ack <= '0'; kbus_irq <= '0';
+        kbus_rdata <= (others => '0');
+        bd <= (others => 'Z'); frame_n <= 'Z'; vld_n <= 'Z'; rdy_n <= 'Z';
+        req_n <= 'Z';
+    end generate;
+
+    -- ------------------------------------------------ console
+    console : entity work.dl11_console
+        generic map (BAUD_DIV => BAUD_DIV)
+        port map (
+            clk => clk, reset => reset,
+            reg_adr => cpu_adr(1 downto 0), reg_dat_i => cpu_dat_o,
+            reg_dat_o => dl11_rdata,
+            reg_stb => dl11_stb,
+            reg_we => cpu_we,
+            rx_irq => dl11_rx_irq, tx_irq => dl11_tx_irq,
+            uart_txd => uart_txd, uart_rxd => uart_rxd,
+            tx_idle => dl11_tx_idle, tx_inj_ack => dl11_tx_ack,
+            tx_byte => dl11_tx_byte, tx_strobe => dl11_tx_stb,
+            dbg_rx_ien => dl11_rx_ien, dbg_rbuf_rd => dl11_rbuf_rd);
+
+    -- ------------------------------------------------ LEDs (active low)
+    diag : process (clk)
+    begin
+        if rising_edge(clk) then
+            if reset = '1' then
+                tx_seen   <= '0';
+                disk_seen <= '0';
+            else
+                if dl11_tx_stb = '1' then tx_seen   <= '1'; end if;
+                if disk_busy   = '1' then disk_seen <= '1'; end if;
+            end if;
+        end if;
+    end process;
+
+    led(0) <= not mem_ready;      -- lit: SDRAM initialised
+    led(1) <= not boot_done;      -- lit: boot sector loaded from the card
+    led(2) <= not boot_fail;      -- lit: card init or read FAILED
+    led(3) <= not disk_seen;      -- LATCHED lit: a disk op has happened
+    led(4) <= not cpu_reset;      -- lit: THE CPU IS HELD IN RESET
+    led(5) <= not tx_seen;        -- LATCHED lit: a console byte has been SENT
+
+end architecture Behaviour;

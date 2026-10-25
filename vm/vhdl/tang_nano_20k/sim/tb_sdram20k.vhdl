@@ -1,0 +1,155 @@
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
+
+-- src/sdram20k.vhdl against the strict model, the device clocked 180 degrees
+-- out of phase exactly as in the top level. A shadow array checks every read.
+-- The access mix is what the Kronos cache produces plus the corners an
+-- open-row controller can get wrong:
+--   * back-to-back requests with stb HELD across the ack (dirty flush + refill)
+--   * the same row again (row hit), another row in the same bank (PRE+ACT),
+--     another bank (ACT with the first row left open)
+--   * idle stretches long enough for refreshes to land between requests
+-- Generics let run_sdram_checks.sh run the negative controls.
+entity tb_sdram20k is
+    generic (
+        CLK_HZ_CTRL : integer := 30857142;  -- what the controller is TOLD
+        CAP_ADJ     : integer := 0;
+        N_OPS       : integer := 20000
+    );
+end tb_sdram20k;
+
+architecture tb of tb_sdram20k is
+    constant PERIOD : time := 32407 ps;      -- 30.857 MHz, the real clock
+    signal clk, dclk : std_logic := '0';
+    signal reset : std_logic := '1';
+    signal adr : std_logic_vector(20 downto 0) := (others => '0');
+    signal di, do : std_logic_vector(31 downto 0) := (others => '0');
+    signal we, stb, ack, ready : std_logic := '0';
+    signal sreq, shit : std_logic;
+    signal cke, csn, rasn, casn, wen : std_logic;
+    signal dqm : std_logic_vector(3 downto 0);
+    signal a : std_logic_vector(10 downto 0);
+    signal ba : std_logic_vector(1 downto 0);
+    signal dq : std_logic_vector(31 downto 0);
+    signal done : boolean := false;
+    signal n_req, n_hit : natural := 0;
+begin
+    clk  <= not clk after PERIOD / 2 when not done else '0';
+    dclk <= not clk;                         -- CLKOUTP, 180 degrees
+
+    ctl : entity work.sdram20k
+        generic map (CLK_HZ => CLK_HZ_CTRL, CAP_ADJ => CAP_ADJ)
+        port map (clk => clk, reset => reset,
+                  wb_adr => adr, wb_dat_i => di, wb_dat_o => do, wb_we => we,
+                  wb_stb => stb, wb_cyc => stb, wb_ack => ack, ready => ready,
+                  stat_req => sreq, stat_hit => shit,
+                  sd_cke => cke, sd_cs_n => csn, sd_ras_n => rasn,
+                  sd_cas_n => casn, sd_we_n => wen, sd_dqm => dqm,
+                  sd_a => a, sd_ba => ba, sd_dq => dq);
+
+    dev : entity work.sdram20k_model
+        port map (clk => dclk, cke => cke, cs_n => csn, ras_n => rasn,
+                  cas_n => casn, we_n => wen, dqm => dqm, a => a, ba => ba,
+                  dq => dq);
+
+    stats : process (clk)
+    begin
+        if rising_edge(clk) and sreq = '1' then
+            n_req <= n_req + 1;
+            if shit = '1' then n_hit <= n_hit + 1; end if;
+        end if;
+    end process;
+
+    drive : process
+        -- shadow of a 64K-word window spread over every bank and many rows:
+        -- address = (k * 977 + base) mod 2M keeps hits AND misses frequent
+        constant SH : integer := 4096;
+        type sh_t is array (0 to SH - 1) of std_logic_vector(31 downto 0);
+        variable shadow : sh_t := (others => (others => '0'));
+        variable seed   : unsigned(31 downto 0) := x"12345678";
+        variable r      : integer;
+        variable slot   : integer;
+        variable wadr   : unsigned(20 downto 0);
+        variable errors : natural := 0;
+        variable cycles : natural := 0;
+        variable t0     : time;
+
+        impure function rnd return integer is
+        begin
+            seed := seed(30 downto 0) & (seed(31) xor seed(21) xor seed(1) xor seed(0));
+            return to_integer(seed(15 downto 0));
+        end function;
+
+        function slot_adr(k : integer) return unsigned is
+        begin
+            -- slot -> address: 8 slots share a row, spread across 4 banks
+            -- and 128 rows
+            return to_unsigned((k mod 8) + ((k / 8) mod 4) * 256
+                               + ((k / 32) mod 128) * 1024 * 13, 21);
+        end function;
+    begin
+        wait for 3 * PERIOD;
+        reset <= '0';
+        wait until rising_edge(clk) and ready = '1';
+        t0 := now;
+
+        -- every slot written once so every read has a known answer
+        for k in 0 to SH - 1 loop
+            shadow(k) := std_logic_vector(to_unsigned(k, 16) & to_unsigned((k * 40503 + 17) mod 65536, 16));
+        end loop;
+        for k in 0 to SH - 1 loop
+            adr <= std_logic_vector(slot_adr(k)); di <= shadow(k);
+            we <= '1'; stb <= '1';
+            wait until rising_edge(clk) and ack = '1';
+        end loop;
+        stb <= '0'; we <= '0';
+
+        for n in 1 to N_OPS loop
+            r := rnd;
+            -- locality: half the time stay near the last slot
+            if r mod 2 = 0 then
+                slot := (slot + 1 + (r / 2) mod 3) mod SH;
+            else
+                slot := (r / 2) mod SH;
+            end if;
+            adr <= std_logic_vector(slot_adr(slot));
+            if (r / 8) mod 3 = 0 then
+                shadow(slot) := std_logic_vector(to_unsigned(rnd, 16) & to_unsigned(rnd, 16));
+                di <= shadow(slot); we <= '1';
+            else
+                we <= '0';
+            end if;
+            stb <= '1';
+            wait until rising_edge(clk) and ack = '1';
+            if we = '0' and do /= shadow(slot) then
+                errors := errors + 1;
+                if errors <= 10 then
+                    report "MISMATCH slot " & integer'image(slot) & " adr "
+                         & to_hstring(slot_adr(slot)) & ": read " & to_hstring(do)
+                         & " expected " & to_hstring(shadow(slot)) severity error;
+                end if;
+            end if;
+            -- stb stays HELD into the next request two times in three (the
+            -- cache's back-to-back pattern); otherwise drop it for a while
+            if (r / 64) mod 3 = 2 then
+                stb <= '0'; we <= '0';
+                for i in 1 to (r / 256) mod 40 loop
+                    wait until rising_edge(clk);
+                end loop;
+            end if;
+        end loop;
+        stb <= '0';
+
+        report "SDRAM20K: " & integer'image(N_OPS) & " ops, " & integer'image(errors)
+             & " mismatches, row hits " & integer'image(n_hit) & "/" & integer'image(n_req)
+             & ", " & integer'image((now - t0) / PERIOD) & " cycles";
+        if errors = 0 then
+            report "SDRAM20K PASS";
+        else
+            report "SDRAM20K FAIL" severity failure;
+        end if;
+        done <= true;
+        wait;
+    end process;
+end architecture tb;

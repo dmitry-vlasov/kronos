@@ -23,12 +23,19 @@ end kbus_alive;
 architecture rtl of kbus_alive is
     signal s1, s2, s3 : std_logic := '0';
     signal cnt : integer range 0 to LIMIT := LIMIT;
+    -- the synchronizer starts at '0' while the pin idles high on its pull-up:
+    -- the 0->1 that walks through it on the third clock is not a BCLK edge
+    -- (counting it made a card "alive" and drive REQ# for LIMIT clocks after
+    -- every power-up, host on or off -- found by tb_kronos20k, 2026-10-25)
+    signal warm : integer range 0 to 3 := 0;
 begin
     process (clk)
     begin
         if rising_edge(clk) then
             s1 <= to_X01(bclk); s2 <= s1; s3 <= s2;
-            if s2 /= s3 then
+            if warm /= 3 then
+                warm <= warm + 1;
+            elsif s2 /= s3 then
                 cnt <= 0;
             elsif cnt /= LIMIT then
                 cnt <= cnt + 1;

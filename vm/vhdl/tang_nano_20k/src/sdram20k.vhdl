@@ -1,0 +1,367 @@
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
+
+-- ============================================================================
+-- SDR SDRAM controller for the Tang Nano 20K's IN-PACKAGE SDRAM
+-- (GW2AR-18: 64 Mbit = 2M x 32, 4 banks x 2048 rows x 256 columns, 11 address
+-- lines, CAS latency 2 -- the geometry Sipeed's own 20K examples use; Gowin
+-- ships no datasheet and its SDRC IP is encrypted).
+--
+-- The Kronos word is 32 bits and so is this SDRAM, so one word = one column
+-- and every access is a burst of ONE (BL=1). Compare the OneChipBook's
+-- sdram_controller (16-bit device, BL=2): this one has no half-word assembly.
+--
+-- OPEN-ROW POLICY. Each bank keeps its last row open. A request to the open
+-- row costs no ACTIVE; a different row costs PRECHARGE + ACTIVE; a closed bank
+-- costs ACTIVE. The word address is split  row(11) | bank(2) | column(8),  so
+-- straight-line code and sequential data walk 256 words in a bank, then move to
+-- the next bank with the previous one still open. Every bank is closed (PRE
+-- ALL) before each auto-refresh.
+--
+-- CLOCKING. The controller and the device run at the same frequency, but the
+-- device's clock pin (O_sdram_clk in the top level) is the controller clock
+-- shifted 180 degrees. So every command and write datum registered on our
+-- rising edge k is sampled by the device HALF A CYCLE later (device edge
+-- k+0.5), the middle of its valid window. A READ sampled at device edge k+0.5
+-- with CAS latency CL puts its word on the pins from device edge
+-- k+0.5+(CL-1) plus tAC until device edge k+0.5+CL plus tOH; with CL = 2 that
+-- is [k+1.5+tAC, k+2.5+tOH], and our rising edge k+2 sits inside it with half
+-- a cycle minus tAC of setup (~10 ns at 31 MHz) and half a cycle plus tOH of
+-- hold. So CAP_CYCLES = CAS_LAT. (Edge k+3 is OUTSIDE the window -- the first
+-- draft of this file had CL+1, and the strict model caught it.) The limit of
+-- this scheme is tAC < half a period, i.e. roughly 80 MHz with the -6 grade's
+-- 5.4 ns; beyond that the device clock needs a different phase. The sim model
+-- (sim/sdram20k_model.vhdl) is clocked from the shifted clock and drives 'X'
+-- outside the window, so a wrong CAP_CYCLES fails in simulation.
+--
+-- TIMING. Every device constraint is given in NANOSECONDS and converted with
+-- CLK_HZ, so a change of CPU clock cannot leave a stale cycle count behind
+-- (the same invariant the 9K top keeps for BAUD_DIV and TICK_DIV). Values are
+-- the -6 grade of the EM638325 class with margin.
+--
+-- BUS SIDE: the Wishbone-style slave the OneChipBook and 9K controllers
+-- present. ack is ONE cycle, and the edge that ends it takes no new request
+-- (S_GAP): the data cache keeps stb HIGH across back-to-back requests
+-- (a dirty flush followed by the refill), and on the edge right after ack the
+-- master's new address is not visible yet. Re-taking the old request there is
+-- the bug the OneChipBook controller's S_GAP comment records. Writes are full
+-- words (the Kronos bus has no byte lanes), so DQM is held low after init.
+-- ============================================================================
+
+entity sdram20k is
+    generic (
+        CLK_HZ    : integer := 30857142;
+        ADDR_BITS : integer := 21;          -- Kronos word address: 2M words
+        CAS_LAT   : integer := 2;
+        T_INIT_US : integer := 200;         -- power-up NOP time; sim shrinks it
+        T_REFI_NS : integer := 7800;        -- 4096 refreshes / 32 ms: 2x margin
+        T_RCD_NS  : integer := 18;          -- ACTIVE -> READ/WRITE
+        T_RP_NS   : integer := 18;          -- PRECHARGE -> ACTIVE
+        T_RAS_NS  : integer := 42;          -- ACTIVE -> PRECHARGE
+        T_WR_NS   : integer := 15;          -- write datum -> PRECHARGE
+        T_RFC_NS  : integer := 66;          -- REFRESH -> next command
+        T_MRD_CYC : integer := 2;           -- LOAD MODE -> next command
+        -- TEST HOOK ONLY: added to the capture cycle. The negative control in
+        -- sim/run_sdram_checks.sh sets it to +1/-1 and must see the strict
+        -- model's 'X' come back as a data mismatch.
+        CAP_ADJ   : integer := 0
+    );
+    port (
+        clk      : in  std_logic;
+        reset    : in  std_logic;
+        wb_adr   : in  std_logic_vector(ADDR_BITS-1 downto 0);
+        wb_dat_i : in  std_logic_vector(31 downto 0);
+        wb_dat_o : out std_logic_vector(31 downto 0);
+        wb_we    : in  std_logic;
+        wb_stb   : in  std_logic;
+        wb_cyc   : in  std_logic;
+        wb_ack   : out std_logic;
+        ready    : out std_logic;
+        -- statistics for a perf readout: one strobe per access, and whether
+        -- it found its row open
+        stat_req : out std_logic;
+        stat_hit : out std_logic;
+        -- device
+        sd_cke   : out std_logic;
+        sd_cs_n  : out std_logic;
+        sd_ras_n : out std_logic;
+        sd_cas_n : out std_logic;
+        sd_we_n  : out std_logic;
+        sd_dqm   : out std_logic_vector(3 downto 0);
+        sd_a     : out std_logic_vector(10 downto 0);
+        sd_ba    : out std_logic_vector(1 downto 0);
+        sd_dq    : inout std_logic_vector(31 downto 0)
+    );
+end sdram20k;
+
+architecture rtl of sdram20k is
+
+    -- nanoseconds -> whole cycles, rounded UP, never below 1
+    function cyc(ns : integer) return integer is
+        variable c : integer;
+    begin
+        c := (ns * (CLK_HZ / 1000) + 999999) / 1000000;
+        if c < 1 then c := 1; end if;
+        return c;
+    end function;
+
+    -- microseconds -> cycles, rounded up (not via cyc(): ns * kHz overflows
+    -- 32 bits at 200 us; and not CLK_HZ / 1000000, which truncates 30.857 MHz
+    -- to 30 and gave 194 us -- the strict model caught that one)
+    constant C_INIT : integer := (T_INIT_US * (CLK_HZ / 1000) + 999) / 1000 + 1;
+    constant C_REFI : integer := cyc(T_REFI_NS);
+    constant C_RCD  : integer := cyc(T_RCD_NS);
+    constant C_RP   : integer := cyc(T_RP_NS);
+    constant C_RAS  : integer := cyc(T_RAS_NS);
+    constant C_WR   : integer := cyc(T_WR_NS);
+    constant C_RFC  : integer := cyc(T_RFC_NS);
+    constant C_CAP  : integer := CAS_LAT + CAP_ADJ;  -- see CLOCKING above
+    constant C_MAX  : integer := C_INIT;             -- largest delay loaded
+
+    -- command = (cs_n, ras_n, cas_n, we_n)
+    constant CMD_NOP    : std_logic_vector(3 downto 0) := "0111";
+    constant CMD_ACTIVE : std_logic_vector(3 downto 0) := "0011";
+    constant CMD_READ   : std_logic_vector(3 downto 0) := "0101";
+    constant CMD_WRITE  : std_logic_vector(3 downto 0) := "0100";
+    constant CMD_PRE    : std_logic_vector(3 downto 0) := "0010";
+    constant CMD_REF    : std_logic_vector(3 downto 0) := "0001";
+    constant CMD_MRS    : std_logic_vector(3 downto 0) := "0000";
+
+    -- mode register: BL=1 (A2:0=000), sequential, CAS (A6:4), A9=0
+    constant MODE_REG : std_logic_vector(10 downto 0) :=
+        "0000" & std_logic_vector(to_unsigned(CAS_LAT, 3)) & "0000";
+
+    type state_t is (S_RESET, S_INIT_WAIT, S_INIT_PRE, S_INIT_REF, S_INIT_MRS,
+                     S_IDLE, S_PRE, S_ACT, S_READ, S_GAP,
+                     S_REF_PRE, S_REF);
+    signal state : state_t := S_RESET;
+
+    signal cmd     : std_logic_vector(3 downto 0) := CMD_NOP;
+    signal a_r     : std_logic_vector(10 downto 0) := (others => '0');
+    signal ba_r    : std_logic_vector(1 downto 0) := "00";
+    signal delay   : integer range 0 to C_MAX := 0;
+    signal init_ref: integer range 0 to 8 := 0;
+    signal ref_cnt : integer range 0 to C_REFI := 0;
+    signal ref_due : std_logic := '0';
+    -- cycles until a PRECHARGE is legal on ANY bank (tRAS after the last
+    -- ACTIVE, tWR after the last write). One global guard instead of one per
+    -- bank: it only ever delays a precharge, and at these clocks by a cycle.
+    signal pre_wait: integer range 0 to 15 := 0;
+    -- the guard after a WRITE: tWR, but never shorter than the tRAS still
+    -- running from an ACTIVE just before it
+    signal after_write : integer range 0 to 15;
+
+    type rows_t is array (0 to 3) of std_logic_vector(10 downto 0);
+    signal open_row : rows_t := (others => (others => '0'));
+    signal row_open : std_logic_vector(3 downto 0) := "0000";
+
+    -- the request being served
+    signal r_we    : std_logic := '0';
+    signal r_dat   : std_logic_vector(31 downto 0) := (others => '0');
+    signal r_row   : std_logic_vector(10 downto 0) := (others => '0');
+    signal r_bank  : integer range 0 to 3 := 0;
+    signal r_col   : std_logic_vector(7 downto 0) := (others => '0');
+
+    signal dq_out  : std_logic_vector(31 downto 0) := (others => '0');
+    signal dq_oe   : std_logic := '0';
+    signal dqm_r   : std_logic := '1';
+    signal ack_r   : std_logic := '0';
+    signal rdat    : std_logic_vector(31 downto 0) := (others => '0');
+    signal st_req, st_hit : std_logic := '0';
+
+begin
+    sd_cke   <= '1';
+    sd_cs_n  <= cmd(3);
+    sd_ras_n <= cmd(2);
+    sd_cas_n <= cmd(1);
+    sd_we_n  <= cmd(0);
+    sd_a     <= a_r;
+    sd_ba    <= ba_r;
+    sd_dqm   <= (others => dqm_r);
+    sd_dq    <= dq_out when dq_oe = '1' else (others => 'Z');
+    wb_ack   <= ack_r;
+    wb_dat_o <= rdat;
+    stat_req <= st_req;
+    stat_hit <= st_hit;
+    after_write <= C_WR + 1 when pre_wait <= C_WR + 1 else pre_wait;
+
+    process (clk)
+        variable row  : std_logic_vector(10 downto 0);
+        variable bank : integer range 0 to 3;
+        variable col  : std_logic_vector(7 downto 0);
+
+        -- issue the column command for the latched request
+        procedure column(we : std_logic) is
+        begin
+            a_r  <= "000" & r_col;          -- A10 = 0: keep the row open
+            ba_r <= std_logic_vector(to_unsigned(r_bank, 2));
+            if we = '1' then
+                cmd <= CMD_WRITE; dq_out <= r_dat; dq_oe <= '1';
+                pre_wait <= after_write;
+                ack_r <= '1'; state <= S_GAP;
+            else
+                cmd <= CMD_READ; delay <= C_CAP - 1; state <= S_READ;
+            end if;
+        end procedure;
+    begin
+        if rising_edge(clk) then
+            cmd    <= CMD_NOP;
+            ack_r  <= '0';
+            dq_oe  <= '0';
+            st_req <= '0';
+            if pre_wait > 0 then pre_wait <= pre_wait - 1; end if;
+
+            if state = S_RESET or state = S_INIT_WAIT or state = S_INIT_PRE
+               or state = S_INIT_REF or state = S_INIT_MRS then
+                ref_cnt <= 0; ref_due <= '0';
+            elsif ref_cnt >= C_REFI - 1 then
+                ref_due <= '1';
+            else
+                ref_cnt <= ref_cnt + 1;
+            end if;
+
+            if reset = '1' then
+                state <= S_RESET; ready <= '0'; dqm_r <= '1';
+                row_open <= "0000"; pre_wait <= 0;
+                ref_cnt <= 0; ref_due <= '0';
+            else
+                case state is
+
+                    -- ---- initialisation (JEDEC order) -------------------
+                    when S_RESET =>
+                        ready <= '0'; dqm_r <= '1'; row_open <= "0000";
+                        delay <= C_INIT; state <= S_INIT_WAIT;
+
+                    when S_INIT_WAIT =>
+                        if delay = 0 then
+                            cmd <= CMD_PRE; a_r <= (10 => '1', others => '0');
+                            delay <= C_RP; state <= S_INIT_PRE;
+                        else
+                            delay <= delay - 1;
+                        end if;
+
+                    when S_INIT_PRE =>
+                        if delay = 0 then
+                            cmd <= CMD_REF; delay <= C_RFC; init_ref <= 1;
+                            state <= S_INIT_REF;
+                        else
+                            delay <= delay - 1;
+                        end if;
+
+                    when S_INIT_REF =>
+                        if delay = 0 then
+                            if init_ref >= 8 then
+                                cmd <= CMD_MRS; a_r <= MODE_REG; ba_r <= "00";
+                                delay <= T_MRD_CYC; state <= S_INIT_MRS;
+                            else
+                                cmd <= CMD_REF; delay <= C_RFC;
+                                init_ref <= init_ref + 1;
+                            end if;
+                        else
+                            delay <= delay - 1;
+                        end if;
+
+                    when S_INIT_MRS =>
+                        if delay = 0 then
+                            dqm_r <= '0'; ready <= '1'; state <= S_IDLE;
+                        else
+                            delay <= delay - 1;
+                        end if;
+
+                    -- ---- service ----------------------------------------
+                    when S_IDLE =>
+                        row  := wb_adr(20 downto 10);
+                        bank := to_integer(unsigned(wb_adr(9 downto 8)));
+                        col  := wb_adr(7 downto 0);
+                        if ref_due = '1' then
+                            state <= S_REF_PRE;
+                        elsif wb_cyc = '1' and wb_stb = '1' then
+                            r_we <= wb_we; r_dat <= wb_dat_i;
+                            r_row <= row; r_bank <= bank; r_col <= col;
+                            st_req <= '1';
+                            if row_open(bank) = '1' and open_row(bank) = row then
+                                -- row hit: the column command goes out NOW
+                                st_hit <= '1';
+                                a_r  <= "000" & col;
+                                ba_r <= wb_adr(9 downto 8);
+                                if wb_we = '1' then
+                                    cmd <= CMD_WRITE; dq_out <= wb_dat_i;
+                                    dq_oe <= '1'; pre_wait <= after_write;
+                                    ack_r <= '1'; state <= S_GAP;
+                                else
+                                    cmd <= CMD_READ; delay <= C_CAP - 1;
+                                    state <= S_READ;
+                                end if;
+                            elsif row_open(bank) = '1' then
+                                st_hit <= '0';
+                                state <= S_PRE;      -- row miss: close it first
+                            else
+                                st_hit <= '0';
+                                cmd <= CMD_ACTIVE; a_r <= row; ba_r <= wb_adr(9 downto 8);
+                                row_open(bank) <= '1'; open_row(bank) <= row;
+                                pre_wait <= C_RAS; delay <= C_RCD - 1;
+                                state <= S_ACT;
+                            end if;
+                        end if;
+
+                    when S_PRE =>
+                        if pre_wait = 0 then
+                            cmd <= CMD_PRE; a_r <= (others => '0');
+                            ba_r <= std_logic_vector(to_unsigned(r_bank, 2));
+                            row_open(r_bank) <= '0';
+                            delay <= C_RP - 1; state <= S_ACT;
+                            -- S_ACT with the bank closed = wait tRP, then ACTIVE
+                        end if;
+
+                    when S_ACT =>
+                        if delay > 0 then
+                            delay <= delay - 1;
+                        elsif row_open(r_bank) = '0' then
+                            cmd <= CMD_ACTIVE; a_r <= r_row;
+                            ba_r <= std_logic_vector(to_unsigned(r_bank, 2));
+                            row_open(r_bank) <= '1'; open_row(r_bank) <= r_row;
+                            pre_wait <= C_RAS; delay <= C_RCD - 1;
+                        else
+                            column(r_we);
+                        end if;
+
+                    when S_READ =>
+                        if delay = 0 then
+                            rdat <= sd_dq; ack_r <= '1'; state <= S_GAP;
+                        else
+                            delay <= delay - 1;
+                        end if;
+
+                    when S_GAP =>
+                        -- ack is high during this cycle, so the master's next
+                        -- request is not visible at this edge: take nothing
+                        -- (see the header)
+                        state <= S_IDLE;
+
+                    -- ---- auto-refresh: close every bank, then REFRESH ---
+                    when S_REF_PRE =>
+                        if pre_wait = 0 then
+                            if row_open /= "0000" then
+                                cmd <= CMD_PRE; a_r <= (10 => '1', others => '0');
+                                row_open <= "0000"; delay <= C_RP - 1;
+                            elsif delay > 0 then
+                                delay <= delay - 1;
+                            else
+                                cmd <= CMD_REF; delay <= C_RFC - 1;
+                                ref_due <= '0'; ref_cnt <= 0;
+                                state <= S_REF;
+                            end if;
+                        end if;
+
+                    when S_REF =>
+                        if delay = 0 then state <= S_IDLE;
+                        else delay <= delay - 1; end if;
+
+                    when others =>
+                        state <= S_RESET;
+                end case;
+            end if;
+        end if;
+    end process;
+end rtl;

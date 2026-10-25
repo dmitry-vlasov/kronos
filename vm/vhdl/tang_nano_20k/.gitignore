@@ -1,0 +1,8 @@
+impl/
+build.log
+sim/work_*/
+sim/*.log
+sim/xd0.dec
+sim/DataCacheFM_split_sim*.vhdl
+sim/xd0p.dec
+sim/sd_reader_turbo_part.vhdl

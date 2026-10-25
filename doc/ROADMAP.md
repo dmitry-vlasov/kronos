@@ -59,8 +59,10 @@ how, 2026-09-07..13), `vm/vhdl/onechipbook_kronos/doc/ONECHIPBOOK_PINOUT.md`
   `kbdtest` live in `/usr1/c2` on the board; 100,000 messages and bulk 255-
   word packets went through with zero failures (direction 2's log).
 - The 9K runs a whole Excelsior machine on its own (branch
-  `tang-nano-9k-psram`, 22,831 dhrystones); the 20K and the 25K have no
-  Kronos port yet.
+  `tang-nano-9k-psram`, 22,831 dhrystones). **So does the 20K since
+  2026-10-25** (`vm/vhdl/tang_nano_20k/`, 7.75 MB in-package SDRAM, own SD
+  card with the December world, **22,935 dhrystones**, bus node built in but
+  not yet used from its OS); the 25K has no Kronos port yet.
 - The self-hosting C toolchain (pcc, ANSI front end) runs on the board and
   compiles Metamath; DOOM has not been compiled for Kronos yet.
 - **Handling rules for the board with the 20K inside** (learned from a night
@@ -805,8 +807,16 @@ bus interface and a specialised peripheral.
 **Where we are (2026-10-25).** **The 20K is on the bus**: soldered onto the
 internal-slot carrier (HDMI connector removed for height, so its picture can
 reach a screen only through the return path of BUS.md §9a), slot-powered,
-running the bench exerciser as node 1 (direction 2). It still has no Kronos
-port. The 9K runs Excelsior from PSRAM (branch `tang-nano-9k-psram`,
+running the bench exerciser as node 1 (direction 2). **It now also runs
+Excelsior (2026-10-25)**: `vm/vhdl/tang_nano_20k/` = the 9K PSRAM machine
+(split I/D cache, 30.857 MHz) with a new 32-bit controller for the
+in-package SDRAM (`src/sdram20k.vhdl`, open rows, CL2, clock out at 180°) and
+`kbus_node` + `kbus_alive` beside the CPU at the host's addresses; boots the
+December world from its own microSD (image + README in
+`~/dev/kronos-backups/2026-10-25-tang20k-card/`) to `username:`, mounts its
+k20 volume (`kbusd`, `kbdtest`) at `/usr1`, 22,935 dhrystones (8 runs).
+Loaded to SRAM only (`console.py --flash impl/pnr/kronos20k.fs`); the flash
+keeps the passive image. The 9K runs Excelsior from PSRAM (branch `tang-nano-9k-psram`,
 `vm/vhdl/tang_nano_9k/`, untracked on master; restored with the SD fix,
 bitstream in `~/dev/kronos-backups/2026-09-20-tang9k-excelsior-sdfix/`). The
 20K's 828 Kbit BSRAM holds a whole 320x200x8 frame, which removed the
@@ -823,8 +833,9 @@ image in the 20K's flash.
 **Open questions.**
 1. What the 9K is for: sound card (MP3 in hardware is a large RTL job; a
    MAC mixer + PCM/ADPCM playback is small) versus a second general core.
-2. 20K port of the Kronos CPU: start from the 9K PSRAM port (same Gowin
-   toolchain) with the in-package SDRAM as RAM.
+2. ~~20K port of the Kronos CPU~~ — DONE 2026-10-25 from the 9K PSRAM port,
+   see the log. Left open: no RTC on the 20K (its clock starts at 00:00 —
+   take the time from the host over the bus later?).
 3. Does the GPU expose a framebuffer window on the bus, a command queue, or
    both (direction 2 decides the transport, this direction the semantics).
 5. **Video return path (from direction 2, 2026-09-19, BUS.md §9a):** move
@@ -865,6 +876,25 @@ pins), `doc/BUS.md` §5b/§9a;
 
 **Status log.**
 - 2026-09-14 — Direction opened.
+- 2026-10-25 — **First step, first half DONE: Excelsior boots on the 20K.**
+  Port = 9K PSRAM machine + `sdram20k` (32-bit, in-package SDRAM) + bus node.
+  Proven in order: `sim/run_sdram_checks.sh` (strict SDRAM model, 20000 ops,
+  4 negative controls fail as they must); GHDL boot of the whole top level
+  (`sim/run_boot_sim.sh`, PART=1): 512 KB → `Loaded OK` then `0080h` forever
+  (the known too-little-RAM signature), 4 MB → `Loaded OK` + the tty probes +
+  login screen, matching a 4 MB reference VM on the same disks, with a live
+  bus host on the slot (all its sends refused, nothing disturbed); Gowin 35%
+  logic, 54 MHz Fmax at 30.857; **on silicon**: `7936KB memory`,
+  `Loaded OK`, `/dev/xd2 [k20] mounted`, `guest` login, `dry` = 22,935 ×7 and
+  23,041 ×1. Found on the way: (a) **`kbus_alive` took the pulled-up idle BCLK
+  for an edge at power-up** and let every card drive REQ# for 256 clocks with
+  the host off — fixed (warm-up before edge detection), `run_kbus.sh` all as
+  expected; (b) **ghdl-mcode leaks ~18 MB/s on every boot sim** (also the
+  OneChipBook's) — four parallel runs OOM-killed the session; boot sims now
+  run on `GHDL=ghdl-llvm` (-O2, flat 480 MB, 4.5x faster). The `8000010`
+  lines on the console are tty1..8 answering not-ready, as on the
+  OneChipBook. **Next = second half: `kbusd` on both machines, 20K ↔ host
+  messages** (needs the host on its bus build and the 20K loaded after it).
 
 ---
 
