@@ -33,6 +33,9 @@ BEGIN
   bio.check_io(FALSE);
   bio.open(fi, arg.words[0], "r");
   IF NOT bio.done THEN std.print('cannot open %s\n', arg.words[0]); HALT(1) END;
+  (* replace an existing file, as C's fopen(.., "w") does: bio.create refuses
+     an existing name, and a push over a file then silently left the old one *)
+  bio.unlink(arg.words[1]);
   bio.create(fo, arg.words[1], "w", 0);
   IF NOT bio.done THEN std.print('cannot create %s\n', arg.words[1]); HALT(1) END;
   n := 0; sum := 0; k := 0; hi := -1;

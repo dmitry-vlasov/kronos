@@ -47,7 +47,19 @@ MODULE kbusd; (* the interprocessor bus as two Excelsior devices -- 2026-10-25 *
    (KBO0 = a path to the kbo0 node, default /dev/kbo0): sent, retries, given
    up, received, duplicates, ring full, and the failed tries by reason.
    Options for measurements: -n leaves interrupts on during a send, -c skips
-   the warm-up before each header (see `packet`).                           *)
+   the warm-up before each header (see `packet`).
+
+   IP (2026-10-25): kbusd is also the netdrv link driver "kb0", so the kernel's
+   ip binds to the bus as it binds to NETslip's sl0 (`kbnet` does the binding).
+   An IP frame (<= MTU 576 bytes, ip's receive buffer size) travels as ONE
+   packet on channel IPCH = 1; its length comes from the IP header. Bus node N
+   is 10.0.0.(N+1); a frame for any other address goes to node 0, the host.
+   Receive follows NETslip: the interrupt copies the frame into a ring of NIPB
+   and ends with nos.switch (a tail call -- it never returns), a realtime
+   process hands it to ip's alloc, an ordinary process calls input. A full IP
+   ring DROPS the frame (IP tolerates loss) instead of refusing, so a kbi0
+   reader that is not reading can never block IP, nor IP block kbi0. Transmit
+   runs in the caller's process; `txlock` keeps it and kbo0 writes apart.  *)
 
 IMPORT  SYSTEM;
 IMPORT  cod: defCodes;
@@ -60,6 +72,8 @@ IMPORT  arg: tskArgs;
 IMPORT  std: Terminal;
 IMPORT  low: lowLevel;
 IMPORT  bio: BIO;
+IMPORT  nos: netKernel;
+IMPORT  drv: netdrv;
 
 TYPE ADDRESS = SYSTEM.ADDRESS;
 
@@ -68,6 +82,9 @@ CONST ID = 0E0h; STAT = 0E1h; CTL = 0E2h; ACK = 0E3h; CHMASK = 0E4h;
       IE_RX = 2; ARM = 8;                      (* CTL bits *)
       VECTOR = 13h * 2;                        (* interrupt line 3 -> Ipt 13h *)
       NSLOT = 8;
+      IPCH = 1;                                (* the channel IP rides on *)
+      MTU  = 576;                              (* = ip's receive buffers *)
+      NIPB = 4;                                (* IP frames between interrupt and input *)
       TRIES = 8;
       BUSY = 1000;                             (* refusals waited out, ~1 ms each *)
 
@@ -95,6 +112,29 @@ VAR win  : ADDRESS;                            (* the data window, 7F4000h *)
     nodi : BOOLEAN;                            (* -n: leave interrupts on during the move *)
     cold : BOOLEAN;                            (* -c: do NOT warm the move up (for comparison) *)
     scratch: INTEGER;
+    txlock : os.signal_rec;                    (* one sender at a time: kbo0 or IP *)
+
+    (* IP: the netdrv side, after NETslip *)
+    iprot  : ARRAY [0..255] OF RECORD          (* what ip installed, by protocol *)
+               used   : BOOLEAN;
+               alloc  : drv.allocproc;
+               input  : drv.inputproc;
+               move   : drv.moveproc;
+               next   : drv.nextproc;
+               ready  : drv.readyproc;
+               channel: SYSTEM.WORD
+             END;
+    refdrv : drv.REFDOIO;
+    ipring : ARRAY [0..NIPB-1] OF ARRAY [0..MTU-1] OF CHAR;
+    iplen  : ARRAY [0..NIPB-1] OF INTEGER;     (* words received; -1 = free *)
+    ipin, ipout: INTEGER;
+    im     : nos.process;                      (* realtime: frame -> drv.BUFFER *)
+    idsg   : os.signal_rec;                    (* wakes `indone` *)
+    ind    : os.process;
+    alist  : drv.BUFFER;                       (* buffers waiting for input() *)
+    ipbuf  : ARRAY [0..MTU-1] OF CHAR;         (* the frame being sent *)
+    ipc    : ARRAY [0..4] OF INTEGER;          (* in, dropped (ring full), bad, out, failed *)
+    ipup   : BOOLEAN;
 
 PROCEDURE inp(reg: INTEGER): INTEGER;   CODE 90h END inp;
 PROCEDURE out(reg,val: INTEGER);        CODE 91h END out;
@@ -123,8 +163,23 @@ BEGIN
   LOOP
     st := inp(STAT);
     IF bit(st,4) THEN                                   (* RX_PKT *)
-      IF count < NSLOT THEN
-        h := inp(RXHDR); n := field(h,16,8);
+      h := inp(RXHDR); n := field(h,16,8);
+      IF (field(h,8,8) = IPCH) & ipup THEN              (* IP: never refused *)
+        src := field(h,0,4); seq := field(h,24,4);
+        IF lastseq[src] = seq THEN
+          INC(rxdup); out(ACK, 2)
+        ELSE
+          lastseq[src] := seq;
+          IF (iplen[ipin] < 0) & (n > 4) & (n <= MTU DIV 4) THEN
+            low.move(SYSTEM.ADR(ipring[ipin]), win, n);
+            iplen[ipin] := n; ipin := (ipin + 1) MOD NIPB; INC(ipc[0]);
+            out(ACK, 2);
+            nos.switch(im, ipted)                       (* a tail call: never returns *)
+          ELSE
+            INC(ipc[1]); out(ACK, 2)                    (* ring full or not a frame *)
+          END
+        END
+      ELSIF count < NSLOT THEN
         src := field(h,0,4); seq := field(h,24,4);
         IF lastseq[src] = seq THEN
           INC(rxdup)                                    (* a retry we already have *)
@@ -240,6 +295,7 @@ BEGIN
   dst := field(adr,0,4); chan := field(adr,8,8);
   own := bit(adr,31); seq := field(adr,24,4);
   done := 4;
+  IF os.wait_del(-1, txlock) # 0 THEN r.res := err.ipted_op; RETURN END;
   LOOP
     n := left; IF n > 255 THEN n := 255 END;
     IF NOT own THEN seq := txseq[dst]; txseq[dst] := (seq + 1) MOD 16 END;
@@ -247,13 +303,149 @@ BEGIN
                   + ((BITSET(chan)<<8) * {8..15}) + ((BITSET(dst)<<4) * {4..7})
                   + (BITSET(me) * {0..3}) );
     IF n > 0 THEN low.move(SYSTEM.ADR(tbuf), a, n) END;
-    IF NOT packet(hdr, n) THEN r.len := done; r.res := err.time_out; RETURN END;
+    IF NOT packet(hdr, n) THEN
+      r.len := done; r.res := err.time_out; os.send(txlock); RETURN
+    END;
     INC(done, n * 4); a := a + n; DEC(left, n);
     IF own THEN seq := (seq + 1) MOD 16 END;
     IF left <= 0 THEN EXIT END
   END;
+  os.send(txlock);
   r.len := done
 END send;
+
+(* ---------------------------------------------------------------- IP: kb0 *)
+
+(* A well-formed IPv4 header of total length l: version 4, IHL >= 5 and
+   inside l, header sum = FFFFh. ip.input drops bad ones silently; checking
+   here first is what lets them be counted. *)
+PROCEDURE ipok(VAR f: ARRAY OF CHAR; l: INTEGER): BOOLEAN;
+  VAR s,i,h: INTEGER;
+BEGIN
+  IF ORD(f[0]) DIV 16 # 4 THEN RETURN FALSE END;
+  h := (ORD(f[0]) MOD 16) * 4;
+  IF (h < 20) OR (h > l) THEN RETURN FALSE END;
+  s := 0; i := 0;
+  WHILE i < h DO s := s + ORD(f[i]) * 256 + ORD(f[i+1]); INC(i,2) END;
+  WHILE s > 0FFFFh DO s := (s MOD 10000h) + (s DIV 10000h) END;
+  RETURN s = 0FFFFh
+END ipok;
+
+PROCEDURE startproc;
+BEGIN
+  nos.switch(im, nos.self())
+END startproc;
+
+(* Woken from the interrupt: each frame becomes a drv.BUFFER through ip's own
+   allocator and is queued for `indone`; alloc and input may not run at
+   interrupt level. *)
+PROCEDURE rxwork;
+  VAR b: drv.BUFFER; m: BITSET; l: INTEGER;
+BEGIN
+  LOOP
+    m := di();
+      WHILE iplen[ipout] < 0 DO nos.wait END;
+    ei(m);
+    l := ORD(ipring[ipout][2]) * 256 + ORD(ipring[ipout][3]);   (* IP total length *)
+    b := NIL;
+    IF (l < 20) OR (l > iplen[ipout] * 4) OR NOT ipok(ipring[ipout], l) THEN
+      INC(ipc[2])
+    ELSIF iprot[drv.IP].used THEN
+      WITH iprot[drv.IP] DO alloc(channel, b, startproc, SYSTEM.ADR(ipring[ipout]), 0, l) END
+    END;
+    m := di();
+      iplen[ipout] := -1;                       (* alloc has taken a copy *)
+      ipout := (ipout + 1) MOD NIPB;
+      IF b # NIL THEN
+        b^.pro := drv.IP; b^.f := NIL;
+        IF alist = NIL THEN
+          alist := b; alist^.b := b;
+          IF idsg.queue # os.null THEN os.send(idsg) END
+        ELSE
+          alist^.b^.f := b; alist^.b := b
+        END
+      END;
+    ei(m)
+  END
+END rxwork;
+
+PROCEDURE indone;
+  VAR m: BITSET; b: drv.BUFFER;
+BEGIN
+  LOOP
+    m := di();
+      WHILE alist = NIL DO os.wait(idsg) END;
+      b := alist; alist := alist^.f;
+      IF alist # NIL THEN alist^.b := b^.b END;
+    ei(m);
+    IF iprot[b^.pro].used THEN
+      WITH iprot[b^.pro] DO input(channel, b) END
+    END
+  END
+END indone;
+
+(* Sent in the caller's process. The bus node comes from the IP destination
+   (bytes 16..19): 10.0.0.z is node z-1, anything else goes to the host. *)
+PROCEDURE iptransmit(n: drv.NODE): INTEGER;
+  VAR l,w,dst,hdr,seq,res: INTEGER; last: BOOLEAN;
+BEGIN
+  IF NOT iprot[n^.prot].used THEN RETURN err.no_entry END;
+  res := err.ok;
+  REPEAT
+    l := MTU;
+    WITH iprot[n^.prot] DO
+      next(channel, n, last, l);
+      IF (l <= 0) OR (l > MTU) THEN RETURN err.bad_parm END;
+      move(channel, SYSTEM.ADR(ipbuf), 0)
+    END;
+    IF ORD(ipbuf[16]) = 10 THEN dst := (ORD(ipbuf[19]) - 1) MOD 16 ELSE dst := 0 END;
+    IF dst = me THEN RETURN err.bad_parm END;
+    w := (l + 3) DIV 4;
+    IF os.wait_del(-1, txlock) # 0 THEN RETURN err.ipted_op END;
+      seq := txseq[dst]; txseq[dst] := (seq + 1) MOD 16;
+      hdr := INTEGER( ((BITSET(seq)<<24) * {24..27}) + ((BITSET(w)<<16) * {16..23})
+                    + ((BITSET(IPCH)<<8) * {8..15}) + ((BITSET(dst)<<4) * {4..7})
+                    + (BITSET(me) * {0..3}) );
+      low.move(SYSTEM.ADR(tbuf), SYSTEM.ADR(ipbuf), w);
+      IF packet(hdr, w) THEN INC(ipc[3]) ELSE INC(ipc[4]); res := err.time_out END;
+    os.send(txlock)
+  UNTIL last;
+  RETURN res
+END iptransmit;
+
+PROCEDURE ipdoio(VAR r: drv.request): INTEGER;
+  VAR n: drv.NODE;
+BEGIN
+  IF (r.prot > 255) OR (r.prot < 0) THEN r.res := err.bad_parm; RETURN r.res END;
+  r.res := err.ok;
+  IF r.op = drv._transmit THEN
+    n := r.node; n^.stat := 0;
+    r.res := iptransmit(n);
+    IF iprot[n^.prot].used THEN
+      WITH iprot[n^.prot] DO ready(channel, n, r.res) END
+    END
+  ELSIF r.op = drv._install THEN
+    IF iprot[r.prot].used THEN r.res := err.duplicate
+    ELSE
+      WITH iprot[r.prot] DO
+        alloc := r.alloc; input := r.input; move := r.move;
+        next := r.next; ready := r.ready; channel := r.channel; used := TRUE
+      END
+    END
+  ELSE
+    r.res := err.inv_op
+  END;
+  RETURN r.res
+END ipdoio;
+
+PROCEDURE ipcount(VAR r: req.REQUEST);          (* CONTROL 4: the 5 ipc[] counters *)
+  VAR a: ADDRESS; i: INTEGER;
+BEGIN
+  IF (r.len < 20) OR (r.pos MOD 4 # 0) THEN r.res := err.bad_parm; RETURN END;
+  a := r.buf + r.pos DIV 4;
+  FOR i := 0 TO 4 DO a^ := ipc[i]; a := a + 1 END;
+  r.len := 20
+END ipcount;
 
 PROCEDURE counters(VAR r: req.REQUEST);
   VAR a: ADDRESS;
@@ -292,6 +484,7 @@ BEGIN
   |req.CONTROL: IF    r.op DIV 256 = 1 THEN counters(r)
                 ELSIF r.op DIV 256 = 2 THEN reasons(r)
                 ELSIF r.op DIV 256 = 3 THEN aborts(r)
+                ELSIF r.op DIV 256 = 4 THEN ipcount(r)
                 ELSE  r.res := err.inv_op END
   ELSE        r.res := err.inv_op
   END
@@ -300,12 +493,15 @@ END out_doio;
 (* ---------------------------------------------------------------- life *)
 
 PROCEDURE stop;                                 (* when the task ends *)
-  VAR m: BITSET; a: ADDRESS;
+  VAR m: BITSET; a: ADDRESS; i: INTEGER;
 BEGIN
   m := di();
     out(CTL, 0);
     a := VECTOR; a^ := oldv0; a := a + 1; a^ := oldv1;
-  ei(m)
+  ei(m);
+  (* ip may still hold kb0: removedriver leaves it a stub that answers
+     err.undef instead of code that is about to be freed *)
+  IF ipup THEN i := drv.removedriver(refdrv) END
 END stop;
 
 PROCEDURE stat;
@@ -338,6 +534,12 @@ BEGIN
                 c[0], c[1], c[2], c[3], c[4])
     END
   END;
+  r.op := req.CONTROL + 4*256; r.buf := SYSTEM.ADR(c); r.pos := 0; r.len := 20;
+  bio.doio(f, r);
+  IF r.res = err.ok THEN
+    std.print('kbusd: ip kb0 -- in %d (dropped %d, bad %d), out %d (failed %d)\n',
+              c[0], c[1], c[2], c[3], c[4])
+  END;
   bio.close(f)
 END stat;
 
@@ -369,6 +571,11 @@ BEGIN
   FOR i := 0 TO 4 DO why[i] := 0; abt[i] := 0 END;
   hasabt := field(inp(ID),8,8) >= 2;
   os.ini_signal(rdy, os.break + os.sendup, 0);
+  os.ini_signal(txlock, os.break, 1);
+  FOR i := 0 TO 255 DO iprot[i].used := FALSE END;
+  FOR i := 0 TO NIPB-1 DO iplen[i] := -1 END;
+  FOR i := 0 TO 4 DO ipc[i] := 0 END;
+  ipin := 0; ipout := 0; alist := NIL; refdrv := NIL; ipup := FALSE;
 
   (* register first, then take the interrupt (NETslip's rule) *)
   i := fs.define_driver("kbo0", "", 0, fs.spec, out_doio);
@@ -376,6 +583,21 @@ BEGIN
   i := fs.define_driver("kbi0", "", 0, fs.spec, in_doio);
   IF i # err.ok THEN std.print('kbusd: kbi0: error %h\n', i); HALT(i) END;
   node("/dev/kbo0", "kbo0"); node("/dev/kbi0", "kbi0");
+
+  (* the IP link kb0: optional -- without the net kernel the devices still work *)
+  IF NOT nos.new(im, rxwork, 256, 31) THEN
+    std.print('kbusd: no IP (cannot create the receive process)\n')
+  ELSE
+    os.ini_signal(idsg, {}, 0);
+    IF os.make_process(ind, indone, 512) # err.ok THEN
+      std.print('kbusd: no IP (cannot create the input process)\n')
+    ELSE
+      i := drv.definedriver("kb0", refdrv, ipdoio);
+      IF i = err.ok THEN ipup := TRUE; os.start(ind)
+      ELSE std.print('kbusd: no IP (definedriver kb0: %h)\n', i)
+      END
+    END
+  END;
 
   m := di();
     os.new_process(interrupt, SYSTEM.ADR(wsp), SIZE(wsp), driver);
@@ -387,6 +609,7 @@ BEGIN
   ei(m);
   env.final(stop);
   std.print('kbusd: node %d, kbo0 (send) and kbi0 (receive) up', me);
+  IF ipup THEN std.print(', IP link kb0 = 10.0.0.%d', me + 1) END;
   IF nodi THEN std.print(' (-n: interrupts stay on during a send)') END;
   IF cold THEN std.print(' (-c: the move NOT warmed up)') END;
   std.print('\n');

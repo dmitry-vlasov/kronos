@@ -883,6 +883,19 @@ else (probes, wire tests) stays SRAM-only.
 2. ~~20K port of the Kronos CPU~~ — DONE 2026-10-25 from the 9K PSRAM port,
    see the log. Left open: no RTC on the 20K (its clock starts at 00:00 —
    take the time from the host over the bus later?).
+6. **BUG (2026-10-25 night): on the 20K, SD READS HANG AFTER AN SD WRITE in
+   the same boot.** Fresh boot: reads fine; `rx3` writes a file (the data
+   lands correctly — read back right in the next boot); from then on any read
+   that misses the OS cache hangs — even a stock `cat` of an untouched file —
+   and the console goes dead until a reload. `ls` (cached blocks) and
+   re-running an already loaded program still work. The card is the 4 GB
+   SDHC one (the card that needed the N_RC fix to boot); the host (other
+   card) writes all day. Suspects: the reader stuck in sticky ST_FAIL after a
+   write (busy/response timing of this card at the 20K's SPI clock), or the
+   sd_disk_controller write path at 30.857 MHz. Next: the same card in the
+   OneChipBook (card or RTL?), and a GHDL run of write-then-read against a
+   card model that keeps MISO busy after CMD24. Blocks UART pushes to the 20K
+   (rx3 writes, then unhex/csum must read) and any disk write on it.
 3. Does the GPU expose a framebuffer window on the bus, a command queue, or
    both (direction 2 decides the transport, this direction the semantics).
 5. **Video return path (from direction 2, 2026-09-19, BUS.md §9a):** move
