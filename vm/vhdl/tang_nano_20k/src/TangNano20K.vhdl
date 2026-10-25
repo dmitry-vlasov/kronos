@@ -141,6 +141,7 @@ architecture Behaviour of TangNano20K is
     signal dma_dat   : std_logic_vector(31 downto 0);
     signal dma_stb, dma_we, dma_ack : std_logic;
     signal boot_done, boot_fail, disk_busy : std_logic;
+    signal disk_dbg : std_logic_vector(1 downto 0);
     -- LATCHED, because the events are one-clock strobes a lamp cannot show
     -- (the 9K's invisible-LED lesson)
     signal tx_seen, disk_seen : std_logic := '0';
@@ -384,6 +385,7 @@ begin
             dma_adr => dma_adr, dma_dat => dma_dat, dma_stb => dma_stb,
             dma_we => dma_we, dma_ack => dma_ack,
             boot_done => boot_done, boot_fail => boot_fail, busy_o => disk_busy,
+            dbg_o => disk_dbg,
             sd_clk => sd_clk, sd_cs => sd_cs, sd_mosi => sd_mosi, sd_miso => sd_miso);
 
     -- ------------------------------------------------ interprocessor bus
@@ -477,9 +479,9 @@ begin
 
     led(0) <= not mem_ready;      -- lit: SDRAM initialised
     led(1) <= not boot_done;      -- lit: boot sector loaded from the card
-    led(2) <= not boot_fail;      -- lit: card init or read FAILED
-    led(3) <= not disk_seen;      -- LATCHED lit: a disk op has happened
+    led(2) <= not (boot_fail or disk_dbg(0));  -- lit: card init FAILED, or the SD reader in error now
+    led(3) <= not disk_busy;      -- lit: a disk op is in progress (live; was: latched disk_seen)
     led(4) <= not cpu_reset;      -- lit: THE CPU IS HELD IN RESET
-    led(5) <= not tx_seen;        -- LATCHED lit: a console byte has been SENT
+    led(5) <= not disk_dbg(1);    -- LATCHED lit: the disk watchdog has fired (was: tx_seen)
 
 end architecture Behaviour;

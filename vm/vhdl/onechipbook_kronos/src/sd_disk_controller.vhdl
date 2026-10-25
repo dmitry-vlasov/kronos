@@ -104,6 +104,9 @@ entity sd_disk_controller is
         boot_done : out std_logic;
         boot_fail : out std_logic;
         busy_o    : out std_logic;
+        -- debug (may be left open): 0 = the SD reader's error, live;
+        -- 1 = the watchdog has fired at least once (latched until reset)
+        dbg_o     : out std_logic_vector(1 downto 0);
         -- SD card SPI
         sd_clk    : out std_logic;
         sd_cs     : out std_logic;
@@ -213,6 +216,7 @@ architecture rtl of sd_disk_controller is
     -- (a slow card takes a few ms).
     constant WDOG_MAX : integer := WDOG_CYCLES;
     signal wdog      : integer range 0 to WDOG_MAX := 0;
+    signal wdog_hit  : std_logic := '0';
     signal wr_active : std_logic := '0';
     signal tsel      : integer range 0 to 5 := 0;   -- gettime word index
 
@@ -297,6 +301,7 @@ begin
     boot_done <= boot_done_r;
     boot_fail <= boot_fail_r;
     busy_o    <= r_busy;
+    dbg_o     <= wdog_hit & s_error;
 
     dma_stb <= dma_pend;
     dma_we  <= '1';
@@ -380,6 +385,7 @@ begin
                 -- error the OS can report and recover from.
                 if r_busy = '1' then
                     if wdog = WDOG_MAX then
+                        wdog_hit <= '1';
                         r_result <= '0'; op_done <= '1'; r_busy <= '0';
                         wants <= '0'; wr_active <= '0';
                         st <= D_IDLE;
