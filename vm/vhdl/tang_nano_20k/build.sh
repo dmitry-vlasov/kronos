@@ -25,10 +25,27 @@ FS=impl/pnr/kronos20k.fs
 if [ "${CACHE:-split}" = unified ]; then
     python3 src/mk_datacache_dm.py 31 src/DataCacheFM_split.vhdl
 else
-    python3 src/mk_datacache_split.py 31 src/DataCacheFM_split.vhdl
+    # CACHE_TOP=0 makes NOTHING cacheable (the gate sits at the bottom of RAM):
+    # every access goes to the SDRAM -- slow, but a clean "is it the cache?" test
+    python3 src/mk_datacache_split.py ${CACHE_TOP:-31} src/DataCacheFM_split.vhdl
 fi
 rm -f "$FS"
-LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libfreetype.so.6 "$GW" kronos20k.tcl > build.log 2>&1 || true
+# CLK_MHZ=27 builds the same design at 27 MHz (PLL IDIV=FBDIV=7) from a copy of
+# the top level -- a bisection knob for the 20K's hang (ROADMAP dir 4 q. 6).
+# Every time-derived constant follows CLK_HZ, so nothing else changes.
+TCL=kronos20k.tcl
+if [ -n "${CLK_MHZ:-}" ]; then
+    [ "$CLK_MHZ" = 27 ] || { echo "CLK_MHZ: only 27 is wired up"; exit 2; }
+    mkdir -p impl/variant
+    sed -e 's/CLK_HZ       : integer := 30857142;/CLK_HZ       : integer := 27000000;/' \
+        -e 's/PLL_IDIV     : integer := 6; /PLL_IDIV     : integer := 7; /' \
+        src/TangNano20K.vhdl > impl/variant/TangNano20K.vhdl
+    grep -q 'CLK_HZ       : integer := 27000000;' impl/variant/TangNano20K.vhdl &&
+    grep -q 'PLL_IDIV     : integer := 7;' impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
+    sed 's|add_file -type vhdl src/TangNano20K.vhdl|add_file -type vhdl impl/variant/TangNano20K.vhdl|' kronos20k.tcl > impl/variant/k.tcl
+    TCL=impl/variant/k.tcl
+fi
+LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libfreetype.so.6 "$GW" $TCL > build.log 2>&1 || true
 if [ ! -f "$FS" ]; then
     echo "BUILD FAILED"; grep -aE "^ERROR|ERROR \(" build.log | head -20; exit 1
 fi

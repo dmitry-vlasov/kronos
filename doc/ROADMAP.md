@@ -914,6 +914,29 @@ else (probes, wire tests) stays SRAM-only.
    **Also 2026-10-25 late: the 20K's serial link died completely** (no boot
    text, no disk_report line; JTAG and the bus node fine; FTDI USB reset did
    not help) — needs a power cycle of the 20K.
+   **Later the same night — corrections and the sharper picture:**
+   * CORRECTION: the rxstress harness ended with 'r', leaving rx3 running, so
+     the next command was eaten as chunk data. Void: "cp & + stress -> hang"
+     and "CACHE_TOP=0 (no cache) still hangs". Fixed (it now ends with ^C).
+   * The power cycle revived the 20K's UART (the on-board debugger had
+     wedged; it is powered from the slot, so only a power cycle resets it).
+   * CLK_MHZ=27 (20,080 dhrystones, as predicted): the rx3-transfer + cat hang
+     reproduces the same way — **not a clock-margin problem.**
+   * Valid: after rx3 (full transfer, 3/3; stress + ^C, 1 of 2) the NEXT
+     program can hang right after its code file is read (`DSK ... l=000057F9`
+     every time = /bin/cat.cod on xd1, before cat opens its argument) — i.e.
+     in the LOADER or the program's start-up, not in its own I/O. `ps`, `ls`,
+     `dt`, `cp` ran fine after the stress; a fresh-boot `csum` then `cat` is
+     fine. Intermittent.
+   * This looks like the HOST's old unsolved bug ([memory]
+     a_asm-hardware-scaling-walls: "lnk hangs in BIO open() ... best lead:
+     a_asm having run earlier in the same boot") — a program runs, exits, and a
+     later program stalls while being loaded. Possibly ONE OS bug with
+     different triggers on the two machines.
+   * Next, in a fresh session: the valid no-cache run (CACHE_TOP=0, ~10k
+     dhrystones) of rx3-transfer + cat; then look at what the loader /
+     osFiles wait on after a task that used Keyboard exits (rx3 =
+     key.ready/key.wait/key.read).
 3. Does the GPU expose a framebuffer window on the bus, a command queue, or
    both (direction 2 decides the transport, this direction the semantics).
 7. **IGD480 on the 20K? (2026-10-25)** The original Kronos bitmap display
