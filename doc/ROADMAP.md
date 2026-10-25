@@ -716,6 +716,13 @@ section), `vm/vhdl/onechipbook_kronos/src/OneChipBook.vhdl` (address map),
   checks, all as expected) and fails on an unknown command (a misplaced
   call had been skipped silently). The 20K card bitstreams were rebuilt with
   the gate (ungated ones kept as *_UNGATED.fs).
+- 2026-10-25 — **Long run from the Kronos: `kbtest n=100000` → 100,000 sent
+  ok, 0 given up, 2,097 retries (2.1 %, the same rate as 21/1000); 4,036
+  received good, 0 bad / wrong / dup.** ~2,500 packets/s, ~300 KB/s from
+  Kronos software with a computed pattern per word. The retries are steady:
+  most likely the 50 Hz timer interrupt stretching a block move past the
+  64-BCLK (~5 us) word limit; a driver should keep interrupts off for the
+  move. Merged into master the same day (ac75aee); WITH_KBUS on by default.
 
 ---
 
