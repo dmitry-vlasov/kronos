@@ -4,13 +4,20 @@ MODULE kbusd; (* the interprocessor bus as two Excelsior devices -- 2026-10-25 *
    It registers two special devices with the file system and takes interrupt
    line 3 (vector 13h) from the bus node of the WITH_KBUS host (doc/BUS.md 8):
 
-     kbo0  WRITE one message:  word 0 = address, words 1.. = payload (<= 255)
+     kbo0  WRITE:  word 0 = address, words 1.. = payload. Up to 255 payload
+           words make one packet; a longer write is split into 255-word
+           packets to the same address with consecutive SEQs (bulk: one call
+           for a whole frame). A packet that fails all its tries ends the
+           write: len = the bytes really sent (address word included).
+           CONTROL 1 (bio.doio, op = 7 + 1*256) copies the driver's counters
+           into buf: sent, retries, given up, received, duplicates dropped,
+           ring-full events (6 words).
              address bits  3..0  destination node
                      bits 15..8  channel (16..255 are for programs)
                      bit  31     "use my SEQ": bits 27..24 are the sequence
                                  number to send (tests); otherwise the driver
                                  numbers the messages to each destination
-           the request length must be 4..1024 bytes and a multiple of 4.
+           the request length must be a multiple of 4 and at least 4.
      kbi0  READ waits for the next message and returns word 0 = the header as
            received (bits 3..0 source, 7..4 destination, 15..8 channel,
            23..16 payload words, 27..24 sequence) and its payload words;
@@ -31,7 +38,9 @@ MODULE kbusd; (* the interprocessor bus as two Excelsior devices -- 2026-10-25 *
    window with ONE block move, with interrupts off for that move.
 
    Device nodes: `mknode /dev/kbo0 kbo0` and `mknode /dev/kbi0 kbi0` (or open
-   ":kbo0" / ":kbi0" as the superuser). `kbusd stat` prints the counters.  *)
+   ":kbo0" / ":kbi0" as the superuser).
+   `kbusd stat [KBO0]` prints the node's registers and the driver's counters
+   (KBO0 = a path to the kbo0 node, default ":kbo0").                        *)
 
 IMPORT  SYSTEM;
 IMPORT  cod: defCodes;
@@ -43,6 +52,7 @@ IMPORT  env: tskEnv;
 IMPORT  arg: tskArgs;
 IMPORT  std: Terminal;
 IMPORT  low: lowLevel;
+IMPORT  bio: BIO;
 
 TYPE ADDRESS = SYSTEM.ADDRESS;
 
@@ -62,7 +72,7 @@ VAR win  : ADDRESS;                            (* the data window, 7F4000h *)
     rdy  : os.signal_rec;                      (* one send per queued message *)
     lastseq: ARRAY [0..15] OF INTEGER;         (* duplicate filter, per source *)
     txseq  : ARRAY [0..15] OF INTEGER;         (* next SEQ, per destination *)
-    rxn, rxdup, txn, txfail, txretry: INTEGER;
+    txn, txretry, txfail, rxn, rxdup, rxfull: INTEGER;   (* the CONTROL 1 order *)
     tbuf : ARRAY [0..255] OF INTEGER;          (* a payload, word-aligned *)
     driver, ipted: ADDRESS;                    (* the interrupt coroutine *)
     wsp  : ARRAY [0..255] OF INTEGER;
@@ -111,7 +121,7 @@ BEGIN
         END;
         out(ACK, 2)                                     (* free the node: irq drops *)
       ELSE
-        out(CTL, ARM); rxoff := TRUE                    (* full: refuse until read *)
+        out(CTL, ARM); rxoff := TRUE; INC(rxfull)      (* full: refuse until read *)
       END
     END;
     transfer(driver, ipted)
@@ -147,22 +157,10 @@ END in_doio;
 
 (* ---------------------------------------------------------------- transmit *)
 
-PROCEDURE send(VAR r: req.REQUEST);
-  VAR a: ADDRESS; adr,dst,chan,seq,n,hdr,try,st,guard,res: INTEGER; m: BITSET;
+(* one packet of n words from tbuf; TRUE when acknowledged *)
+PROCEDURE packet(hdr,n: INTEGER): BOOLEAN;
+  VAR try,st,guard,res: INTEGER; m: BITSET;
 BEGIN
-  IF (r.pos MOD 4 # 0) OR (r.len MOD 4 # 0) OR (r.len < 4) OR (r.len > 1024) THEN
-    r.res := err.bad_parm; RETURN
-  END;
-  a := r.buf + r.pos DIV 4;
-  adr := INTEGER(a^); n := r.len DIV 4 - 1;
-  dst := field(adr,0,4); chan := field(adr,8,8);
-  IF bit(adr,31) THEN seq := field(adr,24,4)
-  ELSE seq := txseq[dst]; txseq[dst] := (seq + 1) MOD 16
-  END;
-  hdr := INTEGER( ((BITSET(seq)<<24) * {24..27}) + ((BITSET(n)<<16) * {16..23})
-                + ((BITSET(chan)<<8) * {8..15}) + ((BITSET(dst)<<4) * {4..7})
-                + (BITSET(me) * {0..3}) );
-  IF n > 0 THEN low.move(SYSTEM.ADR(tbuf), a + 1, n) END;
   FOR try := 1 TO TRIES DO
     guard := 0;
     WHILE bit(inp(STAT),0) & (guard < 100000) DO INC(guard) END;   (* TX_BUSY *)
@@ -178,13 +176,50 @@ BEGIN
     END;
     res := field(st,2,4) MOD 4;
     out(ACK, 1);
-    IF bit(st,1) & (res = 0) THEN INC(txn); RETURN END;
+    IF bit(st,1) & (res = 0) THEN INC(txn); RETURN TRUE END;
     INC(txretry);
     guard := 0; WHILE guard < 200 * try DO INC(guard) END        (* back off *)
   END;
   INC(txfail);
-  r.len := 0; r.res := err.time_out
+  RETURN FALSE
+END packet;
+
+PROCEDURE send(VAR r: req.REQUEST);
+  VAR a: ADDRESS; adr,dst,chan,seq,left,n,hdr,done: INTEGER; own: BOOLEAN;
+BEGIN
+  IF (r.pos MOD 4 # 0) OR (r.len MOD 4 # 0) OR (r.len < 4) THEN
+    r.res := err.bad_parm; RETURN
+  END;
+  a := r.buf + r.pos DIV 4;
+  adr := INTEGER(a^); a := a + 1;
+  left := r.len DIV 4 - 1;
+  dst := field(adr,0,4); chan := field(adr,8,8);
+  own := bit(adr,31); seq := field(adr,24,4);
+  done := 4;
+  LOOP
+    n := left; IF n > 255 THEN n := 255 END;
+    IF NOT own THEN seq := txseq[dst]; txseq[dst] := (seq + 1) MOD 16 END;
+    hdr := INTEGER( ((BITSET(seq)<<24) * {24..27}) + ((BITSET(n)<<16) * {16..23})
+                  + ((BITSET(chan)<<8) * {8..15}) + ((BITSET(dst)<<4) * {4..7})
+                  + (BITSET(me) * {0..3}) );
+    IF n > 0 THEN low.move(SYSTEM.ADR(tbuf), a, n) END;
+    IF NOT packet(hdr, n) THEN r.len := done; r.res := err.time_out; RETURN END;
+    INC(done, n * 4); a := a + n; DEC(left, n);
+    IF own THEN seq := (seq + 1) MOD 16 END;
+    IF left <= 0 THEN EXIT END
+  END;
+  r.len := done
 END send;
+
+PROCEDURE counters(VAR r: req.REQUEST);
+  VAR a: ADDRESS;
+BEGIN
+  IF (r.len < 24) OR (r.pos MOD 4 # 0) THEN r.res := err.bad_parm; RETURN END;
+  a := r.buf + r.pos DIV 4;
+  a^ := txn; a := a + 1; a^ := txretry; a := a + 1; a^ := txfail; a := a + 1;
+  a^ := rxn; a := a + 1; a^ := rxdup;   a := a + 1; a^ := rxfull;
+  r.len := 24
+END counters;
 
 PROCEDURE out_doio(VAR r: req.REQUEST);
 BEGIN
@@ -192,6 +227,7 @@ BEGIN
   CASE r.op MOD 256 OF
   |req.NOP:
   |req.WRITE: send(r)
+  |req.CONTROL: IF r.op DIV 256 = 1 THEN counters(r) ELSE r.res := err.inv_op END
   ELSE        r.res := err.inv_op
   END
 END out_doio;
@@ -208,9 +244,20 @@ BEGIN
 END stop;
 
 PROCEDURE stat;
+  VAR f: bio.FILE; r: req.REQUEST; c: ARRAY [0..5] OF INTEGER;
 BEGIN
   std.print('kbusd: id %$4h  stat %$8h  errcnt %$8h\n',
-            inp(ID) MOD 10000h, inp(STAT), inp(ERRCNT))
+            inp(ID) MOD 10000h, inp(STAT), inp(ERRCNT));
+  IF HIGH(arg.words) >= 1 THEN bio.open(f, arg.words[1], "w") ELSE bio.open(f, ":kbo0", "w") END;
+  IF NOT bio.done THEN std.print('kbusd: no driver to ask (%s)\n', bio.ename); RETURN END;
+  r.op := req.CONTROL + 256; r.buf := SYSTEM.ADR(c); r.pos := 0; r.len := 24;
+  bio.doio(f, r);
+  IF r.res = err.ok THEN
+    std.print('kbusd: sent %d (retries %d, given up %d); received %d (duplicates %d, ring full %d)\n',
+              c[0], c[1], c[2], c[3], c[4], c[5])
+  ELSE std.print('kbusd: CONTROL failed: %h\n', r.res)
+  END;
+  bio.close(f)
 END stat;
 
 VAR i: INTEGER; m: BITSET; a: ADDRESS;
@@ -225,7 +272,7 @@ BEGIN
   me := field(inp(ID),0,4);
   FOR i := 0 TO 15 DO lastseq[i] := -1; txseq[i] := 0 END;
   head := 0; tail := 0; count := 0; rxoff := FALSE;
-  rxn := 0; rxdup := 0; txn := 0; txfail := 0; txretry := 0;
+  txn := 0; txretry := 0; txfail := 0; rxn := 0; rxdup := 0; rxfull := 0;
   os.ini_signal(rdy, os.break + os.sendup, 0);
 
   (* register first, then take the interrupt (NETslip's rule) *)

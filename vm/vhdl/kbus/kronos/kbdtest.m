@@ -1,11 +1,13 @@
 MODULE kbdtest; (* the bus through kbusd's devices, against the 20K's exerciser *)
 
-(*   kbdtest [n=COUNT] [OUT IN]      default OUT = ":kbo0", IN = ":kbi0"
+(*   kbdtest [n=COUNT] [bulk] [OUT IN]   default OUT = ":kbo0", IN = ":kbi0"
      (the ":name" form needs the superuser; otherwise make device nodes:
       mknode /usr1/c2/kbo0 kbo0; mknode /usr1/c2/kbi0 kbi0)
    Sends COUNT messages to node 1 with kbus_pattern payloads (lengths 0..63,
    channels 16..31, its own SEQ numbers), reads and checks every message that
-   arrives in between, and prints the totals. Needs kbusd running.         *)
+   arrives in between, and prints the totals. Needs kbusd running.
+   bulk: each write is 8 full packets (8 x 255 words) in ONE call, COUNT
+   writes; then the driver's counters (CONTROL 1) are printed too.          *)
 
 IMPORT  SYSTEM;
 IMPORT  bio: BIO;
@@ -16,9 +18,11 @@ IMPORT  arg: tskArgs;
 CONST ME = 0; PEER = 1;
 
 VAR fo, fi: bio.FILE;
-    obuf, ibuf: ARRAY [0..255] OF INTEGER;
+    obuf: ARRAY [0..8*255] OF INTEGER;
+    ibuf: ARRAY [0..255] OF INTEGER;
     lastseq: ARRAY [0..15] OF INTEGER;
-    n, i, sent, sfail, got, wrong, dup, polls: INTEGER;
+    n, i, sent, sfail, got, wrong, dup, polls, bseq: INTEGER;
+    ctr: ARRAY [0..5] OF INTEGER;
     rq: req.REQUEST;
 
 PROCEDURE xorshift(s: BITSET): BITSET;
@@ -91,23 +95,52 @@ BEGIN
   IF bio.done THEN INC(sent) ELSE INC(sfail) END
 END send;
 
+(* bulk: 8 packets of 255 words to PEER in one write, SEQs bseq..bseq+7 *)
+PROCEDURE sendbulk;
+  VAR chan,p,j: INTEGER;
+BEGIN
+  chan := 16 + bseq MOD 16;
+  obuf[0] := INTEGER({31} + ((BITSET(bseq)<<24) * {24..27})
+                    + ((BITSET(chan)<<8) * {8..15}) + (BITSET(PEER) * {0..3}));
+  FOR p := 0 TO 7 DO
+    FOR j := 0 TO 254 DO obuf[1 + p*255 + j] := pattern(ME,(bseq + p) MOD 16,chan,j) END
+  END;
+  bio.write(fo, SYSTEM.ADR(obuf), (1 + 8*255) * 4);
+  IF bio.done THEN INC(sent, 8) ELSE INC(sfail) END;
+  bseq := (bseq + 8) MOD 16
+END sendbulk;
+
+VAR words: INTEGER;
+
 BEGIN
   IF arg.flag('-','-') OR word("help") THEN
     std.print('kbdtest [n=COUNT] [OUT IN]   -- the bus through kbusd (kbo0/kbi0)\n'); HALT
   END;
   IF NOT arg.number("n", n) THEN n := 1000 END;
-  IF HIGH(arg.words) >= 1 THEN
-    bio.open(fo, arg.words[0], "w"); bio.check_io(TRUE);
-    bio.open(fi, arg.words[1], "r"); bio.check_io(TRUE)
+  words := HIGH(arg.words) + 1; IF word("bulk") THEN DEC(words) END;
+  IF words >= 2 THEN
+    bio.open(fo, arg.words[words-2], "w"); bio.check_io(TRUE);
+    bio.open(fi, arg.words[words-1], "r"); bio.check_io(TRUE)
   ELSE
     bio.open(fo, ":kbo0", "w"); bio.check_io(TRUE);
     bio.open(fi, ":kbi0", "r"); bio.check_io(TRUE)
   END;
   FOR i := 0 TO 15 DO lastseq[i] := -1 END;
   sent := 0; sfail := 0; got := 0; wrong := 0; dup := 0;
-  FOR i := 0 TO n - 1 DO send(i); receive END;
+  bseq := 0;
+  IF word("bulk") THEN
+    FOR i := 0 TO n - 1 DO sendbulk; receive END
+  ELSE
+    FOR i := 0 TO n - 1 DO send(i); receive END
+  END;
   FOR polls := 1 TO 20000 DO receive END;
   std.print('kbdtest: sent %d ok, %d failed; received %d good, %d wrong, %d dup\n',
             sent, sfail, got, wrong, dup);
+  rq.op := req.CONTROL + 256; rq.buf := SYSTEM.ADR(ctr); rq.pos := 0; rq.len := 24;
+  bio.doio(fo, rq);
+  IF rq.res = 0 THEN
+    std.print('kbusd:   sent %d (retries %d, given up %d); received %d (duplicates %d, ring full %d)\n',
+              ctr[0], ctr[1], ctr[2], ctr[3], ctr[4], ctr[5])
+  END;
   bio.close(fo); bio.close(fi)
 END kbdtest.
