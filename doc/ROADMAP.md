@@ -1252,6 +1252,30 @@ pins), `doc/BUS.md` §5b/§9a;
   UART — done under an open capture, the port came back 2x-oversampled and
   spewed CR LF pairs, which looked like a dead OS; that is also the
   debugger-wedge trigger.**
+- 2026-10-26, late — **WRITE-BACK ENABLED PROPERLY: 22.9K dhrystones back,
+  deterministic and tested.** Design (generator `mk_datacache_dm.py` +
+  `mk_datacache_split.py`): a store is absorbed exactly when its address is
+  cacheable — `cache_en0`, the condition loads already use (TLB off: RAM
+  below the top with bit 31 clear; TLB on: the page's bit plus the RAM-top
+  gate) — never the TLB RAM's bit; and the split cache's lost-store defect
+  is fixed: a store that snoop-hits an instruction line over a dirty victim
+  leaves FLUSH into WRITE (through, instruction line invalidated on the
+  ack) and is never absorbed. Write-through stays as `CACHE=wt`; the
+  garbage-driven `wb` knob is gone. **Unit test** `sim/tb_datacache_split.vhdl`
+  (the 9K's `tb_datacache_dm` + TLB-off cases: absorb/write-back on the
+  address alone, an I/O store written through exactly once, the
+  snoop-hit/dirty-victim store) run by `sim/run_cache_checks.sh`: write-back
+  28/28; write-through fails exactly its four absorb checks; the cache
+  WITHOUT the FLUSH fix fails exactly the two lost-store checks (the test is
+  load-bearing). The 9K driver was re-issuing every access once completed
+  (a cacheable store's re-issue merely hits), fixed to one request per
+  access. **Silicon** (`kronos20k-writeback.fs` in the backups dir):
+  `rtest → cat`, `wtest → csum → cat`, `cat -h → cat`, `stale → rtest →
+  cat` clean; 120 KB `rx3send` MATCH + `cat` + `csum` = the host's;
+  **dry 22,936 / 22,936 / 22,831**. Boot sim of the write-back generator to
+  the login screen: running at the time of writing. LEFT: that sim's
+  verdict, then the flash (the 20K's flash holds the write-through build);
+  the 9K branch's generator wants the same change.
 
 ---
 

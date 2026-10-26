@@ -213,10 +213,10 @@ sub("""    cache_data : entity work.BlockRam
 # be invalidated so a later load refetches the value from memory.
 sub("""    absorb0 <= '1' when store_ok0 = '1' and""",
     """    -- A snooped store is NOT absorbed: it is written through instead.
-    absorb0 <= '0' when snoop_hit = '1' else
+    absorb0 <= '0' when snoop_hit = '1' or snoop_pend = '1' else
                '1' when store_ok0 = '1' and""")
 
-sub("""                elsif a0_write1 = '1' and (tlb_hit0 = '0' or (tlb_data0(tlb_tag_ce) = '1' and tlb_off = '0')) then
+sub("""                elsif a0_write1 = '1' and (tlb_hit0 = '0' or cache_en0 = '1') then
                     -- only update dirty, valid, key and error
                     rd0_state <= IDLE;
                     do0_rg_error <= not tlb_hit0;""",
@@ -231,7 +231,7 @@ sub("""                elsif a0_write1 = '1' and (tlb_hit0 = '0' or (tlb_data0(t
                     ae_a0 := true;
                     de_in := true;
                     wr := true;
-                elsif a0_write1 = '1' and (tlb_hit0 = '0' or (tlb_data0(tlb_tag_ce) = '1' and tlb_off = '0')) then
+                elsif a0_write1 = '1' and (tlb_hit0 = '0' or cache_en0 = '1') then
                     -- only update dirty, valid, key and error
                     rd0_state <= IDLE;
                     do0_rg_error <= not tlb_hit0;""")
@@ -267,13 +267,13 @@ sub("""    we1 <= ack_any and cache_en1 when rd1_state = READ else '0';""",
 sub("""    di1_keys(cache_valid) <= ack_i;""",
     """    di1_keys(cache_valid) <= ack_i when rd1_state = READ else '1';""")
 
-sub("""    di0_keys(cache_valid) <= ack_i when rd0_state = READ else tlb_hit0 and tlb_data0(tlb_tag_ce) and a0_write1 and not tlb_off;""",
+sub("""    di0_keys(cache_valid) <= ack_i when rd0_state = READ else tlb_hit0 and cache_en0 and a0_write1;""",
     """    -- A snooped store invalidates its own data line as well: the value is
     -- going to memory, so nothing may keep a copy that a later load could
     -- serve instead.
     di0_keys(cache_valid) <= ack_i when rd0_state = READ else
                              '0' when snoop_hit = '1' else
-                             tlb_hit0 and tlb_data0(tlb_tag_ce) and a0_write1 and not tlb_off;""")
+                             tlb_hit0 and cache_en0 and a0_write1;""")
 
 # remember, across the WRITE state, that this store needs the invalidate
 sub("""            d0_ready1 <= d0_ready_i;""",
@@ -309,26 +309,47 @@ if os.environ.get('ICACHE_OFF'):
 # run -- a bisection build for ROADMAP direction 4 q. 6 (is a write-back to a
 # wrong address what corrupts the 20K's memory?).
 if os.environ.get('NOABSORB'):
-    sub("""    store_ok0 <= '1' when a0_write1 = '1' and tlb_hit0 = '1'
-                          and tlb_data0(tlb_tag_ce) = '1' and tlb_off = '0'
+    sub("""    store_ok0 <= '1' when a0_write1 = '1' and tlb_hit0 = '1' and cache_en0 = '1'
                  else '0';""",
         """    store_ok0 <= '0';   -- NOABSORB: a bisection build, never shipped""")
 
-# WRITEBACK=1 (build.sh CACHE=wb): the TLB's cacheable bit consulted even with
-# the TLB off -- what the stock 20K/9K bitstreams did on silicon until
-# 2026-10-26 (see mk_datacache_dm.py at store_ok0): a write-back mode with a
-# known lost-store defect, kept only to work on it. Never ship it.
-if os.environ.get('WRITEBACK'):
-    sub("""                          and tlb_data0(tlb_tag_ce) = '1' and tlb_off = '0'
+# THE FLUSH/SNOOP DEFECT of the write-back mode. A store that snoop-hits an
+# instruction line while its victim is dirty takes the FLUSH branch first (the
+# snoop set its key invalid); after the flush the stock code absorbed it into
+# that invalid line and the store was lost. With snoop_pend up, a store leaving
+# FLUSH goes to WRITE instead: written through, and the instruction line is
+# invalidated on that write's ack, as for a snooped store from CACHE.
+sub("""                if ack_any = '0' then
+                    wr := true;
+                elsif a0_write1 = '1' and (tlb_hit0 = '0' or cache_en0 = '1') then""",
+    """                if ack_any = '0' then
+                    wr := true;
+                elsif a0_write1 = '1' and snoop_pend = '1' then
+                    -- snooped store with a dirty victim: through, never absorbed
+                    rd0_state <= WRITE;
+                    ae_a0 := true;
+                    de_in := true;
+                    wr := true;
+                elsif a0_write1 = '1' and (tlb_hit0 = '0' or cache_en0 = '1') then""")
+
+# WRITETHROUGH=1 (build.sh CACHE=wt): with the TLB off, stores are never
+# absorbed -- written through, invalidating their line. The mode every boot
+# sim ran before 2026-10-26 and the first fix proven on silicon that day
+# (13.9K dhrystones against 22.9K for write-back). A fallback, never the
+# shipped default once write-back passed the unit test, the boot sim and the
+# silicon pair tests.
+if os.environ.get('WRITETHROUGH'):
+    sub("""    store_ok0 <= '1' when a0_write1 = '1' and tlb_hit0 = '1' and cache_en0 = '1'
                  else '0';""",
-        """                          and tlb_data0(tlb_tag_ce) = '1'
+        """    store_ok0 <= '1' when a0_write1 = '1' and tlb_hit0 = '1' and cache_en0 = '1'
+                          and tlb_off = '0'
                  else '0';""")
-    old_br = """                elsif a0_write1 = '1' and (tlb_hit0 = '0' or (tlb_data0(tlb_tag_ce) = '1' and tlb_off = '0')) then"""
-    new_br = """                elsif a0_write1 = '1' and (tlb_hit0 = '0' or tlb_data0(tlb_tag_ce) = '1') then"""
+    old_br = """                elsif a0_write1 = '1' and (tlb_hit0 = '0' or cache_en0 = '1') then"""
+    new_br = """                elsif a0_write1 = '1' and (tlb_hit0 = '0' or (cache_en0 = '1' and tlb_off = '0')) then"""
     assert s.count(old_br) == 2, s.count(old_br)
     s = s.replace(old_br, new_br)
-    sub("""                             tlb_hit0 and tlb_data0(tlb_tag_ce) and a0_write1 and not tlb_off;""",
-        """                             tlb_hit0 and tlb_data0(tlb_tag_ce) and a0_write1;""")
+    sub("""                             tlb_hit0 and cache_en0 and a0_write1;""",
+        """                             tlb_hit0 and cache_en0 and a0_write1 and not tlb_off;""")
 
 open(OUT, 'w').write(s)
 print('wrote %s (%d lines)' % (OUT, len(s.split('\n'))))

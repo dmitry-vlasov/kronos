@@ -455,21 +455,25 @@ begin
     -- code was immune by accident, because it drove we0dat from a0_write --
     -- a clean CPU strobe. Reproduced: an `and`-chain version diverged from the
     -- bypass reference at architectural event 37.
-    -- `and tlb_off = '0'` (here, in the valid bit and twice in the FSM):
-    -- with the TLB off nobody ever writes the TLB RAM, so its cacheable bit
-    -- is 'U' in GHDL -- every '= 1' test fails and the sim runs write-through
-    -- -- but on silicon it reads 1, and without this gate the hardware
-    -- absorbed stores as dirty lines: a write-back mode no simulation ever
-    -- ran, in which a store that snoop-hits an instruction line while its
-    -- victim is dirty is LOST. Found on the Tang Nano 20K 2026-10-26 (ROADMAP
-    -- direction 4 q. 6): the next program's bio.open trapped or hung
-    -- depending on which program had run before.
-    store_ok0 <= '1' when a0_write1 = '1' and tlb_hit0 = '1'
-                          and tlb_data0(tlb_tag_ce) = '1' and tlb_off = '0'
+    -- cache_en0, NOT the TLB's cacheable bit (here, in the valid bit and
+    -- twice in the FSM): a store is absorbed -- the line goes dirty, written
+    -- back on eviction -- exactly when its address is cacheable, which is the
+    -- condition loads already use: with the TLB off, RAM below the top with
+    -- bit 31 clear; with the TLB on, the page's bit plus the RAM-top gate. The
+    -- 5.0 code read tlb_data0(tlb_tag_ce) unconditionally. With the TLB off
+    -- nobody ever writes the TLB RAM, so that bit is 'U' in GHDL -- every
+    -- '= 1' test fails and the sim ran write-through -- but on silicon it
+    -- read 1: the hardware ran a write-back mode no simulation ever did, I/O
+    -- stores were written through only because the RAM happened to read 0 at
+    -- their index, and the split cache lost a store that snoop-hits an
+    -- instruction line over a dirty victim. Found on the Tang Nano 20K
+    -- 2026-10-26 (ROADMAP direction 4 q. 6). WRITETHROUGH=1 in
+    -- mk_datacache_split.py (build.sh CACHE=wt) restores write-through.
+    store_ok0 <= '1' when a0_write1 = '1' and tlb_hit0 = '1' and cache_en0 = '1'
                  else '0';
 
     -- A snooped store is NOT absorbed: it is written through instead.
-    absorb0 <= '0' when snoop_hit = '1' else
+    absorb0 <= '0' when snoop_hit = '1' or snoop_pend = '1' else
                '1' when store_ok0 = '1' and
                         ((rd0_state = CACHE and (cache_hit0 = '1' or
                                                  do0_keys(cache_dirty) = '0'))
@@ -506,7 +510,7 @@ begin
     -- serve instead.
     di0_keys(cache_valid) <= ack_i when rd0_state = READ else
                              '0' when snoop_hit = '1' else
-                             tlb_hit0 and tlb_data0(tlb_tag_ce) and a0_write1 and not tlb_off;
+                             tlb_hit0 and cache_en0 and a0_write1;
     di1_keys(cache_valid) <= ack_i when rd1_state = READ else '1';
     di0_keys(cache_dirty) <= '0' when rd0_state = READ else di0_keys(cache_valid);
     di1_keys(cache_dirty) <= '0';
@@ -612,7 +616,7 @@ begin
                     ae_a0 := true;
                     de_in := true;
                     wr := true;
-                elsif a0_write1 = '1' and (tlb_hit0 = '0' or (tlb_data0(tlb_tag_ce) = '1' and tlb_off = '0')) then
+                elsif a0_write1 = '1' and (tlb_hit0 = '0' or cache_en0 = '1') then
                     -- only update dirty, valid, key and error
                     rd0_state <= IDLE;
                     do0_rg_error <= not tlb_hit0;
@@ -629,7 +633,13 @@ begin
             elsif rd0_state = FLUSH then
                 if ack_any = '0' then
                     wr := true;
-                elsif a0_write1 = '1' and (tlb_hit0 = '0' or (tlb_data0(tlb_tag_ce) = '1' and tlb_off = '0')) then
+                elsif a0_write1 = '1' and snoop_pend = '1' then
+                    -- snooped store with a dirty victim: through, never absorbed
+                    rd0_state <= WRITE;
+                    ae_a0 := true;
+                    de_in := true;
+                    wr := true;
+                elsif a0_write1 = '1' and (tlb_hit0 = '0' or cache_en0 = '1') then
                     rd0_state <= IDLE;
                     do0_rg_error <= not tlb_hit0;
                 elsif a0_write1 = '1' then

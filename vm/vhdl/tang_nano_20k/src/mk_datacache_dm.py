@@ -127,17 +127,21 @@ sub('    we0dat <= we0 or (a0_write and not stall);',
     -- code was immune by accident, because it drove we0dat from a0_write --
     -- a clean CPU strobe. Reproduced: an `and`-chain version diverged from the
     -- bypass reference at architectural event 37.
-    -- `and tlb_off = '0'` (here, in the valid bit and twice in the FSM):
-    -- with the TLB off nobody ever writes the TLB RAM, so its cacheable bit
-    -- is 'U' in GHDL -- every '= 1' test fails and the sim runs write-through
-    -- -- but on silicon it reads 1, and without this gate the hardware
-    -- absorbed stores as dirty lines: a write-back mode no simulation ever
-    -- ran, in which a store that snoop-hits an instruction line while its
-    -- victim is dirty is LOST. Found on the Tang Nano 20K 2026-10-26 (ROADMAP
-    -- direction 4 q. 6): the next program's bio.open trapped or hung
-    -- depending on which program had run before.
-    store_ok0 <= '1' when a0_write1 = '1' and tlb_hit0 = '1'
-                          and tlb_data0(tlb_tag_ce) = '1' and tlb_off = '0'
+    -- cache_en0, NOT the TLB's cacheable bit (here, in the valid bit and
+    -- twice in the FSM): a store is absorbed -- the line goes dirty, written
+    -- back on eviction -- exactly when its address is cacheable, which is the
+    -- condition loads already use: with the TLB off, RAM below the top with
+    -- bit 31 clear; with the TLB on, the page's bit plus the RAM-top gate. The
+    -- 5.0 code read tlb_data0(tlb_tag_ce) unconditionally. With the TLB off
+    -- nobody ever writes the TLB RAM, so that bit is 'U' in GHDL -- every
+    -- '= 1' test fails and the sim ran write-through -- but on silicon it
+    -- read 1: the hardware ran a write-back mode no simulation ever did, I/O
+    -- stores were written through only because the RAM happened to read 0 at
+    -- their index, and the split cache lost a store that snoop-hits an
+    -- instruction line over a dirty victim. Found on the Tang Nano 20K
+    -- 2026-10-26 (ROADMAP direction 4 q. 6). WRITETHROUGH=1 in
+    -- mk_datacache_split.py (build.sh CACHE=wt) restores write-through.
+    store_ok0 <= '1' when a0_write1 = '1' and tlb_hit0 = '1' and cache_en0 = '1'
                  else '0';
 
     absorb0 <= '1' when store_ok0 = '1' and
@@ -255,11 +259,11 @@ sub("""    signal base        : std_logic_vector(address_size - 1 downto va_page
 # comment at store_ok0): the two FSM branches that end a store without a
 # memory write, and the valid bit a store writes into its line.
 fsm_old = """                elsif a0_write1 = '1' and (tlb_hit0 = '0' or tlb_data0(tlb_tag_ce) = '1') then"""
-fsm_new = """                elsif a0_write1 = '1' and (tlb_hit0 = '0' or (tlb_data0(tlb_tag_ce) = '1' and tlb_off = '0')) then"""
+fsm_new = """                elsif a0_write1 = '1' and (tlb_hit0 = '0' or cache_en0 = '1') then"""
 assert s.count(fsm_old) == 2, 'expected the store branch twice (CACHE and FLUSH), found %d' % s.count(fsm_old)
 s = s.replace(fsm_old, fsm_new)
 sub("""    di0_keys(cache_valid) <= ack_i when rd0_state = READ else tlb_hit0 and tlb_data0(tlb_tag_ce) and a0_write1;""",
-    """    di0_keys(cache_valid) <= ack_i when rd0_state = READ else tlb_hit0 and tlb_data0(tlb_tag_ce) and a0_write1 and not tlb_off;""")
+    """    di0_keys(cache_valid) <= ack_i when rd0_state = READ else tlb_hit0 and cache_en0 and a0_write1;""")
 
 open(OUT, 'w').write(s)
 print('wrote %s (%d lines)' % (OUT, len(s.split('\n'))))
