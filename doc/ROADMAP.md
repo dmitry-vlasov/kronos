@@ -883,7 +883,16 @@ else (probes, wire tests) stays SRAM-only.
 2. ~~20K port of the Kronos CPU~~ — DONE 2026-10-25 from the 9K PSRAM port,
    see the log. Left open: no RTC on the 20K (its clock starts at 00:00 —
    take the time from the host over the bus later?).
-6. **BUG (2026-10-25 night), RE-DIAGNOSED: the 20K's CPU faults under a
+6. **SOLVED 2026-10-26 (log entry "night"): the data cache consulted the
+   never-written TLB's cacheable bit with the TLB off — 1 on silicon, 'U'
+   in GHDL — and ran an unsimulated write-back mode with a lost-store
+   defect; fixed in `mk_datacache_dm.py` (write-through with the TLB off),
+   cost 22.9K → 13.9K dhrystones, `CACHE=wb` keeps the old mode for the
+   write-back follow-up. LEFT: flash the fixed build (the 20K's flash still
+   holds the old one); the 9K port's identical generator; the write-back
+   mode's repair + a sim with the TLB bit forced to 1. The history below
+   is kept as it was written.** BUG (2026-10-25 night), RE-DIAGNOSED: the
+   20K's CPU faults under a
    burst of console-receive interrupts — NOT the SD card.** First seen as
    "reads hang after a write" (rx3 pushes), but a plain `cp` of 25 KB followed
    by an uncached `cat` works; what breaks the machine is `rx3`, i.e. ~1.7 KB/s
