@@ -83,7 +83,12 @@ entity sd_disk_controller is
         CLK_HZ       : integer := 21477270;
         FALLBACK_YEAR  : integer := 2017;
         FALLBACK_MONTH : integer := 7;
-        FALLBACK_DAY   : integer := 19
+        FALLBACK_DAY   : integer := 19;
+        -- A BISECTION KNOB, never for a real machine: true makes op 5 take its
+        -- words from the CPU exactly as now (FLAGS bit2 / DATA) and then report
+        -- success WITHOUT touching the card. Splits "the CPU-side handling of a
+        -- write" from "the card write itself" (ROADMAP direction 4 q. 6).
+        WRITE_FAKE   : boolean := false
     );
     port (
         clk       : in  std_logic;
@@ -177,7 +182,7 @@ architecture rtl of sd_disk_controller is
 
     -- engine
     -- W_FILL: ask the CPU for a word.  W_RUN: stream it out to the card.
-    type st_t is (D_WAITCARD, MBR_REQ, MBR_DATA, MBR_DONE, MBR_BOOT,
+    type st_t is (W_FAKE, D_WAITCARD, MBR_REQ, MBR_DATA, MBR_DONE, MBR_BOOT,
                   D_BOOT, D_IDLE, D_DISPATCH,
                   R_REQ, R_DATA, R_NEXT, R_FINISH, D_SIZE, D_FAILED,
                   -- W_FILL: ask the CPU for a word. W_START: kick off CMD24.
@@ -576,7 +581,7 @@ begin
                                         secs_left  <= resize(shift_right(r_len + 511, 9), 16);
                                         words_left <= resize(shift_right(r_len + 3, 2), 16);
                                         bsel <= 0;
-                                        st <= W_FILL;
+                                        if WRITE_FAKE then st <= W_FAKE; else st <= W_FILL; end if;
                                     end if;
                                 when 6 =>               -- gettime: 6 words via DATA
                                     tsel <= 0;
@@ -675,6 +680,15 @@ begin
                         end if;
 
                     -- ---------------- write (op 5) ----------------
+                    when W_FAKE =>          -- WRITE_FAKE: consume the words, write nothing
+                        if wants = '0' then
+                            if words_left /= 0 then
+                                wants <= '1'; words_left <= words_left - 1;
+                            else
+                                r_result <= '1'; op_done <= '1'; r_busy <= '0'; st <= D_IDLE;
+                            end if;
+                        end if;
+
                     when W_FILL =>
                         -- ask the CPU for the next word; it answers by writing
                         -- DATA, which loads wsh and clears `wants` above

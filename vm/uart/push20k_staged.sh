@@ -12,7 +12,7 @@ export PORT=${PORT:-/dev/serial/by-id/usb-SIPEED_20K_s_FRIEND_2023030621-if01-po
 FS=${FS:-$T/impl/pnr/kronos20k.fs}; W=${WORK:-/tmp/push20k.$$}; mkdir -p $W
 n=$(basename "$F"); h=$W/${n%.*}.hex; xxd -p "$F" > $h
 want=$(python3 -c "b=open('$F','rb').read(); print(len(b), sum(b)%65521)")
-sc() { timeout ${2:-60} python3 $U/sercmd.py "$1"$'\r' ${3:-6} 2>&1 | tr -d '\033'; }
+sc() { timeout ${2:-60} python3 $U/sercmd.py "$1"$'\r' ${3:-6} 2>&1 | tr -d '\033\r'; }
 $T/load20k.sh $FS || exit 1
 GAP=${GAP:-0.0006} CONTENT_FILE=$h DEST=$DEST/${n%.*}.hex timeout 1800 python3 $U/rx3send.py > $W/push_$n.log 2>&1
 grep -q MATCH $W/push_$n.log || { echo "PUSH FAIL $n: $(tail -1 $W/push_$n.log)"; exit 1; }

@@ -304,5 +304,15 @@ if os.environ.get('ICACHE_OFF'):
     sub("    cache_en1 <= tlb_off or (tlb_hit1 and tlb_data1(tlb_tag_ce));",
         "    cache_en1 <= '0';   -- ICACHE_OFF: a bisection build, never shipped")
 
+# NOABSORB=1 (build.sh CACHE=noabsorb): a store is never absorbed into the data
+# cache, so no line can ever be dirty and the FLUSH (write-back) path can never
+# run -- a bisection build for ROADMAP direction 4 q. 6 (is a write-back to a
+# wrong address what corrupts the 20K's memory?).
+if os.environ.get('NOABSORB'):
+    sub("""    store_ok0 <= '1' when a0_write1 = '1' and tlb_hit0 = '1'
+                          and tlb_data0(tlb_tag_ce) = '1'
+                 else '0';""",
+        """    store_ok0 <= '0';   -- NOABSORB: a bisection build, never shipped""")
+
 open(OUT, 'w').write(s)
 print('wrote %s (%d lines)' % (OUT, len(s.split('\n'))))

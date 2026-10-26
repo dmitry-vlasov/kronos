@@ -73,7 +73,9 @@ entity TangNano20K is
         -- true = NOT the Kronos machine: the CPU and the disk stay in reset and
         -- src/mem_bist.vhdl tests the SDRAM for ever, printing a line per pass
         -- on the console (build.sh MEMTEST=1; ROADMAP direction 4 q. 6)
-        MEMTEST      : boolean := false
+        MEMTEST      : boolean := false;
+        -- bisection knob (build.sh WRFAKE=1): disk writes are consumed, not done
+        WRITE_FAKE   : boolean := false
     );
     port (
         clk_27mhz : in    std_logic;
@@ -396,7 +398,7 @@ begin
     disk : entity work.sd_disk_controller
         generic map (CLK_DIV => SD_CLK_DIV, BOOT_SECTORS => BOOT_SECTORS,
                      DISK_4KB => DISK_4KB, DISK1_4KB => DISK1_4KB,
-                     CLK_HZ => CLK_HZ)
+                     CLK_HZ => CLK_HZ, WRITE_FAKE => WRITE_FAKE)
         port map (
             clk => clk, reset => disk_reset,
             reg_adr => cpu_adr(2 downto 0), reg_dat_i => cpu_dat_o,

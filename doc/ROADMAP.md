@@ -964,6 +964,15 @@ else (probes, wire tests) stays SRAM-only.
    csum, because each write may damage the next program). `CACHE=off`
    (nothing cached) does not boot past `Loaded OK` on silicon; its GHDL boot
    sim was still running at the end of the session.
+   **2026-10-26, later — the write is NOT the trigger either (log entry of
+   the same date):** direct `io2` writes do no harm; what breaks the next
+   program's `bio.open` is WHICH PROGRAM RAN BEFORE IT (a program after
+   itself is always fine), the data cache is involved (off → fine), the SDRAM
+   is clean under tight timing, and a read-only sweep of the kernel area can
+   overwrite the kernel's trap table. Working hypothesis: dirty lines that
+   must not exist in TLB-off mode and a write-back to a wrong address.
+   Ready: `CACHE=noabsorb` (no line can ever be dirty). Every uncached-fetch
+   build (`noi`, `off`) stalls at the same disk op after `Loaded OK`.
 3. Does the GPU expose a framebuffer window on the bus, a command queue, or
    both (direction 2 decides the transport, this direction the semantics).
 7. **IGD480 on the 20K? (2026-10-25)** The original Kronos bitmap display
@@ -1121,6 +1130,52 @@ pins), `doc/BUS.md` §5b/§9a;
   is the bug; (3) `wtest n=20` then `cat`: the trigger without the UART;
   (4) the `CACHE=off` GHDL boot sim (if it reaches the login screen, the
   uncached non-boot is a hardware-only fault with no OS write needed).
+- 2026-10-26, after the power cycle — **q. 6: not the UART, not the card,
+  not the write, not the SDRAM: the data cache, and which program ran
+  before.** Every step on silicon, fresh boot each, with the one-port harness
+  (`vm/uart/trial20k.py`), programs pushed in three boots
+  (`vm/uart/push20k_staged.sh`), sources in `vm/uart/m2/`. (1) Tight BIST
+  (next request in the ack cycle, as the cache drives it): 102 passes, 0
+  errors — the SDRAM path is clean. (2) `CACHE=noi` (fetches uncached, data
+  cached) stops after `Loaded OK` exactly like `CACHE=off`: op count 0x4E,
+  one failed op, last LBA 0x7037 — any uncached-fetch build stalls at the
+  same disk op; the 1500 ms GHDL run reached `Loaded OK` at 737 ms and
+  nothing more (inconclusive, a 3200 ms run is in progress). (3) `wtest`
+  (rx3's create/write/flush/close, NO keyboard) → `cat` hangs 3/3, even
+  `n=1`, even `flush=0`; the OneChipBook does the same sequence fine 2/2.
+  (4) `rtest` (a line after each BIO call): after a write the next
+  program's `bio.open(...,'r')` dies with **`TRAP(40h) P-stack overflow`**
+  (2/2); `csum` there dies `TRAP(4Ch)`; `cat` sticks (it is not reading
+  the terminal — that reading was the old rx3-trap state). (5) `WRITE_FAKE`
+  (new generic of `sd_disk_controller`, build.sh `WRFAKE=1`: op 5 consumes
+  the words, touches no card): identical — the card is out. (6) `iotest`
+  (io2 issued directly from a user task): op 5 of 4 KB (fake) → `cat` fine,
+  op 4 → `cat` fine — **the disk microcode is innocent**. (7) The matrix:
+  `cat→cat`, `rtest→rtest`, `wtest→wtest` all fine (**a program after
+  itself always is**); `rtest→cat` hang, `cat→rtest` eof FAILED 135,
+  `wtest→rtest` TRAP 40h, `wtest→csum` / `rtest→csum` / `stale→rtest`
+  TRAP 4Ch, `cat -h → cat` hang; `iotest→cat`, `memsnap→cat` (even 16
+  words), `dt→cat`, `cp→cat` fine. (8) **`CACHE_TOP=0` (data cache off):
+  `rtest→cat` fine** — the data cache is in it. (9) `stale.m` (every OS
+  word read through the cache, its line evicted, read again): no stale line
+  (one kernel word toggles legitimately), but `stale lo=1024 hi=65536` then
+  `rtest` → `Scheduler: processor fix interrupt error` for ever = the
+  kernel's trap/process table overwritten after a READ-ONLY program. The
+  only way a read can make the cache write memory is a write-back of a
+  dirty line — and in TLB-off mode (this OS never writes `rg_tlb`/`rg_base`,
+  so stores are write-through + invalidate) no line may be dirty. Working
+  hypothesis: dirty lines exist (the TLB's cacheable bit is not the 0 it is
+  assumed to be?) and/or the FLUSH address is wrong. Built, untested:
+  `CACHE=noabsorb` (stores never absorbed → no dirty line, no FLUSH, ever).
+  The 20K's UART died twice more, each time after a sustained console
+  flood (BIST lines; the scheduler error storm); a USB device reset never
+  helps — power cycle. All bitstreams and `.cod`s of the day in
+  `~/dev/kronos-backups/2026-10-26-k20-wtest/`. **Next:** `noabsorb.fs`:
+  `rtest → cat`, `stale lo=1024 hi=65536 → rtest`; if clean, dirty lines
+  were the cause and the TLB RAM's content / the absorb condition is the
+  bug to fix (then the shipped build may simply go write-through); if not,
+  instrument the cache→memory writes (a hardware watch on low addresses,
+  FLUSH vs WRITE) and read the 3200 ms sim of the uncached-fetch stall.
 
 ---
 

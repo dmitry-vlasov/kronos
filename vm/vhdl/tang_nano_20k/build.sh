@@ -29,6 +29,9 @@ if [ "${CACHE:-split}" = unified ]; then
 elif [ "${CACHE:-split}" = off ]; then
     # NOTHING cached, fetches included (CACHE_TOP=0 gates only the data port)
     ICACHE_OFF=1 python3 src/mk_datacache_split.py 0 src/DataCacheFM_split.vhdl
+elif [ "${CACHE:-split}" = noabsorb ]; then
+    # stores never absorbed: no dirty line, no write-back, ever (q. 6 bisection)
+    NOABSORB=1 python3 src/mk_datacache_split.py 31 src/DataCacheFM_split.vhdl
 elif [ "${CACHE:-split}" = noi ]; then
     # data cached as shipped, instruction fetches NOT (the coherence suspect)
     ICACHE_OFF=1 python3 src/mk_datacache_split.py 31 src/DataCacheFM_split.vhdl
@@ -45,7 +48,7 @@ rm -f "$FS"
 # in reset and src/mem_bist.vhdl sweeps the SDRAM for ever, one console line per
 # pass (same q. 6). SRAM only (--sram); never put it in the flash.
 TCL=kronos20k.tcl
-if [ -n "${CLK_MHZ:-}" ] || [ -n "${MEMTEST:-}" ]; then
+if [ -n "${CLK_MHZ:-}" ] || [ -n "${MEMTEST:-}" ] || [ -n "${WRFAKE:-}" ]; then
     [ -z "${CLK_MHZ:-}" ] || [ "$CLK_MHZ" = 27 ] || { echo "CLK_MHZ: only 27 is wired up"; exit 2; }
     mkdir -p impl/variant
     cp src/TangNano20K.vhdl impl/variant/TangNano20K.vhdl
@@ -54,6 +57,13 @@ if [ -n "${CLK_MHZ:-}" ] || [ -n "${MEMTEST:-}" ]; then
                -e 's/PLL_IDIV     : integer := 6; /PLL_IDIV     : integer := 7; /' impl/variant/TangNano20K.vhdl
         grep -q 'CLK_HZ       : integer := 27000000;' impl/variant/TangNano20K.vhdl &&
         grep -q 'PLL_IDIV     : integer := 7;' impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
+    fi
+    if [ -n "${WRFAKE:-}" ]; then
+        # WRFAKE=1: disk writes are consumed but never done (SRAM only, see
+        # sd_disk_controller's WRITE_FAKE) -- a bisection build for q. 6
+        [ "${1:-}" = --flash ] && { echo "WRFAKE: SRAM only"; exit 2; }
+        sed -i 's/WRITE_FAKE   : boolean := false/WRITE_FAKE   : boolean := true/' impl/variant/TangNano20K.vhdl
+        grep -q 'WRITE_FAKE   : boolean := true' impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
     fi
     if [ -n "${MEMTEST:-}" ]; then
         [ "${1:-}" = --flash ] && { echo "MEMTEST: SRAM only"; exit 2; }
