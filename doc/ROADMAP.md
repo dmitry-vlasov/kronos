@@ -849,11 +849,15 @@ external, faster Kronos core with 64 MB RAM. Each also runs a Kronos core with
 local RAM (the user's requirement), so each card is a Kronos machine with a
 bus interface and a specialised peripheral.
 
-**Where we are (2026-10-25).** **The 20K is on the bus**: soldered onto the
-internal-slot carrier (HDMI connector removed for height, so its picture can
-reach a screen only through the return path of BUS.md §9a), slot-powered,
-running the bench exerciser as node 1 (direction 2). **It now also runs
-Excelsior (2026-10-25)**: `vm/vhdl/tang_nano_20k/` = the 9K PSRAM machine
+**Where we are (2026-10-26).** **The 20K is a second Excelsior machine on
+the bus, booting from its own flash with the host**: the write-back cache
+done properly (q. 6, 22.9K dhrystones, flashed 2026-10-26), UART pushes in
+one boot (`pushcod.sh`), the k20 volume with the bus tools and the probes
+of `vm/uart/m2/`. **Step 1 of this direction is complete; step 2 (GPU v1)
+is next — its brief is at the end of this section.** The 20K is soldered
+onto the internal-slot carrier (HDMI connector removed for height, so its
+picture can reach a screen only through the return path of BUS.md §9a),
+slot-powered, node 1 of the bus. **It runs Excelsior since 2026-10-25**: `vm/vhdl/tang_nano_20k/` = the 9K PSRAM machine
 (split I/D cache, 30.857 MHz) with a new 32-bit controller for the
 in-package SDRAM (`src/sdram20k.vhdl`, open rows, CL2, clock out at 180°) and
 `kbus_node` + `kbus_alive` beside the CPU at the host's addresses; boots the
@@ -1018,19 +1022,24 @@ else (probes, wire tests) stays SRAM-only.
    TFT or a PMOD HDMI while the 25K is a bus node — its display is the GPU
    card, over the bus. Console = the debugger UART on B3/C3.)
 
-**First steps.** (1) **A Kronos core on the 20K** — port the 9K PSRAM
-design (CPU + in-package SDRAM + SD + console), measure dhrystones, then put
-the bus node beside it (the same `kbus_node`, `kbus_alive` gate) so two
-Excelsior machines exchange messages through `kbusd`. (2) GPU v1 on the 20K:
-redo the §9a pin plan, prove eight video lines at 65 MHz card → host with a
-`vga_probe`-class bitstream pair, then move `vga_console` and add a
-framebuffer written over the bus. (3) Sound v1 on the 9K = PCM playback into
-the laptop speakers (Audio-L, contact 49). (4) 25K bring-up: the 9K port
-again, then the bus slave on the external slot.
+**First steps.** (1) ~~A Kronos core on the 20K~~ — DONE 2026-10-25/26
+(the log). (2) **GPU v1 on the 20K — NEXT, see the brief below**: (2a) the
+pin plan on the carrier as it is; (2b) the probe pair: eight video lines +
+PCLK at 65 MHz card → host, proven on the laptop's own screen; (2c)
+`vga_console` moved to the 20K, the host keeping a one-wire console tap and
+the palette DAC; (2d) a framebuffer in the 20K's SDRAM written over the bus.
+(3) Sound v1 on the 9K = PCM playback into the laptop speakers (Audio-L,
+contact 49). (4) 25K bring-up: the 9K port again, then the bus slave on the
+external slot.
 
-**Files/Memories.** `vm/vhdl/tang_nano_9k/`, `vm/vhdl/5.0/board/TangNano9K`,
+**Files/Memories.** `vm/vhdl/tang_nano_20k/` (the machine: `build.sh`
+knobs, `load20k.sh`, `console.py`, `sim/run_cache_checks.sh`,
+`sim/run_boot_sim.sh`, `src/mem_bist.vhdl`, `src/disk_report.vhdl`),
+`vm/uart/` (`trial20k.py`, `push20k_staged.sh`, `pushcod.sh`, `m2/` probes),
+`vm/vhdl/tang_nano_9k/` (branch `tang-nano-9k-psram`), `vm/vhdl/5.0/board/TangNano9K`,
 `vm/vhdl/kbus/` (node, alive gate, `boards/tangnano20k.cst` = the carrier's
-pins), `doc/BUS.md` §5b/§9a;
+pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
+(the host's console and the 105-LE VGA probe), `doc/BUS.md` §5b/§9a;
 `tang9k-psram-port`, `tang-nano-9k`, `tang9k-card-design`,
 `fpga-hardware-inventory`, `vhdl-sim` (Gowin 2-cycle BSRAM latency).
 
@@ -1278,8 +1287,61 @@ pins), `doc/BUS.md` §5b/§9a;
   failures). **FLASHED (`./build.sh --flash`, verified; image =
   `kronos20k-writeback-flashed.fs` in the backups dir) and proven from
   flash: login, every pair test clean, dry 22.9K.** The slot-powered 20K
-  boots the write-back machine with the host. LEFT for the 9K branch: its
-  generator wants the same change.
+  boots the write-back machine with the host.
+- 2026-10-26, end — the 9K branch (`tang-nano-9k-psram`, commit a952db3)
+  got the same generator fix (its unit test 28/28; not rebuilt or run: the
+  9K is on the bench — rebuild and run the pair tests when it is connected).
+  Direction 4 moves to step 2.
+
+**Brief for the GPU session (step 2, written 2026-10-26 for a fresh
+`/direction 4`).** Read BUS.md §9a (the design: all video made in the 20K,
+returned as 1024x768@60 8-bit palette indexes over the slot into the
+Cyclone's own VGA pins, which feed both the laptop panel and the VGA
+connector; one format always, user's requirement) and §5b (the carrier's
+wiring). What is fixed: the bus occupies 20K pads 77 76 48(VLD#) 74 73 72 71
+27 28 29 30 31 41 42 86 and slot contacts 1 2 15 26-33 37 38 40 41-47
+(§5b); the §9a plan of 2026-09-19 is STALE on three points — pad 48 (its
+PCLK) now carries `VLD#`, pads 52/53 are config pins (53 was `CON_TX`), and
+the HDMI connector is gone, so its TMDS pads 33-40 are free plain IO (bank
+3.3 V). Free slot contacts: 3-14, 16-25, 34-36, 39, 44, 46, 49 — contact 8 is
+the Cyclone's DPCLK5 and stays the PCLK candidate. Host side: `vga_console`
+(M4K text RAM, escapes interpreted inside) on the 18-bit resistor DAC, pins
+74/75 = VS/HS, 77-104 = RGB (the `.qsf`); `vga_probe.vhdl` = the 105-LE
+pattern generator that once proved the VGA path alone. 20K budget after the
+Kronos: logic 38 %, BSRAM 46 % (16 of 46 blocks: the cache's 4, the TLB, the
+bus node's buffers, microcode), DSP 7 %, Fmax 49-58 MHz at 30.857 — the
+video side is its own clock domain (27 MHz x 12/5 = 64.8 MHz from the rPLL,
+or 65 MHz from the on-board MS5351; totals must match, the rate need not).
+Steps, in order, each proven before the next: **(2a)** the pin plan: pick
+PCLK on a clean pad (49 is the last clean one; 33-40 for `VD0..7`; HS/VS on
+54/55 or two of 33-40; `CON_TX` on 51 or 25/26 — decide with direction 3,
+then wire; the walking-zero check of `boards/walk/` after any rework).
+**(2b)** the probe pair, SRAM-only on both ends (a probe is not a
+`kbus_alive`-gated bus node): the 20K drives PCLK + HS + VS + VD[7:0] with a
+worst-case pattern at the real 65 MHz; the host runs a `vga_probe`-class
+bitstream that samples the bundle on PCLK and shows it on the panel (the
+real path) and counts mismatches against the expected pattern on the UART —
+sparkle on fine detail is the failure mode, not a dead machine. **(2c)**
+`vga_console` moves to the 20K (BSRAM text RAM), the host keeps a ~30 LE
+serial tap of the console bytes on `CON_TX` (works with no bus driver and
+no OS), the palette RAM 256x18 (one M4K) + ~12 registers and a "no video
+card" fallback pattern when PCLK is absent; the host gains ~25 M4K and ~770
+LE. **(2d)** a 786 KB 1024x768x8 framebuffer in the 20K's SDRAM with a
+line-buffered scanout (47 MB/s — a second master on `sdram20k`'s Wishbone;
+the arbiter that served the boot DMA is the place), written over the bus;
+fill/copy/scroll/text commands in the 20K because a full redraw from the
+host is ~76 ms at 10 MB/s; DOOM keeps a 64 KB BSRAM frame + a 320x200 →
+1024x768 scaler (the 20K's free BSRAM after the Kronos is ~30 blocks = 540
+Kbit: the frame fits, barely — or it lives in SDRAM too). Rules that apply:
+GHDL before silicon (`sim/run_boot_sim.sh`, and a testbench for every new
+block); SRAM loads with `load20k.sh`; reconfigure from flash only with the
+UART port closed; never flood the 20K's console (the debugger wedges, only
+a host power cycle revives it); the OS on the board is the December world
+with the net kernel — nothing OS-side changes until (2c). Open questions
+this step must answer: q. 3 (framebuffer window on the bus vs a command
+queue — direction 2 owns the transport) and q. 7 (whether the original
+IGD480 bitmap display, 480x360x4 planes at word 1F8000h, is worth a second
+mode once a framebuffer exists).
 
 ---
 
