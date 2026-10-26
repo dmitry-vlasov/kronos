@@ -1237,7 +1237,13 @@ pins), `doc/BUS.md` §5b/§9a;
   session / the user:** power-cycle, run `load20k.sh` + `trial20k.py`
   once on the committed build, then decide on `./build.sh --flash` so the
   slot-powered 20K boots the fixed machine; the write-back follow-up and
-  the 9K's generator are the next engineering.
+  the 9K's generator are the next engineering. **Done after the fourth
+  power cycle: the committed build (`kronos20k-fixed.fs`) on silicon —
+  `rtest → cat`, `wtest → csum → cat`, `cat -h → cat` clean, 13.8K
+  dhrystones; and the GHDL boot sims of the final generator, default AND
+  fetch-uncached, both reach the login screen (txd_edges 1061, as the
+  reference) — sim and silicon run the same mode at last. Only the flash
+  is left.**
 
 ---
 
