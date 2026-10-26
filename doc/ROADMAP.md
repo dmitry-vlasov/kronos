@@ -886,11 +886,12 @@ else (probes, wire tests) stays SRAM-only.
 6. **SOLVED 2026-10-26 (log entry "night"): the data cache consulted the
    never-written TLB's cacheable bit with the TLB off — 1 on silicon, 'U'
    in GHDL — and ran an unsimulated write-back mode with a lost-store
-   defect; fixed in `mk_datacache_dm.py` (write-through with the TLB off),
-   cost 22.9K → 13.9K dhrystones, `CACHE=wb` keeps the old mode for the
-   write-back follow-up. FLASHED 2026-10-26 and proven from flash. LEFT:
-   the 9K port's identical generator; the write-back mode's repair + a sim
-   with the TLB bit forced to 1. The history below
+   defect. Fixed in `mk_datacache_dm.py` + `mk_datacache_split.py`: first
+   write-through with the TLB off (13.9K dhrystones), then, the same day,
+   write-back done properly — absorb iff the address is cacheable, the
+   lost store fixed, unit-tested (`sim/run_cache_checks.sh`), boot-simmed,
+   22.9K dhrystones — FLASHED and proven from flash. `CACHE=wt` = the
+   write-through fallback. LEFT: the 9K port's identical generator. The history below
    is kept as it was written.** BUG (2026-10-25 night), RE-DIAGNOSED: the
    20K's CPU faults under a
    burst of console-receive interrupts — NOT the SD card.** First seen as
@@ -1272,10 +1273,13 @@ pins), `doc/BUS.md` §5b/§9a;
   access. **Silicon** (`kronos20k-writeback.fs` in the backups dir):
   `rtest → cat`, `wtest → csum → cat`, `cat -h → cat`, `stale → rtest →
   cat` clean; 120 KB `rx3send` MATCH + `cat` + `csum` = the host's;
-  **dry 22,936 / 22,936 / 22,831**. Boot sim of the write-back generator to
-  the login screen: running at the time of writing. LEFT: that sim's
-  verdict, then the flash (the 20K's flash holds the write-through build);
-  the 9K branch's generator wants the same change.
+  **dry 22,936 / 22,936 / 22,831**. Boot sim of the write-back generator:
+  reaches the login screen (1061 console edges, as the reference, no
+  failures). **FLASHED (`./build.sh --flash`, verified; image =
+  `kronos20k-writeback-flashed.fs` in the backups dir) and proven from
+  flash: login, every pair test clean, dry 22.9K.** The slot-powered 20K
+  boots the write-back machine with the host. LEFT for the 9K branch: its
+  generator wants the same change.
 
 ---
 
