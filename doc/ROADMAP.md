@@ -888,9 +888,9 @@ else (probes, wire tests) stays SRAM-only.
    in GHDL — and ran an unsimulated write-back mode with a lost-store
    defect; fixed in `mk_datacache_dm.py` (write-through with the TLB off),
    cost 22.9K → 13.9K dhrystones, `CACHE=wb` keeps the old mode for the
-   write-back follow-up. LEFT: flash the fixed build (the 20K's flash still
-   holds the old one); the 9K port's identical generator; the write-back
-   mode's repair + a sim with the TLB bit forced to 1. The history below
+   write-back follow-up. FLASHED 2026-10-26 and proven from flash. LEFT:
+   the 9K port's identical generator; the write-back mode's repair + a sim
+   with the TLB bit forced to 1. The history below
    is kept as it was written.** BUG (2026-10-25 night), RE-DIAGNOSED: the
    20K's CPU faults under a
    burst of console-receive interrupts — NOT the SD card.** First seen as
@@ -1219,7 +1219,8 @@ pins), `doc/BUS.md` §5b/§9a;
   well** (3200 ms run: `Loaded OK` at 737 ms, console silent to the end) —
   a simulatable defect in the fetch-miss path, to be chased in the sim.
   The 9K port (`tang-nano-9k-psram`) carries the same generator and the
-  same bug. The 20K's flash still holds the OLD (write-back) build.
+  same bug. (The 20K's flash held the old build until the end of the day —
+  see the last entry.)
   **Confirmed on the rebuilt default** (generator output, `default3.fs`):
   `rtest → cat`, `wtest → csum → cat`, the original 120 KB `rx3send`
   transfer → MATCH, `cat`, `csum` = the host's (121875 54517); and **`noi`
@@ -1242,8 +1243,15 @@ pins), `doc/BUS.md` §5b/§9a;
   `rtest → cat`, `wtest → csum → cat`, `cat -h → cat` clean, 13.8K
   dhrystones; and the GHDL boot sims of the final generator, default AND
   fetch-uncached, both reach the login screen (txd_edges 1061, as the
-  reference) — sim and silicon run the same mode at last. Only the flash
-  is left.**
+  reference) — sim and silicon run the same mode at last. **FLASHED
+  2026-10-26 (`./build.sh --flash`, verified; the image =
+  `kronos20k-fixed-flashed.fs` in the backups dir): booted from flash,
+  `rtest → cat`, `wtest → csum → cat`, `cat -h → cat` clean, 13.8K
+  dhrystones — the slot-powered 20K now boots the fixed machine.** Lesson:
+  reconfigure from flash (`openFPGALoader -r`) with NO program holding the
+  UART — done under an open capture, the port came back 2x-oversampled and
+  spewed CR LF pairs, which looked like a dead OS; that is also the
+  debugger-wedge trigger.**
 
 ---
 
