@@ -216,7 +216,7 @@ sub("""    absorb0 <= '1' when store_ok0 = '1' and""",
     absorb0 <= '0' when snoop_hit = '1' else
                '1' when store_ok0 = '1' and""")
 
-sub("""                elsif a0_write1 = '1' and (tlb_hit0 = '0' or tlb_data0(tlb_tag_ce) = '1') then
+sub("""                elsif a0_write1 = '1' and (tlb_hit0 = '0' or (tlb_data0(tlb_tag_ce) = '1' and tlb_off = '0')) then
                     -- only update dirty, valid, key and error
                     rd0_state <= IDLE;
                     do0_rg_error <= not tlb_hit0;""",
@@ -231,7 +231,7 @@ sub("""                elsif a0_write1 = '1' and (tlb_hit0 = '0' or tlb_data0(tl
                     ae_a0 := true;
                     de_in := true;
                     wr := true;
-                elsif a0_write1 = '1' and (tlb_hit0 = '0' or tlb_data0(tlb_tag_ce) = '1') then
+                elsif a0_write1 = '1' and (tlb_hit0 = '0' or (tlb_data0(tlb_tag_ce) = '1' and tlb_off = '0')) then
                     -- only update dirty, valid, key and error
                     rd0_state <= IDLE;
                     do0_rg_error <= not tlb_hit0;""")
@@ -267,13 +267,13 @@ sub("""    we1 <= ack_any and cache_en1 when rd1_state = READ else '0';""",
 sub("""    di1_keys(cache_valid) <= ack_i;""",
     """    di1_keys(cache_valid) <= ack_i when rd1_state = READ else '1';""")
 
-sub("""    di0_keys(cache_valid) <= ack_i when rd0_state = READ else tlb_hit0 and tlb_data0(tlb_tag_ce) and a0_write1;""",
+sub("""    di0_keys(cache_valid) <= ack_i when rd0_state = READ else tlb_hit0 and tlb_data0(tlb_tag_ce) and a0_write1 and not tlb_off;""",
     """    -- A snooped store invalidates its own data line as well: the value is
     -- going to memory, so nothing may keep a copy that a later load could
     -- serve instead.
     di0_keys(cache_valid) <= ack_i when rd0_state = READ else
                              '0' when snoop_hit = '1' else
-                             tlb_hit0 and tlb_data0(tlb_tag_ce) and a0_write1;""")
+                             tlb_hit0 and tlb_data0(tlb_tag_ce) and a0_write1 and not tlb_off;""")
 
 # remember, across the WRITE state, that this store needs the invalidate
 sub("""            d0_ready1 <= d0_ready_i;""",
@@ -310,9 +310,25 @@ if os.environ.get('ICACHE_OFF'):
 # wrong address what corrupts the 20K's memory?).
 if os.environ.get('NOABSORB'):
     sub("""    store_ok0 <= '1' when a0_write1 = '1' and tlb_hit0 = '1'
-                          and tlb_data0(tlb_tag_ce) = '1'
+                          and tlb_data0(tlb_tag_ce) = '1' and tlb_off = '0'
                  else '0';""",
         """    store_ok0 <= '0';   -- NOABSORB: a bisection build, never shipped""")
+
+# WRITEBACK=1 (build.sh CACHE=wb): the TLB's cacheable bit consulted even with
+# the TLB off -- what the stock 20K/9K bitstreams did on silicon until
+# 2026-10-26 (see mk_datacache_dm.py at store_ok0): a write-back mode with a
+# known lost-store defect, kept only to work on it. Never ship it.
+if os.environ.get('WRITEBACK'):
+    sub("""                          and tlb_data0(tlb_tag_ce) = '1' and tlb_off = '0'
+                 else '0';""",
+        """                          and tlb_data0(tlb_tag_ce) = '1'
+                 else '0';""")
+    old_br = """                elsif a0_write1 = '1' and (tlb_hit0 = '0' or (tlb_data0(tlb_tag_ce) = '1' and tlb_off = '0')) then"""
+    new_br = """                elsif a0_write1 = '1' and (tlb_hit0 = '0' or tlb_data0(tlb_tag_ce) = '1') then"""
+    assert s.count(old_br) == 2, s.count(old_br)
+    s = s.replace(old_br, new_br)
+    sub("""                             tlb_hit0 and tlb_data0(tlb_tag_ce) and a0_write1 and not tlb_off;""",
+        """                             tlb_hit0 and tlb_data0(tlb_tag_ce) and a0_write1;""")
 
 open(OUT, 'w').write(s)
 print('wrote %s (%d lines)' % (OUT, len(s.split('\n'))))

@@ -29,6 +29,10 @@ if [ "${CACHE:-split}" = unified ]; then
 elif [ "${CACHE:-split}" = off ]; then
     # NOTHING cached, fetches included (CACHE_TOP=0 gates only the data port)
     ICACHE_OFF=1 python3 src/mk_datacache_split.py 0 src/DataCacheFM_split.vhdl
+elif [ "${CACHE:-split}" = wb ]; then
+    # the pre-2026-10-26 behaviour on silicon: write-back via the unwritten
+    # TLB's cacheable bit, with its lost-store defect -- for work on it only
+    WRITEBACK=1 python3 src/mk_datacache_split.py 31 src/DataCacheFM_split.vhdl
 elif [ "${CACHE:-split}" = noabsorb ]; then
     # stores never absorbed: no dirty line, no write-back, ever (q. 6 bisection)
     NOABSORB=1 python3 src/mk_datacache_split.py 31 src/DataCacheFM_split.vhdl

@@ -6,6 +6,7 @@
 # (the non-cacheable gate must match the top level, or memory_top() reads its
 # own probe back from the cache). TURBO=0 uses the real sd_reader (slow).
 # HOST=1 puts a live bus master on the slot (tb_kronos20k WITH_HOST).
+# ICACHE_OFF=1 builds the fetch-uncached cache (own work dir and sim cache file).
 # PART=1 boots a PARTITIONED image (onechipbook_kronos/sim/gen_part_sim.py:
 # xd0 at sector 64, MBR P1 and P2 both pointing at it), so the booter's read
 # of SYSTEM.BOOT from unit 1 succeeds and the run can reach "Loaded OK" --
@@ -24,8 +25,9 @@ BLK=${BLK:-2}
 [ -f $S/xd0.dec ] || (cd $S && python3 gen_xd0_dec.py)
 [ -L xd0.dec ] || ln -s $S/xd0.dec xd0.dec
 # write-then-rename: parallel runs regenerate the same file
-python3 ../src/mk_datacache_split.py $BLK DataCacheFM_split_sim_$BLK.vhdl.$$ >/dev/null
-mv DataCacheFM_split_sim_$BLK.vhdl.$$ DataCacheFM_split_sim_$BLK.vhdl
+CF=DataCacheFM_split_sim_$BLK${ICACHE_OFF:+_icoff}.vhdl
+python3 ../src/mk_datacache_split.py $BLK $CF.$$ >/dev/null
+mv $CF.$$ $CF
 READER=$S/sd_reader_turbo.vhdl; [ "${TURBO:-1}" = 0 ] && READER=$SRC/sd_reader.vhdl
 if [ -n "${PART:-}" ]; then
     [ -f xd0p.dec ] || python3 $S/gen_part_sim.py xd0p.dec
@@ -38,13 +40,13 @@ if [ -n "${PART:-}" ]; then
 fi
 
 G=${GHDL:-ghdl}; OPT=; [ "$G" = ghdl-llvm ] && OPT=-O2
-WB=work_boot_$BLK${PART:+p}${HOST:+h}${GHDL:+_${GHDL#ghdl-}}; rm -rf $WB && mkdir $WB
+WB=work_boot_$BLK${PART:+p}${HOST:+h}${ICACHE_OFF:+_icoff}${GHDL:+_${GHDL#ghdl-}}; rm -rf $WB && mkdir $WB
 W="--workdir=$WB"; STD="--std=93 -fsynopsys -fexplicit -frelaxed $OPT"
 STD0="--std=93 -fsynopsys -frelaxed $OPT"
 $G -a $STD  $W $S/BlockRam_sim.vhdl $SRC/DistrRam.vhdl
 $G -a $STD0 $W $CPU/uCmdBits.vhdl $CPU/KronosTypes.vhdl $SRC/Microcode.vhdl
 $G -a $STD  $W $CPU/ALU.vhdl $S/Decode_sim.vhdl $S/InstructionCache_sim.vhdl \
-                 DataCacheFM_split_sim_$BLK.vhdl $S/DataStorage_ocb_sim.vhdl $S/Kronos_sim.vhdl
+                 $CF $S/DataStorage_ocb_sim.vhdl $S/Kronos_sim.vhdl
 $G -a $STD  $W ../src/sdram20k.vhdl sdram20k_model.vhdl rPLL_sim.vhdl $READER $SRC/sd_disk_controller.vhdl \
                  $SRC/dl11_console.vhdl $S/sd_model_xd0.vhdl
 K=../../kbus/rtl

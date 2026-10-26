@@ -1176,6 +1176,59 @@ pins), `doc/BUS.md` §5b/§9a;
   bug to fix (then the shipped build may simply go write-through); if not,
   instrument the cache→memory writes (a hardware watch on low addresses,
   FLUSH vs WRITE) and read the 3200 ms sim of the uncached-fetch stall.
+- 2026-10-26, night — **q. 6 SOLVED: the data cache consulted the TLB's
+  cacheable bit with the TLB off, and on silicon that bit reads 1.** The
+  chain of proof: `CACHE=noabsorb` (stores never absorbed) does not boot at
+  all — op count 0, the booter's own stores vanish — and with absorption
+  disabled the only way a store can vanish is the FSM branch that ends a
+  store in `IDLE` without a memory write when `tlb_data0(ce) = '1'`. This OS
+  never writes `rg_tlb`/`rg_base` (no such reference in Kronos.mkas), both
+  TLB arrays are read-only in the design (`we0 => a0_wtlb`, never asserted),
+  so their content is whatever the Gowin RAM powers up with — and bit 2 reads
+  1. In GHDL the same bit is `'U'`, every explicit `= '1'` test fails and
+  the simulated cache runs write-through — so every boot sim validated a
+  mode the hardware never ran, while the hardware ran a write-back mode no
+  simulation ever did (and the 9K's 22,831 / the 20K's 22,935 dhrystones
+  were measured in it). Reading that mode's FSM shows a real defect: a
+  store that snoop-hits an instruction line while its victim is dirty takes
+  the FLUSH branch, its key is written valid=0 by the snoop, and after the
+  flush it is absorbed into the invalid line — the store is lost. **The
+  fix** (generator `mk_datacache_dm.py`, now the default): the cacheable bit
+  is gated by `tlb_off = '0'` in `store_ok0`, in the two FSM store branches
+  and in the valid bit a store writes — with the TLB off every store is
+  written through and invalidates its line, as the design comment always
+  claimed. **Proven on silicon** (`tlbsafe.fs`, = the new default): `rtest →
+  cat → cat`, `stale → rtest → csum → cat`, `wtest → rtest → csum → cat →
+  cat`, `cat -h → cat` all clean; **`pushcod.sh` works on the 20K in ONE
+  boot** (rx3 + unhex + csum: OK) — q. 6's practical goal. Cost: 22,935 →
+  13.9K dhrystones (every store goes to the SDRAM). The old behaviour is
+  kept as `CACHE=wb` for the follow-up: fix the write-back mode (at least
+  the snoop-hit/dirty-victim lost store: after FLUSH go to WRITE when
+  `snoop_pend`, never absorb) and SIMULATE it with the TLB bit forced to 1
+  — then the performance comes back. Separate and still open: every
+  uncached-fetch build (`noi`, `off`) stalls after `Loaded OK` **in GHDL as
+  well** (3200 ms run: `Loaded OK` at 737 ms, console silent to the end) —
+  a simulatable defect in the fetch-miss path, to be chased in the sim.
+  The 9K port (`tang-nano-9k-psram`) carries the same generator and the
+  same bug. The 20K's flash still holds the OLD (write-back) build.
+  **Confirmed on the rebuilt default** (generator output, `default3.fs`):
+  `rtest → cat`, `wtest → csum → cat`, the original 120 KB `rx3send`
+  transfer → MATCH, `cat`, `csum` = the host's (121875 54517); and **`noi`
+  (fetches uncached) boots to the login screen with the fix** — the
+  uncached-fetch stall on silicon was the same bug (the GHDL stall of that
+  build is a sim artefact of the same origin: GHDL's `base` was `'U'`, so
+  the sim never ran TLB-off mode; the generator now initialises `base` to
+  zero, which is what silicon always did, so sim and hardware run the same
+  mode — boot sims of the final generator, default and I-cache-off, were
+  relaunched at the end of the session). The committed build
+  (`kronos20k-fixed.fs` in the backups dir = `./build.sh` of 303e73e+)
+  differs from `default3.fs` only by that init; its silicon run was cut by
+  the third UART wedge of the day (this one with no console flood — an SRAM
+  load whose first attempt failed, then silence). **For the control
+  session / the user:** power-cycle, run `load20k.sh` + `trial20k.py`
+  once on the committed build, then decide on `./build.sh --flash` so the
+  slot-powered 20K boots the fixed machine; the write-back follow-up and
+  the 9K's generator are the next engineering.
 
 ---
 

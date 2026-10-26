@@ -238,7 +238,7 @@ architecture Variant1 of DataCache is
     signal tlb_tags_ok1: std_logic;
     signal tlb_frame0  : std_logic_vector(tlb_frame);
     signal tlb_frame1  : std_logic_vector(tlb_frame);
-    signal base        : std_logic_vector(address_size - 1 downto va_page'low);
+    signal base        : std_logic_vector(address_size - 1 downto va_page'low) := (others => '0');
     signal tlb_en      : std_logic;
     signal tlb_off     : std_logic;
     signal tlb_hit0    : std_logic;
@@ -455,8 +455,17 @@ begin
     -- code was immune by accident, because it drove we0dat from a0_write --
     -- a clean CPU strobe. Reproduced: an `and`-chain version diverged from the
     -- bypass reference at architectural event 37.
+    -- `and tlb_off = '0'` (here, in the valid bit and twice in the FSM):
+    -- with the TLB off nobody ever writes the TLB RAM, so its cacheable bit
+    -- is 'U' in GHDL -- every '= 1' test fails and the sim runs write-through
+    -- -- but on silicon it reads 1, and without this gate the hardware
+    -- absorbed stores as dirty lines: a write-back mode no simulation ever
+    -- ran, in which a store that snoop-hits an instruction line while its
+    -- victim is dirty is LOST. Found on the Tang Nano 20K 2026-10-26 (ROADMAP
+    -- direction 4 q. 6): the next program's bio.open trapped or hung
+    -- depending on which program had run before.
     store_ok0 <= '1' when a0_write1 = '1' and tlb_hit0 = '1'
-                          and tlb_data0(tlb_tag_ce) = '1'
+                          and tlb_data0(tlb_tag_ce) = '1' and tlb_off = '0'
                  else '0';
 
     -- A snooped store is NOT absorbed: it is written through instead.
@@ -497,7 +506,7 @@ begin
     -- serve instead.
     di0_keys(cache_valid) <= ack_i when rd0_state = READ else
                              '0' when snoop_hit = '1' else
-                             tlb_hit0 and tlb_data0(tlb_tag_ce) and a0_write1;
+                             tlb_hit0 and tlb_data0(tlb_tag_ce) and a0_write1 and not tlb_off;
     di1_keys(cache_valid) <= ack_i when rd1_state = READ else '1';
     di0_keys(cache_dirty) <= '0' when rd0_state = READ else di0_keys(cache_valid);
     di1_keys(cache_dirty) <= '0';
@@ -603,7 +612,7 @@ begin
                     ae_a0 := true;
                     de_in := true;
                     wr := true;
-                elsif a0_write1 = '1' and (tlb_hit0 = '0' or tlb_data0(tlb_tag_ce) = '1') then
+                elsif a0_write1 = '1' and (tlb_hit0 = '0' or (tlb_data0(tlb_tag_ce) = '1' and tlb_off = '0')) then
                     -- only update dirty, valid, key and error
                     rd0_state <= IDLE;
                     do0_rg_error <= not tlb_hit0;
@@ -620,7 +629,7 @@ begin
             elsif rd0_state = FLUSH then
                 if ack_any = '0' then
                     wr := true;
-                elsif a0_write1 = '1' and (tlb_hit0 = '0' or tlb_data0(tlb_tag_ce) = '1') then
+                elsif a0_write1 = '1' and (tlb_hit0 = '0' or (tlb_data0(tlb_tag_ce) = '1' and tlb_off = '0')) then
                     rd0_state <= IDLE;
                     do0_rg_error <= not tlb_hit0;
                 elsif a0_write1 = '1' then
