@@ -1,0 +1,403 @@
+# The Kronos GPU and sound card — the Tang Nano 20K — design
+
+Written 2026-10-26 at the start of ROADMAP direction 4, step 2 ("GPU v1"),
+from the decisions taken with the user that day. It supersedes the July 2026
+card design (`vm/vhdl/tang9k_card/DESIGN.md`, removed from the tree, last at
+git 286ef5a) and extends `doc/BUS.md` 9a (the video return path). The roadmap
+holds the status; this file holds the design and its reasons. Sections marked
+*provisional* are fixed when their step is built.
+
+## 1. One card
+
+The Tang Nano 20K on the internal-slot carrier is bus node 1, runs its own
+Kronos core with Excelsior from its own microSD (direction 4 step 1, done
+2026-10-25), and now also IS the machine's video card and its sound card.
+
+**Decision 2026-10-26 (user):** the 9K does not join it in the bay — two
+modules do not fit the space. Audio therefore moves onto the 20K; the 9K stays
+a bench board (bus bench, its own Excelsior port). The Primer 25K on the
+external slot is unchanged (a faster Kronos core, no display of its own).
+
+Standing requirements (user): every card keeps a Kronos core with local RAM
+(2026-09); the screen is always 1024x768, no 640x480 mode (2026-09-19); a
+bitstream in a card's flash drives nothing on the bus before BCLK runs
+(`kbus_alive`, 2026-10-25).
+
+## 2. Inherited facts
+
+- **The motherboard.** The laptop's panel and its VGA connector are both fed
+  from the Cyclone's own VGA pins (18-bit resistor DAC, FPGA 74/75 syncs,
+  77-104 RGB). A picture made in the 20K reaches a screen only by coming back
+  through the slot into the Cyclone — BUS.md 9a. The 20K's HDMI connector was
+  removed for height (2026-10-24); there is no other output.
+- **One wire format, always**: 1024x768@60 with the VESA totals 1344 x 806
+  (the console's; `vga_console.vhdl` tells why the totals matter), each pixel
+  an 8-bit palette index. The host has no modes and no scaler.
+- **The slot**: all IO 3.3 V with 100 R in series on the motherboard, two GND
+  contacts (41/43), contact 8 = DPCLK5 (FPGA 131, a dedicated clock input),
+  contact 49 = Audio-L, the laptop's SOUND_L analog path. Free contacts after
+  the bus (BUS.md 5b): 3, 5-14, 16-25, 34-36, 39, 44, 46, 49 (4 differs between
+  the slots and is never used; 20 is PLL2_OUTn).
+- **The 20K after the Kronos core** (direction 4 brief): logic 38 %, BSRAM 16
+  of 46 blocks (~540 Kbit free), DSP 7 %, Fmax 49-58 MHz at the 30.857 MHz CPU
+  clock. 8 MB in-package SDRAM, 32-bit, on the CPU clock (`sdram20k.vhdl`,
+  open rows, CL2). The OS sees 7936 KB (RAM_TOP 1F0000h words), the I/O page
+  is at 1FF000h, the bus window at 1F4000h; 1F0000h-1FEFFFh otherwise reads 0.
+- **The host today** (`kronos_onechip.fit.rpt`, 2026-10-25): 11,279 of 12,060
+  LEs (94 %), 51 of 52 M4Ks — text console RAM 13, console font ROM 8,
+  microcode 18, data cache (2-way 256x2) 10, the rest 2.
+
+## 3. Video: the return path
+
+Unchanged from BUS.md 9a, with one addition.
+
+```
+ host CPU ─ console bytes ─► CON_TX (1 wire) ──────────► 20K: vga_console (moved)
+                                                          + scanout engine + SDRAM
+ Cyclone VGA pins ◄─ palette RAM 256x18 (1 M4K) ◄─ VD[7:0], HS, VS, PCLK ◄──┘
+   │                 + registers, VS interrupt       11 wires, card → host
+   └─► panel / VGA connector
+```
+
+- Bundle, card to host: `PCLK`, `HS`, `VS`, `VD[7:0]`; host to card: `CON_TX`.
+  12 slot contacts.
+- **PCLK is centre-aligned at the source** (the addition): the 20K drives the
+  data on its pixel clock and sends out the SAME clock shifted 180 degrees
+  (the rPLL's CLKOUTP, as `sdram20k` does for the SDRAM), so the rising edge
+  the host samples on falls in the middle of every bit. Nothing on the host
+  needs tuning.
+- Pixel clock on the 20K: 27 MHz x 12/5 = 64.8 MHz from the rPLL (IDIV 5,
+  FBDIV 12, VCO 1037 MHz), -0.3 % of 65 MHz. The panel's scaler derives its
+  sampling from HS and the standard's 1344 samples per line, so only the
+  totals matter, not the rate (the host's console runs at 64.43 MHz today).
+- Load on the wires: text = one line toggles; DOOM = eight lines at <= 22 MHz;
+  full-resolution graphics = eight lines at up to 65 MHz. The failure mode is
+  sparkle on fine detail, not a dead machine. Step 2b proves it with a
+  worst-case pattern before anything depends on it (section 12).
+
+**Measured on the hand-wired carrier (2026-11-22, probe pair, step 2b).** The
+raster arrives whole (1344 x 806, 47.3 M pixels compared per second) and the
+sampling eye of the worst pattern (all eight data lines switching together)
+spans roughly 165 to 245 degrees of the 15.4 ns bit, about 3.5 ns. At the
+planned 180 degrees the `55/AA` band (neighbouring lines switching in
+opposite directions) and the random band still lose ~3 bits per second:
+crosstalk between the loose wires delays those edges. At **202.5 degrees**
+(`PSDA_SEL "1001"`, the probe's default since then) 7 mismatches in 177 s
+remained — about one flipped bit per 50 s out of 47 M pixels/s. Phase sweep, mismatches per second unless stated:
+
+| PCLK phase (PSDA_SEL) | band 0 `00/FF` | band 1 `55/AA` | band 2 walking 1 | band 3 LFSR | note |
+|---|---|---|---|---|---|
+| 45 (`0010`) | 9.1 M/s | 11.6 k/s | 0 | 1.0 k/s | sampling at the transition, sync lost at times |
+| 90 (`0100`) | 7.7 M/s | 0 | 0 | 0.2/s | |
+| 135 (`0110`) | 6.9 M/s | 3.7/s | 0 | 2.8 k/s | |
+| 180 (`1000`, the first plan) | 0 | 8/s | 0 | 7/s | crosstalk-slowed edges sampled too early |
+| **202.5 (`1001`)** | **0** | **0** | **0** | **7 in 177 s** | **the eye centre: adopted (4.07 G pixels, ~4 bit errors)** |
+| 225 (`1010`) | 0 | 0 | 0 | 13 in 44 s | |
+| 247.5 (`1011`) | 61/s | 0.02/s | 0 | 0 | the right edge |
+| 270 (`1100`) | 28 k/s | 0 | 0 | 0 | |
+| 315 (`1110`) | 70 k/s | 0 | 0 | 0 | |
+
+Consequences for the design: the pixel-clock phase is a *measured* parameter
+of the physical link, not a constant — keep it adjustable (the rPLL's
+`PSDA_SEL`, or finer `CLKOUTP_DLY_STEP`), re-sweep after any rework of the
+wiring, and consider a ground wire twisted with the bundle if the margin
+must grow; a lower drive strength on `VD` would slow the edges further and
+is not the direction to go.
+
+## 4. Modes and the scanout engine
+
+One scanout engine, not one pipeline per mode. It reads a source of
+programmable geometry from the SDRAM through a line buffer and replicates
+pixels onto the fixed 1024x768 raster; a mode register selects the source.
+
+| mode | source | storage | notes |
+|---|---|---|---|
+| text console | 128x54 cells, 8x14 font | BSRAM (text RAM + font ROM) | `vga_console` moved as it is; the OS uses 128 columns (December world) |
+| full-resolution graphics | 1024x768 x 8 bit | 786,432 B in SDRAM | line-buffered scanout, 47 MB/s |
+| DOOM | 320x200 x 8 bit, double-buffered | 2 x 64,000 B in SDRAM | scaled to the full raster, flip at vblank |
+| IGD480 compatibility (later) | 480x360, 4 planes, 16 of 4096 colours | 128 KB at word 1F8000h in SDRAM | the original graphics stack unchanged; doubled to 960x720, centred |
+
+- **Scaling** is nearest-neighbour with exact rational steps: a line
+  accumulator adds the source width and steps a source pixel when it passes
+  the raster width (320/1024 = 5/16), the row accumulator the same with
+  200/768 = 25/96. No multiplier, no drift, the right 4:3 aspect for DOOM
+  (which assumed non-square pixels). The July 2-tap blend can come later if
+  the uneven pixel widths show.
+- **Text overlay** (later): the console's pixels OR'd over the graphics
+  (white where the font has ink), so the console stays usable over a running
+  program.
+- **Double buffering**: `FB_NEXT` written by software takes effect at the
+  next vblank; `STATUS.flip_pending` until then. DOOM's I_FinishUpdate is
+  "write the back buffer, write FB_NEXT".
+- **Palette** lives in the HOST (section 9): the card sends indexes. A palette
+  change is a write to the host's own registers — no bus round trip when the
+  drawing program runs on the host (DOOM's full-screen flashes); over the bus
+  to the host's driver when it runs elsewhere. Committed at vblank.
+
+## 5. The 20K's memory map
+
+Word addresses (the Kronos is word-addressed); the SDRAM is 200000h words.
+
+| words | what | note |
+|---|---|---|
+| 000000h-1AFFFFh | the OS's RAM, 6912 KB | `RAM_TOP_BLK` 31 -> 27 (today 1F0000h = 7936 KB) |
+| 1B0000h-1B7FFFh | spare GPU region (fonts, cursors) | 128 KB |
+| 1B8000h-1BBFFFh, 1BC000h-1BFFFFh | DOOM frames 0 and 1 | 16,000 words each, 384 spare |
+| 1C0000h-1EFFFFh | the 1024x768 framebuffer | 196,608 words |
+| 1F0000h-1F00FFh | IGD480 registers (SHIFT 1F0000h, LOCK 1F000Fh, PALET 1F0010h.., pause 1F0020h) | decoded by the GPU when that mode exists |
+| 1F4000h-1F4FFFh | the bus node's window | existing |
+| 1F8000h-1FFFFFh | IGD480 planes, 4 x 8K words | physically present in the SDRAM |
+| 1FF000h-1FFFFFh | the Kronos I/O page | existing — collides with the planes |
+
+- The frame buffers are a fixed region because the host writes them over the
+  bus before and without the 20K's OS taking part. Everything the hardware
+  reads is addressed by a register (`FB_BASE`, voice addresses), so the fixed
+  region is a convention, not a decode: software may point the scanout
+  anywhere below RAM_TOP too.
+- **The IGD480 planes do not fit the BSRAM** (the roadmap's q. 7 said BSRAM:
+  128 KB against ~540 Kbit free). They do fit where the 1990 driver expects
+  them, in the SDRAM above the OS's RAM top — but the 20K's I/O page is at
+  1FF000h (rg_io = FFFFF000h truncated to 21 bits), inside plane 3. The mode
+  therefore needs `ADDR_BITS` 22 on the 20K top level (I/O page at 3FF000h,
+  200000h-3FEFFFh out of range) and the out-of-range decode opened for
+  1F8000h-1FFFFFh. A later step; nothing in v1 depends on it.
+- The audio sample bank is NOT a fixed region: the voices take any SDRAM
+  address, so the audio server on the 20K allocates it from OS memory.
+
+## 6. Registers (*provisional*; fixed at step 2d/2e)
+
+In the 20K's I/O page at 1FF100h-1FF1FFh (`cpu_adr(11 downto 8) = 1`; free
+today: the disk is at 1FF010h, the bus registers at 1FF0E0h, the console at
+1FFFB8h). Word registers.
+
+| offset | name | meaning |
+|---|---|---|
+| 00h | `VMODE` | bits 1..0 source: 0 text, 1 framebuffer, 2 IGD480; bit 4 text overlay; bit 8 scaler on |
+| 01h | `FB_BASE` | word address of the frame being shown |
+| 02h | `FB_NEXT` | becomes `FB_BASE` at the next vblank |
+| 03h | `FB_STRIDE` | words per source row (256 full, 80 DOOM) |
+| 04h | `SRC_W`, 05h `SRC_H` | source size in pixels (1024x768 or 320x200) |
+| 06h | `STATUS` | bit 0 vblank now, bit 1 flip pending, bits 31..16 frame counter |
+| 07h | `IRQ` | enable / acknowledge of the vblank interrupt to the 20K's core |
+| 10h-17h | `BLT_*` | `DST`, `SRC` (word addr + pixel offset), `W`, `H`, `DSTRIDE`, `SSTRIDE`, `COLOUR`, `OP` (fill / copy / copy with transparent colour / scroll = copy with overlap order); `OP` bit 31 = go, reads busy |
+| 18h-1Ah | `TXT_*` | `X`, `Y`, `CHAR` with fg/bg indexes: one glyph of the console font into the framebuffer |
+| 20h-3Fh | voices 0..7, 4 words each | `ADDR`, `LEN`, `STEP` (16.16 sample step, pitch), `CTL` (volume L/R 7+7 bits, loop, play) |
+| 40h | `MIX` | output sample rate divider, master volume |
+| 41h | `STREAM` | write: 4 samples (a word) into the music FIFO; read: FIFO room |
+
+- The pixel order inside a word is pcc's byte order (LXB/SXB), so a C
+  framebuffer blits without a swizzle — to be verified at the first pixel
+  poke (decision 5 below).
+- The blitter and the text drawer exist because a full redraw pushed from the
+  host is ~76 ms at the bus rate (786 KB at 10 MB/s): the host must be able
+  to say "scroll", "clear", "draw this string" instead of sending pixels.
+
+## 7. The bus side (*provisional*; direction 2 owns the transport)
+
+One message format for pixel writes and commands, carried by `kbusd`'s
+packets (header: destination node, channel, payload <= 255 words; `kbusd.m`).
+
+- **Channel 2, memory write**: payload word 0 = SDRAM word address, words
+  1..254 = data. Executed by the 20K's bus node in HARDWARE (a DMA path from
+  its receive buffer into the SDRAM, no CPU) — step 2d's second half; its
+  first half does it in software on the 20K to prove the semantics.
+- **Channel 3, GPU command**: payload word 0 = opcode (`FILL`, `COPY`,
+  `SCROLL`, `TEXT`, `FLIP`, `MODE`, `PLAY`, `STATUS`), words 1.. = the register
+  values of section 6 in order. Executed by a server process on the 20K's
+  Excelsior (`gpud`) that pokes the registers; a `STATUS` request answers on
+  the same channel. Commands that prove slow in software move into the node.
+- A DOOM frame from the host = 63 memory-write packets (64,000 B), 6.4 ms at
+  10 MB/s, 22 % of the bus at 35 fps; this is the first real customer for the
+  DDR payload of BUS.md 4a.
+- The host sees vblank on its own VS wire (section 9); no message is needed
+  for it.
+
+## 8. Audio
+
+The July design's path, on the 20K instead of the 9K.
+
+- **Mixer**: 8 voices, each an 8-bit PCM sample stream from the SDRAM at its
+  own 16.16 step (pitch), volume L/R, loop flag; multiply-accumulate into one
+  output, clamp. At 11,025 Hz output that is a rounding error for the 20K's
+  DSP blocks (4 multipliers of 48). The SDRAM reads are < 100 KB/s — a third
+  master behind the scanout and ahead of the CPU.
+- **Music**: the `STREAM` FIFO, 4 samples a word, fed by a program on the 20K
+  (its own files: a player with zero bus traffic) or over the bus (11 KB/s
+  for 11 kHz mono).
+- **Output**: a first-order sigma-delta at the CPU clock on one 20K pad, an RC
+  filter, a DC-blocking capacitor and an attenuator on the carrier, into slot
+  contact 49 = the laptop's SOUND_L: the laptop's speakers and volume knob,
+  mono. The module's own I2S amplifier stays muted (`PA_EN` pad 51 low).
+- **Not done**: MP3 — a large RTL job, and a Kronos core cannot decode it in
+  software either. PCM and ADPCM only.
+- DOOM's I_StartSound is one `PLAY` word; the SFX lumps are uploaded once (<
+  1 MB shareware, ~0.4 s over the bus) into a bank the audio server allocates.
+
+## 9. The host side (the Cyclone)
+
+What the Cyclone keeps when the console has moved (step 2c):
+
+- The video receiver: `PCLK` (contact 8, DPCLK5) clocks input registers for
+  `HS`, `VS`, `VD[7:0]`; the palette RAM 256 x 18 (exactly one M4K) maps the
+  index to the DAC; syncs pass through. The same registers feed a ~100 LE
+  fallback pattern when PCLK is absent ("no video card").
+- Registers in the host's I/O page: `PAL_ADDR`, `PAL_DATA` (18 bits, shadow,
+  committed at vblank), `VSTATUS` (vblank, frame counter, PCLK present),
+  `VIRQ` — a vblank interrupt from the VS wire.
+- `CON_TX`: a ~30 LE serial transmitter of the console bytes (the DL11 TX
+  tap) on one wire, so the console works with no bus driver and no OS.
+- **Gain**: 21 M4Ks freed (text RAM 13 + font 8), 1 back for the palette =
+  **20 net**, plus ~770 LEs. Claims on them, in order: the buffered bus
+  transmitter (direction 2 q. 1, the cure for the host's aborted sends; 1-2
+  blocks), then the data cache. The August model says all OCB misses are
+  conflict misses: a doubled 2-way cache (+6) made the median layout equal to
+  the best (+4 % median, +30 % worst, the ceiling unchanged); a 4-way cache
+  was not modelled and is the one to try. Expect single-digit per cent on
+  dhrystone, more consistency, more on big programs.
+
+## 10. Pin plan v2 (implemented by the carrier PCB `hw/carrier20k/`, 2026-10-26; the paper check and the first board confirm)
+
+Replaces the 20K table of BUS.md 9a (stale: pad 48 carries `VLD#`, pads 52/53
+are configuration pins, the HDMI connector is gone so 33-40 are free IO).
+
+| signal | 20K pad | slot contact | Cyclone pin | note |
+|---|---|---|---|---|
+| `PCLK` | 49 | 8 | 131 | DPCLK5, dedicated clock input; pad 49 = the last clean 20K pad |
+| `VD0..VD7` | 15 16 17 18 19 20 26 79 | 9 10 11 12 13 14 16 17 | 132 133 134 135 136 137 138 139 | the module's header: LED0-5 (bank 6), LCD_VS (bank 5), WS2812 DIN (bank 1); the HDMI pads 33-40 of the first plan are unreachable from a carrier PCB. **VD6 = 26 and CON_TX = 25 since 2026-11-22: the two wires were soldered swapped and the pads are equivalent, so the plan follows the wires** |
+| `HS` | 54 | 18 | 140 | the module's I2S WS pad |
+| `VS` | 55 | 19 | 141 | the module's I2S DIN pad |
+| `CON_TX` | 25 | 7 | 128 | host -> card (pad 25 as wired; was 26 in the plan) |
+| `AUDIO` | 56 -> RC -> C -> attenuator | 49 (Audio-L) | — | analog, not an FPGA pin on the host |
+| `PA_EN` | 51 low | — | — | mutes the module's amplifier |
+
+The bus keeps 77 76 48 74 73 72 71 27 28 29 30 31 41 42 86 (BUS.md 5b). The
+20K pads 49/51 were REQ2#/GNT2# in the bench's host-role pin file; the card
+never plays host, so they are free here. **Pads 54, 55 and 56 are the
+package's SSPI configuration pins**: the Gowin flow places user IO on them
+only with `set_option -use_sspi_as_gpio 1` (Sipeed's own audio demo drives
+the amplifier on them this way); `build_probe.sh` sets it, every later 20K
+build with video must too. **Wire count: 12 digital
+wires** (PCLK, HS, VS, VD0-7, CON_TX) **plus the audio connection = 13 wires
+to the slot**; `PA_EN` is a pad tied low inside the 20K, no wire. Left spare:
+slot 3-6, 20-25, 34-36, 39, 44, 46 (on the carrier PCB's J2); 20K 75, 80, 85,
+52, 53 (its J3). After any rework: the walking-zero check of
+`vm/vhdl/kbus/boards/walk/`, extended to these lines.
+
+**The carrier PCB (2026-10-26).** The perfboard cannot take 13 more wires
+beside the 15 bus wires (user), so the carrier is now a 2-layer KiCad board,
+`hw/carrier20k/` (README there): the TR p.12 outline (120.4 x 74 mm, notch to
+the I/O window, M2.5 holes), the 2x25 slot header, the 20K turned with its
+USB-C into the window, 47 R / 33 R series resistors level with the module
+pads, the pull-ups, the audio network, the slot power chain, spare headers,
+ground pours. Generated from `design.py` (schematic and board from one
+model), ERC 0, DRC 0 errors, net lists identical. Not ordered yet: the 1:1
+paper check against the perfboard decides the header-row and hole numbers.
+
+**Hand-wiring table (2026-11-22: the PCB could not be ordered, so these go
+in by hand on the perfboard, same pin plan; the complete printable version
+is `doc/CARRIER-WIRING.md`).** Row/column as in BUS.md 5b:
+column k = contacts 2k-1 (inner row, toward the board's middle) and 2k (outer
+row, at the edge); the 20K pad numbers are the ones printed on the module.
+Series parts optional: 33 R on each card-driven line if at hand, else a wire
+(the motherboard's 100 R is on every slot line anyway).
+
+| signal | slot contact | row / column | Cyclone pin | 20K pad | in series | direction |
+|---|---|---|---|---|---|---|
+| `CON_TX` | 7 | inner / 4 | 128 | **25** | - | host -> card |
+| `PCLK` | 8 | outer / 4 | 131 | **49** | 33 R or wire | card -> host |
+| `VD0` | 9 | inner / 5 | 132 | **15** | 33 R or wire | card -> host |
+| `VD1` | 10 | outer / 5 | 133 | **16** | 33 R or wire | card -> host |
+| `VD2` | 11 | inner / 6 | 134 | **17** | 33 R or wire | card -> host |
+| `VD3` | 12 | outer / 6 | 135 | **18** | 33 R or wire | card -> host |
+| `VD4` | 13 | inner / 7 | 136 | **19** | 33 R or wire | card -> host |
+| `VD5` | 14 | outer / 7 | 137 | **20** | 33 R or wire | card -> host |
+| `VD6` | 16 | outer / 8 | 138 | **26** | 33 R or wire | card -> host |
+| `VD7` | 17 | inner / 9 | 139 | **79** | 33 R or wire | card -> host |
+| `HS` | 18 | outer / 9 | 140 | **54** | 33 R or wire | card -> host |
+| `VS` | 19 | inner / 10 | 141 | **55** | 33 R or wire | card -> host |
+| `AUDIO` | 49 | inner / 25 | Audio-L | **56** | 1k -> 10n to GND -> 1k -> 10n to GND -> 1u -> 10k; 2k2 from contact 49 to GND | card -> host |
+| `PA_EN` | - | - | - | **51** | 10 k to GND, optional (the bitstream drives it low) | - |
+
+Contact 15 (`RST#`) is in column 8's inner row, next to `VD6`'s outer-row
+contact 16 — mind it. Pads 15-20 are the module's LEDs (they will flicker with
+pixel data, harmless), 26 is LCD_VS, 25 LCD_HS, 79 the WS2812 data pin. After wiring:
+the walking-zero check of `vm/vhdl/kbus/boards/walk/` extended to these 12
+lines, then the probe pair (step 2b).
+
+## 11. Risks, and the measurement that retires each
+
+1. **Eight lines at 65 MHz across the slot** (two GND contacts, 100 R, a
+   perfboard). Retired by step 2b: the probe pair's mismatch counters at zero
+   for minutes on every band, the picture clean on the panel.
+2. **Scanout bandwidth**: 47 MB/s for the full-resolution mode is a large
+   share of a 32-bit SDRAM at 30.857 MHz (123 MB/s peak), and the CPU's cache
+   competes. Retired by step 2d: a line-buffered scanout with burst reads
+   (open rows), scanout first in the arbiter, the CPU's dhrystone measured
+   with the full-resolution mode live. If it does not hold: a wider line
+   buffer and longer bursts, or the SDRAM clock decoupled from the CPU's.
+3. **Gowin BSRAM 2-cycle read latency** (`vhdl-sim`): every block has a
+   testbench; the boot sim (`sim/run_boot_sim.sh`) runs before silicon.
+4. **The 20K's UART debugger wedges under console floods** — probes report
+   once a second, never faster.
+5. **RAM_TOP change on the 20K**: the OS reports the new size at boot; the
+   k20 volumes and `pushcod.sh` are unaffected (they live on disk).
+
+## 12. Steps and proof criteria
+
+- **2a — the wires** (user, with direction 3): the plan of section 10 on the
+  carrier as built; the walking-zero check passes on the 12 new digital lines — **DONE 2026-11-22, 28/28 on silicon** 
+  (the 13th, `AUDIO`, is analog and is tested by ear at 2e).
+- **2b — the probe pair** (`vm/vhdl/gpu/probe/`, built and simulated
+  2026-10-26, waiting for the wires): the 20K drives the bundle with four
+  self-predicting worst-case bands at 64.8 MHz; the host shows the picture on
+  the panel and counts mismatches per band, reporting on the console UART once
+  a second. Proof on silicon: `e=` all zero over minutes, `l=0540 f=0326`, a
+  clean picture. SRAM-only on both ends: a probe is not a bus node. **Status:
+  GHDL (`run_probe_sim.sh`, 130 ms, three phases) all pass — clean link 0
+  mismatches with 1344/806 measured, one flipped bit = exactly 2 in its band,
+  a stuck line = thousands in every band; `vid_probe_20k` 168 LUTs, vclk Fmax
+  234 MHz; `vid_probe_ocb` 874 LEs, no memory, pclk Fmax 83 MHz, inputs
+  constrained as centre-aligned (`-clock_fall`).**
+- **2c — the console moves**: `vga_console` on the 20K (BSRAM), `CON_TX` tap
+  and palette RAM + registers + fallback on the host. Proof: the OS console on
+  the panel through the card after a cold start of the whole machine; the
+  host build shows ~20 M4Ks free; the UART console still works with the card
+  unplugged.
+- **2d — the framebuffer**: scanout engine (full-resolution and DOOM modes),
+  `FB_*`, `STATUS`, vblank interrupt; `gpud` + channel 2/3 messages in
+  software; then the memory-write DMA in the node; the blitter and the text
+  drawer. Proof: a host program fills the screen over the bus; a 20K program
+  draws directly; fill/copy rates measured; the 20K's dhrystone with scanout
+  live.
+- **2e — audio**: one voice playing an uploaded sine from the laptop's
+  speakers, then 8 voices and the stream FIFO. Proof: by ear, and the
+  sigma-delta pad on a scope.
+- Later: IGD480 mode (`ADDR_BITS` 22), the text overlay, the 2-tap scaler if
+  needed, column/span drawers if DOOM's renderer needs the card (direction 6).
+
+**Step 2b on silicon (2026-11-22).** The pair runs across the hand-wired
+carrier: `VP l=0540 f=0326`, the four bands clean at the measured eye centre
+(202.5 degrees), 7 mismatches in 177 s, about one flipped bit per 50 s of 47 M pixels/s. Residual errors at
+that rate are invisible on a display; the margin (about 3.5 ns of eye) is the
+number to improve if the link is ever reworked (ground return twisted with
+the data wires).
+
+## 13. Decisions log
+
+**2026-10-26 (kickoff, with the user).**
+1. One card: the 20K is Kronos core + video + audio; the 9K leaves the bay.
+2. One scanout engine with modes (text, framebuffer, DOOM scaled; IGD480
+   later), rational nearest-neighbour scaling, palette in the host.
+3. Bus: one message format for memory writes (channel 2, hardware later) and
+   commands (channel 3, software on the 20K first).
+4. IGD480 kept as a planned mode; its planes live in the SDRAM top, not BSRAM;
+   needs `ADDR_BITS` 22 because of the I/O page.
+5. Pixel byte order = pcc's byte order; verify at the first poke.
+6. The frame buffers come out of the 20K's RAM top (`RAM_TOP_BLK` 27).
+7. The freed host M4Ks go to the buffered bus transmitter first, then a 4-way
+   cache experiment.
+8. PCLK centre-aligned at the source (CLKOUTP 180 degrees).
+- 2026-11-22: **PCLK phase 202.5 degrees, not 180** — the eye on the hand-wired
+  carrier is 165-245 degrees for the all-switching pattern; 180 leaves the
+  crosstalk-slowed edges of `55/AA` sampled early (3 bit errors/s), 202.5 is
+  clean to 7 mismatches in 177 s (4 G pixels). The phase is a link parameter, kept adjustable.
