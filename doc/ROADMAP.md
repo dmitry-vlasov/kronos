@@ -842,19 +842,23 @@ plan, §11 physical, connector reuse); `fpga-hardware-inventory`.
 
 ## Direction 4 — The components: GPU, audio codec, external CPU on the 25K
 
-**Goal.** Three cards on the bus: the 20K as the graphics processor (HDMI out,
-framebuffer, later blitter), the 9K as the sound card (mixer, sigma-delta or
-I2S out, candidate: hardware MP3 decode — undecided), the Primer 25K as an
-external, faster Kronos core with 64 MB RAM. Each also runs a Kronos core with
-local RAM (the user's requirement), so each card is a Kronos machine with a
-bus interface and a specialised peripheral.
+**Goal (revised 2026-10-26).** Two cards on the bus: the 20K as the graphics
+AND sound card (video returned to the host's panel over the slot, framebuffer,
+blitter, an 8-voice mixer into the laptop's own speakers), the Primer 25K as
+an external, faster Kronos core with 64 MB RAM. Each also runs a Kronos core
+with local RAM (the user's requirement), so each card is a Kronos machine
+with a bus interface and a specialised peripheral. **The 9K is off the
+carrier** (user, 2026-10-26: two modules do not fit the bay); it stays a
+bench board. **The design is `doc/GPU.md`** (written 2026-10-26).
 
 **Where we are (2026-10-26).** **The 20K is a second Excelsior machine on
 the bus, booting from its own flash with the host**: the write-back cache
 done properly (q. 6, 22.9K dhrystones, flashed 2026-10-26), UART pushes in
 one boot (`pushcod.sh`), the k20 volume with the bus tools and the probes
 of `vm/uart/m2/`. **Step 1 of this direction is complete; step 2 (GPU v1)
-is next — its brief is at the end of this section.** The 20K is soldered
+is under way since 2026-10-26: the design is `doc/GPU.md` (the brief at the
+end of this section is its origin), the probe pair of 2b is built and
+simulated (`vm/vhdl/gpu/probe/`) and waits for the wires of 2a.** The 20K is soldered
 onto the internal-slot carrier (HDMI connector removed for height, so its
 picture can reach a screen only through the return path of BUS.md §9a),
 slot-powered, node 1 of the bus. **It runs Excelsior since 2026-10-25**: `vm/vhdl/tang_nano_20k/` = the 9K PSRAM machine
@@ -872,8 +876,9 @@ bitstream in `~/dev/kronos-backups/2026-09-20-tang9k-excelsior-sdfix/`). The
 PSRAM-controller tax from the July design. The 25K is here (GW5A-25, 1008
 Kbit BSRAM, 28 DSP, Dock with 3 PMOD + the 64 MB SDRAM module; no HDMI and no
 SD on the Dock), not yet brought up. July decisions still standing: DOOM
-needs no floating point; audio = 8-voice MAC mixer with SFX uploaded once;
-vertical 200→240 scaler; NOT CPU math offload over the bus.
+needs no floating point; audio = 8-voice MAC mixer with SFX uploaded once
+(now on the 20K); NOT CPU math offload over the bus. The 200→240 scaler
+became the 320x200 → 1024x768 rational scaler of GPU.md 4.
 
 **Rule for every card bitstream:** use `kbus_alive` (`vm/vhdl/kbus/rtl/`) so
 the card drives nothing until BCLK runs (BUS.md §5). A bitstream that does
@@ -882,8 +887,10 @@ fix) — may live in a card's flash (user's decision 2026-10-25); anything
 else (probes, wire tests) stays SRAM-only.
 
 **Open questions.**
-1. What the 9K is for: sound card (MP3 in hardware is a large RTL job; a
-   MAC mixer + PCM/ADPCM playback is small) versus a second general core.
+1. ~~What the 9K is for~~ — SETTLED 2026-10-26: not a card in the bay (no
+   room beside the 20K); audio is the 20K's (GPU.md 8: MAC mixer + PCM/ADPCM,
+   no MP3 — too large in RTL, too slow on a Kronos core). The 9K stays a
+   bench board.
 2. ~~20K port of the Kronos CPU~~ — DONE 2026-10-25 from the 9K PSRAM port,
    see the log. Left open: no RTC on the 20K (its clock starts at 00:00 —
    take the time from the host over the bus later?).
@@ -1002,6 +1009,11 @@ else (probes, wire tests) stays SRAM-only.
    required 1024x768). On the host the region is RAM (31.75 MB) — a kernel
    memory hole would be needed. 16 colours do not serve DOOM, so it would be
    a second mode beside the DOOM framebuffer. User asked 2026-10-25.
+   **2026-10-26 (GPU.md 5): the planes do NOT fit the BSRAM (128 KB against
+   ~540 Kbit free), but their original word range 1F8000h–1FFFFFh is
+   physically present in the 20K's SDRAM above the OS's RAM top — except that
+   the 20K's I/O page sits at 1FF000h inside plane 3, so the mode needs
+   `ADDR_BITS` 22 (I/O page at 3FF000h). Kept as a planned mode, after 2d.**
 5. **Video return path (from direction 2, 2026-09-19, BUS.md §9a):** move
    `vga_console` to the 20K and return video to the Cyclone's VGA pins over
    11 slot contacts, freeing 25 M4K + ~770 LE on the host. The 20K's pins
@@ -1028,11 +1040,14 @@ pin plan on the carrier as it is; (2b) the probe pair: eight video lines +
 PCLK at 65 MHz card → host, proven on the laptop's own screen; (2c)
 `vga_console` moved to the 20K, the host keeping a one-wire console tap and
 the palette DAC; (2d) a framebuffer in the 20K's SDRAM written over the bus.
-(3) Sound v1 on the 9K = PCM playback into the laptop speakers (Audio-L,
+(3) Sound v1 on the 20K (GPU.md 8, step 2e) = PCM playback into the laptop
+speakers (a sigma-delta bit on one 20K pad, RC + DC block into Audio-L,
 contact 49). (4) 25K bring-up: the 9K port again, then the bus slave on the
 external slot.
 
-**Files/Memories.** `vm/vhdl/tang_nano_20k/` (the machine: `build.sh`
+**Files/Memories.** `doc/GPU.md` (the design, 2026-10-26), `vm/vhdl/gpu/`
+(the GPU's RTL; `probe/` = the 2b probe pair with its GHDL testbench and
+builds), `vm/vhdl/tang_nano_20k/` (the machine: `build.sh`
 knobs, `load20k.sh`, `console.py`, `sim/run_cache_checks.sh`,
 `sim/run_boot_sim.sh`, `src/mem_bist.vhdl`, `src/disk_report.vhdl`),
 `vm/uart/` (`trial20k.py`, `push20k_staged.sh`, `pushcod.sh`, `m2/` probes),
@@ -1292,6 +1307,58 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   got the same generator fix (its unit test 28/28; not rebuilt or run: the
   9K is on the bench — rebuild and run the pair tests when it is connected).
   Direction 4 moves to step 2.
+- 2026-10-26, step 2 opened — **the design is written (`doc/GPU.md`), the 9K
+  leaves the plan (audio on the 20K, user: no room in the bay), the 65 MHz
+  probe pair is built and simulated.** Decisions with the user: one card =
+  Kronos core + video + audio; one scanout engine with modes (text console,
+  1024x768x8 framebuffer, DOOM 320x200 scaled by exact rational steps,
+  IGD480 compatibility later); the palette stays in the host; bus = one
+  message format — channel 2 memory writes (the node does them in hardware
+  later), channel 3 commands (software on the 20K first); pixel byte order
+  = pcc's. Corrections to the brief: the IGD480 planes do not fit the BSRAM
+  (SDRAM top, and the 20K's I/O page at 1FF000h collides → `ADDR_BITS` 22);
+  the frame buffers come out of the 20K's RAM top (`RAM_TOP_BLK` 31 → 27,
+  6912 KB); the full-resolution scanout's 47 MB/s on the 30.857 MHz 32-bit
+  SDRAM is the risk to measure first. Host numbers from the current fit:
+  51/52 M4Ks, console 21 (text RAM 13 + font 8), cache 10, microcode 18 —
+  the console's move frees 20 net. **The probe pair** (`vm/vhdl/gpu/probe/`,
+  GPU.md 12 step 2b): `vid_probe_20k` = rPLL 27 x 12/5 = 64.8 MHz, PCLK out
+  on CLKOUTP at 180 degrees so the host samples mid-bit, 1344x806 totals,
+  four self-predicting worst-case bands (00/FF, 55/AA, walking one, LFSR);
+  `vid_probe_ocb` = samples on PCLK (contact 8 = DPCLK5), grey picture on
+  the DAC, per-band mismatch counters, one console line a second
+  (`VP l=0540 f=0326 n=.. e=.. .. .. ..`). GHDL (`run_probe_sim.sh`, 130 ms
+  in 90 s, ghdl-llvm -O2): clean link 0 mismatches with 1344/806 measured;
+  one flipped bit = exactly 2 in band 1 and 0 elsewhere; VD5 stuck a frame =
+  194820 / 195842 / 48960 / 146688. Builds (`build_probe.sh`): 20K 168 LUTs,
+  vclk Fmax 234 MHz, needs `-use_sspi_as_gpio` for pads 54/55 (SSPI pins);
+  host 874 LEs, pclk Fmax 83 MHz. Found on the way: VHDL-2008 external
+  names crash this GHDL (`NULL access dereferenced`) — the tb checks through
+  the pads and the parsed UART report instead; the rPLL model's clock never
+  stops, so a tb must `std.env.stop` and the script passes `--stop-time`.
+  **Next: direction 3 confirms the pin plan of GPU.md 10 (PCLK c8, VD0-7 on
+  c9-14/16/17, HS c18, VS c19, CON_TX c7; 20K pads 49, 33-40, 54, 55, 26),
+  the 12 digital wires go in, the walking-zero check, then the pair on silicon:
+  20K via `openFPGALoader -b tangnano20k`, host via JTAG `.sof` or the EPCS
+  `.pof` and the workstation flashed back after.** Nothing committed yet.
+- 2026-10-26, evening — **Step 2b's pin plan is now a PCB** (direction 7,
+  `hw/carrier20k/`): VD0-7 move from the HDMI pads to the module's header
+  pins 15 16 17 18 19 20 25 79 (GPU.md 10 updated), the probe's pin file and
+  RTL follow (`led` port dropped; GHDL ALL PASS; 20K bitstream rebuilt).
+  Nothing on silicon yet: the PCB must be checked on paper, ordered and
+  assembled first; the perfboard route (13 more wires) is abandoned.
+- 2026-11-22 (night) — **Step 2b DONE ON SILICON: the video return path works
+  across the hand-wired carrier.** The walk had passed 28/28 (direction 7);
+  then the probe pair (host `vid_probe_ocb` from the EPCS, module
+  `vid_probe_20k` over USB): `VP l=0540 f=0326`, 47.3 M pixels/s compared.
+  At the planned 180-degree PCLK phase ~3 bit errors/s remained, only in the
+  `55/AA` and random bands (crosstalk between the loose wires); a phase sweep
+  (GPU.md 3, table) found the eye at 165-245 degrees and its centre at
+  **202.5 degrees: 7 mismatches in 177 s (4 G pixels)** — now the probe's default. Kronos
+  (`kronos_onechip_kbus2_epcs4.pof`) was flashed back into the host's EPCS
+  right after. Next in direction 4: step 2c (the
+  host-side palette + VGA mux in the Kronos bitstream, the console moved to
+  the 20K).
 
 **Brief for the GPU session (step 2, written 2026-10-26 for a fresh
 `/direction 4`).** Read BUS.md §9a (the design: all video made in the 20K,
@@ -1472,12 +1539,17 @@ I_sound for the PLAY word, once directions 4/5 provide them.
 
 ## Direction 7 — Physical layout of the Nanos on the breadboard; the case windows
 
-**Goal.** A carrier that holds the 20K and the 9K in the internal expansion
-bay, mates with the internal 50-pin socket, is powered from the slot, and
+**Goal.** A carrier that holds the 20K in the internal expansion bay (the 9K
+no longer: two modules do not fit, user 2026-10-26), mates with the internal
+50-pin socket, is powered from the slot, and
 puts the right connectors in the case openings.
 
-**Where we are (2026-10-25).** **The 20K is mounted**: soldered onto a
-carrier in the internal slot, HDMI connector removed (~9 mm height), slot
+**Where we are (2026-10-26).** **The carrier PCB is designed** —
+`hw/carrier20k/` (KiCad 9, generated from one data model: ERC 0, DRC 0
+errors, schematic = board), with the bus, the video return path, audio, the
+power chain and spare headers; not ordered yet, the paper check against the
+perfboard comes first (its README). Until then **the 20K is mounted** on the
+perfboard: soldered onto a carrier in the internal slot, HDMI connector removed (~9 mm height), slot
 +5 V through PTC → 1N5822 → the 20K's 5 V pad with 100 µF, 15 bus wires
 (BUS.md §5b). Its USB-C stays reachable for loading bitstreams (see the
 handling rules at the top; the BL616 debugger misbehaves on slot power —
@@ -1487,21 +1559,25 @@ the bus.
 
 **Open questions.**
 1. ~~Internal socket~~ — mated by the carrier (2026-10-24).
-2. Where the 9K goes beside the 20K's carrier, and whether the 20K's USB-C
-   needs a case window (it is the only way to load it until the host can
-   reconfigure cards — direction 5 q. 3).
-3. Second perfboard versus a proper carrier PCB (MSX-edge base for the
-   external slot; a header-based one for the internal).
+2. ~~Where the 9K goes beside the 20K's carrier~~ — nowhere: no room for two
+   modules (user 2026-10-26), audio moved onto the 20K. Still open: whether
+   the 20K's USB-C needs a case window (it is the only way to load it until
+   the host can reconfigure cards — direction 5 q. 3).
+3. ~~Second perfboard versus a proper carrier PCB~~ — a PCB, designed
+   2026-10-26 (`hw/carrier20k/`); the user cannot fit 13 more wires on the
+   perfboard. Still open for the external slot: an MSX-edge base for the 25K.
 4. ~~Power jumper~~ — the 1N5822 on the slot side isolates slot 5 V from
    USB VBUS (built 2026-10-24); the host's +5 V budget for two cards is
    still unmeasured.
 
-**First steps.** (1) The video return path's wires on the 20K's carrier
-(after directions 3/4 redo the pin plan), beacon-tested before use. (2) The
-9K's place and power, with the 47 Ω resistors once it shares the bus.
-(3) The 25K's external-slot carrier (MSX edge). The procedure that worked for
-the 20K: power and ground off, solder signals, beacon test, then +5 V
-(direction 2's log, 2026-10-24).
+**First steps.** (1) The paper check of the carrier PCB: print
+`hw/carrier20k/out/carrier20k-top-1to1.pdf` at 100 %, lay the perfboard on
+it (header holes, mounting holes, notch), see where the module's USB-C end
+meets the I/O window; correct `design.py`, rebuild, order (2-layer, 1.6 mm).
+(2) Assemble in the perfboard's order: header (pins 48/50 cut), module on
+pin headers, resistors, audio network, +5 V chain last; walking-zero
+self-test on USB power, then slot power, then the video probe pair of
+`vm/vhdl/gpu/probe/`. (3) The 25K's external-slot carrier (MSX edge).
 
 **Files/Memories.** `ONECHIPBOOK_PINOUT.md`; `tang9k-card-design` (§11
 physical interconnect, connector reuse), `fpga-hardware-inventory`.
@@ -1510,6 +1586,48 @@ physical interconnect, connector reuse), `fpga-hardware-inventory`.
 - 2026-09-14 — Direction opened. Photos reviewed.
 - 2026-10-24 — The 20K soldered onto the internal-slot carrier (user), HDMI
   removed; power chain and 15 wires per BUS.md §5b, proven (direction 2).
+- 2026-10-26 — The 9K leaves the bay (user: no room). What the carrier still
+  needs is the video bundle + CON_TX (12 wires, GPU.md 10) and the audio RC
+  network to contact 49 — 13 wires to the slot in all.
+- 2026-10-26 (later) — **The carrier becomes a PCB** (user: 13 more wires will
+  not fit beside the 15). `hw/carrier20k/`: outline from the Technical
+  Reference p.12 (`~/Documents/OneChipBOOK-12_Technical_Reference_Rev1.01_EN.pdf`),
+  header rows 1.92/4.46 mm from the edge (even row outer, pin 1 inner, as the
+  perfboard), 2.7 mm holes, the 20K (Sipeed drawing v3921) with its USB-C
+  into the notch/window, VD0-7 moved to the module's header pins 15-20, 25,
+  79 (the HDMI pads are unreachable from a PCB). Generated by scripts
+  (schematic + board from `design.py`, own grid router with rip-up), ERC 0,
+  DRC 0 errors, nets identical; Gerbers, 1:1 PDFs, BOM in `out/`. The probe
+  bitstream rebuilt on the new pins (GHDL ALL PASS). Next: the paper check,
+  then order.
+- 2026-11-22 — **The PCB cannot be ordered (user)**; the wires go in by hand
+  after all, on the perfboard, with the PCB's pin plan: the hand-wiring table
+  in GPU.md 10 (12 digital lines + the audio network, 20K pads 26 49 15-20 25
+  79 54 55 56). The KiCad project stays as the reference design.
+- 2026-11-22 (later) — **The 12 video wires are soldered (user).** The
+  walking-zero pair (`kbus/boards/walk/`) now covers all 28 lines (GHDL: the
+  modelled swap shows as `19 18`); both bitstreams built. To run it the host
+  needs the Blaster (EPCS flash of `walk_ocb.pof`, then Kronos back) and the
+  module its USB-C (`walk_20k.fs` into SRAM, report at 115200); only the
+  console UART was attached, so the wires are not yet verified.
+- 2026-11-22 (night) — **First walk over the video wires, on silicon**: the
+  15 bus lines exact; 9 of 12 video lines exact; contacts 7 and 16 landed on
+  pads 25/26 swapped — adopted into the plan (CON_TX 25, VD6 26; probe pin
+  file, GPU.md 10, CARRIER-WIRING.md, the KiCad model follow); **contact 17
+  (VD7 -> pad 79) reaches no IO pad** (34 pads watched): open or on a power
+  pad — the user resolders, then the walk again. The host still runs the
+  walk bitstream from its EPCS; Kronos goes back in afterwards
+  (`kronos_onechip_kbus2_epcs4.pof`).
+- 2026-11-22 (later) — **VD7 reworked (user); the walk passes 28/28**: bus
+  15/15, video 12/12 (CON_TX 25, VD6 26 as adopted), one report per step,
+  cycle after cycle. **The carrier's digital wiring is complete and verified
+  on silicon.** Still to do on the carrier: the audio chain (CARRIER-WIRING.md
+  2). Next on the host: the probe pair (direction 4 step 2b) can run before
+  Kronos is flashed back, since the host must be reflashed anyway.
+- 2026-11-22 (night) — The probe pair ran over this carrier: the raster is
+  whole, the eye is ~3.5 ns wide at 64.8 MHz (crosstalk between the loose
+  wires), clean at a 202.5-degree pixel-clock phase (direction 4's log). If
+  the bundle is ever reworked: a ground wire twisted in, and re-sweep.
 
 ---
 

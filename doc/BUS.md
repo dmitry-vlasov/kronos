@@ -286,6 +286,11 @@ of a 2x13 IDC connector (pitch assumed 2.54 mm — check the cables):
 
 ### 5b. The internal-slot carrier of the 20K — wiring (2026-10-24)
 
+*2026-10-26: a PCB version of this carrier is designed in `hw/carrier20k/`
+(same bus wiring, plus the video return path and audio of GPU.md 10, series
+resistors fitted); the table below stays the reference for the perfboard that
+is in the machine until the PCB is proven.*
+
 The carrier exists (user's photos, 2026-10-24): a perfboard cut to the bay, a
 2x25 right-angle male header on its edge for the motherboard's internal
 socket, the Tang Nano 20K soldered flat onto it **with its HDMI connector
@@ -357,7 +362,9 @@ bench pin file; that unused line moved to pad 51. The host `.qsf`
 follow. During the rework one wire landed on the wrong header pin and `RDY#`
 came loose; the walking-zero test (`boards/walk/`) found both in one run. It
 is the check to run after any rework of the carrier: expected
-`77 73 72 71 27 28 29 30 31 48 74 none 76 41 42 none`.
+`77 73 72 71 27 28 29 30 31 48 74 none 76 41 42 none` (and, since
+2026-11-22, the 12 video lines after them: `26 49 15 16 17 18 19 20 25 79 54 55`,
+see doc/CARRIER-WIRING.md 6).
 
 **Power.** Contacts 45 and 47 joined -> PTC (0.5 A hold; lying flat) ->
 1N5822 anode, cathode (the band) -> the 20K's `5V` pad; the 100 uF between
@@ -616,6 +623,13 @@ few hundred LUT where LUTs are plentiful.
 
 ### 9a. The video return path (proposed 2026-09-19 — NOT part of the bus)
 
+**2026-10-26: the current design is `doc/GPU.md`.** Of this section the
+architecture stands; the 20K pin table below is superseded by GPU.md 10 (pad
+48 carries `VLD#` since 2026-10-24, pads 52/53 are configuration pins, the
+HDMI connector is gone so pads 33-40 are free IO), and the 20K now carries the
+AUDIO as well — the 9K left the plan. PCLK is centre-aligned at the source
+(CLKOUTP, 180 degrees). The text below is kept as written.
+
 The user's plan: move all video to the 20K and spend the Cyclone's freed block
 RAM on a bigger cache and on bus buffers. What stands in the way is a fact of
 the motherboard: **the laptop's LCD and its VGA connector are both fed from
@@ -702,7 +716,9 @@ voltage.
 
 All 15 bus pins, which are bidirectional and carry the protocol, sit on clean
 pins; the lightly loaded pins carry only outputs. No speaker on the 20K (its
-amp pins are in use — sound is the 9K's job).
+amp pins are in use — sound is the 9K's job). *(2026-10-26: sound is the 20K's
+after all — a sigma-delta bit on one pad into the slot's Audio-L contact 49,
+the module's own amplifier muted; GPU.md 8.)*
 
 **The 25K's PMODs, same source** (`GW5A-25A/MBGA121N.json`): every connector
 has a clock-capable ball — j4 C11 (GCLKT_13, PMOD pin 4), j5 E11 (GCLKT_14,
