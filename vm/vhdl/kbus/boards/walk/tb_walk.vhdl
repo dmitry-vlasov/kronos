@@ -10,8 +10,8 @@ end tb_walk;
 architecture sim of tb_walk is
     signal clk0, clk1 : std_logic := '0';
     signal finished : boolean := false;
-    signal hw : std_logic_vector(15 downto 0);                -- host lines
-    signal p  : std_logic_vector(15 downto 0);                -- 20K pads, order of walk_20k PADS
+    signal hw : std_logic_vector(27 downto 0);                -- host lines
+    signal p  : std_logic_vector(33 downto 0);                -- 20K pads, order of walk_20k PADS
     signal tx0, tx1 : std_logic;
 begin
     clk0 <= not clk0 after 23280 ps when not finished else '0';
@@ -31,6 +31,12 @@ begin
     p(13) <= hw(14);                      -- 42  <- 123 GNT1#
     p(14) <= 'H';                         -- 48  <- 175 VLD#: OPEN (the fault)
     p(15) <= 'H';                         -- 86  <- 153 RESET, not driven
+    -- the video return path + CON_TX, CARRIER-WIRING.md 1: pads 26 49 15 16 17 18 19 20 25 79 54 55
+    -- <- host 128 131 132 133 134 135 136 137 138 139 140 141, all present; VD3 and VD4 SWAPPED on purpose
+    vid : for i in 16 to 27 generate
+        p(i) <= hw(i) when i /= 21 and i /= 22 else hw(43 - i);   -- 21<->22: pads 18/19 cross-wired
+    end generate;
+    p(33 downto 28) <= (others => 'H');                        -- the spare pads: nothing on them
     dut : entity work.walk_20k
         generic map (SETTLE => 27000000 / 2000)
         port map (clk => clk1, w => p, uart_tx => tx1);
@@ -47,6 +53,6 @@ begin
     end process;
     stop : process
     begin
-        wait for 260 ms; finished <= true; wait;
+        wait for 720 ms; finished <= true; wait;
     end process;
 end sim;

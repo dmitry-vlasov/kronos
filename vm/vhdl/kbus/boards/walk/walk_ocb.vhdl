@@ -19,14 +19,16 @@ entity walk_ocb is
         clk      : in  std_logic;
         led      : out std_logic_vector(8 downto 0);
         uart_txd : out std_logic;
-        w        : out std_logic_vector(15 downto 0));
+        w        : out std_logic_vector(27 downto 0));
 end walk_ocb;
 
 architecture rtl of walk_ocb is
-    constant N : integer := 16;
+    constant N : integer := 28;
     type int_arr is array (0 to N - 1) of integer;
-    -- the FPGA pin of each w(k) -- must match walk_ocb's pin assignments
-    constant PINS : int_arr := (144, 162, 163, 164, 165, 166, 167, 168, 169, 175, 176, 177, 178, 122, 123, 124);
+    -- the FPGA pin of each w(k) -- must match walk_ocb's pin assignments; 0..15 the bus,
+    -- 16..27 the video return path + CON_TX (slot contacts 7 8 9 10 11 12 13 14 16 17 18 19)
+    constant PINS : int_arr := (144, 162, 163, 164, 165, 166, 167, 168, 169, 175, 176, 177, 178, 122, 123, 124,
+                                128, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141);
     signal k    : integer range 0 to N + 3 := 0;            -- N .. N+3 = the separator
     signal cnt  : integer range 0 to STEP - 1 := 0;
     signal want, active, sending : std_logic := '0';

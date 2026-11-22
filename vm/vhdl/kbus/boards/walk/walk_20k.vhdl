@@ -1,4 +1,4 @@
--- walk_20k -- the 20K half of the walking-zero test: every bus pad an input with its
+-- walk_20k -- the 20K half of the walking-zero test: every bus and video pad an input with its
 -- pull-up; whenever the set of pads reading LOW changes and then holds for 20 ms,
 -- one line at 115200:
 --     low: 48
@@ -16,15 +16,19 @@ entity walk_20k is
         SETTLE : positive := 27000000 / 50);
     port (
         clk     : in  std_logic;
-        w       : in  std_logic_vector(15 downto 0);
+        w       : in  std_logic_vector(33 downto 0);
         uart_tx : out std_logic);
 end walk_20k;
 
 architecture rtl of walk_20k is
-    constant N : integer := 16;
+    constant N : integer := 34;
     type int_arr is array (0 to N - 1) of integer;
-    -- the pad number of each w(i) -- must match walk_20k.cst
-    constant PADS : int_arr := (77, 76, 75, 74, 73, 72, 71, 27, 28, 29, 30, 31, 41, 42, 48, 86);
+    -- the pad number of each w(i) -- must match walk_20k.cst; 0..15 the bus (BUS.md 5b),
+    -- 16..27 the video return path + CON_TX (GPU.md 10 / doc/CARRIER-WIRING.md)
+    -- 28..33: the remaining header IO pads, watched so a misplaced wire end shows by number
+    constant PADS : int_arr := (77, 76, 75, 74, 73, 72, 71, 27, 28, 29, 30, 31, 41, 42, 48, 86,
+                                26, 49, 15, 16, 17, 18, 19, 20, 25, 79, 54, 55,
+                                80, 85, 52, 53, 56, 51);
     signal s1, s2, cur, shown : std_logic_vector(N - 1 downto 0) := (others => '1');
     signal stable : integer range 0 to SETTLE := 0;
     signal snap : std_logic_vector(N - 1 downto 0) := (others => '1');

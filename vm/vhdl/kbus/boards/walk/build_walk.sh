@@ -7,7 +7,7 @@ cd "$(dirname "$0")"
 Q=${QUARTUS_BIN:-$HOME/altera/11.0/quartus/bin}
 GW=${GW_SH:-$HOME/Downloads/Gowin_V1.9.9.03_Education_linux/IDE/bin/gw_sh}
 # ---- host: w(k) <-> FPGA pin, the same order as PINS in walk_ocb.vhdl
-HOSTPINS=(144 162 163 164 165 166 167 168 169 175 176 177 178 122 123 124)
+HOSTPINS=(144 162 163 164 165 166 167 168 169 175 176 177 178 122 123 124 128 131 132 133 134 135 136 137 138 139 140 141)
 W=work/ocb; rm -rf "$W"; mkdir -p "$W"
 {
 cat <<'Q'
@@ -39,7 +39,7 @@ echo 'PROJECT_REVISION = "walk_ocb"' > "$W/walk_ocb.qpf"
 ( cd "$W" && "$Q/quartus_cpf" -c -d EPCS4 output_files/walk_ocb.sof output_files/walk_ocb.pof > cpf.log 2>&1 )
 echo "== host built -> $W/output_files/walk_ocb.pof"
 # ---- 20K: w(i) <-> pad, the same order as PADS in walk_20k.vhdl
-PADS=(77 76 75 74 73 72 71 27 28 29 30 31 41 42 48 86)
+PADS=(77 76 75 74 73 72 71 27 28 29 30 31 41 42 48 86 26 49 15 16 17 18 19 20 25 79 54 55 80 85 52 53 56 51)
 W=work/20k; rm -rf "$W"; mkdir -p "$W"
 {
     echo 'IO_LOC "clk" 4;      IO_PORT "clk" IO_TYPE=LVCMOS33 PULL_MODE=NONE;'
@@ -55,6 +55,7 @@ printf 'create_clock -name clk -period 37.037 [get_ports {clk}]\n' > "$W/walk.sd
     echo "set_option -top_module walk_20k"
     echo "set_option -output_base_name walk_20k"
     echo "set_option -vhdl_std vhd2008"
+    echo "set_option -use_sspi_as_gpio 1"       # pads 54/55 are SSPI configuration pins
     echo "run all"
 } > "$W/build.tcl"
 ( cd "$W" && LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libfreetype.so.6 "$GW" build.tcl > build.log 2>&1 ) || true

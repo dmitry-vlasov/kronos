@@ -1,0 +1,4 @@
+(sym_lib_table
+  (version 7)
+  (lib (name "carrier20k")(type "KiCad")(uri "${KIPRJMOD}/carrier20k.kicad_sym")(options "")(descr "carrier symbols"))
+)
