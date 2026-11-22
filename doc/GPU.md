@@ -255,6 +255,23 @@ What the Cyclone keeps when the console has moved (step 2c):
   was not modelled and is the one to try. Expect single-digit per cent on
   dhrystone, more consistency, more on big programs.
 
+**As built, step 2c (2026-11-22).** `vm/vhdl/gpu/host/video_in.vhdl`:
+input registers on `vid_pclk` (DPCLK5), the palette 256 x 18 in one M4K
+(power-on RGB332, written from the CPU side, read in the PCLK domain), the
+presence detector (no VS edge for 100 ms = no card), the fallback raster
+from the host's own 64.43 MHz video PLL (dim colour bars in a white frame),
+the output choice. Registers at I/O page **0x040 `PAL_ADDR`, 0x041
+`PAL_DATA` (bits 17..12 R, 11..6 G, 5..0 B, auto-increment), 0x042 `VSTATUS`
+(bit 0 card present, bit 1 in vblank, bits 15..8 frame counter, bit 16 = 1)**.
+`CON_TX` is the DL11's own transmit line (pin 128), no second transmitter:
+same bytes, same 57600 timing the old console was fed at. The host build
+went from 11,279 to **10,391 LEs and from 51 to 32 M4Ks** (20 free, as
+promised above), timing closed on all three clocks. One correction on the
+way: contact 7 (pin 128) was still the bus's reserved `GNT3#`; that line
+moved to contact 21 (pin 156), BUS.md 4. GHDL: `host/tb_video_in.vhdl`
+(card console -> modelled slot -> video_in: raster, default palette, palette
+write, presence timeout, fallback).
+
 ## 10. Pin plan v2 (implemented by the carrier PCB `hw/carrier20k/`, 2026-10-26; the paper check and the first board confirm)
 
 Replaces the 20K table of BUS.md 9a (stale: pad 48 carries `VLD#`, pads 52/53
@@ -266,7 +283,7 @@ are configuration pins, the HDMI connector is gone so 33-40 are free IO).
 | `VD0..VD7` | 15 16 17 18 19 20 26 79 | 9 10 11 12 13 14 16 17 | 132 133 134 135 136 137 138 139 | the module's header: LED0-5 (bank 6), LCD_VS (bank 5), WS2812 DIN (bank 1); the HDMI pads 33-40 of the first plan are unreachable from a carrier PCB. **VD6 = 26 and CON_TX = 25 since 2026-11-22: the two wires were soldered swapped and the pads are equivalent, so the plan follows the wires** |
 | `HS` | 54 | 18 | 140 | the module's I2S WS pad |
 | `VS` | 55 | 19 | 141 | the module's I2S DIN pad |
-| `CON_TX` | 25 | 7 | 128 | host -> card (pad 25 as wired; was 26 in the plan) |
+| `CON_TX` | 25 | 7 | 128 | host -> card (pad 25 as wired; was 26 in the plan). Contact 7 was the bus's reserved `GNT3#` until 2026-11-22; that moved to contact 21 / pin 156 |
 | `AUDIO` | 56 -> RC -> C -> attenuator | 49 (Audio-L) | — | analog, not an FPGA pin on the host |
 | `PA_EN` | 51 low | — | — | mutes the module's amplifier |
 
@@ -279,7 +296,7 @@ the amplifier on them this way); `build_probe.sh` sets it, every later 20K
 build with video must too. **Wire count: 12 digital
 wires** (PCLK, HS, VS, VD0-7, CON_TX) **plus the audio connection = 13 wires
 to the slot**; `PA_EN` is a pad tied low inside the 20K, no wire. Left spare:
-slot 3-6, 20-25, 34-36, 39, 44, 46 (on the carrier PCB's J2); 20K 75, 80, 85,
+slot 20, 22-25, 34-36, 39, 44, 46 (3, 5, 6 and now 21 are the bus's REQ2#/GNT2#/REQ3#/GNT3#, unwired; all on the carrier PCB's J2); 20K 75, 80, 85,
 52, 53 (its J3). After any rework: the walking-zero check of
 `vm/vhdl/kbus/boards/walk/`, extended to these lines.
 
@@ -358,11 +375,19 @@ lines, then the probe pair (step 2b).
   a stuck line = thousands in every band; `vid_probe_20k` 168 LUTs, vclk Fmax
   234 MHz; `vid_probe_ocb` 874 LEs, no memory, pclk Fmax 83 MHz, inputs
   constrained as centre-aligned (`-clock_fall`).**
-- **2c — the console moves**: `vga_console` on the 20K (BSRAM), `CON_TX` tap
-  and palette RAM + registers + fallback on the host. Proof: the OS console on
-  the panel through the card after a cold start of the whole machine; the
-  host build shows ~20 M4Ks free; the UART console still works with the card
-  unplugged.
+- **2c — the console moves** — **DONE 2026-11-22, proven on silicon**:
+  `vga_console` + `font_rom` moved to `vm/vhdl/gpu/card/` (fed by `con_rx`
+  from CON_TX, packed to indexes by `vid_console`, inside the 20K's Kronos
+  build under `WITH_VIDEO` with its own PLL, 61 % BSRAM, pixel clock closes
+  at 85 MHz; a bare `vid_card_top` exists for tests); `video_in` on the host
+  (section 9). Proof: the login screen on the panel through the card after a
+  cold start of the whole machine with nothing on the module's USB; the
+  fallback bars show for about a second while the module configures; the
+  host build has 20 M4Ks free; the UART console works as before. GHDL:
+  `card/tb_vid_console`, `host/tb_video_in`, the 20K boot sim with the block
+  in ("Loaded OK"). The host boot sim (`tb_onechip`, TURBO, ghdl-llvm) does
+  not reach the booter's output within 1.2 s for the committed design
+  either — a pre-existing property of that bench, not investigated.
 - **2d — the framebuffer**: scanout engine (full-resolution and DOOM modes),
   `FB_*`, `STATUS`, vblank interrupt; `gpud` + channel 2/3 messages in
   software; then the memory-write DMA in the node; the blitter and the text
@@ -381,6 +406,14 @@ carrier: `VP l=0540 f=0326`, the four bands clean at the measured eye centre
 that rate are invisible on a display; the margin (about 3.5 ns of eye) is the
 number to improve if the link is ever reworked (ground return twisted with
 the data wires).
+
+**Step 2c on silicon (2026-11-22, same night).** Host flashed with `video_in`
+(the module still running the probe showed the probe's bands through the
+palette, which proved the receiver before the console did), then the Kronos
++ console bitstream into the module's SRAM: the console text appeared on the
+panel as it was typed; then into its flash, USB unplugged, cold start: the
+fallback bars for a second, then the OS boot and the login screen through the
+card. Both machines boot from their flashes as before.
 
 ## 13. Decisions log
 
@@ -401,3 +434,9 @@ the data wires).
   carrier is 165-245 degrees for the all-switching pattern; 180 leaves the
   crosstalk-slowed edges of `55/AA` sampled early (3 bit errors/s), 202.5 is
   clean to 7 mismatches in 177 s (4 G pixels). The phase is a link parameter, kept adjustable.
+- 2026-11-22: **the console has moved** (step 2c): `vga_console` is the
+  card's, unchanged; its pixels go out as indexes 0xFF/0x00 (RGB332 packing
+  of its 6-bit outputs) and the host's power-on palette is RGB332, so the
+  picture is right with no software. `CON_TX` = the DL11 transmit line,
+  not a new transmitter. `GNT3#` left contact 7 for 21 (pin 156). The host's
+  VGA registers live at 0x040-0x043.

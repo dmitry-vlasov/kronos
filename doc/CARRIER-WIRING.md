@@ -118,7 +118,10 @@ while the FPGA is unconfigured. No wire to the slot.
 
 ## 5. Still free after all of this
 
-Slot contacts 3, 4, 5, 6, 20, 21, 22, 23, 24, 25, 34, 35, 36, 39, 44, 46.
+Slot contacts 20, 22, 23, 24, 25, 34, 35, 36, 39, 44, 46 (free). Reserved by
+the host's bus logic, unwired: 3 (REQ2#), 5 (GNT2#), 6 (REQ3#) and, since
+2026-11-22, 21 (GNT3#, which had sat on contact 7 before CON_TX took it).
+Contact 4 is slot-dependent (FPGA 121 internal / 125 external).
 20K pads 75, 80, 85, 52, 53.
 
 ## 6. Checks

@@ -21,6 +21,8 @@ use ieee.std_logic_unsigned.all;
 --   0x020            sleep timeout (s); 0x021 write = sleep now
 --   0x030-0x035      RTC set (BCD): year, month, day, hour, minute, second
 --   0x036            write = commit those to the DS3231; read bit0 = busy
+--   0x040-0x043      video return path (../gpu/host/video_in.vhdl): PAL_ADDR, PAL_DATA,
+--                    VSTATUS -- the palette for the GPU card's indexes, card presence
 --   0x0F0-0x0F3      SECOND UART (same DL11 layout) -- the ESP-01S link
 --   0x0F4            ESP RST: write bits 0-4 = which 2# DB9 lines to pull low (bit0 FPGA 14,
 --                    1 = 12, 2 = 13, 3 = 15, 4 = 16), bit 8 = hold (else a 20 ms pulse),
@@ -143,6 +145,15 @@ entity OneChipBook is
         vga_r     : out  std_logic_vector(5 downto 0);
         vga_g     : out  std_logic_vector(5 downto 0);
         vga_b     : out  std_logic_vector(5 downto 0);
+        -- the video return path from the GPU card on the slot (doc/GPU.md 3, 9):
+        -- the card's pixel clock (a clock input), syncs and palette indexes in;
+        -- the console byte stream out to the card on one wire (CON_TX = the
+        -- DL11's own transmit line). Defaults let the testbench leave them open.
+        vid_pclk  : in   std_logic := '0';
+        vid_hs    : in   std_logic := '1';
+        vid_vs    : in   std_logic := '1';
+        vid_vd    : in   std_logic_vector(7 downto 0) := (others => '0');
+        vid_con_tx : out std_logic;
         -- DS3231 real-time clock, bit-banged I2C (FPGA 8 / FPGA 11). OPEN
         -- DRAIN: the module carries its own 4k7 pull-ups to its own 3.3 V, so
         -- these are driven low or released to 'Z', never driven high. With no
@@ -364,11 +375,10 @@ architecture Behaviour of OneChipBook is
     signal rx_ien_now : std_logic;                     -- OS enabled rx interrupt
     signal rbuf_rd    : std_logic;                     -- OS read the rx buffer
     signal rbuf_seen  : std_logic := '0';              -- latched
-    signal vga_ch     : std_logic_vector(7 downto 0);
-    signal vga_stb    : std_logic;
-    signal pclk       : std_logic;                     -- 65 MHz pixel clock
-    signal cdc_byte   : std_logic_vector(7 downto 0) := (others => '0');
-    signal cdc_tog    : std_logic := '0';
+    signal fclk       : std_logic;                     -- the host's own ~65 MHz video clock (fallback raster)
+    signal vid_rdata  : std_logic_vector(31 downto 0);
+    signal sel_video, vid_stb : std_logic;
+    signal con_txd    : std_logic;                     -- the DL11's transmit line: DB9 and CON_TX
 
     -- "Loaded OK" console matcher: definitive proof the OS booted, since there is
     -- no serial console to read on the board. Watches the DL11 TX byte stream.
@@ -596,6 +606,9 @@ begin
     sel_esp      <= '1' when sel_iopage = '1' and cpu_adr(11 downto 2) = "0000111100" else '0';
     -- ESP extension registers 0x0F4-0x0F7 (free: the next word block after the UART)
     sel_espx     <= '1' when sel_iopage = '1' and cpu_adr(11 downto 2) = "0000111101" else '0';
+    -- the video return path's registers, 0x040-0x043 (free: between the RTC block and the ESP UART)
+    sel_video    <= '1' when sel_iopage = '1' and cpu_adr(11 downto 2) = "0000010000" else '0';
+    vid_stb      <= sel_video and cpu_cyc and cpu_stb and not io_ack;
 
     -- Setting the clock from the machine. The OS writes the six fields and then
     -- commits, and i2c_rtc performs the I2C write at its next poll boundary --
@@ -662,6 +675,7 @@ begin
                 (X"0000000" & "000" & rtc_set_busy) when sel_rtcset = '1' else
                 esp_rdata          when sel_esp = '1' else
                 espx_rdata         when sel_espx = '1' else
+                vid_rdata          when sel_video = '1' else
                 X"00000001"        when sel_legacy = '1' else
                 (others => '0');
 
@@ -850,6 +864,8 @@ begin
                   set_sec => rtc_ss, set_busy => rtc_set_busy);
 
     -- ------------------------------------------------ DL11 console + UART
+    uart_txd   <= con_txd;
+    vid_con_tx <= con_txd;              -- the same bytes, same timing, to the card's console
     -- The real Excelsior boot chain writes its console via io1 (out) to the
     -- DL11 at 0xFB8-0xFBB (confirmed in the reference-VM trace), NOT a
     -- memory-mapped console at 0x7F000. 0x7F000 is just plain RAM the booter's
@@ -864,7 +880,7 @@ begin
             reg_adr => con_reg, reg_dat_i => cpu_dat_o, reg_dat_o => dl11_rdata,
             reg_stb => con_stb, reg_we => cpu_we,
             rx_irq => dl11_rx_irq, tx_irq => dl11_tx_irq,
-            uart_txd => uart_txd, uart_rxd => con_rxd,
+            uart_txd => con_txd, uart_rxd => con_rxd,
             rx_inj => kbd_ascii, rx_inj_stb => kbd_stb,
             tx_inj => perf_ch, tx_inj_stb => perf_stb, tx_idle => con_tx_idle,
             tx_inj_ack => perf_ack,
@@ -1044,46 +1060,32 @@ begin
     -- has been driving a real interactive session for days. Removing them frees
     -- SW1/SW2 completely and makes the duplication impossible rather than
     -- switch-dependent.
-    vga_stb <= con_strobe;
-    vga_ch  <= con_byte;
+    -- (the console byte stream reaches the screen over CON_TX now: the card
+    -- renders it, see the video return path below)
 
     -- '1' is the UART idle level, so the receiver never sees a start bit
     con_rxd <= uart_rxd when UART_RX_EN else '1';
 
-    -- ------------------------------------------------ VGA text console
-    -- Renders the SAME console byte stream the DL11 sends to the (unusable)
-    -- DB9 UART, so the OS's output is finally readable on a monitor without
-    -- touching the OS. Costs no memory bandwidth: it has its own text RAM and
-    -- font ROM and never touches SDRAM. The 21.477 MHz system clock IS the
-    -- pixel clock -- no PLL, so the tuned SDRAM timing is left alone.
-    -- 1024x768@60 needs a 65 MHz pixel clock, so the console lives in its own
-    -- clock domain. The PLL synthesises the video clock ONLY -- clk (and with
-    -- it the SDRAM interface) is untouched.
+    -- ------------------------------------------------ the video return path
+    -- The text console lives on the GPU card since step 2c (doc/GPU.md): it
+    -- renders the DL11's transmit stream, which it receives on CON_TX, and sends
+    -- palette indexes back with its own pixel clock. video_in turns them into
+    -- the DAC's 18 bits through the palette (one M4K) and paints a fallback
+    -- raster from the host's own video clock when no card is alive, so the
+    -- panel keeps its lock and "no video card" is visible as such. The 21 M4Ks
+    -- of the old text RAM and font ROM are free for the cache (GPU.md 9).
     vpll : entity work.video_pll
         generic map (USE_PLL => USE_PLL)
-        port map (inclk => clk_ref, pclk => pclk, locked => open);
+        port map (inclk => clk_ref, pclk => fclk, locked => open);
 
-    -- Cross the console byte stream into the pixel domain: flip a toggle once
-    -- per byte and let the console synchronise it. The data is stable for
-    -- thousands of cycles either side (bytes are ~174 us apart at 57600 baud),
-    -- so a toggle handshake is sufficient and no FIFO is needed.
-    process (clk)
-    begin
-        if rising_edge(clk) then
-            if reset = '1' then
-                cdc_tog <= '0';
-            elsif vga_stb = '1' then
-                cdc_byte <= vga_ch;
-                cdc_tog  <= not cdc_tog;
-            end if;
-        end if;
-    end process;
-
-    vga : entity work.vga_console
-        port map (pclk => pclk, reset => reset,
-                  ch => cdc_byte, ch_tog => cdc_tog,
-                  hsync => vga_hs_i, vsync => vga_vs_i,
-                  r => vga_r_i, g => vga_g_i, b => vga_b_i);
+    video : entity work.video_in
+        generic map (CLK_HZ => CLK_HZ, PRESENT_MS => 100)
+        port map (clk => clk, reset => reset,
+                  pclk => vid_pclk, hs_i => vid_hs, vs_i => vid_vs, vd_i => vid_vd, fclk => fclk,
+                  reg_adr => cpu_adr(1 downto 0), reg_dat_i => cpu_dat_o, reg_dat_o => vid_rdata,
+                  reg_stb => vid_stb, reg_we => cpu_we,
+                  hsync => vga_hs_i, vsync => vga_vs_i, r => vga_r_i, g => vga_g_i, b => vga_b_i,
+                  present => open, vblank => open);
 
     -- Screen off while asleep: blank the pixels AND drop hsync/vsync so the
     -- monitor loses signal and enters power-save (DPMS off). `sleeping` is in the

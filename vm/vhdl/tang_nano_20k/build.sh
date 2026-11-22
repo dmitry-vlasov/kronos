@@ -8,7 +8,8 @@
 # The module is slot-powered on the OneChipBook's carrier and comes up before
 # the host, so only a bitstream whose every bus output is gated by kbus_alive
 # may go into its flash (ROADMAP direction 4, rule for every card bitstream).
-# This one is; it has been in the flash since 2026-10-25.
+# This one is; it has been in the flash since 2026-10-25, and since 2026-11-22
+# with the video return path's console inside (WITH_VIDEO, vm/vhdl/gpu/card).
 #
 # The cache is regenerated first (RAM_TOP_BLK 31 = the top level's default),
 # so it cannot drift from src/mk_datacache_dm.py's fix or from 5.0.

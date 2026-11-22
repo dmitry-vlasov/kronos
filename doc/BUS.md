@@ -146,7 +146,7 @@ strobes by the grounds, data contiguous, slow signals at the far end):
 | 42 | 144 | `BCLK` (between the two grounds) |
 | 38, 39, 40 | 176, 177, 178 | `RDY#`, `VLD#`, `FRAME#` |
 | 26–33 | 162–169 | `BD0..BD7` |
-| 1/2, 3/5, 6/7 | 122/123, 124/126, 127/128 | `REQ1#/GNT1#`, `REQ2#/GNT2#`, `REQ3#/GNT3#` |
+| 1/2, 3/5, 6/21 | 122/123, 124/126, 127/156 | `REQ1#/GNT1#`, `REQ2#/GNT2#`, `REQ3#/GNT3#` (`GNT3#` on contact 21 / pin 156 since 2026-11-22: contact 7 is the video path's `CON_TX`, GPU.md 10) |
 | 15 | 153 | `RST#` |
 | 8, 34 | 131, 170 | reserved: Cyclone dedicated clock inputs (a card-driven clock, v2) |
 | 9–14 | 132–137 | reserved: JTAG for flashing the Gowin cards (direction 5, Q3) |

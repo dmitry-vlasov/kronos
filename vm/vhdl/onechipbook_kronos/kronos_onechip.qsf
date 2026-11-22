@@ -16,11 +16,10 @@ set_global_assignment -name VHDL_FILE src/sd_disk_controller.vhdl
 set_global_assignment -name VHDL_FILE src/dl11_console.vhdl
 set_global_assignment -name VHDL_FILE src/esp_reset.vhdl
 set_global_assignment -name VHDL_FILE src/suspend_ctrl.vhdl
+set_global_assignment -name VHDL_FILE ../gpu/host/video_in.vhdl
 set_global_assignment -name VHDL_FILE src/OneChipBook.vhdl
-set_global_assignment -name VHDL_FILE src/font_rom.vhdl
 set_global_assignment -name VHDL_FILE src/video_pll.vhdl
 set_global_assignment -name VHDL_FILE src/system_pll.vhdl
-set_global_assignment -name VHDL_FILE src/vga_console.vhdl
 set_global_assignment -name VHDL_FILE src/console_selftest.vhdl
 set_global_assignment -name VHDL_FILE src/perf_report.vhdl
 set_global_assignment -name VHDL_FILE src/ps2_keyboard.vhdl
@@ -205,7 +204,7 @@ set_location_assignment PIN_123 -to xb_gnt_n[1]
 set_location_assignment PIN_124 -to xb_req_n[2]
 set_location_assignment PIN_126 -to xb_gnt_n[2]
 set_location_assignment PIN_127 -to xb_req_n[3]
-set_location_assignment PIN_128 -to xb_gnt_n[3]
+set_location_assignment PIN_156 -to xb_gnt_n[3]   # contact 21 since 2026-11-22: contact 7 (FPGA 128) became CON_TX of the video return path
 set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to xb_frame_n
 set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to xb_vld_n
 set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to xb_rdy_n
@@ -213,3 +212,27 @@ set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to xb_req_n[1]
 set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to xb_req_n[2]
 set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to xb_req_n[3]
 set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to xb_bd
+
+# ---- the GPU card's video return path on the internal slot (doc/GPU.md 10, CARRIER-WIRING.md)
+# PCLK on a dedicated clock input; the data is centre-aligned by the card, so the
+# input registers sit in the I/O cells. Weak pull-ups park the lines when no card
+# drives them, so the presence detector sees no edges and the fallback raster runs.
+set_location_assignment PIN_131 -to vid_pclk
+set_location_assignment PIN_140 -to vid_hs
+set_location_assignment PIN_141 -to vid_vs
+set_location_assignment PIN_132 -to vid_vd[0]
+set_location_assignment PIN_133 -to vid_vd[1]
+set_location_assignment PIN_134 -to vid_vd[2]
+set_location_assignment PIN_135 -to vid_vd[3]
+set_location_assignment PIN_136 -to vid_vd[4]
+set_location_assignment PIN_137 -to vid_vd[5]
+set_location_assignment PIN_138 -to vid_vd[6]
+set_location_assignment PIN_139 -to vid_vd[7]
+set_location_assignment PIN_128 -to vid_con_tx
+set_instance_assignment -name FAST_INPUT_REGISTER ON -to vid_hs
+set_instance_assignment -name FAST_INPUT_REGISTER ON -to vid_vs
+set_instance_assignment -name FAST_INPUT_REGISTER ON -to vid_vd[*]
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to vid_pclk
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to vid_hs
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to vid_vs
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to vid_vd[*]

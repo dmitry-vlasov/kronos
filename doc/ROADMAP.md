@@ -851,8 +851,11 @@ with a bus interface and a specialised peripheral. **The 9K is off the
 carrier** (user, 2026-10-26: two modules do not fit the bay); it stays a
 bench board. **The design is `doc/GPU.md`** (written 2026-10-26).
 
-**Where we are (2026-10-26).** **The 20K is a second Excelsior machine on
-the bus, booting from its own flash with the host**: the write-back cache
+**Where we are (2026-11-22).** **Step 2c is done: the OS console reaches the
+panel through the card** (`vid_console` in the 20K's flash, `video_in` in the
+host's; cold start proven; 20 M4Ks free on the host). Before that: **the 20K
+is a second Excelsior machine on the bus, booting from its own flash with the
+host**: the write-back cache
 done properly (q. 6, 22.9K dhrystones, flashed 2026-10-26), UART pushes in
 one boot (`pushcod.sh`), the k20 volume with the bus tools and the probes
 of `vm/uart/m2/`. **Step 1 of this direction is complete; step 2 (GPU v1)
@@ -1356,9 +1359,23 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   (GPU.md 3, table) found the eye at 165-245 degrees and its centre at
   **202.5 degrees: 7 mismatches in 177 s (4 G pixels)** — now the probe's default. Kronos
   (`kronos_onechip_kbus2_epcs4.pof`) was flashed back into the host's EPCS
-  right after. Next in direction 4: step 2c (the
-  host-side palette + VGA mux in the Kronos bitstream, the console moved to
-  the 20K).
+  right after.
+- 2026-11-22 (late) — **Step 2c DONE ON SILICON: the console lives on the
+  card.** `vga_console` + `font_rom` moved to `vm/vhdl/gpu/card/` (`con_rx`
+  on CON_TX, `vid_console` packs indexes; in the 20K's Kronos build under
+  `WITH_VIDEO`, second PLL at 202.5 degrees; in the module's FLASH since
+  tonight). Host: `vm/vhdl/gpu/host/video_in.vhdl` — input registers on
+  PCLK, palette M4K (RGB332 at power-on), registers 0x040-0x043, presence
+  detector, fallback bars; **10,391 LEs / 32 M4Ks** (from 11,279 / 51), timing
+  closed; in the host's EPCS (`output_files/kronos_onechip.pof`, backup
+  `~/dev/kronos-backups/2026-11-22-video-2c/`). `GNT3#` moved from contact 7
+  to 21 (pin 156). Proof: cold start with the module's USB unplugged ->
+  fallback bars for a second -> boot messages and the login screen on the
+  panel through the card; UART console unchanged. GHDL: three new benches
+  pass; the host boot sim's silence is pre-existing (baseline identical).
+  **Next: step 2d, the framebuffer** (scanout engine, FB registers, vblank
+  interrupt, `gpud`, bus channels 2/3), and the first claims on the freed
+  M4Ks (direction 2 q. 1, then the cache).
 
 **Brief for the GPU session (step 2, written 2026-10-26 for a fresh
 `/direction 4`).** Read BUS.md §9a (the design: all video made in the 20K,
@@ -1628,6 +1645,10 @@ physical interconnect, connector reuse), `fpga-hardware-inventory`.
   whole, the eye is ~3.5 ns wide at 64.8 MHz (crosstalk between the loose
   wires), clean at a 202.5-degree pixel-clock phase (direction 4's log). If
   the bundle is ever reworked: a ground wire twisted in, and re-sweep.
+- 2026-11-22 (late) — The console is on the panel through this carrier after
+  a cold start (direction 4, step 2c). Pin-plan correction: slot contact 21
+  (pin 156) is now the bus's `GNT3#` (it had sat on contact 7, which is
+  CON_TX); contact 21 is therefore no longer a spare.
 
 ---
 

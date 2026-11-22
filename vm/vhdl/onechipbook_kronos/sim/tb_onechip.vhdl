@@ -238,7 +238,7 @@ begin
                            " '" & character'val(to_integer(unsigned(dbg_dat(7 downto 0)))) & "'" severity note;
                 elsif ad >= 520208 and ad <= 520215 and dbg_we = '1' then
                     report "DISKW off=" & integer'image(ad - 520208) &
-                           " data=" & integer'image(to_integer(unsigned(dbg_dat))) severity note;
+                           " data=" & integer'image(to_integer(signed(dbg_dat))) severity note;   -- signed: a 32-bit value with bit 31 set overflowed integer (bound check failure at ~600 ms)
                 else
                     report "IOACC adr=0x" & integer'image(ad) & " we=" & std_logic'image(dbg_we) severity note;
                 end if;

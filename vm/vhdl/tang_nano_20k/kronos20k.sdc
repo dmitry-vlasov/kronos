@@ -10,3 +10,8 @@ create_clock -name cpu_clk -period 32.407 [get_nets {cpu_clk}]
 // cpu_clk, so the two domains are unrelated.
 create_clock -name bclk -period 74 [get_ports {bclk}]
 set_clock_groups -asynchronous -group [get_clocks {bclk}] -group [get_clocks {cpu_clk clk_27mhz}]
+// The video return path's pixel clock (the second PLL's CLKOUT, net vclk,
+// 64.8 MHz): the console runs on it alone; CON_TX is sampled into it by a
+// two-flop synchroniser, nothing crosses from the CPU domain.
+create_clock -name vclk -period 15.432 [get_nets {vclk}]
+set_clock_groups -asynchronous -group [get_clocks {vclk}] -group [get_clocks {cpu_clk clk_27mhz}] -group [get_clocks {bclk}]

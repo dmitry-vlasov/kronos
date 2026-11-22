@@ -75,11 +75,25 @@ entity TangNano20K is
         -- on the console (build.sh MEMTEST=1; ROADMAP direction 4 q. 6)
         MEMTEST      : boolean := false;
         -- bisection knob (build.sh WRFAKE=1): disk writes are consumed, not done
-        WRITE_FAKE   : boolean := false
+        WRITE_FAKE   : boolean := false;
+        -- The video return path (doc/GPU.md, step 2c): the OneChipBook's text
+        -- console lives here, fed over CON_TX, and goes back to the host as
+        -- palette indexes with a 64.8 MHz pixel clock from the second PLL.
+        -- It is independent of the CPU and the bus (own clock, own reset).
+        -- false = the pads stay quiet and nothing is built.
+        WITH_VIDEO   : boolean := true
     );
     port (
         clk_27mhz : in    std_logic;
-        led       : out   std_logic_vector(5 downto 0); -- active low
+        -- (the six LEDs are gone: their pads 15-20 carry VD0-5 of the video
+        -- return path since 2026-11-22, and they faced the carrier anyway)
+        -- the video return path to the host (GPU.md 10 / CARRIER-WIRING.md)
+        vid_pclk  : out   std_logic;                    -- pad 49: the pixel clock, centre-aligned
+        vid_hs    : out   std_logic;                    -- 54
+        vid_vs    : out   std_logic;                    -- 55
+        vid_vd    : out   std_logic_vector(7 downto 0); -- 15 16 17 18 19 20 26 79
+        con_rx    : in    std_logic;                    -- 25: CON_TX from the host
+        pa_en     : out   std_logic;                    -- 51: the module's amplifier, off
         uart_txd  : out   std_logic;
         uart_rxd  : in    std_logic;
         -- TF card, SPI mode
@@ -192,6 +206,9 @@ architecture Behaviour of TangNano20K is
     end component;
 
     signal cpu_clk, sdram_clk, pll_lock : std_logic;
+    -- video: its own PLL and reset
+    signal vclk, vpll_lock : std_logic;
+    signal vrst_s : std_logic_vector(3 downto 0) := (others => '1');
 
     signal disk_reset : std_logic;
     signal hold_cpu : std_logic := '1';
@@ -232,6 +249,35 @@ begin
                   CLKOUTD => open, CLKOUTP => sdram_clk, CLKOUTD3 => open);
 
     O_sdram_clk <= sdram_clk;
+
+    -- ------------------------------------------------ the video return path
+    -- 27 MHz x 12 / 5 = 64.8 MHz; CLKOUTP, the same clock 202.5 degrees later,
+    -- is PCLK on the slot (the eye centre measured over the carrier, GPU.md 3).
+    g_video : if WITH_VIDEO generate
+        vpll : rPLL
+            generic map (FCLKIN => "27", DEVICE => "GW2AR-18C",
+                         IDIV_SEL => 4, FBDIV_SEL => 11, ODIV_SEL => 16,
+                         PSDA_SEL => "1001", DUTYDA_SEL => "1000")
+            port map (CLKIN => clk_27mhz, CLKFB => '0',
+                      IDSEL => "000000", FBDSEL => "000000", ODSEL => "000000",
+                      RESET => '0', RESET_P => '0',
+                      PSDA => "0000", FDLY => "0000", DUTYDA => "0000",
+                      LOCK => vpll_lock, CLKOUT => vclk,
+                      CLKOUTD => open, CLKOUTP => vid_pclk, CLKOUTD3 => open);
+        process (vclk)
+        begin
+            if rising_edge(vclk) then
+                vrst_s <= vrst_s(2 downto 0) & (not vpll_lock);
+            end if;
+        end process;
+        vcon : entity work.vid_console
+            port map (pclk => vclk, reset => vrst_s(3), rxd => con_rx,
+                      hs => vid_hs, vs => vid_vs, vd => vid_vd, frame => open);
+        pa_en <= '0';
+    end generate;
+    g_no_video : if not WITH_VIDEO generate
+        vid_pclk <= '0'; vid_hs <= '1'; vid_vs <= '1'; vid_vd <= (others => '0'); pa_en <= '0';
+    end generate;
 
     -- Power-on reset, held until the PLL has locked and 255 clocks more. There
     -- is no reset button within reach on the carrier.
@@ -529,11 +575,6 @@ begin
         end if;
     end process;
 
-    led(0) <= not mem_ready;      -- lit: SDRAM initialised
-    led(1) <= not boot_done;      -- lit: boot sector loaded from the card
-    led(2) <= not (boot_fail or disk_dbg(0));  -- lit: card init FAILED, or the SD reader in error now
-    led(3) <= not disk_busy;      -- lit: a disk op is in progress (live; was: latched disk_seen)
-    led(4) <= not cpu_reset;      -- lit: THE CPU IS HELD IN RESET
-    led(5) <= not disk_dbg(1);    -- LATCHED lit: the disk watchdog has fired (was: tx_seen)
+    -- (the LED status readout went with the LEDs; the same facts are on the UART)
 
 end architecture Behaviour;

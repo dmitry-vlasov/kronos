@@ -60,7 +60,8 @@ begin
 
     dut : entity work.TangNano20K
         generic map (BOOT_DELAY_S => 0, RAM_TOP_BLK => RAM_TOP_BLK)
-        port map (clk_27mhz => clk27, led => led,
+        port map (clk_27mhz => clk27,
+                  vid_pclk => open, vid_hs => open, vid_vs => open, vid_vd => open, con_rx => '1', pa_en => open,
                   uart_txd => txd, uart_rxd => rxd,
                   sd_clk => sclk, sd_mosi => mosi, sd_cs => cs, sd_miso => miso,
                   O_sdram_clk => s_clk, O_sdram_cke => s_cke,

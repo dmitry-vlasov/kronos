@@ -56,6 +56,14 @@ entity OneChipBookTop is
         vga_r     : out  std_logic_vector(5 downto 0);
         vga_g     : out  std_logic_vector(5 downto 0);
         vga_b     : out  std_logic_vector(5 downto 0);
+        -- the GPU card's video return path on the slot (doc/GPU.md 10):
+        -- PCLK 131 (DPCLK5, contact 8), HS 140 (18), VS 141 (19), VD 132-139 (9-14, 16, 17),
+        -- CON_TX 128 (contact 7) = the console's DL11 transmit line, to the card
+        vid_pclk  : in   std_logic;
+        vid_hs    : in   std_logic;
+        vid_vs    : in   std_logic;
+        vid_vd    : in   std_logic_vector(7 downto 0);
+        vid_con_tx : out std_logic;
         -- DS3231 RTC, open-drain I2C (FPGA 8 / FPGA 11)
         rtc_scl   : inout std_logic;
         rtc_sda   : inout std_logic;
@@ -73,7 +81,7 @@ entity OneChipBookTop is
         xb_vld_n   : inout std_logic;                      -- FPGA 175 = contact 37 (was 177/39)
         xb_rdy_n   : inout std_logic;                      -- FPGA 176 = contact 38
         xb_req_n   : in    std_logic_vector(3 downto 1);   -- FPGA 122 / 124 / 127 = contacts 1 / 3 / 6
-        xb_gnt_n   : out   std_logic_vector(3 downto 1)    -- FPGA 123 / 126 / 128 = contacts 2 / 5 / 7
+        xb_gnt_n   : out   std_logic_vector(3 downto 1)    -- FPGA 123 / 126 / 156 = contacts 2 / 5 / 21 (GNT3# left contact 7 to CON_TX, 2026-11-22)
     );
 end OneChipBookTop;
 
@@ -184,6 +192,7 @@ begin
             ps2_clk => ps2_clk, ps2_data => ps2_data,
             vga_hsync => vga_hsync, vga_vsync => vga_vsync,
             vga_r => vga_r, vga_g => vga_g, vga_b => vga_b,
+            vid_pclk => vid_pclk, vid_hs => vid_hs, vid_vs => vid_vs, vid_vd => vid_vd, vid_con_tx => vid_con_tx,
             rtc_scl => rtc_scl, rtc_sda => rtc_sda,
             esp_txd => esp_txd, esp_rxd => esp_rxd, esp_rst => esp_rst,
             xb_clk => xb_clk, xb_bd => xb_bd, xb_frame_n => xb_frame_n, xb_vld_n => xb_vld_n,

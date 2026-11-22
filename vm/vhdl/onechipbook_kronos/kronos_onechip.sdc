@@ -1,6 +1,9 @@
 # 21.47727 MHz oscillator on pin 28 (net CLK21M). Period = 46.560 ns.
 create_clock -name clk -period 46.560 [get_ports clk]
 derive_pll_clocks
+# the GPU card's pixel clock on DPCLK5 (pin 131): a clock of its own, asynchronous to
+# everything here (its constraints are at the end of this file)
+create_clock -name vid_pclk -period 15.432 [get_ports vid_pclk]
 derive_clock_uncertainty
 set_false_path -from [get_ports rst_n] -to *
 set_false_path -from * -to [get_ports {led[*]}]
@@ -32,4 +35,15 @@ set_false_path -from [get_ports uart_rxd] -to *
 # silently inheriting an exception aimed at today's register names.
 set_clock_groups -asynchronous \
     -group [get_clocks {syspll|*|pll|clk[0]}] \
-    -group [get_clocks {syspll|*|pll|clk[1]}]
+    -group [get_clocks {syspll|*|pll|clk[1]}] \
+    -group [get_clocks {vid_pclk}]
+
+# ---------------------------------------------------------------- the GPU card
+# Its pixel clock arrives on DPCLK5 (vid_pclk, 64.8 MHz) with HS/VS/VD centre-
+# aligned at the source (GPU.md 3: CLKOUTP at the measured eye centre), so the
+# input registers see the data half a bit before and after the sampling edge.
+# The crossing into the system clock is the presence toggle only (two flops).
+# (vid_pclk is created above, next to the oscillator clock, so the clock groups below can name it)
+set_input_delay -clock vid_pclk -clock_fall -max 2.5 [get_ports {vid_hs vid_vs vid_vd[*]}]
+set_input_delay -clock vid_pclk -clock_fall -min 1.5 [get_ports {vid_hs vid_vs vid_vd[*]}]
+set_false_path -from * -to [get_ports {vga_* vid_con_tx}]

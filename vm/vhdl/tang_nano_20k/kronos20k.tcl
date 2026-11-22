@@ -29,6 +29,11 @@ foreach f {kbus_pkg kbus_arbiter kbus_engine kbus_sync kbus_dpram kbus_regs kbus
     add_file -type vhdl $KB/$f.vhdl
 }
 
+set GPU ../gpu/card
+foreach f {font_rom vga_console con_rx vid_console} {
+    add_file -type vhdl $GPU/$f.vhdl
+}
+
 add_file -type vhdl src/sdram20k.vhdl
 add_file -type vhdl src/disk_report.vhdl
 add_file -type vhdl src/mem_bist.vhdl
@@ -39,5 +44,6 @@ add_file -type sdc  kronos20k.sdc
 set_option -top_module TangNano20K
 set_option -output_base_name kronos20k
 set_option -vhdl_std vhd2008
+set_option -use_sspi_as_gpio 1
 
 run all
