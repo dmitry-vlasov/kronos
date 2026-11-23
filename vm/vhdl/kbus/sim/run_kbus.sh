@@ -17,6 +17,7 @@ build() {   # $1 = rtl dir, $2 = workdir
     mkdir -p "$2"
     ghdl -a $STD --workdir="$2" "$1"/kbus_pkg.vhdl "$1"/kbus_arbiter.vhdl "$1"/kbus_engine.vhdl \
          "$1"/kbus_sync.vhdl "$1"/kbus_dpram.vhdl "$1"/kbus_regs.vhdl "$1"/kbus_node.vhdl "$1"/kbus_txfill.vhdl \
+         ../../onechipbook_kronos/src/sdram_controller.vhdl ../../onechipbook_kronos/sim/sdram_model.vhdl \
          "$1"/kbus_exerciser.vhdl "$1"/kbus_bench_report.vhdl "$1"/kbus_alive.vhdl \
          "$1"/kbus_bench_top.vhdl ../boards/ocb/bench_ocb.vhdl \
          kbus_tb_pkg.vhdl kbus_node_sim.vhdl tb_kbus.vhdl \

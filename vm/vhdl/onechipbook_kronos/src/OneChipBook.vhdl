@@ -305,15 +305,17 @@ architecture Behaviour of OneChipBook is
     signal kb_areq, kb_agnt : std_logic_vector(3 downto 0);
     -- the host's DMA fill of the node's transmit buffer and the staging window
     -- (../kbus/rtl/kbus_txfill.vhdl, GPU.md 7): it sits between the CPU and the
-    -- node's port and is a third master on the SDRAM beside the CPU and the disk
+    -- node's port and reads the SDRAM through the controller's line port
     signal kn_stb, kn_we, kn_win, kn_ack : std_logic;
     signal kn_adr : std_logic_vector(3 downto 0);
     signal kn_dat_i, kn_dat_o : std_logic_vector(31 downto 0);
-    signal fill_stb, fill_ack, fill_busy, stg_open : std_logic;
-    signal fill_adr : std_logic_vector(22 downto 0);
-    signal granted_fill : std_logic := '0';
+    signal fill_busy, stg_open : std_logic;
+    signal fill_ln_req, fill_ln_ack, fill_ln_vld, fill_ln_done : std_logic;
+    signal fill_ln_adr : std_logic_vector(22 downto 0);
+    signal fill_ln_len : std_logic_vector(7 downto 0);
+    signal fill_ln_dat : std_logic_vector(31 downto 0);
     component kbus_txfill
-        generic (ADDR_BITS : positive);
+        generic (ADDR_BITS : positive := 23; RD_LAT : natural range 1 to 2 := 1);
         port (
             clk, reset : in std_logic;
             c_stb, c_we, c_win : in std_logic;
@@ -326,10 +328,13 @@ architecture Behaviour of OneChipBook is
             k_dat_i : out std_logic_vector(31 downto 0);
             k_dat_o : in  std_logic_vector(31 downto 0);
             k_ack   : in  std_logic;
-            m_stb   : out std_logic;
-            m_adr   : out std_logic_vector(ADDR_BITS-1 downto 0);
-            m_dat   : in  std_logic_vector(31 downto 0);
-            m_ack   : in  std_logic;
+            ln_req  : out std_logic;
+            ln_adr  : out std_logic_vector(ADDR_BITS-1 downto 0);
+            ln_len  : out std_logic_vector(7 downto 0);
+            ln_ack  : in  std_logic;
+            ln_vld  : in  std_logic;
+            ln_dat  : in  std_logic_vector(31 downto 0);
+            ln_done : in  std_logic;
             stg_open : out std_logic;
             busy    : out std_logic);
     end component;
@@ -729,7 +734,7 @@ begin
     cpu_ack   <= oor_ack  when sel_oor = '1' else
                  kbus_ack when sel_kbus = '1' else
                  io_ack   when sel_iopage = '1' else
-                 (sdc_ack and not granted_dma and not granted_fill);
+                 (sdc_ack and not granted_dma);
 
     g_kbus : if WITH_KBUS generate
         kbus_stb <= sel_kbus and cpu_cyc and cpu_stb and not kbus_ack;
@@ -741,7 +746,8 @@ begin
                       c_dat_i => cpu_dat_o, c_dat_o => kbus_rdata, c_ack => kbus_ack,
                       k_stb => kn_stb, k_we => kn_we, k_win => kn_win, k_adr => kn_adr, k_dat_i => kn_dat_i,
                       k_dat_o => kn_dat_o, k_ack => kn_ack,
-                      m_stb => fill_stb, m_adr => fill_adr, m_dat => sdc_dat_o, m_ack => fill_ack,
+                      ln_req => fill_ln_req, ln_adr => fill_ln_adr, ln_len => fill_ln_len, ln_ack => fill_ln_ack,
+                      ln_vld => fill_ln_vld, ln_dat => fill_ln_dat, ln_done => fill_ln_done,
                       stg_open => stg_open, busy => fill_busy);
         kbus : kbus_node
             generic map (NODE_ID => 0, SYNC2X => true, MASTER => true, N_NODES => 4,
@@ -768,7 +774,8 @@ begin
     end generate;
     g_no_kbus : if not WITH_KBUS generate
         kbus_stb <= '0'; kbus_ack <= '0'; kbus_irq <= '0'; kbus_rdata <= (others => '0');
-        fill_stb <= '0'; fill_adr <= (others => '0'); fill_busy <= '0'; stg_open <= '0';
+        fill_ln_req <= '0'; fill_ln_adr <= (others => '0'); fill_ln_len <= (others => '0');
+        fill_busy <= '0'; stg_open <= '0';
         xb_clk <= 'Z'; xb_bd <= (others => 'Z');
         xb_frame_n <= 'Z'; xb_vld_n <= 'Z'; xb_rdy_n <= 'Z'; xb_gnt_n <= (others => 'Z');
     end generate;
@@ -782,33 +789,26 @@ begin
 
     -- ------------------------------------------------ SDRAM arbiter
     -- Disk DMA gets the bus only between CPU transactions; one word per grant.
-    -- The transmit fill (kbus_txfill) likewise, but its grant is held from word
-    -- to word while it streams and the CPU is quiet; a CPU request takes it back
-    -- at the next acknowledge.
+    -- (The transmit fill reads through the controller's own line port.)
     process (clk)
     begin
         if rising_edge(clk) then
             if reset = '1' then
-                granted_dma <= '0'; granted_fill <= '0';
+                granted_dma <= '0';
             elsif granted_dma = '1' then
                 if sdc_ack = '1' then granted_dma <= '0'; end if;
-            elsif granted_fill = '1' then
-                if fill_stb = '0' or (sdc_ack = '1' and cpu_stb_sdram = '1') then granted_fill <= '0'; end if;
             elsif dma_stb = '1' and cpu_stb_sdram = '0' then
                 granted_dma <= '1';
-            elsif fill_stb = '1' and cpu_stb_sdram = '0' then
-                granted_fill <= '1';
             end if;
         end if;
     end process;
 
-    sdc_adr   <= dma_adr when granted_dma = '1' else fill_adr when granted_fill = '1' else cpu_adr;
+    sdc_adr   <= dma_adr when granted_dma = '1' else cpu_adr;
     sdc_dat_i <= dma_dat when granted_dma = '1' else cpu_dat_o;
-    sdc_we    <= dma_we  when granted_dma = '1' else '0' when granted_fill = '1' else cpu_we;
-    sdc_stb   <= dma_stb when granted_dma = '1' else fill_stb when granted_fill = '1' else cpu_stb_sdram;
-    sdc_cyc   <= dma_stb when granted_dma = '1' else fill_stb when granted_fill = '1' else cpu_stb_sdram;
+    sdc_we    <= dma_we  when granted_dma = '1' else cpu_we;
+    sdc_stb   <= dma_stb when granted_dma = '1' else cpu_stb_sdram;
+    sdc_cyc   <= dma_stb when granted_dma = '1' else cpu_stb_sdram;
     dma_ack   <= sdc_ack and granted_dma;
-    fill_ack  <= sdc_ack and granted_fill;
 
     sdc : entity work.sdram_controller
         generic map (ADDR_BITS => 23, T_INIT => SD_T_INIT, T_REFI => SD_T_REFI)
@@ -817,6 +817,8 @@ begin
             wb_we => sdc_we, wb_stb => sdc_stb, wb_cyc => sdc_cyc, wb_ack => sdc_ack, ready => sdc_ready,
             read_lat => rd_lat_sel,
             suspend => sdc_suspend, suspended => sdc_suspended,
+            ln_req => fill_ln_req, ln_adr => fill_ln_adr, ln_len => fill_ln_len, ln_ack => fill_ln_ack,
+            ln_vld => fill_ln_vld, ln_dat => fill_ln_dat, ln_done => fill_ln_done,
             sd_a => sd_a, sd_ba => sd_ba, sd_dq => sd_dq, sd_cke => sd_cke,
             sd_cs_n => sd_cs_n, sd_ras_n => sd_ras_n, sd_cas_n => sd_cas_n, sd_we_n => sd_we_n,
             sd_dqml => sd_dqml, sd_dqmh => sd_dqmh);
@@ -1261,12 +1263,12 @@ begin
                 perf_txn_w <= (others => '0'); perf_row <= (others => '1');
             else
                 -- one transaction = one accepted CPU word on the SDRAM bus
-                txn  := (cpu_stb_sdram = '1' and sdc_ack = '1' and granted_dma = '0' and granted_fill = '0');
+                txn  := (cpu_stb_sdram = '1' and sdc_ack = '1' and granted_dma = '0');
                 same := (cpu_adr(18 downto 8) = perf_row);
 
                 -- busy = cycles the CPU spends waiting on SDRAM. Divided by the
                 -- transaction count this is the average miss cost in cycles.
-                if cpu_stb_sdram = '1' and granted_dma = '0' and granted_fill = '0' then
+                if cpu_stb_sdram = '1' and granted_dma = '0' then
                     perf_busy <= perf_busy + 1;
                 end if;
 

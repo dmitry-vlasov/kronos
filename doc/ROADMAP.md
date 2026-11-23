@@ -1580,6 +1580,23 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   burst read port on `sdram_controller` (the 20K's line port pattern; ~6 ms
   a frame, wire-bound) and/or a second transmit buffer. The send-path
   campaign so far: 36 → 19 (single copy) → 23 (buffered) → 17 ms (DMA fill).
+- 2026-11-24 — **step 4 built: the line port of the host's SDRAM controller
+  and the fill fed by bursts** (GPU.md 7 as built). `sdram_controller`: a
+  burst of up to 64 words out of one row, a READ every second clock, the
+  last with auto-precharge, the same read_lat capture pipelined, served
+  ahead of the CPU with a waiting CPU request first between bursts; the SDRAM
+  model's read pipeline became a queue (it could not stream back-to-back
+  READs); `kbus_txfill` asks for bursts into a 256-word FIFO. Benches:
+  `tb_sdram_line` (in `run_sdram_checks.sh`, the mutations still fail as
+  intended) and `tb_kbus_txfill` on the real controller: a 255-word packet
+  111 us TXDMA → TX_DONE (was 210 in the single-read model, 266 measured on
+  silicon), every word right, a row-crossing packet split correctly; the OCB
+  model boots its loader with the new controller and model. Quartus 11.0:
+  11,178 LEs (93 %), 36/52 M4Ks, worst setup slack 2.51 ns (system clock),
+  2.79 ns (pixel clock), TNS 0. Image + EPCS .pof in
+  `~/dev/kronos-backups/2026-11-24-host-lineport/`; kbusd and gpush are
+  unchanged (the TXDMA protocol is the same). **Awaiting the EPCS flash and
+  the power cycle for the measurement; expected ~7 ms a DOOM frame.**
 
 **Brief for the GPU session (step 2, written 2026-10-26 for a fresh
 `/direction 4`).** Read BUS.md §9a (the design: all video made in the 20K,

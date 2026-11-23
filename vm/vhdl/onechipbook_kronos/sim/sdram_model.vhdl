@@ -99,9 +99,13 @@ architecture sim of sdram_model is
         return to_integer(v) mod MEM_HW;
     end function;
 
-    signal rd_delay : integer range 0 to 7 := 0;
-    signal rd_left  : integer range 0 to 4 := 0;
-    signal rd_addr  : integer range 0 to MEM_HW-1 := 0;
+    -- the read pipeline: a queue of half-words to drive, entry k = k clocks from
+    -- now. A READ schedules BL of them CAS_LAT clocks ahead; a new READ every
+    -- BL clocks therefore streams without a gap, as the device does (the old
+    -- single pending READ clobbered the previous burst's second half-word).
+    type sched_t is array (0 to 7) of integer range 0 to MEM_HW-1;
+    signal sch_adr  : sched_t := (others => 0);
+    signal sch_vld  : std_logic_vector(7 downto 0) := (others => '0');
     signal wr_left  : integer range 0 to 4 := 0;
     signal wr_addr  : integer range 0 to MEM_HW-1 := 0;
     signal wr_bank  : integer range 0 to 3 := 0;   -- bank of the burst in flight
@@ -147,7 +151,7 @@ begin
             -- be. Sampling here preserves the old semantics exactly, so the
             -- storage-class change is behaviour-neutral rather than a subtle
             -- read-during-write change to the memory model.
-            rd_val := mem(rd_addr);
+            rd_val := mem(sch_adr(0));
 
             -- ---- write data capture (BL words from the WRITE cycle onward) ----
             if wr_left > 0 then
@@ -158,19 +162,14 @@ begin
                 t_wrdat(wr_bank) <= cyc;   -- latched at the WRITE, not re-decoded from ba
             end if;
 
-            -- ---- read data pipeline ----
-            if rd_delay > 1 then
-                rd_delay <= rd_delay - 1;
-            elsif rd_delay = 1 then
-                rd_delay <= 0;
+            -- ---- read data pipeline: drive the head, shift the queue ----
+            if sch_vld(0) = '1' then
                 dq_drive <= rd_val; dq_oe <= '1';
-                rd_addr  <= (rd_addr + 1) mod MEM_HW;
-                rd_left  <= BL - 1;
-            elsif rd_left > 0 then
-                dq_drive <= rd_val; dq_oe <= '1';
-                rd_addr  <= (rd_addr + 1) mod MEM_HW;
-                rd_left  <= rd_left - 1;
             end if;
+            for k in 0 to 6 loop
+                sch_vld(k) <= sch_vld(k + 1); sch_adr(k) <= sch_adr(k + 1);
+            end loop;
+            sch_vld(7) <= '0';
 
             -- ---- deferred auto-precharge (A10=1 on the READ/WRITE) ----
             -- The device closes the row itself once the burst is done. Modelling
@@ -221,8 +220,10 @@ begin
                                        integer'image(T_RCD) & ")"
                                 severity failure;
                         end if;
-                        rd_addr  <= lin(ba, open_row(b), a(8 downto 0));
-                        rd_delay <= CAS_LAT;
+                        for j in 0 to BL - 1 loop     -- half-words CAS_LAT, CAS_LAT+1 .. clocks ahead
+                            sch_vld(CAS_LAT - 1 + j) <= '1';
+                            sch_adr(CAS_LAT - 1 + j) <= (lin(ba, open_row(b), a(8 downto 0)) + j) mod MEM_HW;
+                        end loop;
                         if a(10) = '1' then              -- read with auto-precharge
                             ap_pend <= true; ap_bank <= b; ap_at <= cyc + CAS_LAT + BL;
                         end if;

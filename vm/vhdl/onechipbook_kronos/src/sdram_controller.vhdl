@@ -17,6 +17,16 @@ use ieee.numeric_std.all;
 -- Timing generics are in clock cycles; defaults are safe for <=27 MHz where one
 -- cycle (>=37 ns) already covers most SDR timings. The testbench shrinks T_INIT
 -- and T_REFI so simulation is quick.
+--
+-- THE LINE PORT (2026-11-24, for the bus node's DMA fill, kbus_txfill): a burst
+-- of up to 64 words out of ONE row -- ACTIVE, then a READ every second clock
+-- without auto-precharge (BL=2 gives a gapless half-word stream), the last READ
+-- with auto-precharge, the same read_lat capture in a pipeline: one word per two
+-- clocks on ln_vld / ln_dat, ln_done with the last. ~11 + 2N clocks for N words
+-- against ~13 per word on the CPU port. Served ahead of the CPU at S_IDLE,
+-- except that a CPU request waiting since the previous burst goes first
+-- (ln_turn), and bounded to 64 words so a refresh is never late by more than a
+-- burst. The requester keeps a burst inside a row (256 words).
 
 entity sdram_controller is
     generic (
@@ -62,6 +72,14 @@ entity sdram_controller is
         -- restored, so a top-level sequencer can wait on it in both directions.
         suspend   : in  std_logic := '0';
         suspended : out std_logic;
+        -- the line port (see the header): ln_req held until ln_ack
+        ln_req   : in  std_logic := '0';
+        ln_adr   : in  std_logic_vector(ADDR_BITS-1 downto 0) := (others => '0');
+        ln_len   : in  std_logic_vector(7 downto 0) := (others => '0');   -- words - 1, 0..63 (clipped to 63)
+        ln_ack   : out std_logic;
+        ln_vld   : out std_logic;
+        ln_dat   : out std_logic_vector(31 downto 0);
+        ln_done  : out std_logic;
         -- SDRAM device
         sd_a     : out std_logic_vector(12 downto 0);
         sd_ba    : out std_logic_vector(1 downto 0);
@@ -93,7 +111,8 @@ architecture rtl of sdram_controller is
 
     type state_t is (S_RESET, S_INIT_WAIT, S_INIT_PRE, S_INIT_REF, S_INIT_MRS,
                      S_IDLE, S_REFRESH, S_ACTIVE, S_READ_DATA, S_WRITE_DATA, S_RECOVER, S_ACK, S_GAP,
-                     S_SELF_ENTRY, S_SELF_HOLD, S_SELF_EXIT);   -- suspend-to-RAM
+                     S_SELF_ENTRY, S_SELF_HOLD, S_SELF_EXIT,    -- suspend-to-RAM
+                     S_LN_ACT, S_LN_RUN, S_LN_END, S_LN_PRE);   -- the line port
     signal state : state_t := S_RESET;
 
     signal cmd      : std_logic_vector(3 downto 0) := CMD_NOP;
@@ -117,6 +136,18 @@ architecture rtl of sdram_controller is
     -- self-refresh. Registered so the entry command and CKE fall on one edge.
     signal sr_cke   : std_logic := '1';
 
+    -- the line port
+    signal ln_hwc   : unsigned(23 downto 0);                      -- the request's first half-word address
+    signal ln_col   : unsigned(8 downto 0) := (others => '0');    -- the next READ's column
+    signal ln_bank  : std_logic_vector(1 downto 0) := "00";
+    signal ln_left  : unsigned(5 downto 0) := (others => '0');    -- READs still to issue after the next
+    signal ln_ph    : std_logic := '0';                           -- '1': the next clock issues a READ
+    signal ln_turn  : std_logic := '0';                           -- the port went last: a waiting CPU first
+    signal rdq, lastq : std_logic_vector(15 downto 0) := (others => '0');   -- a READ k clocks ago / the last one
+    signal ln_lo    : std_logic_vector(15 downto 0) := (others => '0');
+    signal ln_ack_r, ln_vld_r, ln_done_r : std_logic := '0';
+    signal ln_dat_r : std_logic_vector(31 downto 0) := (others => '0');
+
 begin
     -- SDRAM command / bidir data
     sd_cs_n  <= cmd(3);
@@ -134,20 +165,37 @@ begin
     sd_dq    <= dq_out when dq_oe = '1' else (others => 'Z');
 
     hw_addr <= resize(unsigned(wb_adr) & '0', 24); -- word*2 (low half-word address)
+    ln_hwc  <= resize(unsigned(ln_adr) & '0', 24);
+    ln_ack  <= ln_ack_r;
+    ln_vld  <= ln_vld_r;
+    ln_dat  <= ln_dat_r;
+    ln_done <= ln_done_r;
 
     process (clk)
         variable col : std_logic_vector(8 downto 0);
         variable row : std_logic_vector(12 downto 0);
         variable bnk : std_logic_vector(1 downto 0);
+        variable issue, lastrd : std_logic;
+        variable rl : integer range 1 to 15;
     begin
         if rising_edge(clk) then
             -- address fields of the current request's half-word base
             col := std_logic_vector(hw_addr(8 downto 0));
             row := std_logic_vector(hw_addr(21 downto 9));
             bnk := std_logic_vector(hw_addr(23 downto 22));
+            issue := '0'; lastrd := '0';
+            rl := to_integer(unsigned(read_lat));
 
             cmd    <= CMD_NOP;
             wb_ack <= '0';
+            ln_ack_r <= '0'; ln_vld_r <= '0'; ln_done_r <= '0';
+            -- the line port's capture pipeline: the low half-word read_lat clocks
+            -- after its READ, the high one the clock after (as S_READ_DATA does)
+            if rdq(rl - 1) = '1' then ln_lo <= sd_dq; end if;
+            if rdq(rl) = '1' then
+                ln_dat_r <= sd_dq & ln_lo; ln_vld_r <= '1';
+                if lastq(rl) = '1' then ln_done_r <= '1'; end if;
+            end if;
 
             -- refresh interval counter (runs once initialised). Frozen while
             -- parked in self-refresh: the device is refreshing itself, so the
@@ -166,7 +214,10 @@ begin
                 state <= S_RESET; ready <= '0'; dq_oe <= '0'; dqm <= "11";
                 delay <= 0; init_ref <= 0; ref_cnt <= 0; ref_due <= '0';
                 sr_cke <= '1';
+                rdq <= (others => '0'); lastq <= (others => '0'); ln_turn <= '0';
             else
+                rdq   <= rdq(14 downto 0) & '0';
+                lastq <= lastq(14 downto 0) & '0';
                 case state is
 
                     -- ---- initialisation ----------------------------------
@@ -221,8 +272,19 @@ begin
                         elsif ref_due = '1' then
                             cmd <= CMD_REF; delay <= T_RFC; ref_due <= '0'; ref_cnt <= 0;
                             state <= S_REFRESH;
+                        elsif ln_req = '1' and not (ln_turn = '1' and wb_cyc = '1' and wb_stb = '1') then
+                            -- a line burst: open its row
+                            cmd <= CMD_ACTIVE;
+                            sd_a <= std_logic_vector(ln_hwc(21 downto 9));
+                            sd_ba <= std_logic_vector(ln_hwc(23 downto 22));
+                            ln_bank <= std_logic_vector(ln_hwc(23 downto 22));
+                            ln_col <= ln_hwc(8 downto 0);
+                            if unsigned(ln_len(7 downto 6)) /= 0 then ln_left <= (others => '1');
+                            else ln_left <= unsigned(ln_len(5 downto 0)); end if;
+                            ln_ack_r <= '1'; ln_turn <= '1';
+                            delay <= T_RCD; state <= S_LN_ACT;
                         elsif wb_cyc = '1' and wb_stb = '1' then
-                            req_we <= wb_we; req_dat <= wb_dat_i;
+                            req_we <= wb_we; req_dat <= wb_dat_i; ln_turn <= '0';
                             cmd <= CMD_ACTIVE; sd_a <= row; sd_ba <= bnk;
                             delay <= T_RCD; state <= S_ACTIVE;
                         end if;
@@ -288,6 +350,42 @@ begin
                     when S_GAP =>
                         state <= S_IDLE;
 
+                    -- ---- the line port -------------------------------------
+                    when S_LN_ACT =>
+                        if delay = 0 then
+                            -- the first READ; auto-precharge only when it is also the last
+                            if ln_left = 0 then lastrd := '1'; end if;
+                            cmd <= CMD_READ; dqm <= "00"; dq_oe <= '0';
+                            sd_a <= "00" & lastrd & '0' & std_logic_vector(ln_col); sd_ba <= ln_bank;
+                            issue := '1'; ln_col <= ln_col + 2; ln_left <= ln_left - 1; ln_ph <= '0';
+                            if lastrd = '1' then state <= S_LN_END; else state <= S_LN_RUN; end if;
+                        else
+                            delay <= delay - 1;
+                        end if;
+
+                    when S_LN_RUN =>
+                        -- a READ every second clock: BL=2 streams the half-words without a gap
+                        if ln_ph = '0' then
+                            ln_ph <= '1';
+                        else
+                            if ln_left = 0 then lastrd := '1'; end if;
+                            cmd <= CMD_READ;
+                            sd_a <= "00" & lastrd & '0' & std_logic_vector(ln_col); sd_ba <= ln_bank;
+                            issue := '1'; ln_col <= ln_col + 2; ln_left <= ln_left - 1; ln_ph <= '0';
+                            if lastrd = '1' then state <= S_LN_END; end if;
+                        end if;
+
+                    when S_LN_END =>
+                        -- the last word is still coming down the pipeline
+                        if ln_done_r = '1' then
+                            dqm <= "11"; delay <= T_RP; state <= S_LN_PRE;
+                        end if;
+
+                    when S_LN_PRE =>
+                        -- the device precharged itself after the last burst: tRP before anything else
+                        if delay = 0 then state <= S_GAP;
+                        else delay <= delay - 1; end if;
+
                     -- ---- suspend to RAM (self-refresh) -------------------
                     when S_SELF_ENTRY =>
                         -- The AUTO_REFRESH was issued on the way in and CKE is
@@ -317,6 +415,8 @@ begin
                     when others =>
                         state <= S_RESET;
                 end case;
+                rdq(0)   <= issue;
+                lastq(0) <= issue and lastrd;
             end if;
         end if;
     end process;

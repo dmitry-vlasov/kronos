@@ -184,6 +184,10 @@ them the reads. The bench presents the strobe as the OneChipBook does, masked
 by the acknowledge — the first silicon boot hung because the block's own
 acknowledge was gated on the strobe (never do that on the host's bus page).
 On silicon (2026-11-23): a DOOM frame 17 ms over the bus (19 with the CPU's
-move), 0 aborts, the card's buffers bit-exact; the fill paces at ~19 cycles a
-word = the SDRAM controller's single-read cost, the next thing to improve.
+move), 0 aborts, the card's buffers bit-exact; the fill paced at ~19 cycles a
+word = the SDRAM controller's single-read cost. Since 2026-11-24 the fill
+reads through the controller's LINE PORT (bursts of up to 64 words out of one
+row, one word per two clocks) into a 256-word FIFO: in the bench, on the real
+controller and model, a full packet costs 111 us TXDMA → TX_DONE, ~30 of them
+the reads.
 

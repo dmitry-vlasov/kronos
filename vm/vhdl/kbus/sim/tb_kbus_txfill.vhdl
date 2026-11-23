@@ -1,11 +1,12 @@
--- tb_kbus_txfill -- the host's DMA fill of the transmit buffer (kbus_txfill):
--- two real nodes on one set of wires, the host one buffered both ways as flashed
--- 2026-11-23; kbus_txfill between the host's "CPU" and its node; a 12-cycle
--- memory model behind an arbiter the host's CPU shares (as the top's); the card
--- consumes channel 2 by hardware (hw_pkt) and checks the words against the
--- memory's contents. Checks the signature, a short and a full packet by DMA,
--- back-to-back packets, the busy / left readback, a CPU-path packet after them,
--- the CPU's own memory reads during a fill. VHDL-93, part of run_kbus.sh.
+-- tb_kbus_txfill -- the host's DMA fill of the transmit buffer (kbus_txfill) on
+-- the real pieces: two bus nodes on one set of wires (the host one buffered both
+-- ways, as flashed), kbus_txfill between the host's "CPU" and its node, the
+-- host's sdram_controller with its line port and the behavioural SDRAM model
+-- behind it, the CPU on the controller's own port. The CPU writes the sources,
+-- then reads all through the tests; the card consumes channel 2 by hardware
+-- (hw_pkt) and checks the words against what the CPU wrote. The CPU presents its
+-- strobe as the OneChipBook does: masked by the acknowledge -- the first silicon
+-- boot hung on a block that acknowledged from the strobe. VHDL-93, in run_kbus.sh.
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -16,9 +17,11 @@ end tb_kbus_txfill;
 architecture sim of tb_kbus_txfill is
     constant T0 : time := 38760 ps;                     -- 25.8 MHz: the host's CPU clock, BCLK = half
     constant T1 : time := 32407 ps;                     -- 30.857 MHz: the card's clock
+    constant AB : integer := 23;
     signal clk0, clk1 : std_logic := '0';
     signal rst : std_logic := '1';
     signal finished : boolean := false;
+    signal stop_cpu : boolean := false;
     -- the wires
     signal bclk : std_logic;
     signal bd : std_logic_vector(7 downto 0);
@@ -33,22 +36,26 @@ architecture sim of tb_kbus_txfill is
     signal own1, fr1_o, vl1_o, rd1_o, rdoe1 : std_logic;
     -- the host's CPU side (into kbus_txfill)
     signal stb0, we0, win0, ack0 : std_logic := '0';
-    signal stb0_m : std_logic;                          -- the strobe as the OneChipBook presents it: masked by the acknowledge
+    signal stb0_m : std_logic;                          -- the strobe as the OneChipBook presents it
     signal adr0 : std_logic_vector(3 downto 0) := x"0";
     signal d0_i, d0_o : std_logic_vector(31 downto 0) := (others => '0');
     -- kbus_txfill -> the node
     signal kn_stb, kn_we, kn_win, kn_ack, irq0 : std_logic;
     signal kn_adr : std_logic_vector(3 downto 0);
     signal kn_di, kn_do : std_logic_vector(31 downto 0);
-    -- the memory bus: the fill and a CPU stand-in through one arbiter
-    signal fill_stb, fill_ack, stg_open, fill_busy : std_logic;
-    signal fill_adr : std_logic_vector(22 downto 0);
-    signal cpu_mstb, cpu_mack : std_logic := '0';
-    signal cpu_madr : std_logic_vector(22 downto 0) := (others => '0');
-    signal sdc_stb, sdc_ack : std_logic := '0';
-    signal sdc_adr : std_logic_vector(22 downto 0);
-    signal sdc_dat : std_logic_vector(31 downto 0) := (others => '0');
-    signal granted_fill : std_logic := '0';
+    -- the SDRAM controller: the CPU's port and the line port
+    signal wb_adr : std_logic_vector(AB-1 downto 0) := (others => '0');
+    signal wb_di  : std_logic_vector(31 downto 0) := (others => '0');
+    signal wb_do  : std_logic_vector(31 downto 0);
+    signal wb_we, wb_stb, wb_ack, sdc_rdy : std_logic := '0';
+    signal ln_req, ln_ack, ln_vld, ln_done, stg_open, fill_busy : std_logic;
+    signal ln_adr : std_logic_vector(AB-1 downto 0);
+    signal ln_len : std_logic_vector(7 downto 0);
+    signal ln_dat : std_logic_vector(31 downto 0);
+    signal sd_a   : std_logic_vector(12 downto 0);
+    signal sd_ba  : std_logic_vector(1 downto 0);
+    signal sd_dq  : std_logic_vector(15 downto 0);
+    signal sd_cke, sd_cs_n, sd_ras_n, sd_cas_n, sd_we_n, sd_dqml, sd_dqmh : std_logic;
     -- the card's CPU side and hardware side
     signal stb1, we1, win1, ack1, irq1 : std_logic := '0';
     signal adr1 : std_logic_vector(3 downto 0) := x"0";
@@ -56,10 +63,10 @@ architecture sim of tb_kbus_txfill is
     signal hw_pkt, hw_free : std_logic := '0';
     signal hw_hdr, hw_q : std_logic_vector(31 downto 0);
     signal hw_raddr : std_logic_vector(7 downto 0) := (others => '0');
-    signal fails, fails0, cpu_mem_bad, cpu_mem_reads : integer := 0;   -- the card's and the host's counts
-    signal card_ready, stop_cpu : boolean := false;
+    signal fails, fails0, cpu_mem_bad, cpu_mem_reads : integer := 0;
+    signal card_ready, mem_ready : boolean := false;
 
-    function memw(a : integer) return std_logic_vector is                -- what the memory holds at word a
+    function memw(a : integer) return std_logic_vector is                -- what the CPU writes at word a
     begin
         return std_logic_vector(to_unsigned((a * 7919 + 1234567) mod 2 ** 30, 32));
     end function;
@@ -84,16 +91,33 @@ begin
     gnt1 <= agnt(1);
     bd_x <= to_X01(bd); fr_x <= to_X01(fr); vl_x <= to_X01(vl); rd_x <= to_X01(rd);
     bclk_x <= to_X01(bclk); gnt1_x <= to_X01(gnt1);
-    stb0_m <= stb0 and not ack0;                      -- as the top's kbus_stb
+    stb0_m <= stb0 and not ack0;                        -- as the top's kbus_stb
 
     fill : entity work.kbus_txfill
-        generic map (ADDR_BITS => 23)
+        generic map (ADDR_BITS => AB, RD_LAT => 1)
         port map (clk => clk0, reset => rst,
                   c_stb => stb0_m, c_we => we0, c_win => win0, c_adr => adr0, c_dat_i => d0_o, c_dat_o => d0_i, c_ack => ack0,
                   k_stb => kn_stb, k_we => kn_we, k_win => kn_win, k_adr => kn_adr, k_dat_i => kn_di,
                   k_dat_o => kn_do, k_ack => kn_ack,
-                  m_stb => fill_stb, m_adr => fill_adr, m_dat => sdc_dat, m_ack => fill_ack,
+                  ln_req => ln_req, ln_adr => ln_adr, ln_len => ln_len, ln_ack => ln_ack,
+                  ln_vld => ln_vld, ln_dat => ln_dat, ln_done => ln_done,
                   stg_open => stg_open, busy => fill_busy);
+
+    sdc : entity work.sdram_controller
+        generic map (ADDR_BITS => AB, T_INIT => 20, T_REFI => 40)
+        port map (clk => clk0, reset => rst,
+                  wb_adr => wb_adr, wb_dat_i => wb_di, wb_dat_o => wb_do,
+                  wb_we => wb_we, wb_stb => wb_stb, wb_cyc => wb_stb, wb_ack => wb_ack, ready => sdc_rdy,
+                  ln_req => ln_req, ln_adr => ln_adr, ln_len => ln_len, ln_ack => ln_ack,
+                  ln_vld => ln_vld, ln_dat => ln_dat, ln_done => ln_done,
+                  sd_a => sd_a, sd_ba => sd_ba, sd_dq => sd_dq, sd_cke => sd_cke,
+                  sd_cs_n => sd_cs_n, sd_ras_n => sd_ras_n, sd_cas_n => sd_cas_n, sd_we_n => sd_we_n,
+                  sd_dqml => sd_dqml, sd_dqmh => sd_dqmh);
+
+    model : entity work.sdram_model
+        port map (clk => clk0, a => sd_a, ba => sd_ba, dq => sd_dq, cke => sd_cke,
+                  cs_n => sd_cs_n, ras_n => sd_ras_n, cas_n => sd_cas_n, we_n => sd_we_n,
+                  dqml => sd_dqml, dqmh => sd_dqmh);
 
     host : entity work.kbus_node
         generic map (NODE_ID => 0, SYNC2X => true, MASTER => true, N_NODES => 4,
@@ -123,56 +147,36 @@ begin
             req_o => req1, gnt_i => gnt1_x, arb_req_n => "1111", arb_gnt_n => open,
             dbg_tstate => open, dbg_rstate => open);
 
-    -- the memory arbiter, as the top's: the fill gets the bus when the CPU is not asking
-    process (clk0)
-    begin
-        if rising_edge(clk0) then
-            if rst = '1' then granted_fill <= '0';
-            elsif granted_fill = '1' then
-                -- held from word to word while the fill streams and the CPU is quiet
-                if fill_stb = '0' or (sdc_ack = '1' and cpu_mstb = '1') then granted_fill <= '0'; end if;
-            elsif fill_stb = '1' and cpu_mstb = '0' then
-                granted_fill <= '1';
-            end if;
-        end if;
-    end process;
-    sdc_adr  <= fill_adr when granted_fill = '1' else cpu_madr;
-    sdc_stb  <= fill_stb when granted_fill = '1' else cpu_mstb;
-    fill_ack <= sdc_ack and granted_fill;
-    cpu_mack <= sdc_ack and not granted_fill;
-
-    -- the memory: 12 clocks per word, as the SDRAM's open-row access
-    mem : process (clk0)
-        variable n : integer := 0;
-    begin
-        if rising_edge(clk0) then
-            sdc_ack <= '0';
-            if sdc_stb = '1' and sdc_ack = '0' then
-                if n = 11 then
-                    n := 0; sdc_ack <= '1'; sdc_dat <= memw(to_integer(unsigned(sdc_adr)));
-                else
-                    n := n + 1;
-                end if;
-            else
-                n := 0;
-            end if;
-        end if;
-    end process;
-
-    -- the CPU's own memory traffic: a read every ~1 us, checked
+    -- the CPU's memory side: writes the sources, then reads all the while, checked
     cpumem : process
+        procedure wr(a : integer; d : std_logic_vector(31 downto 0)) is
+        begin
+            wb_adr <= std_logic_vector(to_unsigned(a, AB)); wb_di <= d; wb_we <= '1'; wb_stb <= '1';
+            loop wait until rising_edge(clk0); exit when wb_ack = '1'; end loop;
+            wb_stb <= '0'; wb_we <= '0';
+            wait until rising_edge(clk0);
+        end procedure;
         variable a : integer := 100;
     begin
         wait until rst = '0';
+        wait until sdc_rdy = '1';
+        wait for 1 us;
+        for i in 1000 to 1010 loop wr(i, memw(i)); end loop;
+        for i in 2000 to 2260 loop wr(i, memw(i)); end loop;
+        for i in 3000 to 3260 loop wr(i, memw(i)); end loop;
+        for i in 4000 to 4110 loop wr(i, memw(i)); end loop;
+        for i in 6000 to 6260 loop wr(i, memw(i)); end loop;
+        for k in 0 to 134 loop wr(100 + 37 * k, memw(100 + 37 * k)); end loop;
+        mem_ready <= true;
         while not stop_cpu loop
             wait for 1 us;
             wait until rising_edge(clk0);
-            cpu_madr <= std_logic_vector(to_unsigned(a, 23)); cpu_mstb <= '1';
-            wait until rising_edge(clk0) and cpu_mack = '1';
-            if sdc_dat /= memw(a) then cpu_mem_bad <= cpu_mem_bad + 1; end if;
+            wb_adr <= std_logic_vector(to_unsigned(a, AB)); wb_we <= '0'; wb_stb <= '1';
+            loop wait until rising_edge(clk0); exit when wb_ack = '1'; end loop;
+            if wb_do /= memw(a) then cpu_mem_bad <= cpu_mem_bad + 1; end if;
             cpu_mem_reads <= cpu_mem_reads + 1;
-            cpu_mstb <= '0';
-            a := (a + 37) mod 5000;
+            wb_stb <= '0';
+            a := a + 37; if a > 5058 then a := 100; end if;
         end loop;
         wait;
     end process;
@@ -232,6 +236,7 @@ begin
     begin
         wait until rst = '0';
         wait until card_ready;
+        wait until mem_ready;
         wait for 2 us;
         rd0(10, v);
         check(v(31 downto 24) = x"DA" and v(0) = '0', "TXDMA signature DA, idle");
@@ -243,7 +248,7 @@ begin
         check(v(4) = '1' and v(5) = '1', "the node's ID reads through: tx and rx buffered");
         dma(5, 1, 1000, "5 words by DMA", false);
         wait for 20 us;
-        dma(255, 2, 2000, "255 words by DMA", true);
+        dma(255, 2, 2000, "255 words by DMA (crosses a row at 2048)", true);
         wait for 20 us;
         dma(255, 3, 3000, "back-to-back 1", false);
         dma(100, 4, 4000, "back-to-back 2", false);
@@ -282,7 +287,7 @@ begin
         procedure consume(len, seq, srcw, p : integer; tag : string) is
             variable bad : integer := 0;
         begin
-            wait until rising_edge(clk1) and hw_pkt = '1' for 2 ms;
+            wait until rising_edge(clk1) and hw_pkt = '1' for 3 ms;
             check(hw_pkt = '1', tag & ": the packet arrived");
             if hw_pkt = '1' then
                 check(to_integer(unsigned(hw_hdr(23 downto 16))) = len and to_integer(unsigned(hw_hdr(27 downto 24))) = seq,

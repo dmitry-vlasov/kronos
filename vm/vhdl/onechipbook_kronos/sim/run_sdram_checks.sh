@@ -117,6 +117,17 @@ mutate refresh-row-open FAIL "REFRESH with bank" \
     "s|sd_a <= \"00\" & '1' & '0' & col;|sd_a <= \"00\" \& '0' \& '0' \& col;|" \
     "s|elsif ref_cnt >= T_REFI then|elsif ref_cnt >= 12 then|"
 
+# 4 -- the line port (2026-11-24): the real controller against tb_sdram_line, must PASS
+wd="$TMP/line"; mkdir -p "$wd"; out="$TMP/line.out"
+if ghdl -a $STD --workdir="$wd" "$SRC/sdram_controller.vhdl" sdram_model.vhdl tb_sdram_line.vhdl >"$out" 2>&1 \
+   && ghdl -e $STD --workdir="$wd" tb_sdram_line >>"$out" 2>&1 \
+   && ghdl -r $STD --workdir="$wd" tb_sdram_line --stop-time=3ms >>"$out" 2>&1 \
+   && grep -q "PASS: the line port" "$out"; then
+    echo "  line-port: PASS"
+else
+    echo "  line-port: FAIL"; grep -aE "FAIL|PROTOCOL|TIMING|error" "$out" | head -6; fails=$((fails+1))
+fi
+
 echo
 if [ "$fails" -eq 0 ]; then
     echo "== ALL CHECKS BEHAVED AS INTENDED =="

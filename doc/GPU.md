@@ -453,6 +453,33 @@ attack — a burst read port on `sdram_controller` like the 20K's line port
 and the frame to the wire's ~6 ms; a second transmit buffer would overlap the
 fill with the wire.
 
+**Step 4 built (2026-11-24): the line port of the host's SDRAM controller,
+and the fill fed by bursts.** `sdram_controller` gained a line port after the
+20K's pattern: a burst of up to 64 words out of one row — ACTIVE, then a
+READ every second clock without auto-precharge (BL=2 makes the half-words a
+gapless stream), the last READ with auto-precharge, the usual `read_lat`
+capture in a pipeline — one word per two clocks on `ln_vld`/`ln_dat`,
+`ln_done` with the last; ~11 + 2N clocks for N words against ~13 per word
+on the CPU port. It is served ahead of the CPU at idle, except that a CPU
+request that waited through a burst goes first (`ln_turn`); 64 words keep a
+refresh from being late by more than a burst; the requester keeps a burst
+inside a row (256 words). The behavioural SDRAM model needed its read
+pipeline turned into a queue first: its single pending READ clobbered the
+previous burst's second half-word, which a device streaming BL=2 READs every
+two clocks does not do. `kbus_txfill` now asks for bursts into a 256-word
+FIFO (two M4Ks), read ahead into four registers for the node side (two
+clocks a word, priority over the CPU's accesses), the next burst as soon as
+64 words of room are sure. Benches: `onechipbook_kronos/sim/tb_sdram_line`
+(in `run_sdram_checks.sh` beside the three mutations, which still fail as
+intended): 1 word 10 clocks, 7 words 39, 64 words 154-159 with a CPU access
+or a refresh in front, a burst ending at a row's last word, a CPU request
+served between back-to-back bursts, refreshes undisturbed; `tb_kbus_txfill`
+now on the real controller and model: every packet right, a packet crossing
+a row split correctly, **a 255-word packet 111 us from `TXDMA` to `TX_DONE`
+(~30 us of fill, the rest the wire)**, so a DOOM frame should land near 7 ms.
+Quartus 11.0: 11,178 LEs (93 %), 36/52 M4Ks, worst setup slack 2.51 ns on
+the system clock; backup `~/dev/kronos-backups/2026-11-24-host-lineport/`.
+
 ## 8. Audio
 
 The July design's path, on the 20K instead of the 9K.
