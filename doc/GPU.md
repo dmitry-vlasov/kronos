@@ -207,6 +207,13 @@ RAM_TOP). In the 20K's I/O page at **1FF100h-1FF13Fh** (`cpu_adr(11..6) =
 leftmost pixel** — the test picture's red-green-blue-white stripes came out in
 that order on the panel (decision 5 closed).
 
+**As built, the DMA path (2026-11-23), `vm/vhdl/gpu/card/gpu_dma.vhdl`:** 0Ch
+`DMA_ADR` (r/w: where the next stream packet lands; advances by every stream
+packet), 0Dh `DMA_STAT` (bits 15..0 packets written, 23..16 dropped — out of
+the GPU's memory or empty —, 31..24 duplicates dropped; any write clears), 0Eh
+`DMA_WORDS` (words written). Still at 1FF100h-1FF13Fh: the block's offsets
+0Ch-0Fh are the engine's, the rest `vid_scan`'s.
+
 ## 7. The bus side (*provisional*; direction 2 owns the transport)
 
 One message format for pixel writes and commands, carried by `kbusd`'s
@@ -226,6 +233,82 @@ packets (header: destination node, channel, payload <= 255 words; `kbusd.m`).
   DDR payload of BUS.md 4a.
 - The host sees vblank on its own VS wire (section 9); no message is needed
   for it.
+
+**As built, software stage (2026-11-23), `vm/vhdl/gpu/kronos/gpud.m` on the
+20K and `gpush.m` on the host**, both through `kbusd`'s devices. Channel 2
+`MEMWR`: payload word 0 = SDRAM word address, words 1..254 = data; gpud copies
+it into 1B0000h..1F3FFFh only (anything else is dropped and counted). Channel 3
+`GPUCMD`: word 0 = opcode — 0 `STATUS` (reply on channel 3: 100h, the nine
+registers VMODE..GPU_WIN, then gpud's counters), 1 `MODE vmode base stride w
+h`, 2 `FLIP next`, 3 `FILL dst w h dstride colour`, 4 `COPY dst src w h
+dstride sstride` (rows in the overlap-safe order). Measured over the bus from
+the host: a STATUS round trip answers; **10 DOOM frames = 630 packets in 50
+GPU frames = 83 ms a frame (12 fps, 192 k words/s), 0 failed writes**; gpud's
+software FILL of the full frame 11 frames (1.07 M words/s), its COPY of 752
+rows 12 frames; the full picture pushed from the host (775 packets) — these
+are the baselines the node's DMA path and the blitter have to beat. Pushing a
+frame costs about 1.3 ms a packet in the two software stacks against 80 us of
+bus time.
+
+**As built, the hardware stage (2026-11-23): the node's DMA path — ON SILICON the same night.**
+`kbus_regs` gained the generic `HW_CHANS` (bit i = channel i of 0..15,
+default empty, so the host is untouched): a good packet on such a channel never
+raises RX_PKT and never interrupts — the CPU cannot see it — it surfaces on
+`hw_pkt` with its header on `hw_hdr`, is read out of the receive buffer through
+`hw_raddr`/`hw_q` and is freed by one `hw_free` pulse (`kbus_node` passes it
+all through). The 20K's node has channels **2 and 4** in the mask. `sdram20k`
+gained a **write port** beside the line port: a run of up to 128 consecutive
+words, one WRITE per clock while the producer holds `wr_vld`, served after the
+line port and by turns with a waiting CPU, with a 256-clock silence guard so a
+dead producer cannot hold off a refresh. `gpu_dma` sits between them: channel 2
+= addressed (word 0 the SDRAM word address), channel **4 = stream** (data only,
+at `DMA_ADR`, which advances — one `bio.write` of a whole frame becomes 63
+packets that land back to back), a per-source SEQ duplicate filter (a retry
+whose acknowledge was lost is dropped, as kbusd does in software; note it sees
+only DMA packets, so 15 non-DMA packets in between can alias), the range check
+[1B0000h, 1F4000h), a four-word prefetch FIFO out of the packet buffer so the
+write port never stalls. `gpud` keeps channel 3 and gained `SETADR`; `gpush
+stream` = SETADR + one write of 16000 words + FLIP per frame. **Proof in
+GHDL:** `card/run_dma_sim.sh` (the engine on the real controller and the strict
+model: 254-word addressed packet, a bank-boundary crossing, a 700-word stream
+with `DMA_ADR` advancing, a duplicate dropped with the memory unchanged,
+out-of-range and empty packets dropped, the CPU port served meanwhile — all
+pass, no protocol violation), `kbus/sim/tb_kbus_hw` (two real nodes on the
+wires: channel-2 packets of 5 and 255 words surface on the card's `hw_pkt`
+with RX_PKT clear and no interrupt, a channel-3 packet still comes the old
+way; in `run_kbus.sh`), the scan bench and the SDRAM checks unchanged, the 20K
+boot sim to Loaded OK.
+
+**On silicon (2026-11-23, night; first from the module's SRAM, then **in the
+module's flash the same day** — written and verified, reloaded from the flash
+with `openFPGALoader -r`, boots to login, and `gpush status` / `stream` work on
+the flashed image: 36 ms a frame, 0 dropped; `openFPGALoader -f` alone does
+NOT restart a running module, only `-r` or a power cycle does):**
+`gpush status` reads the DMA registers through gpud; `gpush doom n=10`
+(channel 2, one `bio.write` per packet) — the hardware took all 630 packets,
+gpud saw none, and the frame still took 83 ms: that figure was the host's
+~1.3 ms per BIO call all along, not the 20K; **`gpush stream n=100` (a
+hardware-SETADR packet, ONE write of 16000 words, FLIP, per frame): 6400
+packets, 1,600,000 words, 0 dropped, 0 duplicates, `DMA_ADR` ending exactly
+at the buffer's end, 36 ms a frame = 28 fps, 442 k words/s (1.7 MB/s) — 2.3x
+the software path, with the 20K's CPU out of the loop.** The first run, with
+SETADR still a gpud command, dropped 12 packets and misplaced 9: the race the
+hardware SETADR closes (an address-only channel-2 packet). What remains is the
+HOST's send path: kbusd spends ~0.5 ms per 255-word packet against 80 us of bus
+time, and the host refused only 111 of 9491 headers, so the single packet
+buffer of the 20K is not what waits. **The host's cost model, measured with
+`gpush doom chunk=254|64|16`** (63, 250 and 1000 packets a frame: 83, 120
+and 283 ms): about **0.2 ms per packet** (BIO call + kbusd's bookkeeping) and
+about **4.4 us PER WORD** in the per-packet path (gpush's copy into the
+packet, kbusd's copy into tbuf, the paced move into the window); the stream
+path, with one BIO call a frame, comes to ~2.2 us a word for kbusd's two moves
+alone — against 0.31 us a word on the wire. The host moves words slowly, not
+packets: the next factor comes from the host side — kbusd moving straight from
+the caller's buffer into the window (one copy less), then the buffered
+transmitter the freed M4Ks were set aside for (decision 7: the CPU fills a
+BSRAM at its own pace and the hardware streams and retries), and in the end a
+node that fetches its payload from the host's memory itself. The card's path
+is done: it drains a packet in ~10 us.
 
 ## 8. Audio
 
@@ -426,8 +509,12 @@ lines, then the probe pair (step 2b).
   Modula-2 loop's pace, with the scanout running underneath, no underrun);
   the full picture with four procedure calls per word took 404 frames. That
   fill figure is why the blitter is next. **Second half:** channel 2/3 in
-  software (`gpud`), the node's DMA path, `BLT_*`, `TXT_*`, the host's
-  `VIRQ`; the 20K's dhrystone with the scanout live.
+  software (`gpud`) — **DONE 2026-11-23** (section 7: the host fills the
+  screen over the bus, 12 fps for DOOM frames through the software stacks);
+  **the node's DMA path — built and proven in GHDL 2026-11-23** (section 7:
+  `HW_CHANS` in kbus_regs, the SDRAM write port, `gpu_dma`, channels 2 and 4;
+  **on silicon 2026-11-23: 100 streamed DOOM frames, 6400 packets, 0 dropped, 36 ms a frame = 28 fps, host-bound; in the module's flash since 2026-11-23**, backup `~/dev/kronos-backups/2026-11-23-gpu-dma/`); then `BLT_*`, `TXT_*`, the host's `VIRQ`; the
+  20K's dhrystone with the scanout live.
 - **2e — audio**: one voice playing an uploaded sine from the laptop's
   speakers, then 8 voices and the stream FIFO. Proof: by ear, and the
   sigma-delta pad on a scope.

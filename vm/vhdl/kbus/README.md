@@ -148,3 +148,15 @@ Not here yet: the hardware-served channels (BUS.md §8: CTRL / remote boot,
 framebuffer, audio), broadcast (DST 15), multi-packet queues on the cards, the
 anything loaded into a board. (The node IS in `OneChipBook.vhdl` since 2026-09-19, behind
 `WITH_KBUS`, default off; the full host closes timing with it on — see doc/BUS.md §8.)
+
+## Hardware-served channels (2026-11-23)
+
+`kbus_regs` has the generic `HW_CHANS : std_logic_vector(15 downto 0)` (bit i =
+channel i of 0..15; default empty, so every existing build is unchanged). With a
+receive buffer, a good packet on one of those channels never raises RX_PKT and
+never interrupts: it surfaces on `hw_pkt` with its header on `hw_hdr`; the
+consumer reads its words out of the receive buffer through `hw_raddr` / `hw_q`
+(the buffer's own RD_LAT) and frees the buffer with one `hw_free` pulse.
+`kbus_node` passes the generic and the five ports through. The first consumer is
+the 20K's GPU DMA (`vm/vhdl/gpu/card/gpu_dma.vhdl`, channels 2 and 4, GPU.md 7).
+Bench: `sim/tb_kbus_hw.vhdl`, two real nodes on the wires, part of `run_kbus.sh`.

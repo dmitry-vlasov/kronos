@@ -47,6 +47,13 @@
 -- MISUSE = the driver did something the hardware refused to pass on: TXHDR while
 -- busy, a window write beyond LEN, a window read with nothing to read, or an
 -- access that waited longer than 2**15 CPU cycles.
+--
+-- HARDWARE-SERVED CHANNELS (HW_CHANS, bit i = channel i, receive buffer only;
+-- GPU.md 7, 2026-11-23): a good packet on one of them never raises RX_PKT and
+-- never interrupts -- the CPU cannot even see it. It surfaces on hw_pkt with its
+-- header on hw_hdr; the consumer reads its words out of the receive buffer
+-- through hw_raddr / hw_q (the buffer's own latency, RD_LAT) and frees the
+-- buffer with one hw_free pulse. The default mask is empty: the host is unchanged.
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -63,7 +70,8 @@ entity kbus_regs is
         TX_TRIES  : natural range 1 to 15 := 8;
         CNT_W     : natural range 1 to 8 := 8;
         KNOCK_MAP : boolean := true;          -- the bitmap of who knocked
-        KNOCK_INFO : boolean := true);        -- source and channel of the last knock
+        KNOCK_INFO : boolean := true;         -- source and channel of the last knock
+        HW_CHANS  : std_logic_vector(15 downto 0) := (others => '0'));   -- channels 0..15 served by hardware
     port (
         -- CPU side: a Wishbone-classic slave; stb stays up until ack
         cclk  : in  std_logic;
@@ -76,6 +84,12 @@ entity kbus_regs is
         dat_o : out std_logic_vector(31 downto 0);
         ack   : out std_logic;
         irq   : out std_logic;
+        -- the hardware consumer's side (HW_CHANS)
+        hw_pkt   : out std_logic;
+        hw_hdr   : out std_logic_vector(31 downto 0);
+        hw_raddr : in  std_logic_vector(7 downto 0) := (others => '0');
+        hw_q     : out std_logic_vector(31 downto 0);
+        hw_free  : in  std_logic := '0';
         -- engine side (bce = the engine's ce_r; bclk = cclk unless ASYNC)
         bclk  : in  std_logic;
         bce   : in  std_logic;
@@ -150,6 +164,8 @@ architecture rtl of kbus_regs is
     signal cancel_lvl : std_logic := '0';                  -- unbuffered transmit only
     signal twp     : unsigned(TXAW - 1 downto 0) := (others => '0');
     signal rrp     : unsigned(RXAW - 1 downto 0) := (others => '0');
+    signal rr_addr : unsigned(RXAW - 1 downto 0);            -- the buffer's read address: the CPU's or the consumer's
+    signal hw_pkt_r, is_hw : std_logic := '0';
     signal rdc     : integer range 0 to 3 := 0;
 
     signal cyc, want_hdr, want_pay, want_pop, size_ok : std_logic;
@@ -225,6 +241,13 @@ begin
     ack   <= ack_r;
     dat_o <= dat_r;
     irq   <= (ie_tx and tx_done_f) or (ie_rx and rx_pkt) or (ie_knock and knock_f);
+    -- the hardware-served channels: the waiting packet's header says where it goes
+    is_hw  <= '1' when RXBUF and rxb_hdr(15 downto 12) = "0000"
+                       and HW_CHANS(to_integer(unsigned(rxb_hdr(11 downto 8)))) = '1' else '0';
+    hw_pkt <= hw_pkt_r;
+    hw_hdr <= rxb_hdr;
+    hw_q   <= rram_q;
+    rr_addr <= resize(unsigned(hw_raddr), RXAW) when hw_pkt_r = '1' else rrp;
 
     cpu : process (cclk)
         variable ev : std_logic_vector(5 downto 0);
@@ -238,6 +261,7 @@ begin
                 tx_busy <= '0'; tx_done_f <= '0'; tx_kicked <= '0'; tx_left <= (others => '0');
                 abt_why <= (others => '0'); abt_left <= (others => '0'); abt_n <= (others => '0');
                 rx_pkt <= '0'; rx_done_f <= '0'; rx_ok_f <= '0'; rx_left <= (others => '0');
+                hw_pkt_r <= '0';
                 knock_f <= '0'; misuse <= '0'; kmap <= (others => '0');
                 c_crc <= (others => '0'); c_abort <= (others => '0');
                 c_txfail <= (others => '0'); c_over <= (others => '0');
@@ -263,9 +287,16 @@ begin
                     if tx_res_b /= TXR_OK then c_txfail <= bump(c_txfail); end if;
                 end if;
                 if RXBUF and ev(5) = '1' then                   -- a whole good packet is waiting
-                    rx_pkt <= '1'; rx_done_f <= '1'; rx_ok_f <= '1';
-                    rx_left <= unsigned(rxb_hdr(23 downto 16));
-                    rrp <= (others => '0');
+                    if is_hw = '1' then
+                        hw_pkt_r <= '1';                        -- ... for the hardware consumer
+                    else
+                        rx_pkt <= '1'; rx_done_f <= '1'; rx_ok_f <= '1';
+                        rx_left <= unsigned(rxb_hdr(23 downto 16));
+                        rrp <= (others => '0');
+                    end if;
+                end if;
+                if RXBUF and hw_free = '1' and hw_pkt_r = '1' then   -- the consumer is done with it
+                    hw_pkt_r <= '0'; free_t <= not free_t;
                 end if;
 
                 -- ---------------------------------------------- unbuffered: the engine directly
@@ -582,7 +613,7 @@ begin
         rram : entity work.kbus_dpram
             generic map (AW => RXAW, RD_LAT => RD_LAT)
             port map (wclk => bclk, we => rram_we, waddr => wp, wdata => rx_data,
-                      rclk => cclk, raddr => rrp, rdata => rram_q);
+                      rclk => cclk, raddr => rr_addr, rdata => rram_q);
 
         process (bclk)
         begin

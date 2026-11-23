@@ -21,10 +21,11 @@ build() {   # $1 = rtl dir, $2 = workdir
          "$1"/kbus_bench_top.vhdl ../boards/ocb/bench_ocb.vhdl \
          kbus_tb_pkg.vhdl kbus_node_sim.vhdl tb_kbus.vhdl \
          kbus_cpu_sim.vhdl kbus_regnode_sim.vhdl tb_kbus_regs.vhdl tb_kbus_exer.vhdl \
-         tb_kbus_alive.vhdl tb_kbus_slotpair.vhdl &&
+         tb_kbus_alive.vhdl tb_kbus_slotpair.vhdl tb_kbus_hw.vhdl &&
     ghdl -e $STD --workdir="$2" tb_kbus && ghdl -e $STD --workdir="$2" tb_kbus_regs &&
     ghdl -e $STD --workdir="$2" tb_kbus_exer &&
-    ghdl -e $STD --workdir="$2" tb_kbus_alive && ghdl -e $STD --workdir="$2" tb_kbus_slotpair
+    ghdl -e $STD --workdir="$2" tb_kbus_alive && ghdl -e $STD --workdir="$2" tb_kbus_slotpair &&
+    ghdl -e $STD --workdir="$2" tb_kbus_hw
 }
 run() {     # $1 = workdir, rest = generics; returns 0 on PASS
     local w=$1; shift
@@ -74,6 +75,9 @@ expect PASS "slot pair, BCLK 10.7 MHz"                   "$OUT/good" none
 expect PASS "slot pair, BCLK 1.07 MHz"                   "$OUT/good" -gBCLK_DIV=10
 TB=tb_kbus_alive
 expect PASS "a card drives nothing without BCLK"         "$OUT/good" none
+echo "== hardware-served channels (GPU.md 7): a card's DMA path beside the CPU's"
+TB=tb_kbus_hw
+expect PASS "channels 2/4 on hw_pkt, channel 3 on RX_PKT"  "$OUT/good" none
 TB=tb_kbus
 if [ "${WAVE:-0}" = 1 ]; then
     ( cd "$OUT/good" && ghdl -r $STD --workdir=. tb_kbus --wave=kbus.ghw --stop-time=200ms >/dev/null 2>&1 )

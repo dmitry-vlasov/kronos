@@ -595,7 +595,13 @@ On the host (in `OneChipBook.vhdl` since 2026-09-19, behind the generic
   **hardware-served channels** below.
 
 **Channels.** 0–15 are served by the card's hardware with no CPU involved,
-16–255 are software queues.
+16–255 are software queues. *As built 2026-11-23:* `kbus_regs` has the generic
+`HW_CHANS` (bit i = channel i); a good packet on one of those channels never
+raises RX_PKT or interrupts but surfaces on `hw_pkt`/`hw_hdr`, is read out of
+the receive buffer through `hw_raddr`/`hw_q` and freed with `hw_free` (buffered
+receivers only; the host's mask is empty). The 20K serves channels 2 and 4 this
+way — its GPU's DMA path into the SDRAM (GPU.md 7). Software channels today:
+1 = IP (`kbusd`), 3 = GPU commands (`gpud`), 16.. = tests.
 
 | channel | served by | |
 |---|---|---|

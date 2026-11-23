@@ -97,6 +97,22 @@ entity sdram20k is
         ln_dat   : out std_logic_vector(31 downto 0);
         ln_vld   : out std_logic;
         ln_done  : out std_logic;
+        -- THE WRITE PORT (GPU.md 7, step 2d second half): a run of up to 128
+        -- consecutive words from wr_adr, one WRITE per clock while the producer
+        -- holds wr_vld (a clock without it is a NOP in the open row; 256 of them
+        -- in a row end the run early -- a refresh must not wait for a dead
+        -- producer). wr_ack pulses when the run starts; wr_rdy says "this edge
+        -- takes wr_dat" (valid and ready = one word written); wr_done pulses
+        -- after the last WRITE of the run, early or not. Served after the line
+        -- port, and by turns with a waiting CPU.
+        wr_req   : in  std_logic := '0';
+        wr_adr   : in  std_logic_vector(ADDR_BITS-1 downto 0) := (others => '0');
+        wr_len   : in  std_logic_vector(7 downto 0) := (others => '0');   -- words - 1 (0..127)
+        wr_dat   : in  std_logic_vector(31 downto 0) := (others => '0');
+        wr_vld   : in  std_logic := '0';
+        wr_ack   : out std_logic;
+        wr_rdy   : out std_logic;
+        wr_done  : out std_logic;
         -- device
         sd_cke   : out std_logic;
         sd_cs_n  : out std_logic;
@@ -150,7 +166,8 @@ architecture rtl of sdram20k is
     type state_t is (S_RESET, S_INIT_WAIT, S_INIT_PRE, S_INIT_REF, S_INIT_MRS,
                      S_IDLE, S_PRE, S_ACT, S_READ, S_GAP,
                      S_REF_PRE, S_REF,
-                     S_LN_ACT, S_LN_RUN, S_LN_END);
+                     S_LN_ACT, S_LN_RUN, S_LN_END,
+                     S_WR_ACT, S_WR_RUN);
     signal state : state_t := S_RESET;
 
     signal cmd     : std_logic_vector(3 downto 0) := CMD_NOP;
@@ -199,6 +216,14 @@ architecture rtl of sdram20k is
     signal ln_ack_r, ln_vld_r, ln_done_r : std_logic := '0';
     signal ln_dat_r : std_logic_vector(31 downto 0) := (others => '0');
 
+    -- the write port: the word being written, words left, the producer's
+    -- silence, and whose turn it is (the port went last: a waiting CPU first)
+    signal wr_cur  : unsigned(ADDR_BITS-1 downto 0) := (others => '0');
+    signal wr_left : unsigned(7 downto 0) := (others => '0');
+    signal wr_stall : integer range 0 to 255 := 0;
+    signal wr_turn : std_logic := '0';
+    signal wr_ack_r, wr_done_r : std_logic := '0';
+
 begin
     sd_cke   <= '1';
     sd_cs_n  <= cmd(3);
@@ -217,6 +242,9 @@ begin
     ln_vld   <= ln_vld_r;
     ln_done  <= ln_done_r;
     ln_dat   <= ln_dat_r;
+    wr_ack   <= wr_ack_r;
+    wr_done  <= wr_done_r;
+    wr_rdy   <= '1' when state = S_WR_RUN else '0';
     after_write <= C_WR + 1 when pre_wait <= C_WR + 1 else pre_wait;
     cap_mark  <= ln_issue when C_CAP = 1 else rp(C_CAP - 2);
     last_mark <= ln_lastw when C_CAP = 1 else lp(C_CAP - 2);
@@ -249,6 +277,7 @@ begin
 
             -- the line port's CAS pipeline runs whatever the state is
             ln_ack_r <= '0'; ln_vld_r <= '0'; ln_done_r <= '0';
+            wr_ack_r <= '0'; wr_done_r <= '0';
             rp <= rp(2 downto 0) & ln_issue;
             lp <= lp(2 downto 0) & ln_lastw;
             ln_issue <= '0'; ln_lastw <= '0';
@@ -325,7 +354,12 @@ begin
                             ln_cur <= unsigned(ln_adr); ln_left <= unsigned(ln_len);
                             ln_ack_r <= '1'; delay <= 0;
                             state <= S_LN_ACT;
+                        elsif wr_req = '1' and (wr_turn = '0' or wb_cyc = '0' or wb_stb = '0') then
+                            wr_cur <= unsigned(wr_adr); wr_left <= unsigned(wr_len);
+                            wr_ack_r <= '1'; delay <= 0; wr_stall <= 0; wr_turn <= '1';
+                            state <= S_WR_ACT;
                         elsif wb_cyc = '1' and wb_stb = '1' then
+                            wr_turn <= '0';
                             r_we <= wb_we; r_dat <= wb_dat_i;
                             r_row <= row; r_bank <= bank; r_col <= col;
                             st_req <= '1';
@@ -430,6 +464,50 @@ begin
 
                     when S_LN_END =>
                         if ln_done_r = '1' then state <= S_GAP; end if;
+
+                    -- ---- the write port ---------------------------------
+                    -- open the row of the word at wr_cur (as S_LN_ACT), then
+                    -- one WRITE per clock with the producer's word
+                    when S_WR_ACT =>
+                        row  := std_logic_vector(wr_cur(20 downto 10));
+                        bank := to_integer(wr_cur(9 downto 8));
+                        if delay > 0 then
+                            delay <= delay - 1;
+                        elsif row_open(bank) = '1' and open_row(bank) = row then
+                            state <= S_WR_RUN;
+                        elsif row_open(bank) = '1' then
+                            if pre_wait = 0 then
+                                cmd <= CMD_PRE; a_r <= (others => '0');
+                                ba_r <= std_logic_vector(to_unsigned(bank, 2));
+                                row_open(bank) <= '0'; delay <= C_RP - 1;
+                            end if;
+                        else
+                            cmd <= CMD_ACTIVE; a_r <= row;
+                            ba_r <= std_logic_vector(to_unsigned(bank, 2));
+                            row_open(bank) <= '1'; open_row(bank) <= row;
+                            pre_wait <= C_RAS; delay <= C_RCD - 1;
+                        end if;
+
+                    when S_WR_RUN =>
+                        if wr_vld = '1' then
+                            cmd  <= CMD_WRITE;
+                            a_r  <= "000" & std_logic_vector(wr_cur(7 downto 0));
+                            ba_r <= std_logic_vector(wr_cur(9 downto 8));
+                            dq_out <= wr_dat; dq_oe <= '1';
+                            pre_wait <= after_write;
+                            wr_stall <= 0;
+                            wr_cur <= wr_cur + 1;
+                            wr_left <= wr_left - 1;
+                            if wr_left = 0 then
+                                wr_done_r <= '1'; state <= S_GAP;
+                            elsif wr_cur(7 downto 0) = x"FF" then
+                                state <= S_WR_ACT;      -- the next word is in the next bank
+                            end if;
+                        elsif wr_stall = 255 then
+                            wr_done_r <= '1'; state <= S_GAP;   -- a silent producer: give up the run
+                        else
+                            wr_stall <= wr_stall + 1;
+                        end if;
 
                     -- ---- auto-refresh: close every bank, then REFRESH ---
                     when S_REF_PRE =>

@@ -10,7 +10,10 @@
 # may go into its flash (ROADMAP direction 4, rule for every card bitstream).
 # This one is; it has been in the flash since 2026-10-25, since 2026-11-22
 # with the video return path's console inside (WITH_VIDEO, vm/vhdl/gpu/card),
-# and since 2026-11-23 with the framebuffer scanout (vid_scan, GPU.md 12 2d).
+# and since 2026-11-23 with the framebuffer scanout (vid_scan, GPU.md 12 2d)
+# and the bus DMA path (gpu_dma, HW_CHANS channels 2/4, GPU.md 7).
+# --flash writes and verifies but does NOT restart a running module: reload
+# from the flash with `openFPGALoader -b tangnano20k -r` (console port closed).
 #
 # The cache is regenerated first (RAM_TOP_BLK 27 = the top level's default since
 # step 2d: the SDRAM above 1B0000h is the GPU's, GPU.md 5),

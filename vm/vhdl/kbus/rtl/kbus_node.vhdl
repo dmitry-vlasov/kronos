@@ -32,7 +32,8 @@ entity kbus_node is
         CNT_W     : natural range 1 to 8 := 8;
         KNOCK_MAP : boolean := true;
         KNOCK_INFO : boolean := true;
-        T_PKT     : natural := 32768);
+        T_PKT     : natural := 32768;
+        HW_CHANS  : std_logic_vector(15 downto 0) := (others => '0'));  -- kbus_regs: channels served by hardware
     port (
         -- CPU
         cclk  : in  std_logic;
@@ -45,6 +46,12 @@ entity kbus_node is
         dat_o : out std_logic_vector(31 downto 0);
         ack   : out std_logic;
         irq   : out std_logic;
+        -- the hardware consumer of HW_CHANS packets (kbus_regs)
+        hw_pkt   : out std_logic;
+        hw_hdr   : out std_logic_vector(31 downto 0);
+        hw_raddr : in  std_logic_vector(7 downto 0) := (others => '0');
+        hw_q     : out std_logic_vector(31 downto 0);
+        hw_free  : in  std_logic := '0';
         -- bus clock
         bclk_i : in  std_logic := '0';                   -- card: BCLK from the pin
         bclk_o : out std_logic;                          -- SYNC2X: BCLK to the pin
@@ -138,10 +145,12 @@ begin
         generic map (NODE_ID => NODE_ID, MASTER => MASTER,
                      TX_BUF_AW => TX_BUF_AW, RX_BUF_AW => RX_BUF_AW,
                      ASYNC => not SYNC2X, RD_LAT => RD_LAT, TX_TRIES => TX_TRIES,
-                     CNT_W => CNT_W, KNOCK_MAP => KNOCK_MAP, KNOCK_INFO => KNOCK_INFO)
+                     CNT_W => CNT_W, KNOCK_MAP => KNOCK_MAP, KNOCK_INFO => KNOCK_INFO,
+                     HW_CHANS => HW_CHANS)
         port map (
             cclk => cclk, crst => crst, stb => stb, we => we, win => win, adr => adr,
             dat_i => dat_i, dat_o => dat_o, ack => ack, irq => irq,
+            hw_pkt => hw_pkt, hw_hdr => hw_hdr, hw_raddr => hw_raddr, hw_q => hw_q, hw_free => hw_free,
             bclk => eclk, bce => bce, brst => brst,
             tx_valid => tx_valid, tx_data => tx_data, tx_ready => tx_ready,
             tx_cancel => tx_cancel, tx_idle => tx_idle,

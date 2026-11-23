@@ -156,6 +156,23 @@ architecture Behaviour of TangNano20K is
     signal ln_adr : std_logic_vector(ADDR_BITS-1 downto 0);
     signal ln_len : std_logic_vector(7 downto 0);
     signal ln_dat : std_logic_vector(31 downto 0);
+    -- the node's DMA path into the GPU's memory (GPU.md 7, step 2d second half):
+    -- the hardware-served packet out of kbus_regs, the SDRAM's write port, and
+    -- the engine's registers at 0Ch-0Fh of the GPU block
+    signal hw_pkt, hw_free : std_logic;
+    signal hw_hdr, hw_q : std_logic_vector(31 downto 0);
+    signal hw_raddr : std_logic_vector(7 downto 0);
+    signal wr_req, wr_vld, wr_ack, wr_rdy, wr_done : std_logic;
+    signal wr_adr : std_logic_vector(ADDR_BITS-1 downto 0);
+    signal wr_len : std_logic_vector(7 downto 0);
+    signal wr_dat : std_logic_vector(31 downto 0);
+    signal sel_dma, scan_stb, gdma_stb : std_logic;
+    signal scan_rdata, dma_rdata : std_logic_vector(31 downto 0);
+    function hw_mask(v : boolean) return std_logic_vector is
+    begin
+        if v then return x"0014"; else return x"0000"; end if;      -- channels 2 and 4 served by hardware
+    end function;
+    constant KBUS_HW : std_logic_vector(15 downto 0) := hw_mask(WITH_VIDEO);
     signal con_hs, con_vs : std_logic;
     signal con_vd : std_logic_vector(7 downto 0);
 
@@ -289,18 +306,33 @@ begin
         scan : entity work.vid_scan
             generic map (ADDR_BITS => ADDR_BITS)
             port map (clk => clk, reset => reset,
-                      reg_adr => cpu_adr(5 downto 0), reg_dat_i => cpu_dat_o, reg_dat_o => gpu_rdata,
-                      reg_stb => gpu_stb, reg_we => cpu_we, irq => gpu_irq, win_open => gpu_win,
+                      reg_adr => cpu_adr(5 downto 0), reg_dat_i => cpu_dat_o, reg_dat_o => scan_rdata,
+                      reg_stb => scan_stb, reg_we => cpu_we, irq => gpu_irq, win_open => gpu_win,
                       ln_req => ln_req, ln_adr => ln_adr, ln_len => ln_len, ln_ack => ln_ack,
                       ln_dat => ln_dat, ln_vld => ln_vld, ln_done => ln_done,
                       pclk => vclk, prst => vrst_s(3), con_hs => con_hs, con_vs => con_vs, con_vd => con_vd,
                       hs => vid_hs, vs => vid_vs, vd => vid_vd);
         pa_en <= '0';
+        -- the node's DMA path: bus channels 2 and 4 straight into the GPU's memory
+        sel_dma   <= '1' when cpu_adr(5 downto 2) = "0011" else '0';     -- 0Ch-0Fh of the block
+        scan_stb  <= gpu_stb and not sel_dma;
+        gdma_stb  <= gpu_stb and sel_dma;
+        gpu_rdata <= dma_rdata when sel_dma = '1' else scan_rdata;
+        dma : entity work.gpu_dma
+            generic map (ADDR_BITS => ADDR_BITS, RD_LAT => 1)
+            port map (clk => clk, reset => kb_rst,
+                      reg_adr => cpu_adr(1 downto 0), reg_dat_i => cpu_dat_o, reg_dat_o => dma_rdata,
+                      reg_stb => gdma_stb, reg_we => cpu_we,
+                      hw_pkt => hw_pkt, hw_hdr => hw_hdr, hw_raddr => hw_raddr, hw_q => hw_q, hw_free => hw_free,
+                      wr_req => wr_req, wr_adr => wr_adr, wr_len => wr_len, wr_dat => wr_dat, wr_vld => wr_vld,
+                      wr_ack => wr_ack, wr_rdy => wr_rdy, wr_done => wr_done);
     end generate;
     g_no_video : if not WITH_VIDEO generate
         vid_pclk <= '0'; vid_hs <= '1'; vid_vs <= '1'; vid_vd <= (others => '0'); pa_en <= '0';
         gpu_rdata <= (others => '0'); gpu_irq <= '0'; gpu_win <= '0';
         ln_req <= '0'; ln_adr <= (others => '0'); ln_len <= (others => '0');
+        wr_req <= '0'; wr_vld <= '0'; wr_adr <= (others => '0'); wr_len <= (others => '0'); wr_dat <= (others => '0');
+        hw_raddr <= (others => '0'); hw_free <= '0';
     end generate;
 
     -- Power-on reset, held until the PLL has locked and 255 clocks more. There
@@ -467,6 +499,8 @@ begin
             stat_req => open, stat_hit => open,
             ln_req => ln_req, ln_adr => ln_adr, ln_len => ln_len, ln_ack => ln_ack,
             ln_dat => ln_dat, ln_vld => ln_vld, ln_done => ln_done,
+            wr_req => wr_req, wr_adr => wr_adr, wr_len => wr_len, wr_dat => wr_dat, wr_vld => wr_vld,
+            wr_ack => wr_ack, wr_rdy => wr_rdy, wr_done => wr_done,
             sd_cke => O_sdram_cke, sd_cs_n => O_sdram_cs_n,
             sd_ras_n => O_sdram_ras_n, sd_cas_n => O_sdram_cas_n,
             sd_we_n => O_sdram_wen_n, sd_dqm => O_sdram_dqm,
@@ -516,11 +550,12 @@ begin
         node : entity work.kbus_node
             generic map (NODE_ID => KBUS_NODE, SYNC2X => false, MASTER => false,
                          N_NODES => 4, TX_BUF_AW => KBUS_TX_AW, RX_BUF_AW => KBUS_RX_AW,
-                         RD_LAT => 1, T_PKT => 0)
+                         RD_LAT => 1, T_PKT => 0, HW_CHANS => KBUS_HW)
             port map (
                 cclk => clk, crst => kb_rst, stb => kbus_stb, we => cpu_we,
                 win => sel_kwin, adr => cpu_adr(3 downto 0), dat_i => cpu_dat_o,
                 dat_o => kb_rdata, ack => kb_ack, irq => kb_irq,
+                hw_pkt => hw_pkt, hw_hdr => hw_hdr, hw_raddr => hw_raddr, hw_q => hw_q, hw_free => hw_free,
                 bclk_i => kb_bclk_x, bclk_o => open, ce_r_o => open,
                 bd_i => kb_bd_x, bd_o => kb_bd_o, own_oe => kb_own,
                 frame_i => kb_frame_x, frame_o => kb_frame_o,
@@ -552,6 +587,7 @@ begin
     g_no_kbus : if not WITH_KBUS generate
         kbus_stb <= '0'; kbus_ack <= '0'; kbus_irq <= '0';
         kbus_rdata <= (others => '0');
+        kb_rst <= reset; hw_pkt <= '0'; hw_hdr <= (others => '0'); hw_q <= (others => '0');
         bd <= (others => 'Z'); frame_n <= 'Z'; vld_n <= 'Z'; rdy_n <= 'Z';
         req_n <= 'Z';
     end generate;

@@ -1391,6 +1391,36 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   pushed with pushcod.sh to the 20K's /usr1/c2). **Next: the second half —
   `gpud` + channels 2/3, the node's DMA, the blitter and text drawer, the
   host's VIRQ; then dhrystone with the scanout live.**
+- 2026-11-23 (later) — **2d second half, software stage DONE: the host fills
+  the 20K's screen over the bus.** `gpud` (20K, channels 2 memory-write and 3
+  commands through kbusd's devices) + `gpush` (host): STATUS round trip, MODE,
+  FLIP, FILL, COPY, and pictures pushed as 254-word packets. 10 DOOM frames =
+  630 packets in 50 GPU frames: **83 ms a frame, 12 fps, 0 failed writes**;
+  gpud's software fill 1.07 M words/s. Both stacks cost ~1.3 ms a packet
+  against 80 us of bus time: the node's DMA path is next (GPU.md 7). The
+  20K's /usr1/rc.@ did not start kbusd on this card (started by hand).
+- 2026-11-23 (night) — **the node's DMA path built and proven in GHDL**:
+  `kbus_regs` HW_CHANS (hardware-served channels surface on hw_pkt, never on
+  RX_PKT), `sdram20k` write port (128-word runs, by turns with the CPU, silence
+  guard), `gpu_dma` (channel 2 addressed, channel 4 stream at DMA_ADR, SEQ
+  duplicate filter, range check, prefetch FIFO), registers 10Ch-10Eh; benches
+  `gpu/card/run_dma_sim.sh` and `kbus/sim/tb_kbus_hw` (in run_kbus.sh), the
+  scan bench, the SDRAM checks and the boot sim all pass. **ON SILICON the same
+  night (SRAM load): 100 streamed DOOM frames = 6400 packets, 1.6 M words, 0
+  dropped, 36 ms a frame = 28 fps, 1.7 MB/s, the 20K's CPU out of the loop**;
+  a SETADR-through-gpud race showed up (12 dropped, 9 misplaced) and was
+  closed by the hardware SETADR (an address-only channel-2 packet). The
+  remaining time is the host's: ~0.5 ms per packet in kbusd + ~1.3 ms per BIO
+  call, against 80 us of bus time (111 refusals in 9491 packets: not the
+  receiver); `gpush doom chunk=` gives the host's model: 0.2 ms a packet +
+  4.4 us a WORD — the host moves words slowly, so the next step for the bus
+  rate is on the host (kbusd single copy, then the buffered transmitter of
+  GPU.md decision 7). **In the module's flash since 2026-11-23 (late)**:
+  written and verified, then reloaded from the flash (`openFPGALoader -r`,
+  console port closed — `-f` alone leaves the running SRAM image in place),
+  boots to login, `gpush status` and `stream` work on the flashed image (36 ms
+  a frame, 0 dropped); backup `~/dev/kronos-backups/2026-11-23-gpu-dma/`.
+  The 20K's rc still has to be started by hand on this card (`kbusd`, `gpud`).
 
 **Brief for the GPU session (step 2, written 2026-10-26 for a fresh
 `/direction 4`).** Read BUS.md §9a (the design: all video made in the 20K,
