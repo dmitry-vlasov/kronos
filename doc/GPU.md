@@ -577,7 +577,7 @@ lines, then the probe pair (step 2b).
   in ("Loaded OK"). The host boot sim (`tb_onechip`, TURBO, ghdl-llvm) does
   not reach the booter's output within 1.2 s for the committed design
   either — a pre-existing property of that bench, not investigated.
-- **2d — the framebuffer**: scanout engine (full-resolution and DOOM modes),
+- **2d — the framebuffer — COMPLETE 2026-11-23**: scanout engine (full-resolution and DOOM modes),
   `FB_*`, `STATUS`, vblank interrupt; `gpud` + channel 2/3 messages in
   software; then the memory-write DMA in the node; the blitter and the text
   drawer. Proof: a host program fills the screen over the bus; a 20K program
@@ -618,7 +618,13 @@ lines, then the probe pair (step 2b).
   since 2026-11-23**; **the host's `VIRQ` — DONE ON SILICON 2026-11-23
   night (section 9 as built: a fifth CPU interrupt line, trap 14h; 600
   interrupts for 600 frames, all inside the sync pulse; in the host's
-  EPCS)**; then the 20K's dhrystone with the scanout live.
+  EPCS)**; **the 20K's dhrystone with the scanout live (2026-11-23, late
+  night): text mode 22,935 / 23,041 / 22,935; the 1024x768 scanout live
+  22,831 / 22,831 / 22,727 (-0.5 to -0.9 %, the line port's 42 % of the
+  SDRAM costs the cached CPU under 1 %); DOOM mode 22,935 x3; DOOM mode with
+  the host streaming 600 frames into the same SDRAM over the DMA path 22,935
+  / 22,831 — the scanout and the DMA together cost the CPU under 1 %.** With
+  that, step 2d is complete.
 - **2e — audio**: one voice playing an uploaded sine from the laptop's
   speakers, then 8 voices and the stream FIFO. Proof: by ear, and the
   sigma-delta pad on a scope.

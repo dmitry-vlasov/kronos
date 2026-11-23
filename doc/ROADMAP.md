@@ -851,8 +851,14 @@ with a bus interface and a specialised peripheral. **The 9K is off the
 carrier** (user, 2026-10-26: two modules do not fit the bay); it stays a
 bench board. **The design is `doc/GPU.md`** (written 2026-10-26).
 
-**Where we are (2026-11-22).** **Step 2c is done: the OS console reaches the
-panel through the card** (`vid_console` in the 20K's flash, `video_in` in the
+**Where we are (2026-11-23).** **Step 2d is COMPLETE: the 20K scans
+framebuffers to the panel, the host streams frames into them through the bus
+node's DMA path (28 fps, host-bound), the blitter fills / copies / scrolls and
+draws the console font (a full-screen fill 11.9 ms, a console scroll 1.4
+frames, 6912 glyphs in 9 frames), the host takes the card's vblank as
+interrupt line 4, and the 20K keeps 22.8-22.9K dhrystones with the scanout and
+the DMA live — all in the two flashes.** Before that, 2c: **the OS console
+reaches the panel through the card** (`vid_console` in the 20K's flash, `video_in` in the
 host's; cold start proven; 20 M4Ks free on the host). Before that: **the 20K
 is a second Excelsior machine on the bus, booting from its own flash with the
 host**: the write-back cache
@@ -1494,8 +1500,17 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   for 600, all inside the ~125 us sync pulse, the hardware count equal,
   nothing pending; the bus and the card's commands work from the new
   image.** The previous image is in `~/dev/kronos-backups/2026-11-22-video-2c/`,
-  this one in `2026-11-23-host-virq/`. Step 2d now lacks only the 20K's
-  dhrystone with the scanout live.
+  this one in `2026-11-23-host-virq/`.
+- 2026-11-23 (late night) — **STEP 2d COMPLETE: the 20K's dhrystone with the
+  scanout live.** `dry` on the 20K: text mode 22,935 / 23,041 / 22,935; the
+  1024x768 framebuffer scanning 22,831 / 22,831 / 22,727 (-0.5 to -0.9 %:
+  the line port's 42 % of the SDRAM costs the cached CPU under 1 %); DOOM
+  mode 22,935 x3; DOOM mode while the host streamed 600 DOOM frames into
+  the same SDRAM over the DMA path (36 ms a frame, 0 dropped) 22,935 /
+  22,831. Tooling note: capturing both consoles with two `cat`s at once
+  dropped bytes from the 20K's; one capture at a time is clean. Next in
+  direction 4: step 2e (audio), the host's send path (kbusd single copy,
+  the buffered transmitter), the column/span drawer for DOOM (direction 6).
 
 **Brief for the GPU session (step 2, written 2026-10-26 for a fresh
 `/direction 4`).** Read BUS.md §9a (the design: all video made in the 20K,

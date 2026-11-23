@@ -1,6 +1,6 @@
 # vm/vhdl/gpu — the Kronos GPU and sound card on the Tang Nano 20K
 
-Design: `doc/GPU.md`. Status: `doc/ROADMAP.md` direction 4 (step 2). **Deployed 2026-11-23: the console, the framebuffer scanout AND the bus DMA path are in the module's flash** (steps 2a-2c done, 2d first half and the node's DMA path done; **the blitter proven on silicon and in the module's flash since 2026-11-23 evening; the text drawer proven on silicon and in the module's flash the same night**; next: the host's VIRQ, the 20K's dhrystone with the scanout live).
+Design: `doc/GPU.md`. Status: `doc/ROADMAP.md` direction 4 (step 2). **Deployed 2026-11-23: the console, the framebuffer scanout AND the bus DMA path are in the module's flash** (steps 2a-2c done, 2d first half and the node's DMA path done; **the blitter proven on silicon and in the module's flash since 2026-11-23 evening; the text drawer proven on silicon and in the module's flash the same night; the host's VIRQ in the host's EPCS; dhrystone with the scanout live 22.8K = step 2d COMPLETE 2026-11-23**; next: step 2e audio).
 
 | directory | what |
 |---|---|
