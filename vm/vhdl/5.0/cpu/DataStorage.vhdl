@@ -12,7 +12,8 @@ use work.uCmdBits.all;
 
 entity DataStorage is
     generic (
-        address_size : in integer := 32);
+        address_size : in integer := 32;
+        NINT         : positive := 4);              -- interrupt lines
     port (
         -- Wishbone interface
 	adr_o   : out std_logic_vector(address_size - 1 downto 0);
@@ -40,7 +41,7 @@ entity DataStorage is
         c_bus   : in std_logic_vector(7 downto 0);              -- R
         trap_mem: out std_logic;                                -- W
         trap_sh : out std_logic;                                -- W
-        int_en  : out std_logic_vector(3 downto 0);             -- W+1
+        int_en  : out std_logic_vector(NINT-1 downto 0);        -- W+1
         -- Instructions bus
         i_bus   : out std_logic_vector(7 downto 0);             
         i_read  : in std_logic;
@@ -272,7 +273,7 @@ begin
                     h_reg <= z_bus;
                 end if;
                 if z_sreg2 = '0' and z_addr2 = rg_m then
-                    int_en <= z_bus(19 downto 16);
+                    int_en <= z_bus(15 + NINT downto 16);
                 end if;
             end if;
             if x_sreg = '1' and x_addr = rg_io then

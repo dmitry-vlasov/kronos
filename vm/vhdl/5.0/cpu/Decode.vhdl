@@ -8,6 +8,8 @@ use work.uCmdBits.all;
 use work.Kronos_Types.all;
 
 entity Decode is
+    generic (
+        NINT    : positive := 4);                     -- interrupt lines (the OneChipBook uses 5)
     port (
 	i_bus	: in std_logic_vector(7 downto 0);
 	i_read	: out std_logic;
@@ -26,8 +28,8 @@ entity Decode is
         trap_stk: in std_logic;
         trap_mem: in std_logic;
         trap_sh : in std_logic;
-        int_en  : in std_logic_vector(3 downto 0);
-        int_rq  : in std_logic_vector(3 downto 0);
+        int_en  : in std_logic_vector(NINT-1 downto 0);
+        int_rq  : in std_logic_vector(NINT-1 downto 0);
         rs_mode : in std_logic_vector(1 downto 0);
 	clock   : in std_logic;
         stall   : in std_logic;
@@ -54,8 +56,8 @@ architecture Behavioral of Decode is
     signal en_rom      : std_logic;
     signal cmd_end_i   : std_logic;
     signal int_time_rs : std_logic;
-    signal int_ck      : std_logic_vector(3 downto 0);
-    signal int_vec     : std_logic_vector(1 downto 0);
+    signal int_ck      : std_logic_vector(NINT-1 downto 0);
+    signal int_vec     : std_logic_vector(2 downto 0);      -- lines 0..7 -> microcode 0x6E0 + 2*line
     signal int_act     : std_logic;
     signal idle0       : std_logic;
     signal idle1       : std_logic;
@@ -159,33 +161,28 @@ begin
     int_logic : process (clock) 
     begin
         if clock'event and clock = '1' then
-            int_ck(3) <= int_rq(3);
-            int_ck(2) <= int_rq(2);
+            -- every line is sampled each clock (level); line 1, the timer, is
+            -- latched until its vector is taken (it wants a pulse)
+            for i in 0 to NINT-1 loop
+                if i /= 1 then int_ck(i) <= int_rq(i); end if;
+            end loop;
             if int_rq(1) = '1' then
                 int_ck(1) <= '1';
             elsif int_time_rs = '1' and stall = '0' then
                 int_ck(1) <= '0';
             end if;
-            int_ck(0) <= int_rq(0);
             if stall = '0' then
                 idle1 <= idle0;
             end if;
             if stall = '0' or idle1 = '1' then
-                if int_ck(3) = '1' and int_en(3) = '1' then
-                    int_vec <= "11";
-                    int_act <= '1';
-                elsif int_ck(2) = '1' and int_en(2) = '1' then
-                    int_vec <= "10";
-                    int_act <= '1';
-                elsif int_ck(1) = '1' and int_en(1) = '1' then
-                    int_vec <= "01";
-                    int_act <= '1';
-                elsif int_ck(0) = '1' and int_en(0) = '1' then
-                    int_vec <= "00";
-                    int_act <= '1';
-                else
-                    int_act <= '0';
-                end if;
+                -- the highest enabled line that is up wins (the last assignment)
+                int_act <= '0';
+                for i in 0 to NINT-1 loop
+                    if int_ck(i) = '1' and int_en(i) = '1' then
+                        int_vec <= conv_std_logic_vector(i, 3);
+                        int_act <= '1';
+                    end if;
+                end loop;
             end if;
         end if;        
     end process int_logic;
@@ -212,8 +209,8 @@ begin
                 u_adr <= stack(stk_size - 1);
             elsif int_act = '1' then
                 jump_done := true;
-                jump_time := int_vec = "01";
-                u_adr <= "11011100" & int_vec & "0";
+                jump_time := int_vec = "001";
+                u_adr <= "1101110" & int_vec & "0";
             else
                 jump_done := true;
                 jump_ibus := true;

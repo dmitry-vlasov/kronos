@@ -1,4 +1,5 @@
--- video_in -- the OneChipBook's end of the video return path (GPU.md 9, step 2c).
+-- video_in -- the OneChipBook's end of the video return path (GPU.md 9, step 2c),
+-- and the host's vblank interrupt VIRQ (step 2d, 2026-11-24).
 --
 -- The card sends palette INDEXES with its own pixel clock, centre-aligned
 -- (GPU.md 3). Here: PCLK clocks the input registers for HS, VS, VD[7:0]; a
@@ -17,7 +18,11 @@
 --                 then PAL_ADDR increments (so 256 writes fill it)
 --   2  VSTATUS    read: bit 0 card present, bit 1 in vertical blanking,
 --                 bits 15..8 frame counter (the card's VS edges), bit 16 = 1 (this block exists)
---   3  reserved (reads 0)
+--   3  VIRQ       the vblank interrupt (CPU line 4 = trap 14h on the OneChipBook):
+--                 write: bit 0 enable, bit 1 acknowledge (clears pending), bit 2 clear
+--                 the counter; read: bit 0 enabled, bit 1 pending, bits 31..16 the
+--                 interrupts raised. irq = enabled and pending (level), so the OS
+--                 never sees the line unless software asked for it.
 -- Power-on palette: RGB332 (index = rrrgggbb expanded), which makes the
 -- console's 0xFF/0x00 white on black with no software at all.
 library ieee;
@@ -49,7 +54,8 @@ entity video_in is
         vsync     : out std_logic;
         r, g, b   : out std_logic_vector(5 downto 0);
         present   : out std_logic;                        -- system clock domain
-        vblank    : out std_logic);                       -- one clk pulse per card frame
+        vblank    : out std_logic;                        -- one clk pulse per card frame
+        irq       : out std_logic);                       -- VIRQ: enabled and pending
 end video_in;
 
 architecture rtl of video_in is
@@ -85,6 +91,8 @@ architecture rtl of video_in is
     constant PRESENT_MAX : integer := CLK_HZ / 1000 * PRESENT_MS;
     signal absent_cnt : integer range 0 to PRESENT_MAX := PRESENT_MAX;
     signal present_i : std_logic := '0';
+    signal virq_en, virq_pend : std_logic := '0';
+    signal virq_cnt : unsigned(15 downto 0) := (others => '0');
     -- ------------------------------------------------------------ fallback (fclk)
     signal fx : integer range 0 to 1343 := 0;
     signal fy : integer range 0 to 805 := 0;
@@ -124,30 +132,39 @@ begin
             if reset = '1' then
                 pal_addr <= (others => '0'); frames <= (others => '0');
                 absent_cnt <= PRESENT_MAX; present_i <= '0';
+                virq_en <= '0'; virq_pend <= '0'; virq_cnt <= (others => '0');
             else
-                if tog_s(2) /= tog_s(1) then                  -- a card frame went by
-                    frames <= frames + 1; vblank <= '1';
-                    absent_cnt <= 0; present_i <= '1';
-                elsif absent_cnt /= PRESENT_MAX then
-                    absent_cnt <= absent_cnt + 1;
-                else
-                    present_i <= '0';
-                end if;
                 if reg_stb = '1' and reg_we = '1' then
                     case reg_adr is
                         when "00" => pal_addr <= unsigned(reg_dat_i(7 downto 0));
                         when "01" => pal_we <= '1'; pal_wa <= pal_addr; pal_wd <= reg_dat_i(17 downto 0);
                                      pal_addr <= pal_addr + 1;
+                        when "11" => virq_en <= reg_dat_i(0);
+                                     if reg_dat_i(1) = '1' or reg_dat_i(0) = '0' then virq_pend <= '0'; end if;
+                                     if reg_dat_i(2) = '1' then virq_cnt <= (others => '0'); end if;
                         when others => null;
                     end case;
+                end if;
+                if tog_s(2) /= tog_s(1) then                  -- a card frame went by
+                    frames <= frames + 1; vblank <= '1';
+                    absent_cnt <= 0; present_i <= '1';
+                    if virq_en = '1' then                     -- after the acknowledge above: a frame is never lost
+                        virq_pend <= '1'; virq_cnt <= virq_cnt + 1;
+                    end if;
+                elsif absent_cnt /= PRESENT_MAX then
+                    absent_cnt <= absent_cnt + 1;
+                else
+                    present_i <= '0';
                 end if;
             end if;
         end if;
     end process;
     reg_dat_o <= x"000000" & std_logic_vector(pal_addr) when reg_adr = "00" else
                  x"0001" & std_logic_vector(frames) & "000000" & (not vs_s(1)) & present_i when reg_adr = "10" else
+                 std_logic_vector(virq_cnt) & x"000" & "00" & virq_pend & virq_en when reg_adr = "11" else
                  (others => '0');
     present <= present_i;
+    irq <= virq_en and virq_pend;
 
     -- ---------------------------------------------- fallback raster (fclk)
     -- the same 1344 x 806 totals; a dim set of eight colour bars with a white

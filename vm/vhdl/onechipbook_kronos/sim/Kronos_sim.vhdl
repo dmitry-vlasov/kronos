@@ -14,13 +14,14 @@ use work.Kronos_Types.all;
 
 entity Kronos is
         generic (
-            address_size : in integer := 32);
+            address_size : in integer := 32;
+            NINT         : positive := 4);         -- interrupt lines
         port (
             rs_mode  : in std_logic_vector(1 downto 0);
             halt     : in std_logic;
 	    halted   : out std_logic;
             idle     : out std_logic;
-            ireq     : in std_logic_vector(3 downto 0);
+            ireq     : in std_logic_vector(NINT-1 downto 0);
             -- Wishbone master interface
             clk_i    : in std_logic;
 	    rst_i    : in std_logic;
@@ -76,7 +77,7 @@ architecture Behaviour of Kronos is
     signal stk      : std_logic_vector(4 downto 0);
     signal stk_e    : std_logic_vector(4 downto 0);
     signal stk_w    : std_logic_vector(4 downto 0);
-    signal int_en   : std_logic_vector(3 downto 0);
+    signal int_en   : std_logic_vector(NINT-1 downto 0);
     signal x_sreg   : std_logic;
     signal y_sreg   : std_logic;
     signal z_sreg   : std_logic;
@@ -143,7 +144,7 @@ begin
 
     cache : entity work.DataStorage
         generic map(
-            address_size => address_size)
+            address_size => address_size, NINT => NINT)
     	port map (
 	    adr_o   => adr_o,
 	    dat_i   => dat_i,
@@ -183,7 +184,7 @@ begin
 	    clock   => clock,
 	    reset   => reset);
 
-    command_decoder : entity work.Decode
+    command_decoder : entity work.Decode generic map (NINT => NINT)
     	port map (
 	    i_bus   => i_bus,
 	    i_read  => i_read,

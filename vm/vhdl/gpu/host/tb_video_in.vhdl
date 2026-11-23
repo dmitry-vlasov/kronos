@@ -29,7 +29,7 @@ architecture sim of tb_video_in is
     signal reg_adr : std_logic_vector(1 downto 0) := "00";
     signal reg_dat_i, reg_dat_o : std_logic_vector(31 downto 0) := (others => '0');
     signal reg_stb, reg_we : std_logic := '0';
-    signal hsync, vsync, present, vblank : std_logic;
+    signal hsync, vsync, present, vblank, vid_irq : std_logic;
     signal r, g, b : std_logic_vector(5 downto 0);
     signal fails : integer := 0;
     signal finished : boolean := false;
@@ -64,7 +64,7 @@ begin
         generic map (CLK_HZ => 21477270, PRESENT_MS => 40)
         port map (clk => clk, reset => reset, pclk => pclk_h, hs_i => hs_h, vs_i => vs_h, vd_i => vd_h, fclk => fclk,
                   reg_adr => reg_adr, reg_dat_i => reg_dat_i, reg_dat_o => reg_dat_o, reg_stb => reg_stb, reg_we => reg_we,
-                  hsync => hsync, vsync => vsync, r => r, g => g, b => b, present => present, vblank => vblank);
+                  hsync => hsync, vsync => vsync, r => r, g => g, b => b, present => present, vblank => vblank, irq => vid_irq);
 
     main : process
         variable hs_p, vs_p : std_logic := '1';
@@ -112,6 +112,28 @@ begin
         reg_adr <= "10"; wait for 2 * CLK_T;
         fr1 := to_integer(unsigned(reg_dat_o(15 downto 8)));
         check(((fr1 - fr0) mod 256) >= 1 and ((fr1 - fr0) mod 256) <= 3, "VSTATUS frame counter advanced by " & integer'image((fr1 - fr0) mod 256));
+        -- VIRQ: off at power-on; enabled, the next frame raises it; acknowledged, it
+        -- drops until the next frame; disabled, it drops and stays down
+        reg_adr <= "11"; wait for 2 * CLK_T;
+        check(reg_dat_o(1 downto 0) = "00" and vid_irq = '0', "VIRQ off at power-on, the line down");
+        wr(reg_adr, reg_dat_i, reg_stb, reg_we, 3, 1 + 4);          -- enable, clear the count
+        wait until vblank = '1'; wait for 3 * CLK_T;
+        reg_adr <= "11"; wait for 2 * CLK_T;
+        k := to_integer(unsigned(reg_dat_o(31 downto 16)));
+        check(reg_dat_o(1 downto 0) = "11" and vid_irq = '1' and k = 1, "VIRQ enabled: pending, the line up, count 1 after a frame (" & integer'image(k) & ")");
+        wr(reg_adr, reg_dat_i, reg_stb, reg_we, 3, 1 + 2);          -- acknowledge
+        wait for 4 * CLK_T;
+        reg_adr <= "11"; wait for 2 * CLK_T;
+        check(reg_dat_o(1 downto 0) = "01" and vid_irq = '0', "acknowledged: the line drops, still enabled");
+        wait until vblank = '1'; wait for 3 * CLK_T;
+        reg_adr <= "11"; wait for 2 * CLK_T;
+        check(reg_dat_o(1) = '1' and vid_irq = '1' and to_integer(unsigned(reg_dat_o(31 downto 16))) = 2, "the next frame raises it again, count 2");
+        wr(reg_adr, reg_dat_i, reg_stb, reg_we, 3, 0);              -- disable
+        wait for 4 * CLK_T;
+        check(vid_irq = '0', "disabled: the line drops at once");
+        wait until vblank = '1'; wait for 3 * CLK_T;
+        reg_adr <= "11"; wait for 2 * CLK_T;
+        check(reg_dat_o(1 downto 0) = "00" and vid_irq = '0' and to_integer(unsigned(reg_dat_o(31 downto 16))) = 2, "disabled: the next frame changes nothing");
         -- recolour index 255 to pure red through the registers
         wr(reg_adr, reg_dat_i, reg_stb, reg_we, 0, 255);
         wr(reg_adr, reg_dat_i, reg_stb, reg_we, 1, 63 * 4096);    -- rrrrrr = 63, g = b = 0

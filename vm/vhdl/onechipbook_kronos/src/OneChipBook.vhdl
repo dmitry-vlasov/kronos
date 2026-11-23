@@ -22,7 +22,8 @@ use ieee.std_logic_unsigned.all;
 --   0x030-0x035      RTC set (BCD): year, month, day, hour, minute, second
 --   0x036            write = commit those to the DS3231; read bit0 = busy
 --   0x040-0x043      video return path (../gpu/host/video_in.vhdl): PAL_ADDR, PAL_DATA,
---                    VSTATUS -- the palette for the GPU card's indexes, card presence
+--                    VSTATUS -- the palette for the GPU card's indexes, card presence;
+--                    VIRQ -- the card's vblank as CPU interrupt line 4 (trap 14h)
 --   0x0F0-0x0F3      SECOND UART (same DL11 layout) -- the ESP-01S link
 --   0x0F4            ESP RST: write bits 0-4 = which 2# DB9 lines to pull low (bit0 FPGA 14,
 --                    1 = 12, 2 = 13, 3 = 15, 4 = 16), bit 8 = hold (else a 20 ms pulse),
@@ -195,7 +196,7 @@ architecture Behaviour of OneChipBook is
 
     -- CPU
     signal cpu_halted, cpu_idle : std_logic;
-    signal cpu_ireq   : std_logic_vector(3 downto 0) := (others => '0');
+    signal cpu_ireq   : std_logic_vector(4 downto 0) := (others => '0');
     -- suspend-to-RAM (see suspend_ctrl); all constant '0' when SUSPEND_EN=false
     signal cpu_halt       : std_logic;
     signal sdc_suspend    : std_logic;
@@ -377,7 +378,7 @@ architecture Behaviour of OneChipBook is
     signal rbuf_seen  : std_logic := '0';              -- latched
     signal fclk       : std_logic;                     -- the host's own ~65 MHz video clock (fallback raster)
     signal vid_rdata  : std_logic_vector(31 downto 0);
-    signal sel_video, vid_stb : std_logic;
+    signal sel_video, vid_stb, vid_irq : std_logic;
     signal con_txd    : std_logic;                     -- the DL11's transmit line: DB9 and CON_TX
 
     -- "Loaded OK" console matcher: definitive proof the OS booted, since there is
@@ -512,7 +513,7 @@ begin
     cpu_reset  <= reset or not boot_done;
 
     cpu : entity work.Kronos
-        generic map (address_size => 23)
+        generic map (address_size => 23, NINT => 5)
         port map (rs_mode => "01", halt => cpu_halt, halted => cpu_halted, idle => cpu_idle,
             ireq => cpu_ireq, clk_i => clk, rst_i => cpu_reset,
             adr_o => cpu_adr, dat_i => cpu_dat_i, dat_o => cpu_dat_o,
@@ -533,6 +534,8 @@ begin
     --                                         0x10 to the Kronos-3 number this
     --                                         OS expects -- see src/Kronos.mkas)
     --   line 1 -> trap 0x01  timer           (already the right number)
+--   line 2 -> trap 0x12  the ESP link's receiver;  line 3 -> trap 0x13  the bus;
+--   line 4 -> trap 0x14  the video card's vblank (VIRQ, GPU.md 9)
     -- Line 1 is LATCHED in Decode and cleared on service, so it wants a pulse;
     -- line 0 is level and clears itself when the OS reads RBUF.
     -- Console OUTPUT (VM trap 0x0D) is deliberately not wired: transmit already
@@ -546,6 +549,10 @@ begin
     -- fast to poll from a task, so it gets one of the two spare CPU interrupts.
     cpu_ireq(2) <= esp_rx_irq;
     cpu_ireq(3) <= kbus_irq;          -- the interprocessor bus (trap 13h); '0' without it
+    -- The video card's vertical blanking, as a level from video_in's VIRQ register
+    -- (enabled and pending): line 4 -> trap 14h, the fifth line the OneChipBook
+    -- added to the core (NINT => 5; Decode's int4 entry was always there).
+    cpu_ireq(4) <= vid_irq;
 
     process (clk)
     begin
@@ -1085,7 +1092,7 @@ begin
                   reg_adr => cpu_adr(1 downto 0), reg_dat_i => cpu_dat_o, reg_dat_o => vid_rdata,
                   reg_stb => vid_stb, reg_we => cpu_we,
                   hsync => vga_hs_i, vsync => vga_vs_i, r => vga_r_i, g => vga_g_i, b => vga_b_i,
-                  present => open, vblank => open);
+                  present => open, vblank => open, irq => vid_irq);
 
     -- Screen off while asleep: blank the pixels AND drop hsync/vsync so the
     -- monitor loses signal and enters power-save (DPMS off). `sleeping` is in the

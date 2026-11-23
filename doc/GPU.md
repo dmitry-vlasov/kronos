@@ -431,6 +431,36 @@ moved to contact 21 (pin 156), BUS.md 4. GHDL: `host/tb_video_in.vhdl`
 (card console -> modelled slot -> video_in: raster, default palette, palette
 write, presence timeout, fallback).
 
+**As built, the host's vblank interrupt (2026-11-23, night), step 2d's last
+hardware item.** 0x043 `VIRQ`: write bit 0 enable, bit 1 acknowledge (clears
+pending), bit 2 clear the count; read bit 0 enabled, bit 1 pending, bits
+31..16 the interrupts raised. The line to the CPU is `enabled and pending`
+(a level), so the OS never sees it unless software asked; a frame arriving
+in the acknowledge's clock still sets pending (set after clear). It is **CPU
+interrupt line 4 = trap 14h**: the Kronos core (shared `5.0/cpu` Decode /
+Kronos, the OneChipBook's DataStorage; the 20K's forks and the GHDL copies
+re-synced) gained a generic `NINT` (default 4, the OneChipBook passes 5) —
+the priority encoder became a loop over the lines, `int_vec` three bits
+(microcode `0x6E0 + 2*line`, whose `int4..int7` entries were always there),
+and line 4 is enabled by M bit 0 like the other device lines. Build: Quartus
+11.0, 10,431 LEs (86 %, +40), timing closed (worst setup slack 2.74 ns).
+GHDL: `host/tb_video_in` (+6 checks: off at power-on, pending and the line
+after a frame, acknowledge, the next frame, disable), the OneChipBook model
+boots its loader with the five-line core, the 20K boot sim with the
+re-synced forks. Software: `vm/vhdl/gpu/kronos/vsync.m` (host) — an
+interrupt coroutine on vector 14h, installed as kbusd's on 13h, counts the
+interrupts over n frames and how many came inside the ~125 us sync pulse
+(a latency bound). **On silicon 2026-11-23 (night), in the host's EPCS:**
+after a cold start `vsync` counted **300 interrupts for 300 frames and 600
+for 600, every one inside the ~125 us sync pulse**, the hardware count equal,
+nothing pending afterwards; the bus, gpud's commands and the text drawer
+work from the new image as before. The host has no JTAG path (the Blaster is
+on the AS header): the EPCS was programmed with `quartus_pgm -m AS` (silicon
+ID 0x12) and the user power-cycled; two attempts that failed at the ID read
+were the ribbon being off the ASP header. Backup
+`~/dev/kronos-backups/2026-11-23-host-virq/`; the 2c image is in
+`2026-11-22-video-2c/`.
+
 ## 10. Pin plan v2 (implemented by the carrier PCB `hw/carrier20k/`, 2026-10-26; the paper check and the first board confirm)
 
 Replaces the 20K table of BUS.md 9a (stale: pad 48 carries `VLD#`, pads 52/53
@@ -585,8 +615,10 @@ lines, then the probe pair (step 2b).
   fourth operation, the console font, auto-advance) **and DONE ON SILICON
   the same night: a screen of 6912 glyphs in 9 frames, 59 k characters/s over
   the bus, the glyph pixels identical to the ROM's; in the module's flash
-  since 2026-11-23**; then the host's `VIRQ`; the 20K's dhrystone with
-  the scanout live.
+  since 2026-11-23**; **the host's `VIRQ` — DONE ON SILICON 2026-11-23
+  night (section 9 as built: a fifth CPU interrupt line, trap 14h; 600
+  interrupts for 600 frames, all inside the sync pulse; in the host's
+  EPCS)**; then the 20K's dhrystone with the scanout live.
 - **2e — audio**: one voice playing an uploaded sine from the laptop's
   speakers, then 8 voices and the stream FIFO. Proof: by ear, and the
   sigma-delta pad on a scope.

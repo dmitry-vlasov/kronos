@@ -1473,6 +1473,29 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   hand as before. The user's photos of `gpush type` and the glyph screen
   matched the expected rendering (backgrounds 0..7 cycling, the one-character
   shift per line, the pseudographic staircases, the Cyrillic range).
+- 2026-11-23 (night) — **the host's vblank interrupt DONE ON SILICON, in
+  the host's EPCS.** `video_in` gained 0x043 `VIRQ`
+  (enable / acknowledge / clear, pending, a count; the line = enabled and
+  pending); the Kronos core gained a generic `NINT` for its interrupt lines
+  (default 4; the OneChipBook passes 5 — line 4 = microcode `int4` = trap
+  14h, enabled by M bit 0 like the device lines; `5.0/cpu/Decode.vhdl`,
+  `Kronos.vhdl`, the OCB `DataStorage.vhdl`, the 20K forks and the GHDL
+  copies all carry it); `cpu_ireq(4) <= vid_irq`. Quartus 11.0: 10,431 LEs
+  (86 %), worst setup slack 2.74 ns. GHDL: `gpu/host/run_host_sim.sh` 19
+  checks ALL PASS, the OCB model boots its loader with the five-line core,
+  the 20K boot sim with the re-synced forks. `vsync.m` (host, in
+  `gpu/kronos/`): an interrupt coroutine on vector 14h counting the
+  interrupts over n frames. The JTAG load failed (error 87): the Blaster
+  is on the AS header, so the host has no volatile test path; the EPCS was
+  programmed with `quartus_pgm -m AS` (silicon ID 0x12, checksum
+  0x04345FA0) — two attempts failed at the ID read because the ASP ribbon
+  was off the header (the handling rule leaves it off) — and the user
+  power-cycled. **Fresh boot: `vsync` 300 interrupts for 300 frames, 600
+  for 600, all inside the ~125 us sync pulse, the hardware count equal,
+  nothing pending; the bus and the card's commands work from the new
+  image.** The previous image is in `~/dev/kronos-backups/2026-11-22-video-2c/`,
+  this one in `2026-11-23-host-virq/`. Step 2d now lacks only the 20K's
+  dhrystone with the scanout live.
 
 **Brief for the GPU session (step 2, written 2026-10-26 for a fresh
 `/direction 4`).** Read BUS.md §9a (the design: all video made in the 20K,
