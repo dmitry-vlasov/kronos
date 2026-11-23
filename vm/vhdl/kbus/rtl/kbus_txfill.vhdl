@@ -54,6 +54,7 @@ end kbus_txfill;
 architecture rtl of kbus_txfill is
     signal is_mine, cpu_req, fill_req, push, pop : std_logic;
     signal my_ack  : std_logic := '0';
+    signal my_dat  : std_logic_vector(31 downto 0) := (others => '0');   -- the readback, latched with the acknowledge
     signal stg     : std_logic := '0';
     signal busy_r  : std_logic := '0';
     signal src     : unsigned(ADDR_BITS-1 downto 0) := (others => '0');
@@ -82,10 +83,12 @@ begin
     k_win   <= '1'  when own_fill = '1' else c_win;
     k_adr   <= x"0" when own_fill = '1' else c_adr;
     k_dat_i <= fifo(rp) when own_fill = '1' else c_dat_i;
-    c_ack   <= my_ack when is_mine = '1' else (k_ack and own_cpu);
-    c_dat_o <= x"DA" & "0000000" & stg & std_logic_vector(left_wr) & "0000000" & busy_r when is_mine = '1' and c_adr(0) = '0' else
-               x"0000000" & "000" & stg                                                 when is_mine = '1' else
-               k_dat_o;
+    -- the acknowledge and the data of an own register come from the registered
+    -- pulse, not from the strobe: the OneChipBook masks its strobe with the
+    -- acknowledge itself, so c_stb is already low in the acknowledge's cycle
+    -- (the first silicon boot hung on kbusd's first read of TXDMA, 2026-11-23)
+    c_ack   <= my_ack or (k_ack and own_cpu);
+    c_dat_o <= my_dat when my_ack = '1' else k_dat_o;
     m_stb   <= req_r;
     m_adr   <= std_logic_vector(src);
     stg_open <= stg;
@@ -103,6 +106,11 @@ begin
                 -- the registers: one access, one acknowledge
                 if is_mine = '1' and my_ack = '0' then
                     my_ack <= '1';
+                    if c_adr(0) = '0' then
+                        my_dat <= x"DA" & "0000000" & stg & std_logic_vector(left_wr) & "0000000" & busy_r;
+                    else
+                        my_dat <= x"0000000" & "000" & stg;
+                    end if;
                     if c_we = '1' then
                         if c_adr(0) = '0' then
                             if busy_r = '0' and unsigned(c_dat_i(30 downto 23)) /= 0 then

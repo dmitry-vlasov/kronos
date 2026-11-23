@@ -433,9 +433,25 @@ right, a full packet 210 us on a quiet bus in the model (130 of reads).
 Quartus 11.0: 10,890 LEs (90 %, +273), 34/52 M4Ks, worst setup slack 2.76
 ns (vid_pclk), 3.35 ns (system clock). The OCB GHDL model boots its loader
 with the wiring. Backup `~/dev/kronos-backups/2026-11-23-host-txfill/`.
-Silicon: the EPCS flash + power cycle, then `gpush stream` — expected ~13
-ms a frame at 13 cycles a read, less if the controller's open-row sequential
-reads are quicker.
+**On silicon (2026-11-23, night).** The first image hung the host at kbusd's
+start: the block derived "this access is mine" from the strobe, which the
+top masks with its own acknowledge, so its acknowledge for TXDMA went astray
+in that very cycle (the bench's CPU had held its strobe; it now masks it like
+the top, and the committed block fails at the first read, the fixed one
+passes). With the fix flashed: `kbusd stat` says "transmit DMA fill present;
+staging window open"; **`gpush stream n=100` 17 ms a frame, 923 k words/s
+(19 with the CPU's move unbuffered, 23 buffered)**, `gpush doom n=10` 51 ms
+(60 / 65), `chunk=64` 91 ms (120 / 118); 16,602 packets, 0 retries, 0
+aborts; and **both DOOM buffers on the card bit-exact against the pictures'
+formula after the stream (`gputest check`: 0 of 16,000 words differ in
+each)** — the whole chain, staging window → fill → bus → the card's DMA path
+→ SDRAM, verified. The CPU no longer touches the words. The fill paces at
+~19 cycles a word (17 ms = 64 x (186 + 80) us): that is the host SDRAM
+controller's cost of a single read from this master, now the number to
+attack — a burst read port on `sdram_controller` like the 20K's line port
+(one word a clock in the open row) would bring a packet's fill to ~10 us
+and the frame to the wire's ~6 ms; a second transmit buffer would overlap the
+fill with the wire.
 
 ## 8. Audio
 

@@ -33,6 +33,7 @@ architecture sim of tb_kbus_txfill is
     signal own1, fr1_o, vl1_o, rd1_o, rdoe1 : std_logic;
     -- the host's CPU side (into kbus_txfill)
     signal stb0, we0, win0, ack0 : std_logic := '0';
+    signal stb0_m : std_logic;                          -- the strobe as the OneChipBook presents it: masked by the acknowledge
     signal adr0 : std_logic_vector(3 downto 0) := x"0";
     signal d0_i, d0_o : std_logic_vector(31 downto 0) := (others => '0');
     -- kbus_txfill -> the node
@@ -83,11 +84,12 @@ begin
     gnt1 <= agnt(1);
     bd_x <= to_X01(bd); fr_x <= to_X01(fr); vl_x <= to_X01(vl); rd_x <= to_X01(rd);
     bclk_x <= to_X01(bclk); gnt1_x <= to_X01(gnt1);
+    stb0_m <= stb0 and not ack0;                      -- as the top's kbus_stb
 
     fill : entity work.kbus_txfill
         generic map (ADDR_BITS => 23)
         port map (clk => clk0, reset => rst,
-                  c_stb => stb0, c_we => we0, c_win => win0, c_adr => adr0, c_dat_i => d0_o, c_dat_o => d0_i, c_ack => ack0,
+                  c_stb => stb0_m, c_we => we0, c_win => win0, c_adr => adr0, c_dat_i => d0_o, c_dat_o => d0_i, c_ack => ack0,
                   k_stb => kn_stb, k_we => kn_we, k_win => kn_win, k_adr => kn_adr, k_dat_i => kn_di,
                   k_dat_o => kn_do, k_ack => kn_ack,
                   m_stb => fill_stb, m_adr => fill_adr, m_dat => sdc_dat, m_ack => fill_ack,

@@ -16,6 +16,9 @@ MODULE gputest; (* $N+ *)
                            -- each checked by reading the pixels back, each timed
      gputest bfill [n=10]  n blitter fills of the full frame: words per second
      gputest bscroll [n=30]  twelve colour bands, then n scrolls up by 14 rows (1024x754)
+     gputest check         compare DOOM buffer 0 with test picture 0 and buffer 1 with
+                           picture 1, word by word (what the host's gpush stream leaves
+                           there: the end-to-end check of the host's send path)
      gputest glyph         the text drawer (TXT_CHAR, 118h): a title, the character set,
                            transparent text over colour bands, 'A' checked pixel by pixel
                            against the font ROM (aligned and shifted), a screen of text timed
@@ -316,6 +319,21 @@ BEGIN
   puts(0, 14, "Kronos 20K GPU: the text drawer, 2026-11-23", WHITE, BLUE, FALSE)
 END glyph;
 
+PROCEDURE check;
+  VAR x4, y, bad0, bad1, w: INTEGER; p0, p1: POINTER TO WORDS;
+BEGIN
+  p0 := sys.ADDRESS(DOOM0); p1 := sys.ADDRESS(DOOM1); bad0 := 0; bad1 := 0;
+  FOR y := 0 TO 199 DO
+    FOR x4 := 0 TO 79 DO
+      w := pack(dpix(0,4*x4,y), dpix(0,4*x4+1,y), dpix(0,4*x4+2,y), dpix(0,4*x4+3,y));
+      IF p0^[y*80 + x4] # w THEN INC(bad0) END;
+      w := pack(dpix(1,4*x4,y), dpix(1,4*x4+1,y), dpix(1,4*x4+2,y), dpix(1,4*x4+3,y));
+      IF p1^[y*80 + x4] # w THEN INC(bad1) END
+    END
+  END;
+  std.print('check: DOOM buffer 0 against picture 0: %d of 16000 words differ; buffer 1 against picture 1: %d differ\n', bad0, bad1)
+END check;
+
 VAR n, k: INTEGER;
 
 BEGIN
@@ -325,13 +343,14 @@ BEGIN
   glyphA[5] := 0C6h; glyphA[6] := 0C6h; glyphA[7] := 0FEh; glyphA[8] := 0C6h; glyphA[9] := 0C6h;
   glyphA[10] := 0C6h; glyphA[11] := 0C6h; glyphA[12] := 00h; glyphA[13] := 00h;
   IF arg.flag('-','-') OR word("help") OR (HIGH(arg.words) < 0) THEN
-    std.print('gputest regs | doom [k=0|1] | full | flip [n=100] | fill [n=10] | blt | bfill [n=10] | bscroll [n=30] | glyph | text\n');
+    std.print('gputest regs | doom [k=0|1] | full | flip [n=100] | fill [n=10] | blt | bfill [n=10] | bscroll [n=30] | glyph | check | text\n');
     HALT
   END;
   IF word("regs") THEN regs; HALT END;
   IF word("text") THEN out(VMODE, 0); regs; HALT END;
   out(WIN, 1);                                           (* the CPU may read the framebuffers *)
-  fb := sys.ADDRESS(DOOM0);
+  fb := sys.ADDRESS(FULL + 196607);                      (* the probe word: the last of the full frame,
+                                                            so the DOOM buffers stay as the host left them *)
   fb^[0] := 12345678h;
   IF fb^[0] # 12345678h THEN
     std.print('gputest: the GPU memory does not read back (%$8h) -- is the step-2d bitstream running?\n', fb^[0]);
@@ -358,6 +377,8 @@ BEGIN
     bscroll(n)
   ELSIF word("glyph") THEN
     glyph
+  ELSIF word("check") THEN
+    check
   ELSE
     std.print('gputest: what? try "gputest help"\n')
   END;

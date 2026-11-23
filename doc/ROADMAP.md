@@ -1551,6 +1551,35 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   in `~/dev/kronos-backups/2026-11-23-host-txfill/`; the new kbusd/gpush are
   on the host already (they fall back to the CPU path on the current
   flash). **Awaiting the EPCS flash + power cycle for the measurement.**
+- 2026-11-23 (night, later still) — **the first silicon boot of the DMA-fill
+  image HUNG at kbusd's start** (the rc's "auto-sleep disabled", then a
+  blinking cursor, no keyboard, no serial echo = the CPU stuck on a bus
+  cycle). Cause, found by making the bench present the strobe the way the
+  OneChipBook does: the top masks its strobe to the bus page with its own
+  acknowledge (`kbus_stb <= ... and not kbus_ack`), so in the acknowledge's
+  cycle the strobe is already low; `kbus_txfill` derived "this access is
+  mine" from the strobe and so routed its acknowledge for TXDMA / STGWIN
+  away in that very cycle — kbusd's first `inp(TXDMA)` never completed.
+  Fix: the block's own acknowledge and readback come from its registered
+  pulse (`c_ack <= my_ack or (k_ack and own_cpu)`, data latched with it);
+  the bench now masks the strobe like the top and the committed block fails
+  it at the first read, the fixed one passes. **Lesson for every register
+  block on the host's bus page: never gate the acknowledge on the strobe.**
+  Rebuilt (10,901 LEs, slack 2.9 ns) and reflashed (EPCS checksum
+  0x0431A2C4); AS programming worked with the host hung.
+- 2026-11-23 (night, the end) — **STEP 3 ON SILICON: the host's DMA fill
+  works.** `kbusd stat`: "transmit DMA fill present; staging window open".
+  `gpush stream n=100` **17 ms a frame, 923 k words/s** (19 unbuffered CPU
+  move, 23 buffered); `gpush doom n=10` 51 ms (60 / 65); `chunk=64` 91 ms;
+  16,602 packets, 0 retries / aborts; **`gputest check` on the card: both
+  DOOM buffers bit-exact against the pictures' formula after the stream (0
+  of 16,000 words differ in each)** — the staging window → fill → bus →
+  the card's DMA path → SDRAM chain verified end to end, the host CPU out of
+  the loop. The fill paces at ~19 cycles a word = the host SDRAM
+  controller's single-read cost from this master; next for the rate: a
+  burst read port on `sdram_controller` (the 20K's line port pattern; ~6 ms
+  a frame, wire-bound) and/or a second transmit buffer. The send-path
+  campaign so far: 36 → 19 (single copy) → 23 (buffered) → 17 ms (DMA fill).
 
 **Brief for the GPU session (step 2, written 2026-10-26 for a fresh
 `/direction 4`).** Read BUS.md §9a (the design: all video made in the 20K,

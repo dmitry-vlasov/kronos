@@ -180,5 +180,10 @@ into any window, buffered or not — the host's send rate was its own copy rate
 (GPU.md 7). Bench: `sim/tb_kbus_txfill.vhdl` (two real nodes, a 12-clock
 memory model behind the host's arbiter with a CPU stand-in on it; part of
 `run_kbus.sh`): a full packet costs 210 us on a quiet bus in the model, 130 of
-them the reads.
+them the reads. The bench presents the strobe as the OneChipBook does, masked
+by the acknowledge — the first silicon boot hung because the block's own
+acknowledge was gated on the strobe (never do that on the host's bus page).
+On silicon (2026-11-23): a DOOM frame 17 ms over the bus (19 with the CPU's
+move), 0 aborts, the card's buffers bit-exact; the fill paces at ~19 cycles a
+word = the SDRAM controller's single-read cost, the next thing to improve.
 
