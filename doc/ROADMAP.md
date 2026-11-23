@@ -1527,6 +1527,16 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   expected ~15 ms a frame and the end of the "no word from the CPU"
   aborts; step 3 = a node that fetches the host's memory itself (wire-bound
   5 ms a frame).
+- 2026-11-23 (late) — **the buffered transmitter flashed (commit dbf28aa,
+  EPCS checksum 0x04478115, id 0270) and measured: 23 ms a frame, SLOWER
+  than the unbuffered 19.** The lesson (GPU.md 7): the CPU's move is ~1.1 us
+  a word into any window, held or not — the host's send rate is its own
+  memory-to-I/O copy rate — and a buffered node sends only after the last
+  word is in, so the wire's 80 us per packet now follow the fill. The buffer
+  stays as the vessel for step 3: a host DMA engine that fills it from the
+  SDRAM (sharing the memory bus with the disk's DMA master), ~13 ms a frame
+  with single-word reads, ~8 with a double buffer, ~5.5 with a burst read
+  port on the host's SDRAM controller. Until then the stream path is 23 ms.
 
 **Brief for the GPU session (step 2, written 2026-10-26 for a fresh
 `/direction 4`).** Read BUS.md §9a (the design: all video made in the 20K,

@@ -535,7 +535,7 @@ On the host (in `OneChipBook.vhdl` since 2026-09-19, behind the generic
 | the data window | 7F4000h–7F4FFFh, every address the same register — inside the uncached hole above RAM, clear of 7F0000h, which `memory_top()` probes |
 | interrupt | line 3 = **trap 13h** (the last free line; `int3` in `Kronos.mkas`) |
 | acknowledge | the node's own: a header or payload write is held until the engine has taken it, which the one-cycle `io_ack` of the I/O page cannot do |
-| configuration | node 0, bus clock = clk / 2 on FPGA 144, arbiter inside, 256-word receive buffer, transmit unbuffered (a WMV paces it) |
+| configuration | node 0, bus clock = clk / 2 on FPGA 144, arbiter inside, 256-word receive buffer, 256-word transmit buffer since 2026-11-23 (unbuffered, a WMV pacing it, until then — the buffer made the stream 19 → 23 ms a frame, GPU.md 7, and waits for the DMA fill) |
 | pins | the proposed table of §4 (`kronos_onechip.qsf`), weak pull-ups on; **direction 3 has not signed the table off — nothing may be wired to it before that** |
 
 - **Host endpoint — measured, and it is NOT 350–400 LE.** Quartus 11.0, the

@@ -388,6 +388,26 @@ loading the next, so the expectation is ~15 ms a frame plus the end of the
 abort class. The wire-bound 5 ms a frame needs the node to fetch the host's
 memory itself.
 
+**The buffered transmitter on silicon (2026-11-23, late): slower, and
+instructive.** Flashed and power-cycled (`kbusd stat` reports id 0270 = tx
+buffered): `gpush stream n=100` **23 ms a frame (19 unbuffered)**, 676 k
+words/s; `gpush doom n=10` 65 ms (60); `chunk=64` 118 ms (120); 16,601
+packets, 0 retries / aborts. So the CPU's move costs ~1.1 us a word into a
+buffer that never waits just as it did into the held window: the pace is the
+CPU's own (an SDRAM read of ~13 cycles per word, the I/O write, the move's
+loop), not the wire; and the buffered node sends a packet only once its last
+word is in, so the 80 us of wire time per packet now follow the fill instead
+of hiding inside it: 64 x (280 + 80) us = 23 ms. The host's send rate is
+therefore the host CPU's memory-to-I/O copy rate, full stop, and no buffering
+arrangement changes it; the buffer stays because it is the vessel the next
+step fills: **a DMA engine on the host that reads the packet's words from the
+SDRAM into the transmit buffer itself** (the disk already has a DMA master
+on the host's memory bus, `granted_dma`, to share the arbitration with), so
+the CPU issues one command per packet. Single-word reads at ~13 cycles give
+~128 us a packet (~13 ms a frame, the CPU free meanwhile); a double buffer
+overlapping the fill with the wire ~8 ms; a burst read port on the host's
+SDRAM controller, like the 20K's line port, the wire's ~5.5 ms.
+
 ## 8. Audio
 
 The July design's path, on the 20K instead of the 9K.
