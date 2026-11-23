@@ -2,10 +2,10 @@ MODULE gpud; (* $N+ *)
 (* The GPU server on the Tang Nano 20K -- doc/GPU.md 7, step 2d second half,
    the software stage. Needs kbusd (the devices /dev/kbi0 and /dev/kbo0).
 
-     gpud [-v] &
+     gpud [-v] [-s] &
 
-   Takes the GPU's two bus channels from kbusd and does in software what the
-   node's DMA path and the blitter will do in hardware later:
+   Takes the GPU's two bus channels from kbusd; since 2026-11-23 FILL and COPY
+   go to the blitter (registers 110h-117h), -s does them in software as before:
 
      channel 2  MEMWR   payload word 0 = SDRAM word address, words 1.. = data,
                         copied into the GPU's memory (1B0000h..1F3FFFh only)
@@ -16,10 +16,10 @@ MODULE gpud; (* $N+ *)
          3 FILL   dst w h dstride colour  w pixels (a multiple of 4), colour a byte
          4 COPY   dst src w h dstride sstride   word copy; rows in the overlap-safe order
          5 SETADR adr                     the DMA stream address (channel 4, hardware)
-     the STATUS reply, 19 words: 100h, VMODE FB_BASE FB_NEXT STRIDE SRC_W SRC_H
+     the STATUS reply, 20 words: 100h, VMODE FB_BASE FB_NEXT STRIDE SRC_W SRC_H
      STATUS IRQ WIN, then memory-write packets, their words, commands, errors,
-     frames the last FILL/COPY took, messages on other channels, and the DMA's
-     DMA_ADR, DMA_STAT, DMA_WORDS.
+     frames the last FILL/COPY took, messages on other channels, the DMA's
+     DMA_ADR, DMA_STAT, DMA_WORDS, and the blitter's BLT_OP.
    With the node's DMA path in the bitstream (2026-11-23) channels 2 and 4 are
    served by hardware and never reach this program: a MEMWR seen here means the
    bitstream has no DMA (the counters tell which).
@@ -39,6 +39,8 @@ PROCEDURE out(reg,val: INTEGER);        CODE 91h END out;
 CONST VMODE = 100h; FBBASE = 101h; FBNEXT = 102h; STRIDE = 103h; SRCW = 104h;
       SRCH = 105h; STATUS = 106h; IRQ = 107h; WIN = 108h;
       DMAADR = 10Ch; DMASTAT = 10Dh; DMAWORDS = 10Eh;
+      BLTDST = 110h; BLTSRC = 111h; BLTW = 112h; BLTH = 113h; BLTDS = 114h; BLTSS = 115h;
+      BLTCOL = 116h; BLTOP = 117h;  bFILL = 0; bCOPY = 1;
       MEMWR = 2; GPUCMD = 3;
       cSTATUS = 0; cMODE = 1; cFLIP = 2; cFILL = 3; cCOPY = 4; cSETADR = 5;
       REPLY = 100h;
@@ -46,9 +48,9 @@ CONST VMODE = 100h; FBBASE = 101h; FBNEXT = 102h; STRIDE = 103h; SRCW = 104h;
 
 VAR   fi, fo: bio.FILE;
       ibuf: ARRAY [0..255] OF INTEGER;           (* header + payload, as kbi0 gives it *)
-      obuf: ARRAY [0..19] OF INTEGER;            (* address word + the reply *)
+      obuf: ARRAY [0..20] OF INTEGER;            (* address word + the reply *)
       npk, nwords, ncmd, nerr, lastf, nother: INTEGER;
-      verbose: BOOLEAN;
+      verbose, soft: BOOLEAN;
 
 PROCEDURE field(x,lo,width: INTEGER): INTEGER;
   VAR s: BITSET;
@@ -104,6 +106,18 @@ BEGIN
   END
 END copy;
 
+(* one blitter operation: pixel addresses and strides; FALSE if rejected *)
+PROCEDURE blit(op,dst,src,w,h,ds,ss,col: INTEGER): BOOLEAN;
+  VAR s, guard: INTEGER;
+BEGIN
+  out(BLTDST, dst); out(BLTSRC, src); out(BLTW, w); out(BLTH, h);
+  out(BLTDS, ds); out(BLTSS, ss); out(BLTCOL, col);
+  out(BLTOP, INTEGER(BITSET(op) + {31}));
+  guard := 0;
+  REPEAT s := inp(BLTOP); INC(guard) UNTIL NOT (31 IN BITSET(s)) OR (guard > 1000000);
+  RETURN NOT (31 IN BITSET(s)) & NOT (30 IN BITSET(s))
+END blit;
+
 PROCEDURE command(src,len: INTEGER);
   VAR op, f0: INTEGER;
 BEGIN
@@ -122,7 +136,8 @@ BEGIN
       obuf[11] := npk; obuf[12] := nwords; obuf[13] := ncmd; obuf[14] := nerr;
       obuf[15] := lastf; obuf[16] := nother;
       obuf[17] := inp(DMAADR); obuf[18] := inp(DMASTAT); obuf[19] := inp(DMAWORDS);
-      bio.write(fo, sys.ADR(obuf), 20*4);
+      obuf[20] := inp(BLTOP);
+      bio.write(fo, sys.ADR(obuf), 21*4);
       IF NOT bio.done THEN INC(nerr) END
   |cMODE:
       IF len >= 6 THEN
@@ -133,12 +148,16 @@ BEGIN
       IF len >= 2 THEN out(FBNEXT, ibuf[2]) ELSE INC(nerr) END
   |cFILL:
       IF len >= 6 THEN
-        f0 := frames(); fill(ibuf[2], ibuf[3], ibuf[4], ibuf[5], ibuf[6]);
+        f0 := frames();
+        IF soft THEN fill(ibuf[2], ibuf[3], ibuf[4], ibuf[5], ibuf[6])
+        ELSIF NOT blit(bFILL, ibuf[2]*4, 0, ibuf[3], ibuf[4], ibuf[5]*4, 0, ibuf[6]) THEN INC(nerr) END;
         lastf := (frames() - f0) MOD 10000h
       ELSE INC(nerr) END
   |cCOPY:
       IF len >= 7 THEN
-        f0 := frames(); copy(ibuf[2], ibuf[3], ibuf[4], ibuf[5], ibuf[6], ibuf[7]);
+        f0 := frames();
+        IF soft THEN copy(ibuf[2], ibuf[3], ibuf[4], ibuf[5], ibuf[6], ibuf[7])
+        ELSIF NOT blit(bCOPY, ibuf[2]*4, ibuf[3]*4, ibuf[4], ibuf[5], ibuf[6]*4, ibuf[7]*4, 0) THEN INC(nerr) END;
         lastf := (frames() - f0) MOD 10000h
       ELSE INC(nerr) END
   |cSETADR:
@@ -151,9 +170,9 @@ VAR h, len, chan, src: INTEGER;
 
 BEGIN
   IF arg.flag('-','-') OR arg.flag('-','h') THEN
-    std.print('gpud [-v] &   -- the GPU server: bus channels 2 (memory write) and 3 (commands)\n'); HALT
+    std.print('gpud [-v] [-s] &   -- the GPU server: bus channels 2 (memory write) and 3 (commands); -s = FILL/COPY in software\n'); HALT
   END;
-  verbose := arg.flag('-','v');
+  verbose := arg.flag('-','v'); soft := arg.flag('-','s');
   bio.check_io(FALSE);
   bio.open(fi, "/dev/kbi0", "r");
   IF NOT bio.done THEN std.print('gpud: cannot open /dev/kbi0 (%h) -- is kbusd running?\n', bio.error); HALT(1) END;

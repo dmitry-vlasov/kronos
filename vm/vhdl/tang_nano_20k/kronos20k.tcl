@@ -30,7 +30,7 @@ foreach f {kbus_pkg kbus_arbiter kbus_engine kbus_sync kbus_dpram kbus_regs kbus
 }
 
 set GPU ../gpu/card
-foreach f {font_rom vga_console con_rx vid_console vid_scan gpu_dma} {
+foreach f {font_rom vga_console con_rx vid_console vid_scan gpu_dma gpu_blt gpu_arb} {
     add_file -type vhdl $GPU/$f.vhdl
 }
 

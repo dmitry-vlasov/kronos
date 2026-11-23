@@ -11,6 +11,11 @@ MODULE gputest; (* $N+ *)
                            through FB_NEXT, one per frame; reports frames per flip
      gputest fill [n=10]   n plain word fills of the full frame: words per second
      gputest text          back to the console (mode 0)
+     gputest blt           the blitter (GPU.md 6, registers 110h-117h): the test picture
+                           copied, copied shifted by a pixel, copied with white transparent
+                           -- each checked by reading the pixels back, each timed
+     gputest bfill [n=10]  n blitter fills of the full frame: words per second
+     gputest bscroll [n=30]  twelve colour bands, then n scrolls up by 14 rows (1024x754)
 
    The top band of the DOOM picture is the BYTE-ORDER check (GPU.md decision 5):
    every word holds the pixels red, green, blue, white in bytes 0..3, so the
@@ -24,6 +29,9 @@ PROCEDURE out(reg,val: INTEGER);        CODE 91h END out;
 
 CONST VMODE = 100h; FBBASE = 101h; FBNEXT = 102h; STRIDE = 103h; SRCW = 104h;
       SRCH = 105h; STATUS = 106h; IRQ = 107h; WIN = 108h;
+      BLTDST = 110h; BLTSRC = 111h; BLTW = 112h; BLTH = 113h; BLTDS = 114h; BLTSS = 115h;
+      BLTCOL = 116h; BLTOP = 117h;
+      bFILL = 0; bCOPY = 1; bTRANS = 2;
       DOOM0 = 1B8000h; DOOM1 = 1BC000h; FULL = 1C0000h;
       RED = 0E0h; YELLOW = 0FCh; GREEN = 1Ch; CYAN = 1Fh; BLUE = 03h;
       MAGENTA = 0E3h; WHITE = 0FFh; GREY = 49h; BLACK = 0;
@@ -141,13 +149,103 @@ BEGIN
   std.print('%d flips in %d frames\n', n, (frames() - f0) MOD 10000h)
 END flip;
 
+VAR bltus: INTEGER;                                      (* the last blitter operation's time, us *)
+
+(* one blitter operation: PIXEL addresses and strides (4 x the word address + the
+   byte); waits for it; FALSE if the engine rejected it. bltus from its clock count. *)
+PROCEDURE blit(op,dst,src,w,h,ds,ss,col: INTEGER): BOOLEAN;
+  VAR s, guard: INTEGER;
+BEGIN
+  out(BLTDST, dst); out(BLTSRC, src); out(BLTW, w); out(BLTH, h);
+  out(BLTDS, ds); out(BLTSS, ss); out(BLTCOL, col);
+  out(BLTOP, INTEGER(BITSET(op) + {31}));
+  guard := 0;
+  REPEAT s := inp(BLTOP); INC(guard) UNTIL NOT (31 IN BITSET(s)) OR (guard > 1000000);
+  bltus := INTEGER((BITSET(s)>>16) * {0..13}) * 33;        (* 1024 clocks = 33 us *)
+  IF 31 IN BITSET(s) THEN std.print('blit: still busy after %d polls\n', guard); RETURN FALSE END;
+  RETURN NOT (30 IN BITSET(s))
+END blit;
+
+PROCEDURE byte(w,b: INTEGER): INTEGER;
+BEGIN RETURN INTEGER((BITSET(w) >> (8*b)) * {0..7}) END byte;
+
+PROCEDURE getpix(base,x,y: INTEGER): INTEGER;           (* pixel (x, y) of the DOOM buffer at base *)
+  VAR p: POINTER TO WORDS;
+BEGIN
+  p := sys.ADDRESS(base);
+  RETURN byte(p^[y*80 + x DIV 4], x MOD 4)
+END getpix;
+
+PROCEDURE blt;
+  VAR x, y, bad, i: INTEGER; p0, p1: POINTER TO WORDS;
+BEGIN
+  doom(DOOM0, 0); p0 := sys.ADDRESS(DOOM0); p1 := sys.ADDRESS(DOOM1);
+  (* 1. the whole frame copied by the blitter *)
+  IF NOT blit(bCOPY, 4*DOOM1, 4*DOOM0, 320, 200, 320, 320, 0) THEN std.print('blt: copy rejected\n'); RETURN END;
+  bad := 0;
+  FOR i := 0 TO 15999 DO IF p1^[i] # p0^[i] THEN INC(bad) END END;
+  std.print('blt: copy 320x200 in about %d us, %d of 16000 words wrong\n', bltus, bad);
+  (* 2. shifted right by one pixel onto grey *)
+  IF NOT blit(bFILL, 4*DOOM1, 0, 320, 200, 320, 0, GREY) THEN std.print('blt: fill rejected\n'); RETURN END;
+  IF NOT blit(bCOPY, 4*DOOM1 + 1, 4*DOOM0, 319, 200, 320, 320, 0) THEN std.print('blt: shifted copy rejected\n'); RETURN END;
+  bad := 0;
+  FOR y := 0 TO 199 BY 7 DO
+    IF getpix(DOOM1, 0, y) # GREY THEN INC(bad) END;
+    FOR x := 0 TO 318 DO IF getpix(DOOM1, x+1, y) # getpix(DOOM0, x, y) THEN INC(bad) END END
+  END;
+  std.print('blt: copy shifted +1 pixel in about %d us, %d bytes wrong (29 rows checked)\n', bltus, bad);
+  (* 3. white transparent onto grey *)
+  IF NOT blit(bFILL, 4*DOOM1, 0, 320, 200, 320, 0, GREY) THEN RETURN END;
+  IF NOT blit(bTRANS, 4*DOOM1, 4*DOOM0, 320, 200, 320, 320, WHITE) THEN std.print('blt: transparent copy rejected\n'); RETURN END;
+  bad := 0;
+  FOR y := 0 TO 199 BY 7 DO
+    FOR x := 0 TO 319 DO
+      IF getpix(DOOM0, x, y) = WHITE THEN
+        IF getpix(DOOM1, x, y) # GREY THEN INC(bad) END
+      ELSIF getpix(DOOM1, x, y) # getpix(DOOM0, x, y) THEN INC(bad) END
+    END
+  END;
+  std.print('blt: transparent copy (white -> grey) in about %d us, %d bytes wrong (29 rows checked)\n', bltus, bad);
+  showdoom(DOOM1);
+  std.print('blt: the panel shows the test picture with GREY where it was white\n')
+END blt;
+
+PROCEDURE bfill(n: INTEGER);
+  VAR i, f0, f: INTEGER;
+BEGIN
+  out(FBBASE, FULL); out(STRIDE, 256); out(SRCW, 1024); out(SRCH, 768); out(VMODE, 1);
+  f0 := frames();
+  FOR i := 1 TO n DO
+    IF NOT blit(bFILL, 4*FULL, 0, 1024, 768, 1024, 0, (i * 37) MOD 256) THEN std.print('bfill: rejected\n'); RETURN END
+  END;
+  f := (frames() - f0) MOD 10000h;
+  IF f = 0 THEN f := 1 END;
+  std.print('%d blitter fills of 1024x768 in %d frames (the last: about %d us): %d words/s\n',
+            n, f, bltus, n * 196608 DIV f * 60)
+END bfill;
+
+PROCEDURE bscroll(n: INTEGER);
+  VAR i, f0, f: INTEGER;
+BEGIN
+  FOR i := 0 TO 11 DO                                    (* twelve colour bands of 64 rows *)
+    IF NOT blit(bFILL, 4*FULL + i*64*1024, 0, 1024, 64, 1024, 0, (i*21 + 40) MOD 256) THEN RETURN END
+  END;
+  out(FBBASE, FULL); out(STRIDE, 256); out(SRCW, 1024); out(SRCH, 768); out(VMODE, 1);
+  f0 := frames();
+  FOR i := 1 TO n DO                                     (* up by 14 rows: a text line *)
+    IF NOT blit(bCOPY, 4*FULL, 4*FULL + 14*1024, 1024, 754, 1024, 1024, 0) THEN std.print('bscroll: rejected\n'); RETURN END
+  END;
+  f := (frames() - f0) MOD 10000h;
+  std.print('%d blitter scrolls of 1024x754 in %d frames (the last: about %d us)\n', n, f, bltus)
+END bscroll;
+
 VAR n, k: INTEGER;
 
 BEGIN
   bars[0] := RED; bars[1] := YELLOW; bars[2] := GREEN; bars[3] := CYAN;
   bars[4] := BLUE; bars[5] := MAGENTA; bars[6] := WHITE; bars[7] := GREY;
   IF arg.flag('-','-') OR word("help") OR (HIGH(arg.words) < 0) THEN
-    std.print('gputest regs | doom [k=0|1] | full | flip [n=100] | fill [n=10] | text\n');
+    std.print('gputest regs | doom [k=0|1] | full | flip [n=100] | fill [n=10] | blt | bfill [n=10] | bscroll [n=30] | text\n');
     HALT
   END;
   IF word("regs") THEN regs; HALT END;
@@ -170,6 +268,14 @@ BEGIN
   ELSIF word("fill") THEN
     IF NOT arg.number("n",n) THEN n := 10 END;
     fill(n)
+  ELSIF word("blt") THEN
+    blt
+  ELSIF word("bfill") THEN
+    IF NOT arg.number("n",n) THEN n := 10 END;
+    bfill(n)
+  ELSIF word("bscroll") THEN
+    IF NOT arg.number("n",n) THEN n := 30 END;
+    bscroll(n)
   ELSE
     std.print('gputest: what? try "gputest help"\n')
   END;

@@ -86,6 +86,8 @@ BEGIN
 END ready;
 
 (* STATUS request; TRUE with the reply in ibuf[1..16] *)
+VAR replyw: INTEGER;                              (* words in the last STATUS reply *)
+
 PROCEDURE status(): BOOLEAN;
   VAR guard: INTEGER;
 BEGIN
@@ -100,6 +102,7 @@ BEGIN
     bio.fread(fi, sys.ADR(ibuf), 0, 1024);
     IF NOT bio.done THEN std.print('gpush: read error %h\n', bio.error); RETURN FALSE END;
     IF (bio.iolen >= 20*4) & (field(ibuf[0],8,8) = GPUCMD) & (ibuf[1] = REPLY + cSTATUS) THEN
+      replyw := bio.iolen DIV 4;
       RETURN TRUE
     END
   END
@@ -117,7 +120,12 @@ BEGIN
   std.print('gpud: %d memory-write packets (%d words), %d commands, %d errors, last fill/copy %d frames, %d other messages\n',
             ibuf[11], ibuf[12], ibuf[13], ibuf[14], ibuf[15], ibuf[16]);
   std.print('DMA:  ADR %$6h  packets %d  dropped %d  duplicates %d  words %d\n',
-            ibuf[17], field(ibuf[18],0,16), field(ibuf[18],16,8), field(ibuf[18],24,8), ibuf[19])
+            ibuf[17], field(ibuf[18],0,16), field(ibuf[18],16,8), field(ibuf[18],24,8), ibuf[19]);
+  IF replyw >= 21 THEN
+    std.print('BLT:  operations %d  busy %d  rejected %d  the last about %d us\n',
+              INTEGER(BITSET(ibuf[20]) * {0..15}), ORD(31 IN BITSET(ibuf[20])), ORD(30 IN BITSET(ibuf[20])),
+              INTEGER((BITSET(ibuf[20])>>16) * {0..13}) * 33)
+  END
 END show;
 
 PROCEDURE dmapk(): INTEGER;                      (* from the last STATUS reply *)

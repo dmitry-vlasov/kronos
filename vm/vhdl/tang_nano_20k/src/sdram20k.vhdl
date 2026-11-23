@@ -46,7 +46,9 @@ use ieee.numeric_std.all;
 -- (a dirty flush followed by the refill), and on the edge right after ack the
 -- master's new address is not visible yet. Re-taking the old request there is
 -- the bug the OneChipBook controller's S_GAP comment records. Writes are full
--- words (the Kronos bus has no byte lanes), so DQM is held low after init.
+-- words (the Kronos bus has no byte lanes), so DQM is held low after init --
+-- except for the write port's byte enables (wr_msk, the blitter's edges and
+-- transparent pixels), which raise DQM lanes together with one WRITE's data.
 -- ============================================================================
 
 entity sdram20k is
@@ -110,6 +112,7 @@ entity sdram20k is
         wr_len   : in  std_logic_vector(7 downto 0) := (others => '0');   -- words - 1 (0..127)
         wr_dat   : in  std_logic_vector(31 downto 0) := (others => '0');
         wr_vld   : in  std_logic := '0';
+        wr_msk   : in  std_logic_vector(3 downto 0) := "1111";   -- byte enables of wr_dat
         wr_ack   : out std_logic;
         wr_rdy   : out std_logic;
         wr_done  : out std_logic;
@@ -199,6 +202,7 @@ architecture rtl of sdram20k is
     signal dq_out  : std_logic_vector(31 downto 0) := (others => '0');
     signal dq_oe   : std_logic := '0';
     signal dqm_r   : std_logic := '1';
+    signal dqm_all, dqm_w : std_logic_vector(3 downto 0) := (others => '0');
     signal ack_r   : std_logic := '0';
     signal rdat    : std_logic_vector(31 downto 0) := (others => '0');
     signal st_req, st_hit : std_logic := '0';
@@ -232,7 +236,8 @@ begin
     sd_we_n  <= cmd(0);
     sd_a     <= a_r;
     sd_ba    <= ba_r;
-    sd_dqm   <= (others => dqm_r);
+    dqm_all  <= (others => dqm_r);
+    sd_dqm   <= dqm_all or dqm_w;
     sd_dq    <= dq_out when dq_oe = '1' else (others => 'Z');
     wb_ack   <= ack_r;
     wb_dat_o <= rdat;
@@ -272,6 +277,7 @@ begin
             cmd    <= CMD_NOP;
             ack_r  <= '0';
             dq_oe  <= '0';
+            dqm_w  <= (others => '0');
             st_req <= '0';
             if pre_wait > 0 then pre_wait <= pre_wait - 1; end if;
 
@@ -493,7 +499,7 @@ begin
                             cmd  <= CMD_WRITE;
                             a_r  <= "000" & std_logic_vector(wr_cur(7 downto 0));
                             ba_r <= std_logic_vector(wr_cur(9 downto 8));
-                            dq_out <= wr_dat; dq_oe <= '1';
+                            dq_out <= wr_dat; dq_oe <= '1'; dqm_w <= not wr_msk;
                             pre_wait <= after_write;
                             wr_stall <= 0;
                             wr_cur <= wr_cur + 1;

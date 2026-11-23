@@ -166,8 +166,28 @@ architecture Behaviour of TangNano20K is
     signal wr_adr : std_logic_vector(ADDR_BITS-1 downto 0);
     signal wr_len : std_logic_vector(7 downto 0);
     signal wr_dat : std_logic_vector(31 downto 0);
+    signal wr_msk : std_logic_vector(3 downto 0);
     signal sel_dma, scan_stb, gdma_stb : std_logic;
     signal scan_rdata, dma_rdata : std_logic_vector(31 downto 0);
+    -- the blitter (registers 10h-17h): its reads share the line port with the
+    -- scanout, its writes the write port with the DMA engine (gpu_arb)
+    signal s_ln_req, s_ln_ack, s_ln_vld, s_ln_done : std_logic;
+    signal s_ln_adr : std_logic_vector(ADDR_BITS-1 downto 0);
+    signal s_ln_len : std_logic_vector(7 downto 0);
+    signal b_ln_req, b_ln_ack, b_ln_vld, b_ln_done : std_logic;
+    signal b_ln_adr : std_logic_vector(ADDR_BITS-1 downto 0);
+    signal b_ln_len : std_logic_vector(7 downto 0);
+    signal d_wr_req, d_wr_vld, d_wr_ack, d_wr_rdy, d_wr_done : std_logic;
+    signal d_wr_adr : std_logic_vector(ADDR_BITS-1 downto 0);
+    signal d_wr_len : std_logic_vector(7 downto 0);
+    signal d_wr_dat : std_logic_vector(31 downto 0);
+    signal b_wr_req, b_wr_vld, b_wr_ack, b_wr_rdy, b_wr_done : std_logic;
+    signal b_wr_adr : std_logic_vector(ADDR_BITS-1 downto 0);
+    signal b_wr_len : std_logic_vector(7 downto 0);
+    signal b_wr_dat : std_logic_vector(31 downto 0);
+    signal b_wr_msk : std_logic_vector(3 downto 0);
+    signal sel_blt, gblt_stb : std_logic;
+    signal blt_rdata : std_logic_vector(31 downto 0);
     function hw_mask(v : boolean) return std_logic_vector is
     begin
         if v then return x"0014"; else return x"0000"; end if;      -- channels 2 and 4 served by hardware
@@ -308,30 +328,62 @@ begin
             port map (clk => clk, reset => reset,
                       reg_adr => cpu_adr(5 downto 0), reg_dat_i => cpu_dat_o, reg_dat_o => scan_rdata,
                       reg_stb => scan_stb, reg_we => cpu_we, irq => gpu_irq, win_open => gpu_win,
-                      ln_req => ln_req, ln_adr => ln_adr, ln_len => ln_len, ln_ack => ln_ack,
-                      ln_dat => ln_dat, ln_vld => ln_vld, ln_done => ln_done,
+                      ln_req => s_ln_req, ln_adr => s_ln_adr, ln_len => s_ln_len, ln_ack => s_ln_ack,
+                      ln_dat => ln_dat, ln_vld => s_ln_vld, ln_done => s_ln_done,
                       pclk => vclk, prst => vrst_s(3), con_hs => con_hs, con_vs => con_vs, con_vd => con_vd,
                       hs => vid_hs, vs => vid_vs, vd => vid_vd);
         pa_en <= '0';
         -- the node's DMA path: bus channels 2 and 4 straight into the GPU's memory
         sel_dma   <= '1' when cpu_adr(5 downto 2) = "0011" else '0';     -- 0Ch-0Fh of the block
-        scan_stb  <= gpu_stb and not sel_dma;
+        sel_blt   <= '1' when cpu_adr(5 downto 3) = "010" else '0';      -- 10h-17h: the blitter
+        scan_stb  <= gpu_stb and not sel_dma and not sel_blt;
         gdma_stb  <= gpu_stb and sel_dma;
-        gpu_rdata <= dma_rdata when sel_dma = '1' else scan_rdata;
+        gblt_stb  <= gpu_stb and sel_blt;
+        gpu_rdata <= dma_rdata when sel_dma = '1' else blt_rdata when sel_blt = '1' else scan_rdata;
         dma : entity work.gpu_dma
             generic map (ADDR_BITS => ADDR_BITS, RD_LAT => 1)
             port map (clk => clk, reset => kb_rst,
                       reg_adr => cpu_adr(1 downto 0), reg_dat_i => cpu_dat_o, reg_dat_o => dma_rdata,
                       reg_stb => gdma_stb, reg_we => cpu_we,
                       hw_pkt => hw_pkt, hw_hdr => hw_hdr, hw_raddr => hw_raddr, hw_q => hw_q, hw_free => hw_free,
-                      wr_req => wr_req, wr_adr => wr_adr, wr_len => wr_len, wr_dat => wr_dat, wr_vld => wr_vld,
-                      wr_ack => wr_ack, wr_rdy => wr_rdy, wr_done => wr_done);
+                      wr_req => d_wr_req, wr_adr => d_wr_adr, wr_len => d_wr_len, wr_dat => d_wr_dat, wr_vld => d_wr_vld,
+                      wr_ack => d_wr_ack, wr_rdy => d_wr_rdy, wr_done => d_wr_done);
+        -- the blitter (GPU.md 6, registers 10h-17h), behind the two arbiters
+        blt : entity work.gpu_blt
+            generic map (ADDR_BITS => ADDR_BITS, RD_LAT => 1)
+            port map (clk => clk, reset => reset,
+                      reg_adr => cpu_adr(2 downto 0), reg_dat_i => cpu_dat_o, reg_dat_o => blt_rdata,
+                      reg_stb => gblt_stb, reg_we => cpu_we,
+                      ln_req => b_ln_req, ln_adr => b_ln_adr, ln_len => b_ln_len, ln_ack => b_ln_ack,
+                      ln_dat => ln_dat, ln_vld => b_ln_vld, ln_done => b_ln_done,
+                      wr_req => b_wr_req, wr_adr => b_wr_adr, wr_len => b_wr_len, wr_dat => b_wr_dat,
+                      wr_msk => b_wr_msk, wr_vld => b_wr_vld,
+                      wr_ack => b_wr_ack, wr_rdy => b_wr_rdy, wr_done => b_wr_done, busy => open);
+        lna : entity work.ln_arb
+            generic map (ADDR_BITS => ADDR_BITS)
+            port map (clk => clk, reset => reset,
+                      a_req => s_ln_req, a_adr => s_ln_adr, a_len => s_ln_len,
+                      a_ack => s_ln_ack, a_vld => s_ln_vld, a_done => s_ln_done,
+                      b_req => b_ln_req, b_adr => b_ln_adr, b_len => b_ln_len,
+                      b_ack => b_ln_ack, b_vld => b_ln_vld, b_done => b_ln_done,
+                      m_req => ln_req, m_adr => ln_adr, m_len => ln_len,
+                      m_ack => ln_ack, m_vld => ln_vld, m_done => ln_done);
+        wra : entity work.wr_arb
+            generic map (ADDR_BITS => ADDR_BITS)
+            port map (clk => clk, reset => reset,
+                      a_req => d_wr_req, a_adr => d_wr_adr, a_len => d_wr_len, a_dat => d_wr_dat,
+                      a_msk => "1111", a_vld => d_wr_vld, a_ack => d_wr_ack, a_rdy => d_wr_rdy, a_done => d_wr_done,
+                      b_req => b_wr_req, b_adr => b_wr_adr, b_len => b_wr_len, b_dat => b_wr_dat,
+                      b_msk => b_wr_msk, b_vld => b_wr_vld, b_ack => b_wr_ack, b_rdy => b_wr_rdy, b_done => b_wr_done,
+                      m_req => wr_req, m_adr => wr_adr, m_len => wr_len, m_dat => wr_dat, m_msk => wr_msk,
+                      m_vld => wr_vld, m_ack => wr_ack, m_rdy => wr_rdy, m_done => wr_done);
     end generate;
     g_no_video : if not WITH_VIDEO generate
         vid_pclk <= '0'; vid_hs <= '1'; vid_vs <= '1'; vid_vd <= (others => '0'); pa_en <= '0';
         gpu_rdata <= (others => '0'); gpu_irq <= '0'; gpu_win <= '0';
         ln_req <= '0'; ln_adr <= (others => '0'); ln_len <= (others => '0');
         wr_req <= '0'; wr_vld <= '0'; wr_adr <= (others => '0'); wr_len <= (others => '0'); wr_dat <= (others => '0');
+        wr_msk <= "1111";
         hw_raddr <= (others => '0'); hw_free <= '0';
     end generate;
 
@@ -500,7 +552,7 @@ begin
             ln_req => ln_req, ln_adr => ln_adr, ln_len => ln_len, ln_ack => ln_ack,
             ln_dat => ln_dat, ln_vld => ln_vld, ln_done => ln_done,
             wr_req => wr_req, wr_adr => wr_adr, wr_len => wr_len, wr_dat => wr_dat, wr_vld => wr_vld,
-            wr_ack => wr_ack, wr_rdy => wr_rdy, wr_done => wr_done,
+            wr_msk => wr_msk, wr_ack => wr_ack, wr_rdy => wr_rdy, wr_done => wr_done,
             sd_cke => O_sdram_cke, sd_cs_n => O_sdram_cs_n,
             sd_ras_n => O_sdram_ras_n, sd_cas_n => O_sdram_cas_n,
             sd_we_n => O_sdram_wen_n, sd_dqm => O_sdram_dqm,

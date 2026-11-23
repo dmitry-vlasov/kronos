@@ -90,6 +90,7 @@ begin
         variable cmd      : std_logic_vector(3 downto 0);
         variable b        : integer range 0 to 3;
         variable adr      : integer;
+        variable v        : bit_vector(31 downto 0);
         -- pipe_adr(i) = word address of the READ sampled i+1 edges ago, or -1
         variable pipe_adr : pipe_t := (others => -1);
         variable launch   : integer;
@@ -158,14 +159,22 @@ begin
                         pipe_adr(0) := adr;
                         reads <= reads + 1;
                     else
-                        if not (dqm = "0000") then chk(false, "partial-word write (DQM /= 0)"); end if;
+                        -- the write port's byte lanes: a DQM bit high keeps that byte
                         fail := false;
+                        for i in 0 to 3 loop
+                            if dqm(i) /= '0' and dqm(i) /= '1' then fail := true; end if;
+                        end loop;
+                        if fail then chk(false, "WRITE with undefined DQM"); end if;
                         for i in 0 to 31 loop
-                            if dq(i) /= '0' and dq(i) /= '1' then fail := true; end if;
+                            if dqm(i / 8) = '0' and dq(i) /= '0' and dq(i) /= '1' then fail := true; end if;
                         end loop;
                         if fail then chk(false, "WRITE with undefined data on DQ (bus contention?)"); end if;
                         if not fail then
-                            mem(adr) := to_bitvector(dq);
+                            v := mem(adr);
+                            for i in 0 to 3 loop
+                                if dqm(i) = '0' then v(8*i+7 downto 8*i) := to_bitvector(dq(8*i+7 downto 8*i)); end if;
+                            end loop;
+                            mem(adr) := v;
                         end if;
                         last_wr(b) := now;
                         writes <= writes + 1;

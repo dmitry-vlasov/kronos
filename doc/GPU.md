@@ -202,7 +202,7 @@ counter), 07h `IRQ` (bit 0: a vblank pulse on the 20K core's interrupt line
 2), **08h `GPU_WIN`** (bit 0: the CPU may READ RAM_TOP..1F3FFFh; writes always
 land there; closed at reset so the boot-time memory probe still finds
 RAM_TOP). In the 20K's I/O page at **1FF100h-1FF13Fh** (`cpu_adr(11..6) =
-000100`). The blitter, the text drawer and the voices are not there yet.
+000100`). The text drawer and the voices are not there yet.
 **The pixel order inside a word is settled: byte 0 (bits 7..0) is the
 leftmost pixel** — the test picture's red-green-blue-white stripes came out in
 that order on the panel (decision 5 closed).
@@ -213,6 +213,42 @@ packet), 0Dh `DMA_STAT` (bits 15..0 packets written, 23..16 dropped — out of
 the GPU's memory or empty —, 31..24 duplicates dropped; any write clears), 0Eh
 `DMA_WORDS` (words written). Still at 1FF100h-1FF13Fh: the block's offsets
 0Ch-0Fh are the engine's, the rest `vid_scan`'s.
+
+**As built, the blitter (2026-11-23), `vm/vhdl/gpu/card/gpu_blt.vhdl`,
+offsets 10h-17h:** 10h `BLT_DST`, 11h `BLT_SRC` (PIXEL addresses = 4 x the
+word address + the byte, byte 0 the leftmost pixel), 12h `BLT_W` (pixels,
+1..2040), 13h `BLT_H` (rows, 1..4095), 14h `BLT_DSTRIDE`, 15h `BLT_SSTRIDE`
+(pixels), 16h `BLT_COLOUR` (bits 7..0: the fill colour, or the transparent
+index), 17h `BLT_OP` (write: bits 1..0 = 0 fill, 1 copy, 2 copy with COLOUR
+transparent, bit 31 go; read: bit 31 busy, bit 30 the last operation was
+rejected, bits 29..16 its clocks / 1024, bits 15..0 operations done). The
+destination must lie in the GPU's memory; the source may be anywhere in the
+SDRAM (a C buffer in the OS's RAM included). A row at a time: the source span
+is read through the line port into a 512-word row buffer (one BSRAM), the
+destination row written through the write port with any byte shift, the
+rectangle's edges and the transparent pixels masked by the SDRAM's DQM lanes
+(no read-modify-write); rows go bottom-up when DST > SRC, so an overlapping
+copy is a scroll either way (memmove semantics in-row too). The scanout's
+reads and the DMA's writes come first at every burst boundary (`gpu_arb`: two
+small arbiters with a two-clock grace for the scanout between the bursts of
+a row). The spec's `SCROLL` op is not needed (it is `COPY`); `OP` 3 is kept
+for the column/span drawer DOOM would need (direction 6). GHDL
+(`card/run_blt_sim.sh`, 25 checks on the strict SDRAM model with a scanout
+stand-in and a DMA stand-in running): a 320x200 copy 35.8 k clocks (1.16
+ms), a 1024x768 fill 208 k (6.7 ms), a 1024x754 scroll 414 k (13.4 ms) with
+the SDRAM to itself; the stand-in's longest wait for the port 124 clocks.
+**On silicon (2026-11-23, evening, from the module's SRAM):** `gputest blt` —
+the 320x200 copy in 1155 us with 0 of 16000 words wrong, the copy shifted by
+one pixel and the copy with white transparent 0 bytes wrong (29 rows read
+back), the grey-for-white picture on the panel; `gputest bfill` — 10
+full-screen fills in 7 frames = **11.9 ms a fill WITH the 1024x768 scanout
+live** (16.9 M words/s, 46x the CPU's 363 k); `gputest bscroll` — 30 scrolls
+of 1024x754 in 41 frames = **23 ms = 1.4 frames a console scroll** (the
+software copy took 12 frames). Over the bus, gpud's FILL/COPY now go to the
+blitter: `gpush fill` 1 frame (was 11), `gpush scroll n=10` 14 frames for 10
+(was 12 each), `STATUS` carries `BLT_OP`. **In the module's flash since
+2026-11-23 (evening)**: written, verified, reloaded from the flash, boots to
+login, `gputest blt` clean on the flashed image.
 
 ## 7. The bus side (*provisional*; direction 2 owns the transport)
 
@@ -513,7 +549,13 @@ lines, then the probe pair (step 2b).
   screen over the bus, 12 fps for DOOM frames through the software stacks);
   **the node's DMA path — built and proven in GHDL 2026-11-23** (section 7:
   `HW_CHANS` in kbus_regs, the SDRAM write port, `gpu_dma`, channels 2 and 4;
-  **on silicon 2026-11-23: 100 streamed DOOM frames, 6400 packets, 0 dropped, 36 ms a frame = 28 fps, host-bound; in the module's flash since 2026-11-23**, backup `~/dev/kronos-backups/2026-11-23-gpu-dma/`); then `BLT_*`, `TXT_*`, the host's `VIRQ`; the
+  **on silicon 2026-11-23: 100 streamed DOOM frames, 6400 packets, 0 dropped, 36 ms a frame = 28 fps, host-bound; in the module's flash since 2026-11-23**, backup `~/dev/kronos-backups/2026-11-23-gpu-dma/`);
+  **the blitter `BLT_*` — DONE ON SILICON 2026-11-23** (section 6 as built:
+  fill / copy / transparent copy at any byte alignment, scrolls both ways,
+  DQM-masked edges, behind two arbiters; 20K build Fmax 53 MHz on the CPU
+  clock, BSRAM 66 %; **a full-screen fill 11.9 ms with the scanout live, a
+  console scroll 23 ms = 1.4 frames, every read-back check clean**; in the
+  module's flash since 2026-11-23); then `TXT_*`, the host's `VIRQ`; the
   20K's dhrystone with the scanout live.
 - **2e — audio**: one voice playing an uploaded sine from the laptop's
   speakers, then 8 voices and the stream FIFO. Proof: by ear, and the

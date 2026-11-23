@@ -1421,6 +1421,33 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   boots to login, `gpush status` and `stream` work on the flashed image (36 ms
   a frame, 0 dropped); backup `~/dev/kronos-backups/2026-11-23-gpu-dma/`.
   The 20K's rc still has to be started by hand on this card (`kbusd`, `gpud`).
+- 2026-11-23 (evening) — **the blitter built and proven in GHDL** (GPU.md 6
+  as built, `gpu/card/gpu_blt.vhdl`): registers 10h-17h, fill / copy / copy
+  with a transparent colour of pixel rectangles at any byte alignment (pixel
+  addresses and strides), rows bottom-up when the destination is above the
+  source so an overlapping copy scrolls either way, the rectangle's edges
+  and the transparent pixels masked by the SDRAM's DQM lanes (`sdram20k`
+  gained `wr_msk`), a 512-word BSRAM row buffer; `gpu_arb.vhdl` = two
+  arbiters (the scanout first on the line port with a two-clock grace between
+  the bursts of a row, the DMA first on the write port). Bench
+  `gpu/card/run_blt_sim.sh` (25 checks, a scanout stand-in and a DMA
+  stand-in running throughout, ALL PASS): a 320x200 copy 1.16 ms, a
+  1024x768 fill 6.7 ms, a 1024x754 scroll 13.4 ms with the SDRAM to itself;
+  the stand-in's longest wait 124 clocks. DMA/scan/SDRAM benches still pass,
+  the boot sim reaches Loaded OK as before; the 20K build Fmax 53 MHz on the
+  CPU clock, BSRAM 66 %. Software: `gputest
+  blt | bfill | bscroll` (20K), `gpud` does FILL/COPY through the blitter
+  (`-s` = software) and reports `BLT_OP` in STATUS, `gpush` prints it.
+  **ON SILICON the same evening, from the module's SRAM:** `gputest blt` 0
+  of 16000 words wrong on the frame copy, 0 bytes wrong on the shifted and
+  the transparent copies; `bfill` 11.9 ms a full-screen fill WITH the
+  scanout live (16.9 M words/s, 46x the CPU); `bscroll` 23 ms = 1.4 frames a
+  console scroll (software: 12); over the bus `gpush fill` 1 frame (was 11),
+  `gpush scroll n=10` 14 frames (was 12 each). Backup
+  `~/dev/kronos-backups/2026-11-23-gpu-blt/`. **In the module's flash since
+  the same evening**: written, verified, reloaded from the flash, boots to
+  login, `gputest blt` clean on the flashed image; kbusd + gpud started by
+  hand as before.
 
 **Brief for the GPU session (step 2, written 2026-10-26 for a fresh
 `/direction 4`).** Read BUS.md §9a (the design: all video made in the 20K,
@@ -1568,7 +1595,18 @@ all-zero static initialisers, switch-heavy code (MX-STUDY P4).
 **The arithmetic to face.** The host Kronos does ~15,000 dhrystones ≈ 8.5
 DMIPS; a 386DX-33 (≈11 DMIPS) ran DOOM at roughly 10 fps in low detail, a
 486DX2-66 (≈54 DMIPS) at the 35 fps cap. So the host alone lands near 5-8 fps
-even with a perfect compiler. Playable needs one of: (a) DOOM on the 25K core
+even with a perfect compiler. **Refined 2026-11-23 from the 20K's measured
+store rate** (~1 M words/s in a tight Modula loop, gpud's fill): DOOM's
+column loop is ~3x a fill step per pixel (shift, mask, two byte table loads,
+a byte store, two adds) → 250-350 k pixels/s on the 20K, two thirds of that
+on the host; 64000 pixels = 190-320 ms of drawing, which is ~60 % of a
+frame, and FixedMul is a software 64-bit multiply → 300-450 ms a frame:
+**2.5-3.5 fps on the host, 3.5-5 on the 20K at full detail; low detail plus
+a smaller view ≈ 2x.** The transport is not the limit (36 ms a frame today,
+~5 ms at the wire). The 15 fps bar needs the column/span drawers in the 20K
+(the blitter of 2026-11-23 is their first piece: a read-shift-mask-write
+engine over the SDRAM; a 16.16 step and a colormap make it a column drawer)
+AND a faster core for the BSP/visplane 40 %. Playable needs one of: (a) DOOM on the 25K core
 (the 9K already reaches 736 dhrystones/MHz; a GW5A at 60-80 MHz should give
 4-6x the host), (b) the column/span drawers and the frame copy moved into
 the 20K (the renderer is ~60% of DOOM's time), (c) both. This decision
