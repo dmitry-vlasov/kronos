@@ -335,7 +335,7 @@ begin
         pa_en <= '0';
         -- the node's DMA path: bus channels 2 and 4 straight into the GPU's memory
         sel_dma   <= '1' when cpu_adr(5 downto 2) = "0011" else '0';     -- 0Ch-0Fh of the block
-        sel_blt   <= '1' when cpu_adr(5 downto 3) = "010" else '0';      -- 10h-17h: the blitter
+        sel_blt   <= '1' when cpu_adr(5 downto 4) = "01" else '0';       -- 10h-1Fh: the blitter (18h = TXT_CHAR)
         scan_stb  <= gpu_stb and not sel_dma and not sel_blt;
         gdma_stb  <= gpu_stb and sel_dma;
         gblt_stb  <= gpu_stb and sel_blt;
@@ -348,11 +348,11 @@ begin
                       hw_pkt => hw_pkt, hw_hdr => hw_hdr, hw_raddr => hw_raddr, hw_q => hw_q, hw_free => hw_free,
                       wr_req => d_wr_req, wr_adr => d_wr_adr, wr_len => d_wr_len, wr_dat => d_wr_dat, wr_vld => d_wr_vld,
                       wr_ack => d_wr_ack, wr_rdy => d_wr_rdy, wr_done => d_wr_done);
-        -- the blitter (GPU.md 6, registers 10h-17h), behind the two arbiters
+        -- the blitter and the text drawer (GPU.md 6, registers 10h-18h), behind the two arbiters
         blt : entity work.gpu_blt
             generic map (ADDR_BITS => ADDR_BITS, RD_LAT => 1)
             port map (clk => clk, reset => reset,
-                      reg_adr => cpu_adr(2 downto 0), reg_dat_i => cpu_dat_o, reg_dat_o => blt_rdata,
+                      reg_adr => cpu_adr(3 downto 0), reg_dat_i => cpu_dat_o, reg_dat_o => blt_rdata,
                       reg_stb => gblt_stb, reg_we => cpu_we,
                       ln_req => b_ln_req, ln_adr => b_ln_adr, ln_len => b_ln_len, ln_ack => b_ln_ack,
                       ln_dat => ln_dat, ln_vld => b_ln_vld, ln_done => b_ln_done,

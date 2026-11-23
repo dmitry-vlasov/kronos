@@ -180,7 +180,7 @@ today: the disk is at 1FF010h, the bus registers at 1FF0E0h, the console at
 | 06h | `STATUS` | bit 0 vblank now, bit 1 flip pending, bits 31..16 frame counter |
 | 07h | `IRQ` | enable / acknowledge of the vblank interrupt to the 20K's core |
 | 10h-17h | `BLT_*` | `DST`, `SRC` (word addr + pixel offset), `W`, `H`, `DSTRIDE`, `SSTRIDE`, `COLOUR`, `OP` (fill / copy / copy with transparent colour / scroll = copy with overlap order); `OP` bit 31 = go, reads busy |
-| 18h-1Ah | `TXT_*` | `X`, `Y`, `CHAR` with fg/bg indexes: one glyph of the console font into the framebuffer |
+| 18h | `TXT_CHAR` | one glyph of the console font at `BLT_DST` / `BLT_DSTRIDE`, fg/bg indexes, optional transparent background; `BLT_DST` advances by 8 pixels (as built; the planned `X`/`Y` registers are not needed: the pixel address is `BLT_DST`) |
 | 20h-3Fh | voices 0..7, 4 words each | `ADDR`, `LEN`, `STEP` (16.16 sample step, pitch), `CTL` (volume L/R 7+7 bits, loop, play) |
 | 40h | `MIX` | output sample rate divider, master volume |
 | 41h | `STREAM` | write: 4 samples (a word) into the music FIFO; read: FIFO room |
@@ -249,6 +249,31 @@ blitter: `gpush fill` 1 frame (was 11), `gpush scroll n=10` 14 frames for 10
 (was 12 each), `STATUS` carries `BLT_OP`. **In the module's flash since
 2026-11-23 (evening)**: written, verified, reloaded from the flash, boots to
 login, `gputest blt` clean on the flashed image.
+
+**As built, the text drawer (2026-11-23, late evening), the blitter's fourth
+operation:** 18h `TXT_CHAR` — write: draw one glyph of the console's 8x14
+font (a second `font_rom` instance inside `gpu_blt`) at `BLT_DST` with
+`BLT_DSTRIDE`, then advance `BLT_DST` by 8 pixels, so a string is one write
+per character; bits 7..0 the character (20h..FFh, the console's set), 15..8
+the foreground index, 23..16 the background index, bit 24 = transparent
+background (only the set pixels are written); read: the last word written;
+busy / rejected / count in `BLT_OP`. The glyph goes through the same row loop
+as a fill (14 rows of 8 pixels, any byte alignment, DQM-masked edges), one
+font-ROM read per row. GHDL: 'A' aligned and at byte offsets 1..3, 'K' with a
+transparent background, the string "Kron" by auto-advance, a glyph below the
+memory rejected — all against the bench's own copy of the font; ~440 clocks
+a glyph with the scanout stand-in running (14 us). The blitter block now
+decodes 10h-1Fh (`cpu_adr(5..4) = 01`). **On silicon (2026-11-23, late
+evening, from the module's SRAM):** `gputest glyph` — 'A' against the ROM's
+glyph 0 of 14 rows wrong, the same 'A' at pixel offset 3 identical pixel for
+pixel, the title, the character set and transparent text over colour bands
+on the panel, **a screen of 6912 glyphs (128x54) in 9 frames** (150 ms, ~22
+us a glyph from the Modula loop with the scanout live); over the bus, gpud's
+`TEXT` command: `gpush print ...` 55 characters in 0 frames, `gpush type`
+**54 lines of 128 characters in 7 frames = 59 k characters/s** including
+the host's command rate, 0 rejected. **In the module's flash since 2026-11-23
+(night)**: written, verified, reloaded from the flash, boots to login,
+`gputest glyph` clean on the flashed image.
 
 ## 7. The bus side (*provisional*; direction 2 owns the transport)
 
@@ -555,8 +580,13 @@ lines, then the probe pair (step 2b).
   DQM-masked edges, behind two arbiters; 20K build Fmax 53 MHz on the CPU
   clock, BSRAM 66 %; **a full-screen fill 11.9 ms with the scanout live, a
   console scroll 23 ms = 1.4 frames, every read-back check clean**; in the
-  module's flash since 2026-11-23); then `TXT_*`, the host's `VIRQ`; the
-  20K's dhrystone with the scanout live.
+  module's flash since 2026-11-23); **the text drawer `TXT_CHAR` — built and
+  proven in GHDL 2026-11-23 late evening** (section 6 as built: the blitter's
+  fourth operation, the console font, auto-advance) **and DONE ON SILICON
+  the same night: a screen of 6912 glyphs in 9 frames, 59 k characters/s over
+  the bus, the glyph pixels identical to the ROM's; in the module's flash
+  since 2026-11-23**; then the host's `VIRQ`; the 20K's dhrystone with
+  the scanout live.
 - **2e — audio**: one voice playing an uploaded sine from the laptop's
   speakers, then 8 voices and the stream FIFO. Proof: by ear, and the
   sigma-delta pad on a scope.

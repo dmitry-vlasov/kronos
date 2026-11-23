@@ -1,6 +1,6 @@
--- gpu_blt -- the blitter (GPU.md 6: registers 10h-17h of the GPU block; step 2d,
+-- gpu_blt -- the blitter (GPU.md 6: registers 10h-18h of the GPU block; step 2d,
 -- second half). Fills and copies rectangles of 8-bit pixels in the SDRAM without
--- the CPU. A row at a time: the source row is read through sdram20k's line port
+-- the CPU, and draws the console font's glyphs (the text drawer, TXT_CHAR). A row at a time: the source row is read through sdram20k's line port
 -- into a 512-word row buffer (BSRAM), then the destination row is written
 -- through the write port, each word assembled from the two buffer words its four
 -- pixels straddle (any byte shift between source and destination) and each byte
@@ -31,6 +31,13 @@
 --                   H out of range, a row outside the memory -- the rows before it
 --                   were done), bits 29..16 the clocks the last operation took /
 --                   1024, bits 15..0 operations completed
+--   18h TXT_CHAR    write: draw one glyph of the console's 8x14 font (font_rom) at
+--                   BLT_DST with BLT_DSTRIDE, then advance BLT_DST by 8 pixels, so
+--                   a string is one write per character: bits 7..0 the character
+--                   (20h..FFh, the console's set), 15..8 the foreground index,
+--                   23..16 the background index, bit 24 = transparent background
+--                   (only the set pixels are written). Busy / rejected / count
+--                   as BLT_OP's; read: the last word written. ~250 clocks a glyph.
 --
 -- Time: one clock per word read and one per word written, plus ~10-20 clocks per
 -- burst of up to 128 words and per row: a 320x200 copy ~1.2 ms, a 1024x768 fill
@@ -50,7 +57,7 @@ entity gpu_blt is
         clk       : in  std_logic;
         reset     : in  std_logic;
         -- registers
-        reg_adr   : in  std_logic_vector(2 downto 0);
+        reg_adr   : in  std_logic_vector(3 downto 0);
         reg_dat_i : in  std_logic_vector(31 downto 0);
         reg_dat_o : out std_logic_vector(31 downto 0);
         reg_stb   : in  std_logic;                         -- one pulse per access
@@ -80,7 +87,7 @@ architecture rtl of gpu_blt is
     constant LO_PX : unsigned(24 downto 0) := to_unsigned(LO * 4, 25);
     constant HI_PX : unsigned(24 downto 0) := to_unsigned(HI * 4, 25);
     constant MEM_PX : unsigned(24 downto 0) := to_unsigned(2 ** (ADDR_BITS + 2), 25);
-    type st_t is (B_IDLE, B_SETUP, B_ROW, B_RDREQ, B_RDRUN, B_WPREP, B_WREQ, B_WRUN, B_ROWEND, B_END);
+    type st_t is (B_IDLE, B_SETUP, B_ROW, B_GLYPH, B_RDREQ, B_RDRUN, B_WPREP, B_WREQ, B_WRUN, B_ROWEND, B_END);
     signal st : st_t := B_IDLE;
     -- the registers, and the copies latched at go
     signal r_dst, r_src, r_dstride, r_sstride : unsigned(23 downto 0) := (others => '0');
@@ -96,6 +103,13 @@ architecture rtl of gpu_blt is
     signal row_dst, row_src : unsigned(23 downto 0) := (others => '0');
     signal rows_left, cnt : unsigned(11 downto 0) := (others => '0');
     signal down, is_fill, is_tr : std_logic := '0';
+    -- the glyph operation (TXT_CHAR): the character, its colours, the font row
+    signal is_glyph, tbg : std_logic := '0';
+    signal gch, fg, bg, frow, font_q : std_logic_vector(7 downto 0) := (others => '0');
+    signal grow : unsigned(3 downto 0) := (others => '0');
+    signal font_addr : std_logic_vector(11 downto 0);
+    signal gbit : std_logic_vector(3 downto 0);
+    signal r_txt : std_logic_vector(31 downto 0) := (others => '0');
     -- the row in progress
     signal n_src : unsigned(9 downto 0) := (others => '0');            -- source words (<= 511)
     signal p0 : unsigned(1 downto 0) := "00";                          -- the first pixel's byte in the first word
@@ -138,6 +152,9 @@ begin
         generic map (AW => 9, RD_LAT => RD_LAT)
         port map (wclk => clk, we => rb_we, waddr => rb_waddr, wdata => rb_wdata,
                   rclk => clk, raddr => rb_raddr, rdata => rb_q);
+    font : entity work.font_rom
+        port map (clk => clk, addr => font_addr, data => font_q);
+    font_addr <= std_logic_vector(unsigned(gch) - 32) & std_logic_vector(grow);
 
     ln_req <= ln_req_r;
     ln_adr <= std_logic_vector(rd_cur);
@@ -152,23 +169,35 @@ begin
     -- the FIFO: filled from the row buffer during the write phase of a copy
     head   <= fifo(to_integer(f_rp));
     f_vld  <= b2s(f_cnt /= 0);
-    wphase <= b2s(st = B_WPREP or st = B_WREQ or st = B_WRUN) and not is_fill;
+    wphase <= b2s(st = B_WPREP or st = B_WREQ or st = B_WRUN) and not is_fill and not is_glyph;
     issue  <= wphase and b2s(st /= B_WPREP) and b2s(fetch_left /= 0) and b2s(reserved /= 4);
     push   <= pend(RD_LAT-1);
     prime  <= wphase and (not primed) and f_vld;              -- the word before the first (sh /= 0)
-    vld_i  <= b2s(st = B_WRUN) and (is_fill or (primed and f_vld));
+    vld_i  <= b2s(st = B_WRUN) and (is_fill or is_glyph or (primed and f_vld));
     wr_vld <= vld_i;
     take   <= vld_i and wr_rdy;
-    pop    <= prime or (take and not is_fill);
+    pop    <= prime or (take and not is_fill and not is_glyph);
+
+    -- the glyph's pixel for byte b: pixel 4k + b - p0 of the eight, MSB first
+    process (k, p0, frow)
+        variable gi : unsigned(11 downto 0);
+    begin
+        for b in 0 to 3 loop
+            gi := (k & to_unsigned(b, 2)) - resize(p0, 12);
+            if gi < 8 and frow(7 - to_integer(gi(2 downto 0))) = '1' then gbit(b) <= '1'; else gbit(b) <= '0'; end if;
+        end loop;
+    end process;
 
     -- the destination word: bytes sh..3 of prev, then bytes 0..sh-1 of head
-    -- (sh = 0: head alone); a fill is the colour four times
-    process (prev, head, sh, is_fill, c_col)
+    -- (sh = 0: head alone); a fill is the colour four times; a glyph fg or bg
+    process (prev, head, sh, is_fill, is_glyph, c_col, gbit, fg, bg)
         variable i : integer range 0 to 7;
     begin
         for b in 0 to 3 loop
             i := b + to_integer(sh);
-            if is_fill = '1' then
+            if is_glyph = '1' then
+                if gbit(b) = '1' then outw(8*b+7 downto 8*b) <= fg; else outw(8*b+7 downto 8*b) <= bg; end if;
+            elsif is_fill = '1' then
                 outw(8*b+7 downto 8*b) <= c_col;
             elsif sh = 0 then
                 outw(8*b+7 downto 8*b) <= head(8*b+7 downto 8*b);
@@ -180,14 +209,16 @@ begin
         end loop;
     end process;
 
-    -- the byte enables: inside the rectangle, and not the transparent colour
-    process (k, p0, pend_b, outw, is_tr, c_col)
+    -- the byte enables: inside the rectangle, not the transparent colour, and
+    -- for a glyph with a transparent background only the set pixels
+    process (k, p0, pend_b, outw, is_tr, c_col, is_glyph, tbg, gbit)
         variable pos : unsigned(11 downto 0);
     begin
         for b in 0 to 3 loop
             pos := k & to_unsigned(b, 2);
             if pos >= resize(p0, 12) and pos <= pend_b
-               and not (is_tr = '1' and outw(8*b+7 downto 8*b) = c_col) then
+               and not (is_tr = '1' and outw(8*b+7 downto 8*b) = c_col)
+               and not (is_glyph = '1' and tbg = '1' and gbit(b) = '0') then
                 msk(b) <= '1';
             else
                 msk(b) <= '0';
@@ -211,14 +242,15 @@ begin
                 -- ---------------------------------------------- the registers
                 if reg_stb = '1' and reg_we = '1' then
                     case reg_adr is
-                        when "000" => r_dst <= unsigned(reg_dat_i(23 downto 0));
-                        when "001" => r_src <= unsigned(reg_dat_i(23 downto 0));
-                        when "010" => r_w <= unsigned(reg_dat_i(11 downto 0));
-                        when "011" => r_h <= unsigned(reg_dat_i(11 downto 0));
-                        when "100" => r_dstride <= unsigned(reg_dat_i(23 downto 0));
-                        when "101" => r_sstride <= unsigned(reg_dat_i(23 downto 0));
-                        when "110" => r_col <= reg_dat_i(7 downto 0);
-                        when others => null;                -- OP: below
+                        when "0000" => r_dst <= unsigned(reg_dat_i(23 downto 0));
+                        when "0001" => r_src <= unsigned(reg_dat_i(23 downto 0));
+                        when "0010" => r_w <= unsigned(reg_dat_i(11 downto 0));
+                        when "0011" => r_h <= unsigned(reg_dat_i(11 downto 0));
+                        when "0100" => r_dstride <= unsigned(reg_dat_i(23 downto 0));
+                        when "0101" => r_sstride <= unsigned(reg_dat_i(23 downto 0));
+                        when "0110" => r_col <= reg_dat_i(7 downto 0);
+                        when "1000" => r_txt <= reg_dat_i;
+                        when others => null;                -- OP and TXT_CHAR start below
                     end case;
                 end if;
                 if busy_r = '1' then cyc <= cyc + 1; end if;
@@ -244,11 +276,11 @@ begin
                 -- ---------------------------------------------- the operation
                 case st is
                     when B_IDLE =>
-                        if reg_stb = '1' and reg_we = '1' and reg_adr = "111" and reg_dat_i(31) = '1' then
+                        if reg_stb = '1' and reg_we = '1' and reg_adr = "0111" and reg_dat_i(31) = '1' then
                             if r_w = 0 or r_w > 2040 or r_h = 0 then
                                 err_r <= '1';
                             else
-                                err_r <= '0'; busy_r <= '1'; cyc <= (others => '0');
+                                err_r <= '0'; busy_r <= '1'; cyc <= (others => '0'); is_glyph <= '0';
                                 is_fill <= b2s(reg_dat_i(1 downto 0) = "00");
                                 is_tr   <= b2s(reg_dat_i(1 downto 0) = "10");
                                 c_w <= r_w; c_dstride <= r_dstride; c_sstride <= r_sstride; c_col <= r_col;
@@ -259,6 +291,15 @@ begin
                                     down <= '0'; st <= B_ROW;
                                 end if;
                             end if;
+                        elsif reg_stb = '1' and reg_we = '1' and reg_adr = "1000" then
+                            -- a glyph: 8 x 14 at BLT_DST with BLT_DSTRIDE, top-down
+                            err_r <= '0'; busy_r <= '1'; cyc <= (others => '0');
+                            is_fill <= '0'; is_tr <= '0'; is_glyph <= '1'; down <= '0';
+                            gch <= reg_dat_i(7 downto 0); fg <= reg_dat_i(15 downto 8); bg <= reg_dat_i(23 downto 16);
+                            tbg <= reg_dat_i(24); grow <= (others => '0');
+                            c_w <= to_unsigned(8, 12); c_dstride <= r_dstride; c_sstride <= r_sstride; c_col <= r_col;
+                            row_dst <= r_dst; row_src <= r_src; rows_left <= to_unsigned(14, 12);
+                            st <= B_ROW;
                         end if;
                     when B_SETUP =>
                         if cnt = 0 then
@@ -270,7 +311,7 @@ begin
                         -- the row's spans, and the range check
                         dend := ('0' & row_dst) + resize(c_w, 25) - 1;
                         send := ('0' & row_src) + resize(c_w, 25) - 1;
-                        ok := ('0' & row_dst) >= LO_PX and dend < HI_PX and (is_fill = '1' or send < MEM_PX);
+                        ok := ('0' & row_dst) >= LO_PX and dend < HI_PX and (is_fill = '1' or is_glyph = '1' or send < MEM_PX);
                         if not ok then
                             err_r <= '1'; st <= B_END;
                         else
@@ -292,8 +333,12 @@ begin
                             else
                                 fetch_left <= nd + 1; rb_raddr <= (others => '0'); primed <= '0';
                             end if;
-                            if is_fill = '1' then st <= B_WREQ; else st <= B_RDREQ; end if;
+                            if is_fill = '1' then st <= B_WREQ;
+                            elsif is_glyph = '1' then st <= B_GLYPH;
+                            else st <= B_RDREQ; end if;
                         end if;
+                    when B_GLYPH =>                                   -- the font row is out of the ROM
+                        frow <= font_q; st <= B_WREQ;
                     -- ---- read the source row into the buffer, bursts of <= 128
                     when B_RDREQ =>
                         if rd_left > 128 then burst <= to_unsigned(127, 8);
@@ -324,6 +369,7 @@ begin
                         end if;
                     when B_ROWEND =>
                         rows_left <= rows_left - 1;
+                        if is_glyph = '1' then grow <= grow + 1; end if;
                         if rows_left = 1 then
                             st <= B_END;
                         else
@@ -337,18 +383,21 @@ begin
                     when B_END =>
                         busy_r <= '0';
                         if err_r = '0' then ops <= ops + 1; end if;
+                        if is_glyph = '1' then r_dst <= r_dst + 8; end if;   -- the next character's place
                         st <= B_IDLE;
                 end case;
             end if;
         end if;
     end process;
 
-    reg_dat_o <= std_logic_vector(resize(r_dst, 32))     when reg_adr = "000" else
-                 std_logic_vector(resize(r_src, 32))     when reg_adr = "001" else
-                 std_logic_vector(resize(r_w, 32))       when reg_adr = "010" else
-                 std_logic_vector(resize(r_h, 32))       when reg_adr = "011" else
-                 std_logic_vector(resize(r_dstride, 32)) when reg_adr = "100" else
-                 std_logic_vector(resize(r_sstride, 32)) when reg_adr = "101" else
-                 x"000000" & r_col                       when reg_adr = "110" else
-                 busy_r & err_r & std_logic_vector(cyc(23 downto 10)) & std_logic_vector(ops);
+    reg_dat_o <= std_logic_vector(resize(r_dst, 32))     when reg_adr = "0000" else
+                 std_logic_vector(resize(r_src, 32))     when reg_adr = "0001" else
+                 std_logic_vector(resize(r_w, 32))       when reg_adr = "0010" else
+                 std_logic_vector(resize(r_h, 32))       when reg_adr = "0011" else
+                 std_logic_vector(resize(r_dstride, 32)) when reg_adr = "0100" else
+                 std_logic_vector(resize(r_sstride, 32)) when reg_adr = "0101" else
+                 x"000000" & r_col                       when reg_adr = "0110" else
+                 busy_r & err_r & std_logic_vector(cyc(23 downto 10)) & std_logic_vector(ops) when reg_adr = "0111" else
+                 r_txt                                   when reg_adr = "1000" else
+                 (others => '0');
 end rtl;

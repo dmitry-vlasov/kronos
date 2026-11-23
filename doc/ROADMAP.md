@@ -1448,6 +1448,31 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   the same evening**: written, verified, reloaded from the flash, boots to
   login, `gputest blt` clean on the flashed image; kbusd + gpud started by
   hand as before.
+- 2026-11-23 (late evening) — **the text drawer built and proven in GHDL**:
+  the blitter's fourth operation, register 18h `TXT_CHAR` (GPU.md 6 as
+  built) — one glyph of the console's 8x14 font (a second `font_rom` inside
+  `gpu_blt`) at `BLT_DST` / `BLT_DSTRIDE` with fg/bg indexes and an optional
+  transparent background, `BLT_DST` advancing by 8 pixels per glyph so a
+  string is one register write per character; the planned `TXT_X`/`TXT_Y`
+  are not needed. Bench: 6 more checks in `run_blt_sim.sh` (31, ALL PASS)
+  against the bench's own font copy; ~440 clocks a glyph with the scanout
+  stand-in running. Build Fmax 48.5 MHz on the CPU clock, logic 59 %, BSRAM
+  70 %. Software: `gputest glyph` (title, the character set, transparent
+  text over colour bands, 'A' checked pixel by pixel against the ROM's glyph
+  aligned and shifted, a screen of 6912 glyphs timed), gpud command 6 `TEXT`
+  (dst stride attr n chars), `gpush print words...` and `gpush type [n=54]`.
+  **ON SILICON the same night, from the module's SRAM:** `gputest glyph`
+  'A' 0 of 14 rows wrong against the ROM, the shifted 'A' identical pixel
+  for pixel, a screen of 6912 glyphs in 9 frames (~22 us a glyph from the
+  Modula loop with the scanout live); over the bus `gpush print` 55
+  characters in 0 frames, `gpush type` 54 lines of 128 characters in 7
+  frames = 59 k characters/s, 0 rejected. Backup
+  `~/dev/kronos-backups/2026-11-23-gpu-txt/`. **In the module's flash since
+  the same night**: written, verified, reloaded from the flash, boots to
+  login, `gputest glyph` clean on the flashed image; kbusd + gpud started by
+  hand as before. The user's photos of `gpush type` and the glyph screen
+  matched the expected rendering (backgrounds 0..7 cycling, the one-character
+  shift per line, the pseudographic staircases, the Cyrillic range).
 
 **Brief for the GPU session (step 2, written 2026-10-26 for a fresh
 `/direction 4`).** Read BUS.md §9a (the design: all video made in the 20K,

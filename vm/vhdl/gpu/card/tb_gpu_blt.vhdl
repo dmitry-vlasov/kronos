@@ -57,7 +57,10 @@ architecture sim of tb_gpu_blt is
     signal ba : std_logic_vector(1 downto 0);
     signal dq : std_logic_vector(31 downto 0);
     -- registers
-    signal reg_adr : std_logic_vector(2 downto 0) := (others => '0');
+    signal reg_adr : std_logic_vector(3 downto 0) := (others => '0');
+    -- the bench's own copy of the font, for the expected glyph pixels
+    signal tf_addr : std_logic_vector(11 downto 0) := (others => '0');
+    signal tf_data : std_logic_vector(7 downto 0);
     signal reg_di, reg_do : std_logic_vector(31 downto 0) := (others => '0');
     signal reg_stb, reg_we : std_logic := '0';
     signal blt_busy : std_logic;
@@ -150,6 +153,8 @@ begin
                   ln_dat => ln_dat, ln_vld => b_ln_vld, ln_done => b_ln_done,
                   wr_req => b_wr_req, wr_adr => b_wr_adr, wr_len => b_wr_len, wr_dat => b_wr_dat, wr_msk => b_wr_msk,
                   wr_vld => b_wr_vld, wr_ack => b_wr_ack, wr_rdy => b_wr_rdy, wr_done => b_wr_done, busy => blt_busy);
+    tfont : entity work.font_rom
+        port map (clk => clk, addr => tf_addr, data => tf_data);
 
     -- the scanout stand-in: every 6 us, words 0..255 of IMG_A (its rows 0..3) in
     -- two bursts, checked; the longest wait for the port is recorded
@@ -227,7 +232,7 @@ begin
 
     main : process
         variable v : std_logic_vector(31 downto 0);
-        variable bad, nops, cyc, want : integer := 0;
+        variable bad, nops, cyc, want, gclk : integer := 0;
         variable rej : boolean;
         type brow_t is array (0 to 39) of integer;
         variable mrow : brow_t;
@@ -254,13 +259,13 @@ begin
         procedure regw(r : integer; v : std_logic_vector(31 downto 0)) is
         begin
             wait until rising_edge(clk);
-            reg_adr <= std_logic_vector(to_unsigned(r, 3)); reg_di <= v; reg_stb <= '1'; reg_we <= '1';
+            reg_adr <= std_logic_vector(to_unsigned(r, 4)); reg_di <= v; reg_stb <= '1'; reg_we <= '1';
             wait until rising_edge(clk);
             reg_stb <= '0'; reg_we <= '0';
         end procedure;
         procedure regr(r : integer; variable v : out std_logic_vector(31 downto 0)) is
         begin
-            reg_adr <= std_logic_vector(to_unsigned(r, 3));
+            reg_adr <= std_logic_vector(to_unsigned(r, 4));
             wait until rising_edge(clk); wait until rising_edge(clk);
             v := reg_do;
         end procedure;
@@ -271,7 +276,7 @@ begin
             regw(0, u32(dst)); regw(1, u32(src)); regw(2, u32(w)); regw(3, u32(h));
             regw(4, u32(dstride)); regw(5, u32(sstride)); regw(6, u32(colour));
             regw(7, x"80000000" or u32(op));
-            reg_adr <= "111";
+            reg_adr <= "0111";
             loop
                 wait until rising_edge(clk);
                 guard := guard + 1;
@@ -308,6 +313,51 @@ begin
             if r then report "FAIL: operation rejected unexpectedly" severity note; fails <= fails + 1;
             else nops := nops + 1; end if;
         end procedure;
+        -- a glyph at BLT_DST (set by the caller): TXT_CHAR, then wait; gclk = clocks to not busy
+        procedure glyph(ch, fg, bg : integer; tbg : boolean; variable rej : out boolean) is
+            variable w : std_logic_vector(31 downto 0);
+            variable guard : integer := 0;
+        begin
+            w := u32(ch + fg * 256 + bg * 65536);
+            if tbg then w(24) := '1'; end if;
+            regw(8, w);
+            reg_adr <= "0111";
+            loop
+                wait until rising_edge(clk);
+                guard := guard + 1;
+                exit when reg_do(31) = '0' and guard > 3;
+                exit when guard > 100_000;
+            end loop;
+            rej := reg_do(30) = '1' or guard > 100_000;
+            if not rej then nops := nops + 1; end if;
+            gclk := guard;
+        end procedure;
+        procedure fontrow(ch, r : integer; variable fr : out std_logic_vector(7 downto 0)) is
+        begin
+            tf_addr <= std_logic_vector(to_unsigned((ch - 32) * 16 + r, 12));
+            wait until rising_edge(clk); wait until rising_edge(clk); wait until rising_edge(clk);
+            fr := tf_data;
+        end procedure;
+        -- the 8 x 14 pixels of a glyph at pixel address dba (stride 1024), and when
+        -- edges, the byte before and after each row must be the background 'back'
+        procedure chkglyph(dba, ch, fg, bg : integer; tbg, edges : boolean; back : integer; tag : string; variable bad : inout integer) is
+            variable fr : std_logic_vector(7 downto 0);
+            variable want : integer;
+        begin
+            for r in 0 to 13 loop
+                fontrow(ch, r, fr);
+                for i in -1 to 8 loop
+                    if i < 0 or i > 7 then
+                        if edges then chkb(dba + r * 1024 + i, back, tag, bad); end if;
+                    else
+                        if fr(7 - i) = '1' then want := fg;
+                        elsif tbg then want := back;
+                        else want := bg; end if;
+                        chkb(dba + r * 1024 + i, want, tag, bad);
+                    end if;
+                end loop;
+            end loop;
+        end procedure;
     begin
         wait for 3 * PERIOD; reset <= '0';
         wait until rising_edge(clk) and ready = '1';
@@ -325,6 +375,9 @@ begin
         for r in 75 to 78 loop for x in 0 to 11 loop cpuw(SCR + 256 * r + x, x"33333333"); end loop; end loop;
         for x in 0 to 9 loop cpuw(SCR + 256 * 80 + x, bytes4(4 * x)); end loop;
         for x in 0 to 511 loop cpuw(SCR + 256 * 100 + x, x"11111111"); end loop;
+        for r in 110 to 175 loop for x in 0 to 11 loop cpuw(SCR + 256 * r + x, x"11111111"); end loop; end loop;
+        for r in 180 to 193 loop for x in 0 to 11 loop cpuw(SCR + 256 * r + x, x"33333333"); end loop; end loop;
+        for r in 200 to 213 loop for x in 0 to 11 loop cpuw(SCR + 256 * r + x, x"11111111"); end loop; end loop;
         cpuw(16#1A0000#, x"22222222"); cpuw(16#1F4000#, x"22222222"); cpuw(16#1F0000#, x"22222222");
         report "images written at " & time'image(now) severity note;
 
@@ -455,6 +508,49 @@ begin
         regr(7, v);
         check(to_integer(unsigned(v(15 downto 0))) = nops and v(31) = '0',
               "operations completed = " & integer'image(to_integer(unsigned(v(15 downto 0)))) & " (expected " & integer'image(nops) & "), not busy");
+        -- 10b. the text drawer: 'A' aligned and at byte offsets 1..3, 'K' with a
+        -- transparent background, a string by auto-advance, a glyph out of range
+        regw(0, u32(4 * (SCR + 256 * 110) + 4)); regw(4, u32(1024));
+        glyph(16#41#, 16#F0#, 16#0F#, false, rej);
+        bad := 0; chkglyph(4 * (SCR + 256 * 110) + 4, 16#41#, 16#F0#, 16#0F#, false, true, 16#11#, "glyph A", bad);
+        regr(0, v);
+        check(not rej and bad = 0 and to_integer(unsigned(v)) = 4 * (SCR + 256 * 110) + 12,
+              "glyph 'A' aligned: " & integer'image(bad) & " wrong, BLT_DST advanced by 8, about " & integer'image(gclk) & " clocks");
+        bad := 0;
+        for o in 1 to 3 loop
+            regw(0, u32(4 * (SCR + 256 * (110 + 16 * o)) + 4 + o));
+            glyph(16#41#, 16#F0#, 16#0F#, false, rej);
+            if rej then bad := bad + 1000; end if;
+            chkglyph(4 * (SCR + 256 * (110 + 16 * o)) + 4 + o, 16#41#, 16#F0#, 16#0F#, false, true, 16#11#, "glyph A +" & integer'image(o), bad);
+        end loop;
+        check(bad = 0, "glyph 'A' at byte offsets 1..3: " & integer'image(bad) & " wrong");
+        regw(0, u32(4 * (SCR + 256 * 180) + 6));
+        glyph(16#4B#, 16#E0#, 16#00#, true, rej);
+        bad := 0; chkglyph(4 * (SCR + 256 * 180) + 6, 16#4B#, 16#E0#, 16#00#, true, true, 16#33#, "glyph K transparent", bad);
+        check(not rej and bad = 0, "glyph 'K' with a transparent background at byte offset 2: " & integer'image(bad) & " wrong");
+        regw(0, u32(4 * (SCR + 256 * 200) + 7));
+        glyph(16#4B#, 16#FF#, 16#01#, false, rej);
+        glyph(16#72#, 16#FF#, 16#01#, false, rej);
+        glyph(16#6F#, 16#FF#, 16#01#, false, rej);
+        glyph(16#6E#, 16#FF#, 16#01#, false, rej);
+        bad := 0;
+        chkglyph(4 * (SCR + 256 * 200) + 7, 16#4B#, 16#FF#, 16#01#, false, false, 0, "string K", bad);
+        chkglyph(4 * (SCR + 256 * 200) + 15, 16#72#, 16#FF#, 16#01#, false, false, 0, "string r", bad);
+        chkglyph(4 * (SCR + 256 * 200) + 23, 16#6F#, 16#FF#, 16#01#, false, false, 0, "string o", bad);
+        chkglyph(4 * (SCR + 256 * 200) + 31, 16#6E#, 16#FF#, 16#01#, false, false, 0, "string n", bad);
+        for r in 0 to 13 loop
+            chkb(4 * (SCR + 256 * (200 + r)) + 6, 16#11#, "string left edge", bad);
+            chkb(4 * (SCR + 256 * (200 + r)) + 39, 16#11#, "string right edge", bad);
+        end loop;
+        regr(0, v);
+        check(bad = 0 and to_integer(unsigned(v)) = 4 * (SCR + 256 * 200) + 39,
+              "the string 'Kron' by auto-advance at byte offset 3: " & integer'image(bad) & " wrong, BLT_DST at its end");
+        regw(0, u32(4 * 16#1A0000#));
+        glyph(16#41#, 1, 0, false, rej);
+        bad := 0; chkw(16#1A0000#, x"22222222", "glyph below", bad);
+        check(rej and bad = 0, "a glyph below the GPU's memory is rejected, nothing written");
+        regr(7, v);
+        check(to_integer(unsigned(v(15 downto 0))) = nops, "operations completed = " & integer'image(to_integer(unsigned(v(15 downto 0)))) & " after the glyphs (expected " & integer'image(nops) & ")");
         -- 11. the full-screen fill, timed
         doblt(0, 4 * SCR, 0, 1024, 768, 1024, 0, 16#77#);
         regr(7, v); cyc := to_integer(unsigned(v(29 downto 16))) * 1024;

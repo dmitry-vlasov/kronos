@@ -32,7 +32,7 @@ IMPORT  low: lowLevel;
 
 CONST NODE = 1;                                  (* the 20K *)
       MEMWR = 2; GPUCMD = 3; STRM = 4;
-      cSTATUS = 0; cMODE = 1; cFLIP = 2; cFILL = 3; cCOPY = 4; cSETADR = 5;
+      cSTATUS = 0; cMODE = 1; cFLIP = 2; cFILL = 3; cCOPY = 4; cSETADR = 5; cTEXT = 6;
       REPLY = 100h;
       MAXCHUNK = 254;                            (* data words per packet, at most *)
       DOOM0 = 1B8000h; DOOM1 = 1BC000h; FULL = 1C0000h;
@@ -287,13 +287,55 @@ BEGIN
   std.print('gpush: %d scrolls of 752 rows in %d GPU frames (the last copy alone: %d frames)\n', n, f, ibuf[15])
 END scroll;
 
+(* the words after "print" as one line of text, white on blue, at text row 1 of the full screen *)
+PROCEDURE print;
+  VAR i, j, n, k: INTEGER; s: ARRAY [0..255] OF CHAR;
+BEGIN
+  n := 0;
+  FOR i := 1 TO HIGH(arg.words) DO
+    IF (i > 1) & (n < 255) THEN s[n] := ' '; INC(n) END;
+    j := 0;
+    WHILE (j <= HIGH(arg.words[i])) & (arg.words[i][j] # 0C) & (n < 255) DO s[n] := arg.words[i][j]; INC(n); INC(j) END
+  END;
+  IF n = 0 THEN std.print('gpush print words...\n'); RETURN END;
+  obuf[1] := cTEXT; obuf[2] := FULL + 14*256; obuf[3] := 256; obuf[4] := WHITE + BLUE*256; obuf[5] := n;
+  FOR k := 0 TO (n + 3) DIV 4 - 1 DO obuf[6 + k] := 0 END;
+  FOR i := 0 TO n-1 DO
+    obuf[6 + i DIV 4] := INTEGER(BITSET(obuf[6 + i DIV 4]) + (BITSET(ORD(s[i])) << (8*(i MOD 4))))
+  END;
+  cmd(5 + (n + 3) DIV 4);
+  mode(1, FULL, 256, 1024, 768);
+  IF status() THEN std.print('gpush: %d characters drawn by the 20K in %d frames\n', n, ibuf[15]); show END
+END print;
+
+(* n lines of 128 characters, one TEXT command each: the text rate over the bus *)
+PROCEDURE typing(n: INTEGER);
+  VAR l, i, f0, f: INTEGER;
+BEGIN
+  mode(1, FULL, 256, 1024, 768);
+  IF NOT status() THEN RETURN END;
+  f0 := frames();
+  FOR l := 0 TO n-1 DO
+    obuf[1] := cTEXT; obuf[2] := FULL + (l MOD 54)*14*256; obuf[3] := 256; obuf[4] := WHITE + (l MOD 8)*256; obuf[5] := 128;
+    FOR i := 0 TO 31 DO
+      obuf[6 + i] := pack(32 + (4*i + l) MOD 224, 32 + (4*i + 1 + l) MOD 224, 32 + (4*i + 2 + l) MOD 224, 32 + (4*i + 3 + l) MOD 224)
+    END;
+    cmd(37)
+  END;
+  IF NOT status() THEN RETURN END;
+  f := (frames() - f0) MOD 10000h;
+  IF f = 0 THEN f := 1 END;
+  std.print('gpush: %d lines of 128 characters in %d GPU frames: %d characters/s (the last line alone: %d frames)\n',
+            n, f, n * 128 * 60 DIV f, ibuf[15])
+END typing;
+
 VAR n, c: INTEGER;
 
 BEGIN
   bars[0] := RED; bars[1] := YELLOW; bars[2] := GREEN; bars[3] := CYAN;
   bars[4] := BLUE; bars[5] := MAGENTA; bars[6] := WHITE; bars[7] := GREY;
   IF arg.flag('-','-') OR word("help") OR (HIGH(arg.words) < 0) THEN
-    std.print('gpush status | doom [n=10] | stream [n=10] | full | fill [c=224] | scroll [n=10] | text   -- the 20K GPU over the bus\n');
+    std.print('gpush status | doom [n=10] | stream [n=10] | full | fill [c=224] | scroll [n=10] | print words... | type [n=54] | text   -- the 20K GPU over the bus\n');
     HALT
   END;
   bio.check_io(FALSE);
@@ -304,7 +346,12 @@ BEGIN
   npk := 0; nfail := 0; nwords := 0;
   IF NOT arg.number("chunk", chunk) THEN chunk := MAXCHUNK END;
   IF (chunk < 1) OR (chunk > MAXCHUNK) THEN chunk := MAXCHUNK END;
-  IF word("status") THEN
+  IF arg.words[0] = "print" THEN
+    print
+  ELSIF word("type") THEN
+    IF NOT arg.number("n", n) THEN n := 54 END;
+    typing(n)
+  ELSIF word("status") THEN
     IF status() THEN show END
   ELSIF word("doom") THEN
     IF NOT arg.number("n", n) THEN n := 10 END;

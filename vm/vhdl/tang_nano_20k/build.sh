@@ -12,7 +12,8 @@
 # with the video return path's console inside (WITH_VIDEO, vm/vhdl/gpu/card),
 # and since 2026-11-23 with the framebuffer scanout (vid_scan, GPU.md 12 2d)
 # and the bus DMA path (gpu_dma, HW_CHANS channels 2/4, GPU.md 7), and since
-# the same evening with the blitter (gpu_blt behind gpu_arb, GPU.md 6).
+# the same evening with the blitter (gpu_blt behind gpu_arb, GPU.md 6) and
+# the same night with the text drawer (TXT_CHAR, the blitter's 4th operation).
 # --flash writes and verifies but does NOT restart a running module: reload
 # from the flash with `openFPGALoader -b tangnano20k -r` (console port closed).
 #

@@ -16,6 +16,10 @@ MODULE gpud; (* $N+ *)
          3 FILL   dst w h dstride colour  w pixels (a multiple of 4), colour a byte
          4 COPY   dst src w h dstride sstride   word copy; rows in the overlap-safe order
          5 SETADR adr                     the DMA stream address (channel 4, hardware)
+         6 TEXT   dst stride attr n chars...  n glyphs of the console font from the word
+                                          dst (stride in words) through the text drawer;
+                                          attr = fg + bg<<8 (+ 10000h: transparent
+                                          background); the characters four to a word
      the STATUS reply, 20 words: 100h, VMODE FB_BASE FB_NEXT STRIDE SRC_W SRC_H
      STATUS IRQ WIN, then memory-write packets, their words, commands, errors,
      frames the last FILL/COPY took, messages on other channels, the DMA's
@@ -40,9 +44,9 @@ CONST VMODE = 100h; FBBASE = 101h; FBNEXT = 102h; STRIDE = 103h; SRCW = 104h;
       SRCH = 105h; STATUS = 106h; IRQ = 107h; WIN = 108h;
       DMAADR = 10Ch; DMASTAT = 10Dh; DMAWORDS = 10Eh;
       BLTDST = 110h; BLTSRC = 111h; BLTW = 112h; BLTH = 113h; BLTDS = 114h; BLTSS = 115h;
-      BLTCOL = 116h; BLTOP = 117h;  bFILL = 0; bCOPY = 1;
+      BLTCOL = 116h; BLTOP = 117h; TXTCHAR = 118h;  bFILL = 0; bCOPY = 1;
       MEMWR = 2; GPUCMD = 3;
-      cSTATUS = 0; cMODE = 1; cFLIP = 2; cFILL = 3; cCOPY = 4; cSETADR = 5;
+      cSTATUS = 0; cMODE = 1; cFLIP = 2; cFILL = 3; cCOPY = 4; cSETADR = 5; cTEXT = 6;
       REPLY = 100h;
       GPULO = 1B0000h; GPUHI = 1F4000h;          (* RAM_TOP .. the bus node's window *)
 
@@ -119,7 +123,7 @@ BEGIN
 END blit;
 
 PROCEDURE command(src,len: INTEGER);
-  VAR op, f0: INTEGER;
+  VAR op, f0, i, ch, attr, s, guard: INTEGER;
 BEGIN
   IF len < 1 THEN INC(nerr); RETURN END;
   op := ibuf[1]; INC(ncmd);
@@ -162,6 +166,20 @@ BEGIN
       ELSE INC(nerr) END
   |cSETADR:
       IF len >= 2 THEN out(DMAADR, ibuf[2]) ELSE INC(nerr) END
+  |cTEXT:
+      IF (len >= 5) & (ibuf[5] >= 0) & (len >= 5 + (ibuf[5] + 3) DIV 4) THEN
+        f0 := frames();
+        out(BLTDST, ibuf[2]*4); out(BLTDS, ibuf[3]*4);
+        attr := INTEGER(BITSET(ibuf[4]) << 8);
+        FOR i := 0 TO ibuf[5]-1 DO
+          ch := INTEGER((BITSET(ibuf[6 + i DIV 4]) >> (8*(i MOD 4))) * {0..7});
+          out(TXTCHAR, ch + attr);
+          guard := 0;
+          REPEAT s := inp(BLTOP); INC(guard) UNTIL NOT (31 IN BITSET(s)) OR (guard > 100000);
+          IF (31 IN BITSET(s)) OR (30 IN BITSET(s)) THEN INC(nerr) END
+        END;
+        lastf := (frames() - f0) MOD 10000h
+      ELSE INC(nerr) END
   ELSE INC(nerr)
   END
 END command;

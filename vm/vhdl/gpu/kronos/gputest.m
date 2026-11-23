@@ -16,6 +16,9 @@ MODULE gputest; (* $N+ *)
                            -- each checked by reading the pixels back, each timed
      gputest bfill [n=10]  n blitter fills of the full frame: words per second
      gputest bscroll [n=30]  twelve colour bands, then n scrolls up by 14 rows (1024x754)
+     gputest glyph         the text drawer (TXT_CHAR, 118h): a title, the character set,
+                           transparent text over colour bands, 'A' checked pixel by pixel
+                           against the font ROM (aligned and shifted), a screen of text timed
 
    The top band of the DOOM picture is the BYTE-ORDER check (GPU.md decision 5):
    every word holds the pixels red, green, blue, white in bytes 0..3, so the
@@ -30,7 +33,7 @@ PROCEDURE out(reg,val: INTEGER);        CODE 91h END out;
 CONST VMODE = 100h; FBBASE = 101h; FBNEXT = 102h; STRIDE = 103h; SRCW = 104h;
       SRCH = 105h; STATUS = 106h; IRQ = 107h; WIN = 108h;
       BLTDST = 110h; BLTSRC = 111h; BLTW = 112h; BLTH = 113h; BLTDS = 114h; BLTSS = 115h;
-      BLTCOL = 116h; BLTOP = 117h;
+      BLTCOL = 116h; BLTOP = 117h; TXTCHAR = 118h;
       bFILL = 0; bCOPY = 1; bTRANS = 2;
       DOOM0 = 1B8000h; DOOM1 = 1BC000h; FULL = 1C0000h;
       RED = 0E0h; YELLOW = 0FCh; GREEN = 1Ch; CYAN = 1Fh; BLUE = 03h;
@@ -39,6 +42,7 @@ CONST VMODE = 100h; FBBASE = 101h; FBNEXT = 102h; STRIDE = 103h; SRCW = 104h;
 TYPE  WORDS = ARRAY [0..3FFFFh] OF INTEGER;             (* 256K words: a full frame is 196,608 *)
 VAR   fb: POINTER TO WORDS;
       bars: ARRAY [0..7] OF INTEGER;
+      glyphA: ARRAY [0..13] OF INTEGER;                   (* the font ROM's 'A', MSB = leftmost *)
 
 PROCEDURE word(w: ARRAY OF CHAR): BOOLEAN;
   VAR i: INTEGER;
@@ -239,13 +243,89 @@ BEGIN
   std.print('%d blitter scrolls of 1024x754 in %d frames (the last: about %d us)\n', n, f, bltus)
 END bscroll;
 
+PROCEDURE getp(base,stride,x,y: INTEGER): INTEGER;      (* pixel (x, y) of a buffer; stride in words *)
+  VAR p: POINTER TO WORDS;
+BEGIN
+  p := sys.ADDRESS(base);
+  RETURN byte(p^[y*stride + x DIV 4], x MOD 4)
+END getp;
+
+(* one glyph at BLT_DST, which then advances by 8 pixels: TXT_CHAR = char + fg<<8 + bg<<16, bit 24 = transparent bg *)
+PROCEDURE putc(ch,fg,bg: INTEGER; tbg: BOOLEAN): BOOLEAN;
+  VAR w, s, guard: INTEGER;
+BEGIN
+  w := ch + fg*256 + bg*65536;
+  IF tbg THEN w := INTEGER(BITSET(w) + {24}) END;
+  out(TXTCHAR, w);
+  guard := 0;
+  REPEAT s := inp(BLTOP); INC(guard) UNTIL NOT (31 IN BITSET(s)) OR (guard > 100000);
+  RETURN NOT (31 IN BITSET(s)) & NOT (30 IN BITSET(s))
+END putc;
+
+PROCEDURE puts(x,y: INTEGER; s: ARRAY OF CHAR; fg,bg: INTEGER; tbg: BOOLEAN);   (* on the full screen *)
+  VAR i: INTEGER;
+BEGIN
+  out(BLTDST, 4*FULL + y*1024 + x); out(BLTDS, 1024);
+  i := 0;
+  WHILE (i <= HIGH(s)) & (s[i] # 0C) DO
+    IF NOT putc(ORD(s[i]), fg, bg, tbg) THEN RETURN END;
+    INC(i)
+  END
+END puts;
+
+PROCEDURE glyph;
+  VAR c, r, x, bad, f0, f, i, fr: INTEGER;
+BEGIN
+  IF NOT blit(bFILL, 4*FULL, 0, 1024, 768, 1024, 0, BLUE) THEN std.print('glyph: fill rejected\n'); RETURN END;
+  out(FBBASE, FULL); out(STRIDE, 256); out(SRCW, 1024); out(SRCH, 768); out(VMODE, 1);
+  puts(0, 14, "Kronos 20K GPU: the text drawer, 2026-11-23", WHITE, BLUE, FALSE);
+  FOR r := 0 TO 1 DO                                     (* the character set 20h..FFh in two lines *)
+    out(BLTDST, 4*FULL + (42 + 14*r)*1024); out(BLTDS, 1024);
+    FOR c := 0 TO 111 DO IF NOT putc(32 + 112*r + c, YELLOW, BLUE, FALSE) THEN RETURN END END
+  END;
+  FOR i := 0 TO 31 DO                                    (* colour bands, transparent text over them *)
+    IF NOT blit(bFILL, 4*FULL + 84*1024 + 32*i, 0, 32, 14, 1024, 0, (i*8) MOD 256) THEN RETURN END
+  END;
+  puts(0, 84, "transparent text over thirty-two colour bands", WHITE, 0, TRUE);
+  (* 'A' with fg 1 / bg 0 at (0, 112): each row against the font ROM's glyph *)
+  out(BLTDST, 4*FULL + 112*1024); out(BLTDS, 1024);
+  IF NOT putc(ORD('A'), 1, 0, FALSE) THEN RETURN END;
+  bad := 0;
+  FOR r := 0 TO 13 DO
+    fr := 0;
+    FOR x := 0 TO 7 DO fr := fr*2 + getp(FULL, 256, x, 112 + r) END;
+    IF fr # glyphA[r] THEN INC(bad) END
+  END;
+  std.print("glyph: 'A' against the font ROM: %d of 14 rows wrong\n", bad);
+  (* the same 'A' at pixel 11 (byte 3 of a word): pixel for pixel the same *)
+  out(BLTDST, 4*FULL + 112*1024 + 11);
+  IF NOT putc(ORD('A'), 1, 0, FALSE) THEN RETURN END;
+  bad := 0;
+  FOR r := 0 TO 13 DO
+    FOR x := 0 TO 7 DO IF getp(FULL, 256, 11 + x, 112 + r) # getp(FULL, 256, x, 112 + r) THEN INC(bad) END END
+  END;
+  std.print("glyph: 'A' at pixel offset 3: %d of 112 pixels differ from the aligned one\n", bad);
+  (* a screen of text, timed *)
+  f0 := frames();
+  FOR r := 0 TO 53 DO
+    out(BLTDST, 4*FULL + 14*r*1024); out(BLTDS, 1024);
+    FOR c := 0 TO 127 DO IF NOT putc(32 + (c + r) MOD 224, WHITE, BLACK, FALSE) THEN RETURN END END
+  END;
+  f := (frames() - f0) MOD 10000h;
+  std.print('glyph: 6912 glyphs (128x54, a screen of text) in %d frames\n', f);
+  puts(0, 14, "Kronos 20K GPU: the text drawer, 2026-11-23", WHITE, BLUE, FALSE)
+END glyph;
+
 VAR n, k: INTEGER;
 
 BEGIN
   bars[0] := RED; bars[1] := YELLOW; bars[2] := GREEN; bars[3] := CYAN;
   bars[4] := BLUE; bars[5] := MAGENTA; bars[6] := WHITE; bars[7] := GREY;
+  glyphA[0] := 00h; glyphA[1] := 00h; glyphA[2] := 10h; glyphA[3] := 38h; glyphA[4] := 6Ch;
+  glyphA[5] := 0C6h; glyphA[6] := 0C6h; glyphA[7] := 0FEh; glyphA[8] := 0C6h; glyphA[9] := 0C6h;
+  glyphA[10] := 0C6h; glyphA[11] := 0C6h; glyphA[12] := 00h; glyphA[13] := 00h;
   IF arg.flag('-','-') OR word("help") OR (HIGH(arg.words) < 0) THEN
-    std.print('gputest regs | doom [k=0|1] | full | flip [n=100] | fill [n=10] | blt | bfill [n=10] | bscroll [n=30] | text\n');
+    std.print('gputest regs | doom [k=0|1] | full | flip [n=100] | fill [n=10] | blt | bfill [n=10] | bscroll [n=30] | glyph | text\n');
     HALT
   END;
   IF word("regs") THEN regs; HALT END;
@@ -276,6 +356,8 @@ BEGIN
   ELSIF word("bscroll") THEN
     IF NOT arg.number("n",n) THEN n := 30 END;
     bscroll(n)
+  ELSIF word("glyph") THEN
+    glyph
   ELSE
     std.print('gputest: what? try "gputest help"\n')
   END;
