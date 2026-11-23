@@ -33,16 +33,21 @@ IMPORT  low: lowLevel;
 CONST NODE = 1;                                  (* the 20K *)
       MEMWR = 2; GPUCMD = 3; STRM = 4;
       cSTATUS = 0; cMODE = 1; cFLIP = 2; cFILL = 3; cCOPY = 4; cSETADR = 5; cTEXT = 6;
+      TXDMA = 0EAh; STGWIN = 0EBh;                 (* the host's DMA fill and its staging window (kbus_txfill) *)
+      STG0 = 7F5000h; STG1 = 7FB000h;              (* the two pictures in the window (the bus window sits at 7F4000h) *)
       REPLY = 100h;
       MAXCHUNK = 254;                            (* data words per packet, at most *)
       DOOM0 = 1B8000h; DOOM1 = 1BC000h; FULL = 1C0000h;
       RED = 0E0h; YELLOW = 0FCh; GREEN = 1Ch; CYAN = 1Fh; BLUE = 03h;
       MAGENTA = 0E3h; WHITE = 0FFh; GREY = 49h;
 
+TYPE  PIC = ARRAY [0..16000] OF INTEGER;       (* a DOOM picture at 1..16000; word 0 = the stream's address word *)
 VAR   fi, fo: bio.FILE;
       obuf: ARRAY [0..255] OF INTEGER;           (* address word, GPU address, data *)
       ibuf: ARRAY [0..255] OF INTEGER;
-      pic0, pic1: ARRAY [0..16000] OF INTEGER;   (* the two DOOM pictures at 1..16000; word 0 = the stream's address word *)
+      lp0, lp1: PIC;                             (* the pictures when there is no staging window *)
+      pic0, pic1: POINTER TO PIC;                (* -> the staging window (the node fetches them itself) or lp0/lp1 *)
+      staged: BOOLEAN;
       bars: ARRAY [0..7] OF INTEGER;
       rq: req.REQUEST;
       npk, nfail, nwords: INTEGER;
@@ -54,6 +59,8 @@ BEGIN
   FOR i := 0 TO HIGH(arg.words) DO IF arg.words[i] = w THEN RETURN TRUE END END;
   RETURN FALSE
 END word;
+
+PROCEDURE inp(reg: INTEGER): INTEGER;   CODE 90h END inp;
 
 PROCEDURE field(x,lo,width: INTEGER): INTEGER;
   VAR s: BITSET;
@@ -195,14 +202,15 @@ END fpix;
 PROCEDURE doom(n: INTEGER);
   VAR i, f0, f, p0: INTEGER;
 BEGIN
-  std.print('gpush: drawing the two pictures...'); picture(0, pic0); picture(1, pic1); std.print(' done\n');
-  push(DOOM0, pic0, 1, 16000);
+  std.print('gpush: drawing the two pictures...'); picture(0, pic0^); picture(1, pic1^); std.print(' done\n');
+  IF staged THEN std.print('gpush: the pictures sit in the staging window: the node fetches them itself\n') END;
+  push(DOOM0, pic0^, 1, 16000);
   mode(1, DOOM0, 80, 320, 200);
   IF NOT status() THEN RETURN END;
   f0 := frames(); npk := 0; nwords := 0; nfail := 0; p0 := dmapk();
   FOR i := 1 TO n DO
-    IF ODD(i) THEN push(DOOM1, pic1, 1, 16000); flip(DOOM1)
-    ELSE           push(DOOM0, pic0, 1, 16000); flip(DOOM0)
+    IF ODD(i) THEN push(DOOM1, pic1^, 1, 16000); flip(DOOM1)
+    ELSE           push(DOOM0, pic0^, 1, 16000); flip(DOOM0)
     END
   END;
   IF NOT status() THEN RETURN END;
@@ -215,8 +223,9 @@ END doom;
 PROCEDURE stream(n: INTEGER);
   VAR i, f0, f, p0, w0, sent: INTEGER;
 BEGIN
-  std.print('gpush: drawing the two pictures...'); picture(0, pic0); picture(1, pic1); std.print(' done\n');
-  push(DOOM0, pic0, 1, 16000);
+  std.print('gpush: drawing the two pictures...'); picture(0, pic0^); picture(1, pic1^); std.print(' done\n');
+  IF staged THEN std.print('gpush: the pictures sit in the staging window: the node fetches them itself\n') END;
+  push(DOOM0, pic0^, 1, 16000);
   mode(1, DOOM0, 80, 320, 200);
   IF NOT status() THEN RETURN END;
   f0 := frames(); p0 := dmapk(); w0 := ibuf[19]; nfail := 0; sent := 0;
@@ -225,7 +234,7 @@ BEGIN
     IF ODD(i) THEN obuf[1] := DOOM1 ELSE obuf[1] := DOOM0 END;
     bio.write(fo, sys.ADR(obuf), 2*4);
     IF NOT bio.done THEN INC(nfail) END;
-    IF ODD(i) THEN bio.write(fo, sys.ADR(pic1), 16001*4) ELSE bio.write(fo, sys.ADR(pic0), 16001*4) END;
+    IF ODD(i) THEN bio.write(fo, sys.ADR(pic1^), 16001*4) ELSE bio.write(fo, sys.ADR(pic0^), 16001*4) END;
     IF bio.done THEN INC(sent) ELSE INC(nfail);
       IF nfail = 1 THEN std.print('gpush: stream write failed: %h after %d bytes\n', bio.error, bio.iolen) END
     END;
@@ -346,6 +355,10 @@ BEGIN
   npk := 0; nfail := 0; nwords := 0;
   IF NOT arg.number("chunk", chunk) THEN chunk := MAXCHUNK END;
   IF (chunk < 1) OR (chunk > MAXCHUNK) THEN chunk := MAXCHUNK END;
+  (* with the DMA fill the pictures go into the staging window: uncached, read by the node itself *)
+  staged := (field(inp(TXDMA),24,8) = 0DAh) & (inp(STGWIN) MOD 2 = 1);
+  IF staged THEN pic0 := sys.ADDRESS(STG0); pic1 := sys.ADDRESS(STG1)
+  ELSE pic0 := sys.ADR(lp0); pic1 := sys.ADR(lp1) END;
   IF arg.words[0] = "print" THEN
     print
   ELSIF word("type") THEN

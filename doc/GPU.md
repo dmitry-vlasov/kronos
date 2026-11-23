@@ -408,6 +408,35 @@ the CPU issues one command per packet. Single-word reads at ~13 cycles give
 overlapping the fill with the wire ~8 ms; a burst read port on the host's
 SDRAM controller, like the 20K's line port, the wire's ~5.5 ms.
 
+**Step 3 built (2026-11-23, night): `vm/vhdl/kbus/rtl/kbus_txfill.vhdl`.**
+It sits between the CPU and the node's port and owns two registers of the
+node's page: **0x0EA `TXDMA`** (write: source word address 22..0, length
+30..23 — after `TXHDR`, the engine reads the words from the SDRAM as a third
+master beside the CPU and the disk's DMA and writes them into the window as
+the CPU would; read: DAh in the top byte, busy, words left) and **0x0EB
+`STGWIN`** (bit 0 opens the **staging window**: the SDRAM above RAM_TOP,
+7F0000h..7FEFFFh less the bus window, becomes real memory — uncacheable by
+address, which is what makes it the one place the fill may read from: the
+write-back cache has no flush, so a source below RAM_TOP could be stale;
+closed at reset so the boot-time probe still finds RAM_TOP). The fill holds
+its memory request from word to word and the arbiter keeps its grant while
+the CPU is quiet, giving it back at the next acknowledge when the CPU asks;
+on the node side the fill goes first, one word per grant, so a polling CPU
+waits two clocks. `kbusd` detects the block by the DAh, opens the window at
+start and uses the fill for every payload at or above 7F0000h (`-m` forces
+the CPU's move); `gpush` keeps its two pictures in the window (7F5000h,
+7FB000h) when the fill is present. Bench `kbus/sim/tb_kbus_txfill.vhdl`
+(two real nodes, a 12-clock memory model behind the host's arbiter with a
+CPU stand-in reading through it; in `run_kbus.sh`): 5, 255, 255+100 words
+by DMA intact, the CPU's path after them, the CPU stand-in's 514 reads
+right, a full packet 210 us on a quiet bus in the model (130 of reads).
+Quartus 11.0: 10,890 LEs (90 %, +273), 34/52 M4Ks, worst setup slack 2.76
+ns (vid_pclk), 3.35 ns (system clock). The OCB GHDL model boots its loader
+with the wiring. Backup `~/dev/kronos-backups/2026-11-23-host-txfill/`.
+Silicon: the EPCS flash + power cycle, then `gpush stream` — expected ~13
+ms a frame at 13 cycles a read, less if the controller's open-row sequential
+reads are quicker.
+
 ## 8. Audio
 
 The July design's path, on the 20K instead of the 9K.

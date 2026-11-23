@@ -160,3 +160,25 @@ consumer reads its words out of the receive buffer through `hw_raddr` / `hw_q`
 `kbus_node` passes the generic and the five ports through. The first consumer is
 the 20K's GPU DMA (`vm/vhdl/gpu/card/gpu_dma.vhdl`, channels 2 and 4, GPU.md 7).
 Bench: `sim/tb_kbus_hw.vhdl`, two real nodes on the wires, part of `run_kbus.sh`.
+
+## The host's DMA fill of the transmit buffer (2026-11-24)
+
+`rtl/kbus_txfill.vhdl` sits between the host CPU and its node's CPU port and
+owns two registers of the node's page, `A TXDMA` and `B STGWIN` (BUS.md 8).
+After `TXHDR` the driver writes `TXDMA` = length and source word address, and
+the engine reads the words from the SDRAM (a third master beside the CPU and
+the disk's DMA; its request stays up from word to word, so the arbiter holds
+the grant while the CPU is quiet) and writes them into the window as the CPU
+would, two clocks a word with priority over the CPU's own accesses to the
+node, so `TX_DONE` and the retries work as before. The source must lie in the
+staging window above RAM_TOP, which `STGWIN` opens: uncached by address, hence
+coherent with the write-back cache, which has no flush. `kbusd` detects the
+block by the DAh in `TXDMA`'s top byte, opens the window at start and uses the
+fill for every payload at or above 7F0000h (`-m` forces the CPU's move);
+`gpush` puts its pictures there. Why: the host CPU's move costs ~1.1 us a word
+into any window, buffered or not — the host's send rate was its own copy rate
+(GPU.md 7). Bench: `sim/tb_kbus_txfill.vhdl` (two real nodes, a 12-clock
+memory model behind the host's arbiter with a CPU stand-in on it; part of
+`run_kbus.sh`): a full packet costs 210 us on a quiet bus in the model, 130 of
+them the reads.
+

@@ -1537,6 +1537,20 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   SDRAM (sharing the memory bus with the disk's DMA master), ~13 ms a frame
   with single-word reads, ~8 with a double buffer, ~5.5 with a burst read
   port on the host's SDRAM controller. Until then the stream path is 23 ms.
+- 2026-11-23 (night, later) — **step 3 of the send path built: the host's
+  DMA fill of the transmit buffer** (`kbus/rtl/kbus_txfill.vhdl`, GPU.md 7
+  as built): registers 0x0EA `TXDMA` and 0x0EB `STGWIN` in the node's page;
+  the engine reads the words from the SDRAM (a third master; the grant held
+  from word to word while the CPU is quiet) and writes them into the node's
+  window; the **staging window** above RAM_TOP (uncached, hence coherent
+  with the flush-less write-back cache; closed at reset) is where the
+  sources must lie — `kbusd` opens it and uses the fill for payloads at or
+  above 7F0000h, `gpush` puts its pictures there. Bench `tb_kbus_txfill`
+  PASS in the suite; Quartus 10,890 LEs (90 %), 34/52 M4Ks, timing closed;
+  the OCB model boots its loader. Image, EPCS .pof, kbusd.cod and gpush.cod
+  in `~/dev/kronos-backups/2026-11-23-host-txfill/`; the new kbusd/gpush are
+  on the host already (they fall back to the CPU path on the current
+  flash). **Awaiting the EPCS flash + power cycle for the measurement.**
 
 **Brief for the GPU session (step 2, written 2026-10-26 for a fresh
 `/direction 4`).** Read BUS.md §9a (the design: all video made in the 20K,

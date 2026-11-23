@@ -516,6 +516,8 @@ a data window:
 | 7 `RXHDR` r | header of the packet being / having been received |
 | 8 `ERRCNT` rw | CRC errors, aborted receptions, failed transmissions, overruns |
 | 9 `TXABT` r | why the transmitter aborted since the last TXHDR: no word from the producer, receiver held RDY#, grant withdrawn, cancelled; payload words still unsent; abort count (ID version 2, 2026-10-25) |
+| A `TXDMA` rw | **host only** (`kbus_txfill`, 2026-11-24): write bits 22..0 the source word address, 30..23 the length — after `TXHDR`, the fill engine reads the words from the SDRAM itself and writes them into the window; read: bits 31..24 = DAh (present), bit 0 busy, bits 15..8 words left, bit 16 the staging window open |
+| B `STGWIN` rw | **host only**: bit 0 opens the staging window — the SDRAM above RAM_TOP (7F0000h..7FEFFFh less the bus window at 7F4000h) becomes real, uncached memory, which is the only kind the fill may read (the write-back cache has no flush); closed at reset so the boot-time probe still finds RAM_TOP |
 | window | every address aliases it: a write is a payload word out, a read a payload word in, so **one WMV moves a payload** |
 
 One driver algorithm serves every node (the testbench runs exactly one): *send*

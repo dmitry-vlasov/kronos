@@ -187,6 +187,7 @@ set_global_assignment -name VHDL_FILE ../kbus/rtl/kbus_sync.vhdl
 set_global_assignment -name VHDL_FILE ../kbus/rtl/kbus_dpram.vhdl
 set_global_assignment -name VHDL_FILE ../kbus/rtl/kbus_regs.vhdl
 set_global_assignment -name VHDL_FILE ../kbus/rtl/kbus_node.vhdl
+set_global_assignment -name VHDL_FILE ../kbus/rtl/kbus_txfill.vhdl
 set_location_assignment PIN_144 -to xb_clk
 set_location_assignment PIN_162 -to xb_bd[0]
 set_location_assignment PIN_163 -to xb_bd[1]

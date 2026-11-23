@@ -38,7 +38,13 @@ MODULE kbusd; (* the interprocessor bus as two Excelsior devices -- 2026-10-25 *
    window with ONE block move, with interrupts off for that move -- straight
    from the caller's buffer since 2026-11-23 (it used to be copied into tbuf
    first: at ~1 us a word for either move on this machine, that copy was
-   half of a frame's cost on the bus; GPU.md 7).
+   half of a frame's cost on the bus; GPU.md 7). On a host with the DMA fill
+   (kbus_txfill: TXDMA reads back DAh in its top byte) a payload that lies in
+   the STAGING WINDOW (word addresses from 7F0000h: the SDRAM above RAM_TOP,
+   uncached, opened by this driver at start) is not moved at all: TXHDR, then
+   TXDMA = length and source, and the node fetches the words itself while the
+   CPU is free. Anything below RAM_TOP may sit dirty in the write-back cache,
+   so it still goes through the CPU's move. -m forces the move for everything.
 
    A refusal (the receiver's ring is full) is flow control, not an error: it
    is retried for up to BUSY tries (~1 s) before the TRIES budget is touched.
@@ -82,6 +88,8 @@ TYPE ADDRESS = SYSTEM.ADDRESS;
 
 CONST ID = 0E0h; STAT = 0E1h; CTL = 0E2h; ACK = 0E3h; CHMASK = 0E4h;
       TXHDR = 0E6h; RXHDR = 0E7h; ERRCNT = 0E8h; TXABT = 0E9h;  (* TXABT: ID version >= 2 *)
+      TXDMA = 0EAh; STGWIN = 0EBh;             (* kbus_txfill on the host: the DMA fill, the staging window *)
+      STG = 7F0000h;                           (* a source at/above it is in the window: uncached, DMA-able *)
       IE_RX = 2; ARM = 8;                      (* CTL bits *)
       VECTOR = 13h * 2;                        (* interrupt line 3 -> Ipt 13h *)
       NSLOT = 8;
@@ -105,6 +113,7 @@ VAR win  : ADDRESS;                            (* the data window, 7F4000h *)
                                          1 receiver held RDY#, 2 grant withdrawn,
                                          3 cancelled; 4 of them before the first word *)
     hasabt: BOOLEAN;                  (* the bitstream has TXABT *)
+    hasdma, nodma: BOOLEAN;           (* the bitstream has the DMA fill; -m: do not use it *)
     why: ARRAY [0..4] OF INTEGER;     (* failed tries: 0 no TX_DONE, 1 refused,
                                          2 not acknowledged, 3 aborted, 4 TX_BUSY stuck *)
     driver, ipted: ADDRESS;                    (* the interrupt coroutine *)
@@ -248,15 +257,20 @@ BEGIN
        packets aborted. Moving one word to a scratch variable first brings the
        code (and the payload's first line) in: 2 of 1000. Measured on the
        board 2026-10-25. *)
-    IF NOT cold THEN low.move(SYSTEM.ADR(scratch), src, 1) END;
-    IF nodi THEN
-      out(TXHDR, hdr);
-      IF n > 0 THEN low.move(win, src, n) END
+    IF hasdma & NOT nodma & (n > 0) & (INTEGER(src) >= STG) THEN
+      out(TXHDR, hdr);                                        (* the node fetches the words itself *)
+      out(TXDMA, INTEGER(BITSET(n)<<23) + INTEGER(src))
     ELSE
-      m := di();
+      IF NOT cold THEN low.move(SYSTEM.ADR(scratch), src, 1) END;
+      IF nodi THEN
         out(TXHDR, hdr);
-        IF n > 0 THEN low.move(win, src, n) END;
-      ei(m)
+        IF n > 0 THEN low.move(win, src, n) END
+      ELSE
+        m := di();
+          out(TXHDR, hdr);
+          IF n > 0 THEN low.move(win, src, n) END;
+        ei(m)
+      END
     END;
     guard := 0;
     LOOP
@@ -525,6 +539,11 @@ BEGIN
     std.print('kbusd: failed tries -- no TX_DONE %d, refused %d, not acked %d, aborted %d, busy stuck %d\n',
               c[0], c[1], c[2], c[3], c[4])
   END;
+  IF field(inp(TXDMA),24,8) = 0DAh THEN
+    std.print('kbusd: transmit DMA fill present; staging window open %d, fill busy %d\n',
+              field(inp(STGWIN),0,4) MOD 2, field(inp(TXDMA),0,4) MOD 2)
+  ELSE std.print('kbusd: no transmit DMA fill (the CPU moves every word)\n')
+  END;
   IF field(inp(ID),8,8) < 2 THEN
     std.print('kbusd: (this bitstream cannot say why a send aborted: no TXABT)\n')
   ELSE
@@ -571,6 +590,9 @@ BEGIN
   txn := 0; txretry := 0; txfail := 0; rxn := 0; rxdup := 0; rxfull := 0;
   FOR i := 0 TO 4 DO why[i] := 0; abt[i] := 0 END;
   hasabt := field(inp(ID),8,8) >= 2;
+  hasdma := field(inp(TXDMA),24,8) = 0DAh;
+  nodma := arg.flag('-','m');
+  IF hasdma THEN out(STGWIN, 1) END;             (* the staging window: open while this driver runs *)
   os.ini_signal(rdy, os.break + os.sendup, 0);
   os.ini_signal(txlock, os.break, 1);
   FOR i := 0 TO 255 DO iprot[i].used := FALSE END;
@@ -613,6 +635,8 @@ BEGIN
   IF ipup THEN std.print(', IP link kb0 = 10.0.0.%d', me + 1) END;
   IF nodi THEN std.print(' (-n: interrupts stay on during a send)') END;
   IF cold THEN std.print(' (-c: the move NOT warmed up)') END;
+  IF hasdma & NOT nodma THEN std.print(' (DMA fill for the staging window)') END;
+  IF hasdma & nodma THEN std.print(' (-m: the CPU moves every word)') END;
   std.print('\n');
   env.become_ipr;
   os.ini_signal(park, {}, 0);
