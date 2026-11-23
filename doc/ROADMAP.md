@@ -1509,8 +1509,24 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   the same SDRAM over the DMA path (36 ms a frame, 0 dropped) 22,935 /
   22,831. Tooling note: capturing both consoles with two `cat`s at once
   dropped bytes from the 20K's; one capture at a time is clean. Next in
-  direction 4: step 2e (audio), the host's send path (kbusd single copy,
-  the buffered transmitter), the column/span drawer for DOOM (direction 6).
+  direction 4: **step 2e (audio) is PARKED — the audio network is not
+  soldered on the carrier (user, 2026-11-23)**; so the host's send path
+  (kbusd single copy, the buffered transmitter) and the column/span drawer
+  for DOOM (direction 6) are what remains workable without the iron.
+- 2026-11-23 (night, later) — **the host's send path, step 1: kbusd sends
+  straight from the caller's buffer — a DOOM frame over the bus 36 → 19 ms
+  (820 k words/s), `doom` per-packet 83 → 60 ms, 0 retries / aborts in
+  13,838 packets** (GPU.md 7). `packet(hdr, n, src)` replaces the copy into
+  `tbuf`; built kbusd.cod csum 23843, pushed to the host's `/usr1/c2`, in
+  service after a power cycle (the rc-started kbusd is invisible to the
+  login shell's `ps`, so `kill N` cannot reach it — see the memory note).
+  The power cycle also dropped the USB hub with all three adapters off the
+  PC until it was re-plugged twice. **Step 2 is built, not flashed:** the
+  host's 256-word transmit buffer (`KBUS_TX_AW` 8: 10,617 LEs, 34/52 M4Ks,
+  slack 2.72 ns, backup `~/dev/kronos-backups/2026-11-23-host-txbuf/`),
+  expected ~15 ms a frame and the end of the "no word from the CPU"
+  aborts; step 3 = a node that fetches the host's memory itself (wire-bound
+  5 ms a frame).
 
 **Brief for the GPU session (step 2, written 2026-10-26 for a fresh
 `/direction 4`).** Read BUS.md §9a (the design: all video made in the 20K,

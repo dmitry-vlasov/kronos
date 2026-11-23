@@ -35,7 +35,10 @@ MODULE kbusd; (* the interprocessor bus as two Excelsior devices -- 2026-10-25 *
    retried packet whose acknowledge was lost) is dropped.
    Send: in the writer's process. This node transmits unbuffered and the bus
    waits only 64 BCLK (~5 us) for each word, so the payload goes into the
-   window with ONE block move, with interrupts off for that move.
+   window with ONE block move, with interrupts off for that move -- straight
+   from the caller's buffer since 2026-11-23 (it used to be copied into tbuf
+   first: at ~1 us a word for either move on this machine, that copy was
+   half of a frame's cost on the bus; GPU.md 7).
 
    A refusal (the receiver's ring is full) is flow control, not an error: it
    is retried for up to BUSY tries (~1 s) before the TRIES budget is touched.
@@ -104,7 +107,6 @@ VAR win  : ADDRESS;                            (* the data window, 7F4000h *)
     hasabt: BOOLEAN;                  (* the bitstream has TXABT *)
     why: ARRAY [0..4] OF INTEGER;     (* failed tries: 0 no TX_DONE, 1 refused,
                                          2 not acknowledged, 3 aborted, 4 TX_BUSY stuck *)
-    tbuf : ARRAY [0..255] OF INTEGER;          (* a payload, word-aligned *)
     driver, ipted: ADDRESS;                    (* the interrupt coroutine *)
     wsp  : ARRAY [0..255] OF INTEGER;
     oldv0, oldv1: SYSTEM.WORD;                 (* the vector we replaced *)
@@ -229,8 +231,9 @@ END in_doio;
 
 (* ---------------------------------------------------------------- transmit *)
 
-(* one packet of n words from tbuf; TRUE when acknowledged *)
-PROCEDURE packet(hdr,n: INTEGER): BOOLEAN;
+(* one packet of n words from src (word-aligned, unchanged until it returns:
+   a retry sends it again); TRUE when acknowledged *)
+PROCEDURE packet(hdr,n: INTEGER; src: ADDRESS): BOOLEAN;
   VAR try,busy,st,ab,guard,res: INTEGER; m: BITSET;
 BEGIN
   try := 1; busy := 0;
@@ -243,16 +246,16 @@ BEGIN
        a send reached through BIO and the file system finds lowLevel.move's code
        out of the caches, and fetching it took longer than that: 106 of 1000
        packets aborted. Moving one word to a scratch variable first brings the
-       code (and tbuf's first line) in: 2 of 1000. Measured on the board
-       2026-10-25. *)
-    IF NOT cold THEN low.move(SYSTEM.ADR(scratch), SYSTEM.ADR(tbuf), 1) END;
+       code (and the payload's first line) in: 2 of 1000. Measured on the
+       board 2026-10-25. *)
+    IF NOT cold THEN low.move(SYSTEM.ADR(scratch), src, 1) END;
     IF nodi THEN
       out(TXHDR, hdr);
-      IF n > 0 THEN low.move(win, SYSTEM.ADR(tbuf), n) END
+      IF n > 0 THEN low.move(win, src, n) END
     ELSE
       m := di();
         out(TXHDR, hdr);
-        IF n > 0 THEN low.move(win, SYSTEM.ADR(tbuf), n) END;
+        IF n > 0 THEN low.move(win, src, n) END;
       ei(m)
     END;
     guard := 0;
@@ -302,8 +305,7 @@ BEGIN
     hdr := INTEGER( ((BITSET(seq)<<24) * {24..27}) + ((BITSET(n)<<16) * {16..23})
                   + ((BITSET(chan)<<8) * {8..15}) + ((BITSET(dst)<<4) * {4..7})
                   + (BITSET(me) * {0..3}) );
-    IF n > 0 THEN low.move(SYSTEM.ADR(tbuf), a, n) END;
-    IF NOT packet(hdr, n) THEN
+    IF NOT packet(hdr, n, a) THEN                 (* straight from the caller's words *)
       r.len := done; r.res := err.time_out; os.send(txlock); RETURN
     END;
     INC(done, n * 4); a := a + n; DEC(left, n);
@@ -406,8 +408,7 @@ BEGIN
       hdr := INTEGER( ((BITSET(seq)<<24) * {24..27}) + ((BITSET(w)<<16) * {16..23})
                     + ((BITSET(IPCH)<<8) * {8..15}) + ((BITSET(dst)<<4) * {4..7})
                     + (BITSET(me) * {0..3}) );
-      low.move(SYSTEM.ADR(tbuf), SYSTEM.ADR(ipbuf), w);
-      IF packet(hdr, w) THEN INC(ipc[3]) ELSE INC(ipc[4]); res := err.time_out END;
+      IF packet(hdr, w, SYSTEM.ADR(ipbuf)) THEN INC(ipc[3]) ELSE INC(ipc[4]); res := err.time_out END;
     os.send(txlock)
   UNTIL last;
   RETURN res

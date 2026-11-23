@@ -371,6 +371,23 @@ BSRAM at its own pace and the hardware streams and retries), and in the end a
 node that fetches its payload from the host's memory itself. The card's path
 is done: it drains a packet in ~10 us.
 
+**The first host step, done 2026-11-23 (night): kbusd sends straight from
+the caller's buffer** (`packet(hdr, n, src)`; `tbuf` and its copy are gone;
+the IP path sends from `ipbuf` the same way). Measured after a cold start of
+the host with the new `kbusd.cod` in `/usr1/rc.@`: **`gpush stream n=100`
+19 ms a frame (was 36), 820 k words/s (was 442 k)**, `gpush doom n=10` 60
+ms a frame (was 83), 13,838 packets with 0 retries, 0 aborts, 0 failures.
+The remaining ~1.1 us a word is the one move left: each window write is
+held until the word is on the wire (the host transmits unbuffered), in
+series with the SDRAM read of the next word. The buffered transmitter
+(decision 7) lets the move run at the SDRAM's pace and the node send
+behind it — a build with `KBUS_TX_AW` 8 fits (10,617 LEs, 34/52 M4Ks,
+slack 2.72 ns) and waits in `~/dev/kronos-backups/2026-11-23-host-txbuf/`;
+with one packet buffer the CPU still waits for each packet to leave before
+loading the next, so the expectation is ~15 ms a frame plus the end of the
+abort class. The wire-bound 5 ms a frame needs the node to fetch the host's
+memory itself.
+
 ## 8. Audio
 
 The July design's path, on the 20K instead of the 9K.

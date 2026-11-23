@@ -93,7 +93,8 @@ entity OneChipBook is
         -- offsets 0E0h-0EFh, the data window at 7F4000h-7F4FFFh (uncached hole),
         -- interrupt line 3 (trap 13h). OFF: no logic, every slot pin stays hi-Z.
         WITH_KBUS             : boolean := false;
-        KBUS_TX_AW            : natural := 0;        -- 0 = a WMV paces the transmitter
+        KBUS_TX_AW            : natural := 8;        -- 256-word transmit buffer (2 M4K) since 2026-11-23;
+                                                     -- 0 = a WMV paces the transmitter (the host until then)
         KBUS_RX_AW            : natural := 8;        -- 256-word receive buffer (2 M4K)
         -- Power-on default sleep timeout, in SECONDS. The OS can change it at
         -- runtime by writing the I/O register at word 0x7FF020 (via out(0x20,s));
