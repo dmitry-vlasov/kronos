@@ -1605,6 +1605,15 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   kbusd. The day's send-path campaign: 36 → 19 (single copy) → 23
   (buffered, slower) → 17 (DMA fill) → 9 ms (burst reads). The host is at
   93 % of its logic (882 LEs left).
+- 2026-11-24 (later) — **the 20K starts kbusd and gpud itself.** The card in
+  the module was not the v5 image: its /profile.@ had no `/usr1/rc` line and
+  /usr1 no rc.@, hence the by-hand start after every power cycle since the
+  22nd. Installed over the UART (pushcod to /usr1, `cp` on the card's console,
+  old profile = /profile.bak; `vm/vhdl/kbus/kronos/boot/README.md`): rc.@ =
+  `kbusd &; delay 2; gpud &` (gpud HALTs without /dev/kbi0). Proven by a cold
+  reload from the flash: the boot console prints both start lines before
+  `username:`, and the host's `gpush status` answers at once. kbnet/pingd stay
+  manual on the 20K (kbnet beside gpud untried).
 
 **Brief for the GPU session (step 2, written 2026-10-26 for a fresh
 `/direction 4`).** Read BUS.md §9a (the design: all video made in the 20K,
