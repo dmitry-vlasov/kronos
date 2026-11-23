@@ -140,7 +140,7 @@ Word addresses (the Kronos is word-addressed); the SDRAM is 200000h words.
 
 | words | what | note |
 |---|---|---|
-| 000000h-1AFFFFh | the OS's RAM, 6912 KB | `RAM_TOP_BLK` 31 -> 27 (today 1F0000h = 7936 KB) |
+| 000000h-1AFFFFh | the OS's RAM, 6912 KB | `RAM_TOP_BLK` 27 since step 2d (2026-11-23; it was 31 = 7936 KB) |
 | 1B0000h-1B7FFFh | spare GPU region (fonts, cursors) | 128 KB |
 | 1B8000h-1BBFFFh, 1BC000h-1BFFFFh | DOOM frames 0 and 1 | 16,000 words each, 384 spare |
 | 1C0000h-1EFFFFh | the 1024x768 framebuffer | 196,608 words |
@@ -191,6 +191,21 @@ today: the disk is at 1FF010h, the bus registers at 1FF0E0h, the console at
 - The blitter and the text drawer exist because a full redraw pushed from the
   host is ~76 ms at the bus rate (786 KB at 10 MB/s): the host must be able
   to say "scroll", "clear", "draw this string" instead of sending pixels.
+
+**As built, step 2d first half (2026-11-23), `vm/vhdl/gpu/card/vid_scan.vhdl`:**
+offsets 00h `VMODE` (bits 1..0: 0 text, 1 framebuffer), 01h `FB_BASE`, 02h
+`FB_NEXT` (write = flip pending; becomes `FB_BASE` at the next vblank), 03h
+`FB_STRIDE`, 04h `SRC_W` (multiple of 4, <= 1024), 05h `SRC_H` (<= 768), 06h
+`STATUS` (bit 0 in vblank, bit 1 flip pending, bit 2 a row was shown before
+its fetch finished — sticky, cleared by a `VMODE` write; bits 31..16 frame
+counter), 07h `IRQ` (bit 0: a vblank pulse on the 20K core's interrupt line
+2), **08h `GPU_WIN`** (bit 0: the CPU may READ RAM_TOP..1F3FFFh; writes always
+land there; closed at reset so the boot-time memory probe still finds
+RAM_TOP). In the 20K's I/O page at **1FF100h-1FF13Fh** (`cpu_adr(11..6) =
+000100`). The blitter, the text drawer and the voices are not there yet.
+**The pixel order inside a word is settled: byte 0 (bits 7..0) is the
+leftmost pixel** — the test picture's red-green-blue-white stripes came out in
+that order on the panel (decision 5 closed).
 
 ## 7. The bus side (*provisional*; direction 2 owns the transport)
 
@@ -393,7 +408,26 @@ lines, then the probe pair (step 2b).
   software; then the memory-write DMA in the node; the blitter and the text
   drawer. Proof: a host program fills the screen over the bus; a 20K program
   draws directly; fill/copy rates measured; the 20K's dhrystone with scanout
-  live.
+  live. **First half DONE 2026-11-23, on silicon:** `sdram20k` gained a line
+  port (up to 128 consecutive words at one word per clock through the CAS
+  pipeline, served ahead of the CPU; strict-model checked, 0 wrong words);
+  `vid_scan` = double line buffer in one BSRAM, exact rational scalers,
+  modes text/framebuffer, flip at vblank, frame counter, vblank IRQ, underrun
+  flag, `GPU_WIN`; GHDL on the real controller + strict model: every pixel of
+  a frame right in DOOM mode, after a flip and at full resolution, no
+  underrun (`card/run_scan_sim.sh`). The 20K build (logic 46 %, BSRAM 64 %; Fmax 98 MHz on
+  the 64.8 MHz pixel clock, 55 MHz on the 30.9 MHz CPU clock) boots to
+  Loaded OK in simulation and on silicon; **in the module's flash since
+  2026-11-23** (backup `~/dev/kronos-backups/2026-11-23-gpu-2d/`). `vm/vhdl/gpu/kronos/gputest.m` (Modula-2) drives it from the
+  20K's Excelsior: the DOOM test picture (bars, diagonals, border, the
+  byte-order band) and the 1024x768 gradient came out pixel-sharp on the
+  panel; **300 flips in 300 frames; a plain word fill from the CPU runs at
+  363 k words/s** (a full screen in 0.54 s, a DOOM frame in 44 ms — the
+  Modula-2 loop's pace, with the scanout running underneath, no underrun);
+  the full picture with four procedure calls per word took 404 frames. That
+  fill figure is why the blitter is next. **Second half:** channel 2/3 in
+  software (`gpud`), the node's DMA path, `BLT_*`, `TXT_*`, the host's
+  `VIRQ`; the 20K's dhrystone with the scanout live.
 - **2e — audio**: one voice playing an uploaded sine from the laptop's
   speakers, then 8 voices and the stream FIFO. Proof: by ear, and the
   sigma-delta pad on a scope.
@@ -440,3 +474,8 @@ card. Both machines boot from their flashes as before.
   picture is right with no software. `CON_TX` = the DL11 transmit line,
   not a new transmitter. `GNT3#` left contact 7 for 21 (pin 156). The host's
   VGA registers live at 0x040-0x043.
+- 2026-11-23: **byte 0 = the leftmost pixel** (decision 5 closed on the panel);
+  **`RAM_TOP_BLK` 27 is in force** on the 20K; the GPU memory is write-always,
+  read-through-`GPU_WIN` so the boot-time probe is undisturbed; the line port
+  serves at most 128 words per run (a refresh is never pushed past its slot)
+  and is taken ahead of the CPU; the CPU may stall up to ~4.5 us per run.

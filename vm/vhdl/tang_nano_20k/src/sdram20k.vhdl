@@ -82,6 +82,21 @@ entity sdram20k is
         -- it found its row open
         stat_req : out std_logic;
         stat_hit : out std_logic;
+        -- THE LINE PORT (GPU.md 4, step 2d): a run of ln_len consecutive words
+        -- from ln_adr, read with back-to-back READ commands once the row is
+        -- open -- one word per clock, CAS-pipelined -- for the scanout's line
+        -- buffer. Taken ahead of a waiting wb request (the raster cannot wait,
+        -- the CPU can, up to ~4.5 us). ln_ack pulses when the run starts,
+        -- ln_vld once per word in order, ln_done with the last word. At most
+        -- 128 words per run so a refresh is never pushed past its slot. The
+        -- request must stay high until ln_ack and drop before raising a new one.
+        ln_req   : in  std_logic := '0';
+        ln_adr   : in  std_logic_vector(ADDR_BITS-1 downto 0) := (others => '0');
+        ln_len   : in  std_logic_vector(7 downto 0) := (others => '0');   -- words - 1 (0..127)
+        ln_ack   : out std_logic;
+        ln_dat   : out std_logic_vector(31 downto 0);
+        ln_vld   : out std_logic;
+        ln_done  : out std_logic;
         -- device
         sd_cke   : out std_logic;
         sd_cs_n  : out std_logic;
@@ -134,7 +149,8 @@ architecture rtl of sdram20k is
 
     type state_t is (S_RESET, S_INIT_WAIT, S_INIT_PRE, S_INIT_REF, S_INIT_MRS,
                      S_IDLE, S_PRE, S_ACT, S_READ, S_GAP,
-                     S_REF_PRE, S_REF);
+                     S_REF_PRE, S_REF,
+                     S_LN_ACT, S_LN_RUN, S_LN_END);
     signal state : state_t := S_RESET;
 
     signal cmd     : std_logic_vector(3 downto 0) := CMD_NOP;
@@ -170,6 +186,19 @@ architecture rtl of sdram20k is
     signal rdat    : std_logic_vector(31 downto 0) := (others => '0');
     signal st_req, st_hit : std_logic := '0';
 
+    -- the line port: the word being asked for, words left, the CAS pipeline
+    -- (a READ issued at edge k puts its word on our pins at edge k + C_CAP:
+    -- rp carries the "a word is coming" mark, lp the "and it is the last one")
+    signal ln_cur  : unsigned(ADDR_BITS-1 downto 0) := (others => '0');
+    signal ln_left : unsigned(7 downto 0) := (others => '0');
+    -- ln_issue is itself a register (set at the edge that issues the READ), so
+    -- the word is on the pins C_CAP edges after that: capture on ln_issue when
+    -- C_CAP = 1, on rp(C_CAP-2) otherwise
+    signal rp, lp  : std_logic_vector(3 downto 0) := (others => '0');
+    signal ln_issue, ln_lastw, cap_mark, last_mark : std_logic := '0';
+    signal ln_ack_r, ln_vld_r, ln_done_r : std_logic := '0';
+    signal ln_dat_r : std_logic_vector(31 downto 0) := (others => '0');
+
 begin
     sd_cke   <= '1';
     sd_cs_n  <= cmd(3);
@@ -184,7 +213,13 @@ begin
     wb_dat_o <= rdat;
     stat_req <= st_req;
     stat_hit <= st_hit;
+    ln_ack   <= ln_ack_r;
+    ln_vld   <= ln_vld_r;
+    ln_done  <= ln_done_r;
+    ln_dat   <= ln_dat_r;
     after_write <= C_WR + 1 when pre_wait <= C_WR + 1 else pre_wait;
+    cap_mark  <= ln_issue when C_CAP = 1 else rp(C_CAP - 2);
+    last_mark <= ln_lastw when C_CAP = 1 else lp(C_CAP - 2);
 
     process (clk)
         variable row  : std_logic_vector(10 downto 0);
@@ -211,6 +246,16 @@ begin
             dq_oe  <= '0';
             st_req <= '0';
             if pre_wait > 0 then pre_wait <= pre_wait - 1; end if;
+
+            -- the line port's CAS pipeline runs whatever the state is
+            ln_ack_r <= '0'; ln_vld_r <= '0'; ln_done_r <= '0';
+            rp <= rp(2 downto 0) & ln_issue;
+            lp <= lp(2 downto 0) & ln_lastw;
+            ln_issue <= '0'; ln_lastw <= '0';
+            if cap_mark = '1' then
+                ln_dat_r <= sd_dq; ln_vld_r <= '1';
+                if last_mark = '1' then ln_done_r <= '1'; end if;
+            end if;
 
             if state = S_RESET or state = S_INIT_WAIT or state = S_INIT_PRE
                or state = S_INIT_REF or state = S_INIT_MRS then
@@ -276,6 +321,10 @@ begin
                         col  := wb_adr(7 downto 0);
                         if ref_due = '1' then
                             state <= S_REF_PRE;
+                        elsif ln_req = '1' then
+                            ln_cur <= unsigned(ln_adr); ln_left <= unsigned(ln_len);
+                            ln_ack_r <= '1'; delay <= 0;
+                            state <= S_LN_ACT;
                         elsif wb_cyc = '1' and wb_stb = '1' then
                             r_we <= wb_we; r_dat <= wb_dat_i;
                             r_row <= row; r_bank <= bank; r_col <= col;
@@ -338,6 +387,49 @@ begin
                         -- request is not visible at this edge: take nothing
                         -- (see the header)
                         state <= S_IDLE;
+
+                    -- ---- the line port ---------------------------------
+                    -- open the row of the word at ln_cur (precharge first if
+                    -- the bank holds another row), then stream
+                    when S_LN_ACT =>
+                        row  := std_logic_vector(ln_cur(20 downto 10));
+                        bank := to_integer(ln_cur(9 downto 8));
+                        if delay > 0 then
+                            delay <= delay - 1;
+                        elsif row_open(bank) = '1' and open_row(bank) = row then
+                            state <= S_LN_RUN;
+                        elsif row_open(bank) = '1' then
+                            if pre_wait = 0 then
+                                cmd <= CMD_PRE; a_r <= (others => '0');
+                                ba_r <= std_logic_vector(to_unsigned(bank, 2));
+                                row_open(bank) <= '0'; delay <= C_RP - 1;
+                            end if;
+                        else
+                            cmd <= CMD_ACTIVE; a_r <= row;
+                            ba_r <= std_logic_vector(to_unsigned(bank, 2));
+                            row_open(bank) <= '1'; open_row(bank) <= row;
+                            pre_wait <= C_RAS; delay <= C_RCD - 1;
+                        end if;
+
+                    -- one READ per clock while the words stay in the open row;
+                    -- a bank/row change goes back through S_LN_ACT while the
+                    -- words already asked for keep arriving through rp
+                    when S_LN_RUN =>
+                        cmd  <= CMD_READ;
+                        a_r  <= "000" & std_logic_vector(ln_cur(7 downto 0));
+                        ba_r <= std_logic_vector(ln_cur(9 downto 8));
+                        ln_issue <= '1';
+                        ln_cur <= ln_cur + 1;
+                        ln_left <= ln_left - 1;
+                        if ln_left = 0 then
+                            ln_lastw <= '1'; state <= S_LN_END;
+                        elsif ln_cur(7 downto 0) = x"FF" then
+                            -- the next word is in the next bank (row(11)|bank(2)|col(8))
+                            state <= S_LN_ACT;
+                        end if;
+
+                    when S_LN_END =>
+                        if ln_done_r = '1' then state <= S_GAP; end if;
 
                     -- ---- auto-refresh: close every bank, then REFRESH ---
                     when S_REF_PRE =>

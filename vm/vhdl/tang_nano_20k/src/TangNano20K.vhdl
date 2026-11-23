@@ -64,7 +64,7 @@ entity TangNano20K is
         -- simulation can shrink it (memory_top() writes and reads back all of
         -- RAM before the first console line). MUST MATCH the cache generator's
         -- argument (src/mk_datacache_split.py, run by build.sh).
-        RAM_TOP_BLK  : integer := 31;
+        RAM_TOP_BLK  : integer := 27;        -- 6912 KB: 1B0000h.. is the GPU's (GPU.md 5), since step 2d
         SDRAM_INIT_US : integer := 200;
         WITH_KBUS    : boolean := true;
         KBUS_NODE    : natural := 1;
@@ -146,6 +146,18 @@ architecture Behaviour of TangNano20K is
     signal cpu_we, cpu_stb, cpu_cyc, cpu_ack, cpu_err, cpu_lock : std_logic;
     signal cpu_halted, cpu_idle : std_logic;
     signal cpu_ireq  : std_logic_vector(3 downto 0);
+
+    -- the GPU (doc/GPU.md 5, 6): its registers at I/O page 100h-13Fh, its memory
+    -- above RAM_TOP up to the bus window, its line port into the SDRAM
+    constant GPU_TOP : std_logic_vector(ADDR_BITS-1 downto 0) := conv_std_logic_vector(16#1F4000#, ADDR_BITS);
+    signal sel_gpu, gpu_stb, gpu_irq, gpu_win, in_gpumem, gpu_mem_ok : std_logic;
+    signal gpu_rdata : std_logic_vector(31 downto 0);
+    signal ln_req, ln_ack, ln_vld, ln_done : std_logic;
+    signal ln_adr : std_logic_vector(ADDR_BITS-1 downto 0);
+    signal ln_len : std_logic_vector(7 downto 0);
+    signal ln_dat : std_logic_vector(31 downto 0);
+    signal con_hs, con_vs : std_logic;
+    signal con_vd : std_logic_vector(7 downto 0);
 
     signal sel_iopage, sel_disk, sel_dl11, sel_legacy, sel_oor : std_logic;
     signal cpu_stb_mem : std_logic;
@@ -272,11 +284,23 @@ begin
         end process;
         vcon : entity work.vid_console
             port map (pclk => vclk, reset => vrst_s(3), rxd => con_rx,
-                      hs => vid_hs, vs => vid_vs, vd => vid_vd, frame => open);
+                      hs => con_hs, vs => con_vs, vd => con_vd, frame => open);
+        -- the scanout engine: the console or a framebuffer in the SDRAM (step 2d)
+        scan : entity work.vid_scan
+            generic map (ADDR_BITS => ADDR_BITS)
+            port map (clk => clk, reset => reset,
+                      reg_adr => cpu_adr(5 downto 0), reg_dat_i => cpu_dat_o, reg_dat_o => gpu_rdata,
+                      reg_stb => gpu_stb, reg_we => cpu_we, irq => gpu_irq, win_open => gpu_win,
+                      ln_req => ln_req, ln_adr => ln_adr, ln_len => ln_len, ln_ack => ln_ack,
+                      ln_dat => ln_dat, ln_vld => ln_vld, ln_done => ln_done,
+                      pclk => vclk, prst => vrst_s(3), con_hs => con_hs, con_vs => con_vs, con_vd => con_vd,
+                      hs => vid_hs, vs => vid_vs, vd => vid_vd);
         pa_en <= '0';
     end generate;
     g_no_video : if not WITH_VIDEO generate
         vid_pclk <= '0'; vid_hs <= '1'; vid_vs <= '1'; vid_vd <= (others => '0'); pa_en <= '0';
+        gpu_rdata <= (others => '0'); gpu_irq <= '0'; gpu_win <= '0';
+        ln_req <= '0'; ln_adr <= (others => '0'); ln_len <= (others => '0');
     end generate;
 
     -- Power-on reset, held until the PLL has locked and 255 clocks more. There
@@ -326,7 +350,7 @@ begin
     -- line 1 = the 50 Hz tick (pulse, latched in Decode) -> trap 01h.
     cpu_ireq(0) <= dl11_rx_irq;
     cpu_ireq(1) <= tick;
-    cpu_ireq(2) <= '0';
+    cpu_ireq(2) <= gpu_irq;            -- the GPU's vblank (GPU.md 6, IRQ register)
     cpu_ireq(3) <= kbus_irq;           -- the interprocessor bus (trap 13h)
 
     process (clk)
@@ -353,8 +377,14 @@ begin
     -- Out of range (>= RAM_TOP, not I/O): reads 0, writes dropped, one-cycle
     -- ack -- what lets memory_top() find the top of RAM. cpu_err stays low:
     -- a memory-fault trap during early boot derails the CPU.
+    -- THE GPU'S MEMORY (RAM_TOP .. GPU_TOP, GPU.md 5) is the exception: writes
+    -- always reach the SDRAM (so a program can draw), reads do too once the
+    -- GPU_WIN register is set -- while it is clear they read 0, so the boot-time
+    -- probe still stops at RAM_TOP.
+    in_gpumem  <= '1' when cpu_adr >= RAM_TOP and cpu_adr < GPU_TOP else '0';
+    gpu_mem_ok <= in_gpumem and (cpu_we or gpu_win);
     sel_oor <= '1' when cpu_cyc = '1' and cpu_stb = '1' and sel_iopage = '0'
-                        and sel_kwin = '0' and cpu_adr >= RAM_TOP else '0';
+                        and sel_kwin = '0' and cpu_adr >= RAM_TOP and gpu_mem_ok = '0' else '0';
     cpu_stb_mem <= cpu_cyc and cpu_stb and not sel_iopage and not sel_oor
                    and not sel_kwin;
 
@@ -366,6 +396,10 @@ begin
     sel_kreg <= '1' when WITH_KBUS and sel_iopage = '1' and cpu_adr(11 downto 4) = X"0E" else '0';
     sel_kwin <= '1' when WITH_KBUS and cpu_adr(ADDR_BITS-1 downto 12) = "111110100" else '0';
     sel_kbus <= sel_kreg or sel_kwin;
+
+    -- the GPU's registers: I/O words 100h-13Fh (GPU.md 6)
+    sel_gpu <= '1' when WITH_VIDEO and sel_iopage = '1' and cpu_adr(11 downto 6) = "000100" else '0';
+    gpu_stb <= sel_gpu and cpu_cyc and cpu_stb and not io_ack;
 
     process (clk)
     begin
@@ -381,6 +415,7 @@ begin
 
     io_rdata <= dsk_rdata   when sel_disk = '1'   else
                 dl11_rdata  when sel_dl11 = '1'   else
+                gpu_rdata   when sel_gpu = '1'    else
                 X"00000001" when sel_legacy = '1' else
                 (others => '0');
 
@@ -430,6 +465,8 @@ begin
             wb_we => mem_we, wb_stb => mem_stb, wb_cyc => mem_cyc,
             wb_ack => mem_ack, ready => mem_ready,
             stat_req => open, stat_hit => open,
+            ln_req => ln_req, ln_adr => ln_adr, ln_len => ln_len, ln_ack => ln_ack,
+            ln_dat => ln_dat, ln_vld => ln_vld, ln_done => ln_done,
             sd_cke => O_sdram_cke, sd_cs_n => O_sdram_cs_n,
             sd_ras_n => O_sdram_ras_n, sd_cas_n => O_sdram_cas_n,
             sd_we_n => O_sdram_wen_n, sd_dqm => O_sdram_dqm,

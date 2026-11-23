@@ -196,7 +196,7 @@ architecture Variant1 of DataCache is
     signal do1_rg_error: std_logic;
     -- Blocks of 64K words below which memory is CACHEABLE. MUST MATCH the
     -- top level's RAM_TOP_BLK.
-    constant ram_top_blk : integer := 31;
+    constant ram_top_blk : integer := 27;
 
     signal mem_cacheable0 : std_logic;   -- address is below RAM_TOP
     -- ---- SPLIT-CACHE COHERENCE ----------------------------------------

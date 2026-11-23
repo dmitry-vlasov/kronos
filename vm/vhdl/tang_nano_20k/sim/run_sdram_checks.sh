@@ -10,7 +10,7 @@ ghdl -a $STD $W ../src/sdram20k.vhdl sdram20k_model.vhdl tb_sdram20k.vhdl
 ghdl -e $STD $W tb_sdram20k
 run() {   # <label> <expect pass|fail> [generics...]
     local label=$1 expect=$2; shift 2
-    local out; out=$(ghdl -r $STD $W tb_sdram20k "$@" 2>&1 | grep -aE "SDRAM20K|MISMATCH" | head -4)
+    local out; out=$(ghdl -r $STD $W tb_sdram20k "$@" 2>&1 | grep -aE "SDRAM20K|MISMATCH|LINE" | head -5)
     local got=fail; echo "$out" | grep -q "SDRAM20K PASS" && got=pass
     if [ $got = $expect ]; then echo "ok    $label"; else echo "WRONG $label (expected $expect)"; fi
     echo "$out" | sed 's/^/        /'

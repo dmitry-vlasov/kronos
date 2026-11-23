@@ -8,10 +8,12 @@
 # The module is slot-powered on the OneChipBook's carrier and comes up before
 # the host, so only a bitstream whose every bus output is gated by kbus_alive
 # may go into its flash (ROADMAP direction 4, rule for every card bitstream).
-# This one is; it has been in the flash since 2026-10-25, and since 2026-11-22
-# with the video return path's console inside (WITH_VIDEO, vm/vhdl/gpu/card).
+# This one is; it has been in the flash since 2026-10-25, since 2026-11-22
+# with the video return path's console inside (WITH_VIDEO, vm/vhdl/gpu/card),
+# and since 2026-11-23 with the framebuffer scanout (vid_scan, GPU.md 12 2d).
 #
-# The cache is regenerated first (RAM_TOP_BLK 31 = the top level's default),
+# The cache is regenerated first (RAM_TOP_BLK 27 = the top level's default since
+# step 2d: the SDRAM above 1B0000h is the GPU's, GPU.md 5),
 # so it cannot drift from src/mk_datacache_dm.py's fix or from 5.0.
 # The LD_PRELOAD is required: gw_sh otherwise dies on a freetype symbol clash.
 set -e
@@ -26,24 +28,24 @@ FS=impl/pnr/kronos20k.fs
 # CACHE=off caches nothing at all (data AND instruction port); CACHE=noi caches
 # data only.
 if [ "${CACHE:-split}" = unified ]; then
-    python3 src/mk_datacache_dm.py 31 src/DataCacheFM_split.vhdl
+    python3 src/mk_datacache_dm.py 27 src/DataCacheFM_split.vhdl
 elif [ "${CACHE:-split}" = off ]; then
     # NOTHING cached, fetches included (CACHE_TOP=0 gates only the data port)
     ICACHE_OFF=1 python3 src/mk_datacache_split.py 0 src/DataCacheFM_split.vhdl
 elif [ "${CACHE:-split}" = wt ]; then
     # write-through with the TLB off (the first fix of 2026-10-26, 13.9K
     # dhrystones) -- the fallback should write-back ever misbehave again
-    WRITETHROUGH=1 python3 src/mk_datacache_split.py 31 src/DataCacheFM_split.vhdl
+    WRITETHROUGH=1 python3 src/mk_datacache_split.py 27 src/DataCacheFM_split.vhdl
 elif [ "${CACHE:-split}" = noabsorb ]; then
     # stores never absorbed: no dirty line, no write-back, ever (q. 6 bisection)
-    NOABSORB=1 python3 src/mk_datacache_split.py 31 src/DataCacheFM_split.vhdl
+    NOABSORB=1 python3 src/mk_datacache_split.py 27 src/DataCacheFM_split.vhdl
 elif [ "${CACHE:-split}" = noi ]; then
     # data cached as shipped, instruction fetches NOT (the coherence suspect)
-    ICACHE_OFF=1 python3 src/mk_datacache_split.py 31 src/DataCacheFM_split.vhdl
+    ICACHE_OFF=1 python3 src/mk_datacache_split.py 27 src/DataCacheFM_split.vhdl
 else
     # CACHE_TOP=0 makes no DATA cacheable (the gate sits at the bottom of RAM)
     # -- but instruction fetches stay cached; CACHE=off is the clean test
-    python3 src/mk_datacache_split.py ${CACHE_TOP:-31} src/DataCacheFM_split.vhdl
+    python3 src/mk_datacache_split.py ${CACHE_TOP:-27} src/DataCacheFM_split.vhdl
 fi
 rm -f "$FS"
 # CLK_MHZ=27 builds the same design at 27 MHz (PLL IDIV=FBDIV=7) from a copy of

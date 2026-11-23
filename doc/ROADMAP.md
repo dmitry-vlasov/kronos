@@ -1376,6 +1376,21 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   **Next: step 2d, the framebuffer** (scanout engine, FB registers, vblank
   interrupt, `gpud`, bus channels 2/3), and the first claims on the freed
   M4Ks (direction 2 q. 1, then the cache).
+- 2026-11-23 — **Step 2d, first half, DONE ON SILICON: the framebuffer.**
+  `sdram20k` line port (128-word streams, 1 word/clock, ahead of the CPU;
+  strict-model checked), `vid_scan` (double line buffer, 5/16 x 25/96 and
+  1:1 scaling, flip at vblank, IRQ, underrun flag, `GPU_WIN`), registers at
+  I/O 100h-108h, `RAM_TOP_BLK` 27 (the 20K's OS sees 6912 KB). GHDL: every
+  pixel of a frame right in all modes on the real controller. On the panel
+  through the card: the DOOM test picture and the 1024x768 gradient,
+  pixel-sharp; byte 0 = leftmost pixel (decision 5 closed); 300 flips in 300
+  frames; CPU word fill 363 k words/s (0.54 s a screen — the blitter's case).
+  **In the module's flash since 2026-11-23**
+  (`~/dev/kronos-backups/2026-11-23-gpu-2d/`). Test
+  tool: `vm/vhdl/gpu/kronos/gputest.m` (built with kbus/kronos/build_kronos.sh,
+  pushed with pushcod.sh to the 20K's /usr1/c2). **Next: the second half —
+  `gpud` + channels 2/3, the node's DMA, the blitter and text drawer, the
+  host's VIRQ; then dhrystone with the scanout live.**
 
 **Brief for the GPU session (step 2, written 2026-10-26 for a fresh
 `/direction 4`).** Read BUS.md §9a (the design: all video made in the 20K,

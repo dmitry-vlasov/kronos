@@ -27,6 +27,14 @@ architecture tb of tb_sdram20k is
     signal di, do : std_logic_vector(31 downto 0) := (others => '0');
     signal we, stb, ack, ready : std_logic := '0';
     signal sreq, shit : std_logic;
+    -- the line port
+    signal ln_req, ln_ack, ln_vld, ln_done : std_logic := '0';
+    signal ln_adr : std_logic_vector(20 downto 0) := (others => '0');
+    signal ln_len : std_logic_vector(7 downto 0) := (others => '0');
+    signal ln_dat : std_logic_vector(31 downto 0);
+    signal ln_count, ln_errors : natural := 0;        -- words received / wrong, by the collector
+    signal ln_expect_base : natural := 0;             -- slot of the first expected word
+    signal ln_collect : boolean := false;
     signal cke, csn, rasn, casn, wen : std_logic;
     signal dqm : std_logic_vector(3 downto 0);
     signal a : std_logic_vector(10 downto 0);
@@ -44,6 +52,8 @@ begin
                   wb_adr => adr, wb_dat_i => di, wb_dat_o => do, wb_we => we,
                   wb_stb => stb, wb_cyc => stb, wb_ack => ack, ready => ready,
                   stat_req => sreq, stat_hit => shit,
+            ln_req => ln_req, ln_adr => ln_adr, ln_len => ln_len, ln_ack => ln_ack,
+            ln_dat => ln_dat, ln_vld => ln_vld, ln_done => ln_done,
                   sd_cke => cke, sd_cs_n => csn, sd_ras_n => rasn,
                   sd_cas_n => casn, sd_we_n => wen, sd_dqm => dqm,
                   sd_a => a, sd_ba => ba, sd_dq => dq);
@@ -52,6 +62,26 @@ begin
         port map (clk => dclk, cke => cke, cs_n => csn, ras_n => rasn,
                   cas_n => casn, we_n => wen, dqm => dqm, a => a, ba => ba,
                   dq => dq);
+
+    collect : process (clk)
+        variable k : natural;
+    begin
+        if rising_edge(clk) then
+            if not ln_collect then
+                ln_count <= 0;
+            elsif ln_vld = '1' then
+                k := ln_expect_base + ln_count;
+                if ln_dat /= std_logic_vector(to_unsigned(k, 16) & to_unsigned((k * 40503 + 12345) mod 65536, 16)) then
+                    ln_errors <= ln_errors + 1;
+                    if ln_errors < 8 then
+                        report "LINE word " & integer'image(ln_count) & " of a run from slot " & integer'image(ln_expect_base)
+                             & ": " & to_hstring(ln_dat) severity error;
+                    end if;
+                end if;
+                ln_count <= ln_count + 1;
+            end if;
+        end if;
+    end process;
 
     stats : process (clk)
     begin
@@ -73,7 +103,9 @@ begin
         variable wadr   : unsigned(20 downto 0);
         variable errors : natural := 0;
         variable cycles : natural := 0;
-        variable t0     : time;
+        variable t0, t1 : time;
+        constant LN_BASE : integer := 1024 * 13 * 200 + 512;    -- a region the slots never touch
+        variable ln_start, ln_n, ln_total, ln_cycles, ln_errors_seen : natural := 0;
 
         impure function rnd return integer is
         begin
@@ -140,6 +172,57 @@ begin
             end if;
         end loop;
         stb <= '0';
+
+        -- ---- the line port: a contiguous region of 1024 words (4 banks x 256,
+        -- the pattern a scanout line sees), then runs of 1..128 words from
+        -- arbitrary offsets, some crossing a bank boundary, some into rows
+        -- another bank holds open, while the wb side keeps hammering between runs
+        for k in 0 to 1023 loop
+            adr <= std_logic_vector(to_unsigned(LN_BASE + k, 21));
+            di <= std_logic_vector(to_unsigned(k, 16) & to_unsigned((k * 40503 + 12345) mod 65536, 16));
+            we <= '1'; stb <= '1';
+            wait until rising_edge(clk) and ack = '1';
+        end loop;
+        stb <= '0'; we <= '0';
+        for n in 1 to 60 loop
+            r := rnd;
+            ln_start := (r mod 900);
+            ln_n := 1 + ((r / 1024) mod 128);
+            if ln_start + ln_n > 1024 then ln_n := 1024 - ln_start; end if;
+            -- a wb access to some other row first, so rows are often wrong
+            adr <= std_logic_vector(slot_adr((r / 4) mod SH)); we <= '0'; stb <= '1';
+            wait until rising_edge(clk) and ack = '1';
+            stb <= '0';
+            ln_expect_base <= ln_start; ln_errors_seen := ln_errors;
+            ln_adr <= std_logic_vector(to_unsigned(LN_BASE + ln_start, 21));
+            ln_len <= std_logic_vector(to_unsigned(ln_n - 1, 8));
+            ln_req <= '1'; ln_collect <= true;
+            wait until rising_edge(clk) and ln_ack = '1';
+            ln_req <= '0';
+            -- the wb side asks for a word right away: it must wait, then be served
+            adr <= std_logic_vector(slot_adr((r / 8) mod SH)); we <= '0'; stb <= '1';
+            t1 := now;
+            wait until rising_edge(clk) and ack = '1';
+            stb <= '0';
+            if do /= shadow((r / 8) mod SH) then
+                errors := errors + 1;
+                report "MISMATCH wb after a line run" severity error;
+            end if;
+            if ln_count < ln_n then
+                wait until ln_done = '1' for 2000 * PERIOD;
+            end if;
+            wait until rising_edge(clk);
+            ln_collect <= false;
+            if ln_count /= ln_n then
+                errors := errors + 1;
+                report "LINE run " & integer'image(n) & ": " & integer'image(ln_count) & " words for " & integer'image(ln_n) severity error;
+            end if;
+            if ln_errors /= ln_errors_seen then errors := errors + 1; end if;
+            ln_total := ln_total + ln_n;
+            ln_cycles := ln_cycles + (now - t1) / PERIOD;
+        end loop;
+        report "LINE PORT: " & integer'image(ln_total) & " words in 60 runs, " & integer'image(ln_errors)
+             & " wrong words; the wb word after a run came back within " & integer'image(ln_cycles / 60) & " cycles on average";
 
         report "SDRAM20K: " & integer'image(N_OPS) & " ops, " & integer'image(errors)
              & " mismatches, row hits " & integer'image(n_hit) & "/" & integer'image(n_req)
