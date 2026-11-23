@@ -1595,8 +1595,16 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   11,178 LEs (93 %), 36/52 M4Ks, worst setup slack 2.51 ns (system clock),
   2.79 ns (pixel clock), TNS 0. Image + EPCS .pof in
   `~/dev/kronos-backups/2026-11-24-host-lineport/`; kbusd and gpush are
-  unchanged (the TXDMA protocol is the same). **Awaiting the EPCS flash and
-  the power cycle for the measurement; expected ~7 ms a DOOM frame.**
+  unchanged (the TXDMA protocol is the same). **ON SILICON (EPCS checksum
+  0x0434CC75, commit ee247ca): `gpush stream` 9 ms a DOOM frame, 1.68 M
+  words/s (17 → 9); doom 51 ms and chunk=64 91 ms unchanged (the per-packet
+  BIO path); 16,602 packets, 0 retries / aborts; `gputest check` bit-exact
+  in both buffers.** The 9 ms = 64 x (~30 us fill + 80 us wire + ~30 us
+  driver turnaround); the wire alone is 5 ms. Left for the rate: a second
+  transmit buffer (overlap fill and wire) and a leaner per-packet path in
+  kbusd. The day's send-path campaign: 36 → 19 (single copy) → 23
+  (buffered, slower) → 17 (DMA fill) → 9 ms (burst reads). The host is at
+  93 % of its logic (882 LEs left).
 
 **Brief for the GPU session (step 2, written 2026-10-26 for a fresh
 `/direction 4`).** Read BUS.md §9a (the design: all video made in the 20K,

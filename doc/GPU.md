@@ -479,6 +479,17 @@ a row split correctly, **a 255-word packet 111 us from `TXDMA` to `TX_DONE`
 (~30 us of fill, the rest the wire)**, so a DOOM frame should land near 7 ms.
 Quartus 11.0: 11,178 LEs (93 %), 36/52 M4Ks, worst setup slack 2.51 ns on
 the system clock; backup `~/dev/kronos-backups/2026-11-24-host-lineport/`.
+**On silicon (2026-11-24, in the host's EPCS):** `gpush stream n=100` **9 ms
+a DOOM frame, 1.68 M words/s** (17 with the single-read fill, 19 with the
+CPU's move, 36 this morning); `gpush doom n=10` 51 ms and `chunk=64` 91 ms,
+unchanged — those are the per-packet BIO calls; 16,602 packets, 0 retries,
+0 aborts; **`gputest check` on the card: both DOOM buffers bit-exact (0 of
+16,000 words differ in each)**, so the burst reads deliver on silicon what
+the model promised. The 9 ms are 64 packets of ~140 us: ~30 us of fill, 80
+us of wire, ~30 us of the driver's turnaround per packet (TXHDR, TXDMA, the
+TX_DONE poll). The wire alone would be 5 ms; what is left is a second
+transmit buffer to overlap the fill with the wire, and a leaner per-packet
+path in kbusd. The send-path campaign, one day: 36 → 19 → 23 → 17 → 9 ms.
 
 ## 8. Audio
 

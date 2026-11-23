@@ -189,5 +189,6 @@ word = the SDRAM controller's single-read cost. Since 2026-11-24 the fill
 reads through the controller's LINE PORT (bursts of up to 64 words out of one
 row, one word per two clocks) into a 256-word FIFO: in the bench, on the real
 controller and model, a full packet costs 111 us TXDMA → TX_DONE, ~30 of them
-the reads.
+the reads; on silicon a DOOM frame 9 ms over the bus (17 before), 0 aborts,
+the card's buffers bit-exact.
 
