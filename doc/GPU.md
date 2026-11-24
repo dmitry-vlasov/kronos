@@ -939,12 +939,13 @@ addresses truncate to the new pages by themselves).
    replacing only the CODE wrappers with Modula-2 ports of the VM's C++;
    compiled against the world's unchanged BMG.sym it is a drop-in `BMG.cod`.
    Proven in the VM against the microcoded original plane for plane
-   (`bmgtest`): every primitive, mode, block copy, scroll, pattern and text
-   path identical; the only divergence is deliberate — the VM's `clip()`
-   stops clipped lines one pixel short (a double `-1`), this library clips to
-   the full rectangle (`--vmclip` builds the VM-exact test variant). Two
-   Kronos facts on the way: a BITSET's `<<`/`>>` ROTATE, and anonymous array
-   types are distinct. ON THE CARD (19:22): `igdfirst` from /usr1/c2 (where
+   (`bmgtest`, 125 checks, all identical with the `--vmclip` variant): every
+   primitive, mode, block copy, scroll, pattern and text path; the only
+   divergence is deliberate — the VM's `clip()` stops clipped lines one pixel
+   short (a double `-1`), this library clips to the full rectangle. Three
+   Kronos facts on the way: a BITSET's `<<`/`>>` ROTATE, `DIV` floors (the
+   bisection's midpoints truncate like the VM's C), and anonymous array types
+   are distinct. ON THE CARD (19:22): `igdfirst` from /usr1/c2 (where
    the new BMG.cod sits first on BIN) ran through — the first IGD480 picture
    drawn by the 1990 driver, Screen and BMG; the eye now settles the vertical
    convention.**

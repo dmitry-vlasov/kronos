@@ -62,6 +62,10 @@ smaller clip. `vmrun.sh` runs a program in the VM with files staged at
     B=../../../kbus/kronos/build_kronos.sh; $B out gen/BMGS.d gen/BMGS.m bmgtest.m
     ./vmrun.sh /tmp/bmg.log bmgtest out/BMGS.cod out/bmgtest.cod | grep -E "^(ok|DIFF|info|bmgtest)"
 
+**Result (2026-11-24 19:50): 125 checks, all identical** with the `--vmclip`
+variant; the two informational cases differ as expected (the VM ignores the
+dashed-line pattern and has no microcode arc).
+
 **One known divergence, deliberate.** The VM's `clip()` decrements the bounds a
 second time after BMG's wrapper already passed `w-1, h-1`, so the VM's clipped
 lines stop one pixel short of the clip rectangle's right and top edges. This

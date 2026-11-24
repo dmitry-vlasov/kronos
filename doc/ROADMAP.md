@@ -1742,11 +1742,12 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   the microcode wrappers replaced by Modula-2 (gbblt/bmv/dch/in_rect/_vline/
   _line/_clip/_circ/_circf/_trif as the VM does them; `arc` dot by dot);
   compiled against the unchanged BMG.sym = a drop-in BMG.cod. `bmgtest` in
-  the VM compares it with the microcoded original plane for plane: ~120
-  checks identical, the clipped-line cases differ by the VM's own double
-  `-1` in clip() (deliberately not copied; `--vmclip` for the exact
-  comparison). Kronos facts: BITSET `<<`/`>>` rotate; anonymous array types
-  differ. On the card `igdfirst` ran through from /usr1/c2 — bands, frame,
+  the VM compares it with the microcoded original plane for plane: 125
+  checks, ALL identical (19:50) once two reference quirks were understood —
+  the VM's clip() double `-1` (deliberately not copied; `--vmclip` for the
+  exact comparison) and C's truncating halves against the Kronos floor DIV
+  in the bisection. Kronos facts: BITSET `<<`/`>>` rotate; DIV floors;
+  anonymous array types differ. On the card `igdfirst` ran through from /usr1/c2 — bands, frame,
   diagonal, disc through the 1990 driver + Screen + BMG. Next: the eye on
   the panel (vertical convention, the +1), then BMG.cod into /bin.
 
