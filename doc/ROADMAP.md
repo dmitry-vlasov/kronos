@@ -823,9 +823,10 @@ what it gets) — no second Kronos core is on the bus yet.
   controller and SD model passes (`tb_soft_clock`, in run_sd_checks.sh).
   **ON SILICON (SRAM load): the card's `dt` reads `Tue Nov 24 14:15.56 2026`,
   6 s behind the PC, its prompt `20K 14:15 c !`; the request answered on the
-  first try.** The flash still holds the previous image (text drawer, DMA):
-  `openFPGALoader -b tangnano20k -f --verify impl/pnr/kronos20k.fs` with the
-  console port closed puts the soft clock there. While checking `dt`: the host itself showed Jul 19
+  first try.** **IN THE MODULE'S FLASH since the same afternoon:** reloaded
+  from the flash, the card logs in as `20K 14:22 sys !` and `dt` reads
+  `Tue Nov 24 14:22.58 2026`, 7 s behind the PC. Backup
+  `~/dev/kronos-backups/2026-11-24-softclock/` (bitstream + the four .cod). While checking `dt`: the host itself showed Jul 19
   2017 + uptime — io2 gettime's fallback — because the DS3231 had lost its
   time (an illegal date keeps i2c_rtc's `valid` low). `rtcset` from the PC's
   clock restored it; the host's `dt` is right again. The chip only keeps time

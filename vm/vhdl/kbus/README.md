@@ -269,8 +269,9 @@ prints `kbusd: the clock is set from node 0 (... into the soft clock)`; on a
 card without the block, or on the host (036h reads the rtcset busy flag), it
 sets the OS clock only. Bench: `onechipbook_kronos/sim/tb_soft_clock.vhdl` on
 the real controller and SD model (in `run_sd_checks.sh` there). On silicon
-2026-11-24 (SRAM load): the card's `dt` reads the real date 6 s behind the PC,
-answered on the first request.
+2026-11-24: the card's `dt` reads the real date 6-7 s behind the PC, answered
+on the first request; in the module's flash since that afternoon (a reload from
+the flash boots with the right clock).
 The cards follow the host, right or wrong — and on 2026-11-24 the host was wrong
 too: `dt` said Jul 19 2017 + uptime, io2 gettime's fallback, because the
 DS3231 had LOST its time (its registers no longer decoded to a legal date, so
