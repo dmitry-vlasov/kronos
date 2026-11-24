@@ -1658,6 +1658,16 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   `username:`, and the host's `gpush status` answers at once. kbnet/pingd stay
   manual on the 20K (kbnet beside gpud untried).
 
+- 2026-11-24 (later) — **the IGD480 mode STARTED: the design is GPU.md 14,**
+  taken from the original driver (the only description there is): registers
+  at 1F0000h (SHIFT `(row*512+col)<<10`, LOCK, 16 PALET words in the
+  complemented bit-reversed nibble encoding, pause = vblank), four 512x512
+  planes at 1F8000h, 480x360 shown doubled and centred as VMODE 2, the
+  palette to the host over channel 7, `ADDR_BITS` 22 for the real plane
+  addresses. Six steps; step 1 = the scanout mode proven with the planes in
+  the spare region 1B0000h, before any address change. Open: the vertical
+  convention (SHIFT row 151 at ldcy 0) — settled by the first picture.
+
 **Brief for the GPU session (step 2, written 2026-10-26 for a fresh
 `/direction 4`).** Read BUS.md §9a (the design: all video made in the 20K,
 returned as 1024x768@60 8-bit palette indexes over the slot into the

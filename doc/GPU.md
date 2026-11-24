@@ -766,6 +766,71 @@ panel as it was typed; then into its flash, USB unplugged, cold start: the
 fallback bars for a second, then the OS boot and the login screen through the
 card. Both machines boot from their flashes as before.
 
+## 14. The IGD480 mode — design (2026-11-24, from the original driver)
+
+**What the software expects** (`excelsior/src/sys/drvvm/IGD480.m`, Leo 1990,
+the only description we have — the VM's model was never written, `vm/int`
+only reserves the regions). Everything is MEMORY-mapped, nothing is I/O:
+
+| word address | register | the driver's use |
+|---|---|---|
+| 1F0000h `SHIFT` | write `((row * 512 + col) << 10)`: the plane position shown at the top-left; read: bit 0 toggles once a frame (init waits for a 0 then a 1) | `row = (663 - ldcy) mod 512`, `col = ldcx` (a multiple of 16); ldcx/ldcy = the window's lower-left corner in bitmap coordinates, both 0 at start |
+| 1F000Fh `LOCK` | a word the driver writes (TRUE/FALSE) | "VM only": a scratch register is enough |
+| 1F0010h-1F001Fh `PALET` | 16 words: colour i = `ptrans[R] + ptrans[G] << 4 + ptrans[B] << 8` with R,G,B in 0,4,8,12 (2-bit intensities x 4) and `ptrans` = the 4-bit value complemented and bit-reversed (an involution: decode with the same table) | written during the pause (vertical blanking), all 16 or a range |
+| 1F0020h `pause` | read: bit 0 = in vertical blanking | polled before a palette or SHIFT write |
+| 1F8000h-1FFFFFh planes | 4 x 8192 words: plane p at `1F8000h + p * 2000h`, 512 lines of 16 words (512 pixels), 1 bit per pixel; the four bits of a pixel = its colour index | `low._zero(1F8000h, 32768)` clears the screen; BMG draws into them with the Kronos bitmap instructions, so the bit order is the CPU's: pixel x of a line is bit `x MOD 32` of word `x DIV 32`, LSB first (to be confirmed by the first picture, like byte 0 was) |
+
+Visible window 480 x 360 of the 512 x 512 planes, panned by SHIFT with
+wrap-around. The vertical convention (which plane row the top raster line
+shows, and whether BMG's y grows upwards in memory) is not derivable from the
+driver alone: with ldcy = 0 it points at row 151. The scanout takes `SHIFT`
+bits 27..19 as the first row shown and 18..10 as the first column; if the
+first picture comes out shifted or upside down, that mapping is the one
+constant to change.
+
+**The mode on the card.** `VMODE` source 2. 480 x 360 doubled to 960 x 720,
+centred on the 1024 x 768 raster (borders 32 px and 24 lines, black = index 0).
+Per source row the fetcher reads the whole 16-word line of each plane (64 words
+into one half of the line buffer, offsets 0/16/32/48 — a row is shown twice, so
+41 us for 64 words), and the pixel side reads the four planes at bit
+`(col + x) MOD 512`, combines the four bits into the index 0..15 and emits each
+pixel twice. The host's palette entries 0..15 then colour it; the console
+keeps using 00h/FFh, unaffected.
+
+**Registers on the card** (`igd_regs`, a new block): the memory range
+1F0000h-1F00FFh is decoded to CPU-side registers, not the SDRAM, independent of
+`GPU_WIN` (the driver READS SHIFT and pause). SHIFT and pause bit 0 both report
+the scanout's vertical blanking. PALET holds 16 words and a "changed" flag.
+
+**The palette path**: the host owns the palette RAM (section 9). A card-side
+daemon (in kbusd, as the clock: channel 7) watches the changed flag and sends
+the 16 words; the host's kbusd decodes the nibbles through `ptrans`, widens
+4 to 6 bits and writes PAL_ADDR/PAL_DATA (0x040/0x041) for entries 0..15.
+
+**Addresses**: plane 3's upper half (1FF000h-1FFFFFh) is the 20K's I/O page
+today, so the real plane addresses need **`ADDR_BITS` 22** on the 20K: the
+I/O page moves to 3FF000h by the microcode's own truncation of FFFFF000h,
+`GPU_TOP` becomes 200000h, 200000h-3FEFFFh is out of range, the bus window
+(1F4000h) and everything below stay. Touch points: the top's constants and
+decodes (`sel_iopage`, `sel_kwin`, `RAM_TOP`, `GPU_TOP`), the 21-bit SDRAM
+address (bit 21 dropped for in-range words), the data cache generator's tag
+width (`mk_datacache_dm.py`), the ADDR_BITS generics of vid_scan, gpu_dma,
+gpu_blt, the boot simulation; the OS needs nothing (its memory probe stops at
+RAM_TOP as before).
+
+**Order of work.**
+1. vid_scan mode 2 with a `PLANE_BASE` register (default 1F8000h): built and
+   proven first with the planes in the spare GPU region 1B0000h-1B7FFFh,
+   which exists today and is exactly 32K words; bench in `run_scan_sim.sh`,
+   `gputest igd` draws a pattern into four planes and sets the palette.
+2. `ADDR_BITS` 22, planes at their real address, boot sim and silicon.
+3. `igd_regs` (SHIFT, LOCK, PALET, pause) at 1F0000h; `gputest` pans.
+4. The palette path over channel 7.
+5. The original software: `/ipr/IGD480` already runs in the card's boot
+   profile (it halts today: nothing answers at 1F0000h); then BMG, `pm`, the
+   first picture; the vertical convention settled.
+6. The input channel over the bus (keyboard, then MOUSEqq), for interactivity.
+
 ## 13. Decisions log
 
 **2026-10-26 (kickoff, with the user).**
