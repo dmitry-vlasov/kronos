@@ -1667,6 +1667,12 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   addresses. Six steps; step 1 = the scanout mode proven with the planes in
   the spare region 1B0000h, before any address change. Open: the vertical
   convention (SHIFT row 151 at ldcy 0) — settled by the first picture.
+  **Step 1 BUILT the same afternoon:** vid_scan VMODE 2 with PLANE_BASE /
+  IGD_SHIFT / IGD_PAUSE (09h-0Bh), four plane RAMs, four 16-word bursts a
+  row; `tb_vid_scan` pixel-exact on three panned frames (wrapping both
+  ways); the bitstream meets timing; **on silicon from an SRAM load `gputest
+  igd` runs the mode with no underrun** (the flash still holds the soft-clock
+  image; the picture's look is for the user's eye).
 
 **Brief for the GPU session (step 2, written 2026-10-26 for a fresh
 `/direction 4`).** Read BUS.md §9a (the design: all video made in the 20K,

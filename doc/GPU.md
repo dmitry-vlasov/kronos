@@ -201,8 +201,12 @@ its fetch finished — sticky, cleared by a `VMODE` write; bits 31..16 frame
 counter), 07h `IRQ` (bit 0: a vblank pulse on the 20K core's interrupt line
 2), **08h `GPU_WIN`** (bit 0: the CPU may READ RAM_TOP..1F3FFFh; writes always
 land there; closed at reset so the boot-time memory probe still finds
-RAM_TOP). In the 20K's I/O page at **1FF100h-1FF13Fh** (`cpu_adr(11..6) =
-000100`). The text drawer and the voices are not there yet.
+RAM_TOP); since 2026-11-24 the IGD480 mode's **09h `PLANE_BASE`** (word address
+of plane 0, plane p at + p * 2000h, default 1F8000h), **0Ah `IGD_SHIFT`** (the
+driver's SHIFT word: bits 27..19 the first plane row, 18..10 the first column;
+reads back with bit 0 = in vertical blanking) and **0Bh `IGD_PAUSE`** (read: bit
+0 = in vertical blanking), section 14. In the 20K's I/O page at
+**1FF100h-1FF13Fh** (`cpu_adr(11..6) = 000100`). The voices are not there yet.
 **The pixel order inside a word is settled: byte 0 (bits 7..0) is the
 leftmost pixel** — the test picture's red-green-blue-white stripes came out in
 that order on the panel (decision 5 closed).
@@ -822,7 +826,17 @@ RAM_TOP as before).
 1. vid_scan mode 2 with a `PLANE_BASE` register (default 1F8000h): built and
    proven first with the planes in the spare GPU region 1B0000h-1B7FFFh,
    which exists today and is exactly 32K words; bench in `run_scan_sim.sh`,
-   `gputest igd` draws a pattern into four planes and sets the palette.
+   `gputest igd [row= col=]` draws a pattern into four planes and pans it.
+   **Built 2026-11-24: VMODE 2, registers 09h-0Bh (PLANE_BASE, IGD_SHIFT,
+   IGD_PAUSE), four 2x16-word plane RAMs beside the line buffer, four
+   16-word bursts a source row; `tb_vid_scan` shows three panned frames
+   pixel-exact (row 151 column 16, 0/0, 300/496 wrapping both ways), no
+   underrun, the other modes unchanged; the bitstream meets timing (cpu_clk
+   50.3 MHz against 30.9). ON SILICON the same afternoon (SRAM load): `gputest
+   igd` reports VMODE 2, IGD_SHIFT 04B84000h, no underrun, frames running — the
+   panel shows the 960x720 window in the host palette's first 16 RGB332
+   shades (dark) with the index-15 frame; the picture's geometry awaits the
+   eye, the colours wait for step 4.**
 2. `ADDR_BITS` 22, planes at their real address, boot sim and silicon.
 3. `igd_regs` (SHIFT, LOCK, PALET, pause) at 1F0000h; `gputest` pans.
 4. The palette path over channel 7.
