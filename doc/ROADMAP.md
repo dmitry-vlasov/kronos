@@ -1677,8 +1677,22 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   expected until step 4. **IN THE MODULE'S FLASH since 16:38 the same day,
   cold start proven** (the write restarted the module: login, clock right,
   rc daemons up, `gpush status` answers; backup
-  `~/dev/kronos-backups/2026-11-24-igd480-step1/`). Next: step 2,
-  `ADDR_BITS` 22.
+  `~/dev/kronos-backups/2026-11-24-igd480-step1/`).
+
+- 2026-11-24 (17:04) — **IGD480 step 2 DONE: the 20K decodes 22 address
+  bits** (GPU.md 5 and 14): the I/O page at 3FF000h and the bus window at
+  3F4000h (where the microcode's truncation of the OS's and kbusd's 32-bit
+  addresses puts them — nothing in software changed), `GPU_TOP` 200000h so
+  the whole SDRAM is the OS's or the GPU's, the planes at their original
+  1F8000h. The one hidden dependency was the data cache's non-cacheable
+  gate, which compared address bits 20..16 and now spans `address_size-1
+  downto 16` (mk_datacache_dm.py). Proof: cache bench, boot sim identical to
+  the 21-bit reference, clean build (Fmax 50.0 MHz), and on silicon from an
+  SRAM load: boot, clock over the bus, `gputest igd` at 1F8000h, blitter,
+  `gpush stream` 10/10. **Not in the flash yet** (the flash holds step 1).
+  Lesson: never edit a script while bash runs it (build.sh's post-build
+  report broke when its header grew under the running shell; the bitstream
+  itself was fine). Next: step 3, `igd_regs` at 1F0000h.
 
 **Brief for the GPU session (step 2, written 2026-10-26 for a fresh
 `/direction 4`).** Read BUS.md §9a (the design: all video made in the 20K,

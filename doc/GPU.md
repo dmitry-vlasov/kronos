@@ -41,8 +41,9 @@ bitstream in a card's flash drives nothing on the bus before BCLK runs
 - **The 20K after the Kronos core** (direction 4 brief): logic 38 %, BSRAM 16
   of 46 blocks (~540 Kbit free), DSP 7 %, Fmax 49-58 MHz at the 30.857 MHz CPU
   clock. 8 MB in-package SDRAM, 32-bit, on the CPU clock (`sdram20k.vhdl`,
-  open rows, CL2). The OS sees 7936 KB (RAM_TOP 1F0000h words), the I/O page
-  is at 1FF000h, the bus window at 1F4000h; 1F0000h-1FEFFFh otherwise reads 0.
+  open rows, CL2). The OS saw 7936 KB (RAM_TOP 1F0000h words) then, 6912 KB
+  since step 2d; the I/O page was at 1FF000h and the bus window at 1F4000h
+  until 2026-11-24 (`ADDR_BITS` 22: 3FF000h and 3F4000h, §5).
 - **The host today** (`kronos_onechip.fit.rpt`, 2026-10-25): 11,279 of 12,060
   LEs (94 %), 51 of 52 M4Ks — text console RAM 13, console font ROM 8,
   microcode 18, data cache (2-way 256x2) 10, the rest 2.
@@ -137,6 +138,11 @@ pixels onto the fixed 1024x768 raster; a mode register selects the source.
 ## 5. The 20K's memory map
 
 Word addresses (the Kronos is word-addressed); the SDRAM is 200000h words.
+Since 2026-11-24 (IGD480 step 2) the top decodes **22 address bits**: the
+SDRAM is 000000h-1FFFFFh entire, the I/O page and the bus window sit above
+it where the microcode's truncation of the OS's 32-bit addresses puts them
+(rg_io FFFFF000h → 3FF000h, the host's window 7F4000h → 3F4000h), and
+200000h-3FEFFFh is otherwise out of range (reads 0, writes dropped).
 
 | words | what | note |
 |---|---|---|
@@ -144,10 +150,10 @@ Word addresses (the Kronos is word-addressed); the SDRAM is 200000h words.
 | 1B0000h-1B7FFFh | spare GPU region (fonts, cursors) | 128 KB |
 | 1B8000h-1BBFFFh, 1BC000h-1BFFFFh | DOOM frames 0 and 1 | 16,000 words each, 384 spare |
 | 1C0000h-1EFFFFh | the 1024x768 framebuffer | 196,608 words |
-| 1F0000h-1F00FFh | IGD480 registers (SHIFT 1F0000h, LOCK 1F000Fh, PALET 1F0010h.., pause 1F0020h) | decoded by the GPU when that mode exists |
-| 1F4000h-1F4FFFh | the bus node's window | existing |
-| 1F8000h-1FFFFFh | IGD480 planes, 4 x 8K words | physically present in the SDRAM |
-| 1FF000h-1FFFFFh | the Kronos I/O page | existing — collides with the planes |
+| 1F0000h-1F00FFh | IGD480 registers (SHIFT 1F0000h, LOCK 1F000Fh, PALET 1F0010h.., pause 1F0020h) | step 3: decoded by the GPU |
+| 1F8000h-1FFFFFh | IGD480 planes, 4 x 8K words | SDRAM, inside the GPU's memory since step 2 |
+| 3F4000h-3F4FFFh | the bus node's window | 1F4000h until step 2 |
+| 3FF000h-3FFFFFh | the Kronos I/O page | 1FF000h until step 2 |
 
 - The frame buffers are a fixed region because the host writes them over the
   bus before and without the 20K's OS taking part. Everything the hardware
@@ -156,19 +162,20 @@ Word addresses (the Kronos is word-addressed); the SDRAM is 200000h words.
   anywhere below RAM_TOP too.
 - **The IGD480 planes do not fit the BSRAM** (the roadmap's q. 7 said BSRAM:
   128 KB against ~540 Kbit free). They do fit where the 1990 driver expects
-  them, in the SDRAM above the OS's RAM top — but the 20K's I/O page is at
+  them, in the SDRAM above the OS's RAM top — but the 20K's I/O page was at
   1FF000h (rg_io = FFFFF000h truncated to 21 bits), inside plane 3. The mode
-  therefore needs `ADDR_BITS` 22 on the 20K top level (I/O page at 3FF000h,
-  200000h-3FEFFFh out of range) and the out-of-range decode opened for
-  1F8000h-1FFFFFh. A later step; nothing in v1 depends on it.
+  therefore needed `ADDR_BITS` 22 on the 20K top level (I/O page at 3FF000h,
+  200000h-3FEFFFh out of range) and `GPU_TOP` at 200000h — done 2026-11-24
+  (§14 step 2).
 - The audio sample bank is NOT a fixed region: the voices take any SDRAM
   address, so the audio server on the 20K allocates it from OS memory.
 
 ## 6. Registers (*provisional*; fixed at step 2d/2e)
 
-In the 20K's I/O page at 1FF100h-1FF1FFh (`cpu_adr(11 downto 8) = 1`; free
-today: the disk is at 1FF010h, the bus registers at 1FF0E0h, the console at
-1FFFB8h). Word registers.
+In the 20K's I/O page at offsets 100h-1FFh (`cpu_adr(11 downto 8) = 1`; free
+today: the disk is at 010h, the bus registers at 0E0h, the soft clock at
+030h, the console at FB8h; the page is at 3FF000h since 2026-11-24, 1FF000h
+before). Word registers.
 
 | offset | name | meaning |
 |---|---|---|
@@ -811,16 +818,20 @@ daemon (in kbusd, as the clock: channel 7) watches the changed flag and sends
 the 16 words; the host's kbusd decodes the nibbles through `ptrans`, widens
 4 to 6 bits and writes PAL_ADDR/PAL_DATA (0x040/0x041) for entries 0..15.
 
-**Addresses**: plane 3's upper half (1FF000h-1FFFFFh) is the 20K's I/O page
-today, so the real plane addresses need **`ADDR_BITS` 22** on the 20K: the
-I/O page moves to 3FF000h by the microcode's own truncation of FFFFF000h,
-`GPU_TOP` becomes 200000h, 200000h-3FEFFFh is out of range, the bus window
-(1F4000h) and everything below stay. Touch points: the top's constants and
-decodes (`sel_iopage`, `sel_kwin`, `RAM_TOP`, `GPU_TOP`), the 21-bit SDRAM
-address (bit 21 dropped for in-range words), the data cache generator's tag
-width (`mk_datacache_dm.py`), the ADDR_BITS generics of vid_scan, gpu_dma,
-gpu_blt, the boot simulation; the OS needs nothing (its memory probe stops at
-RAM_TOP as before).
+**Addresses**: plane 3's upper half (1FF000h-1FFFFFh) was the 20K's I/O page,
+so the real plane addresses needed **`ADDR_BITS` 22** on the 20K: the I/O
+page moves to 3FF000h by the microcode's own truncation of FFFFF000h, the
+bus window to 3F4000h likewise (the host's 7F4000h; kbusd unchanged),
+`GPU_TOP` becomes 200000h, 200000h-3FEFFFh is out of range, everything below
+stays. What it touched (2026-11-24): the top's `ADDR_BITS`, the two page
+decodes (`IO_PAGE`, `KWIN_PAGE` constants derived from the width), `GPU_TOP`
+and the engines' `LO`/`HI` range generics, the BIST address zero-extended;
+the data cache generator's non-cacheable gate, which compared bits 20..16 of
+the CPU's address and now spans `address_size-1 downto 16`; gputest's
+`PLANES`. Not touched: sdram20k (it uses bits 20..0 and ignores bit 21, which
+never reaches it from the CPU), vid_scan/gpu_dma/gpu_blt (generic already),
+the OS (its memory probe stops at RAM_TOP as before, its I/O and bus-window
+addresses truncate to the new pages by themselves).
 
 **Order of work.**
 1. vid_scan mode 2 with a `PLANE_BASE` register (default 1F8000h): built and
@@ -846,6 +857,16 @@ RAM_TOP as before).
    login with the right clock (channel 6), rc started kbusd/gpud/TT2KB,
    `gputest regs` and the host's `gpush status` answer.**
 2. `ADDR_BITS` 22, planes at their real address, boot sim and silicon.
+   **DONE 2026-11-24 (17:04):** the changes listed under *Addresses* above;
+   the cache unit bench passes in its three modes; the boot simulation
+   (BLK 2, partitioned image) prints exactly what the 21-bit reference of
+   2026-10-25 printed (512 KB, Loaded OK); the build is clean (cpu_clk Fmax
+   50.0 MHz, logic 60 %). ON SILICON from an SRAM load: the card boots to
+   login, its clock arrives through the moved bus window (the host's kbusd
+   untouched), `kbusd stat` clean, `gputest igd` draws the planes at
+   **1F8000h** with no underrun (the same picture on the panel), `gputest
+   bfill` 11.2 ms, the host's `gpush status` and `gpush stream` (10 frames,
+   0 failed, 0 dropped, 10 ms a frame) work. Not yet in the flash.
 3. `igd_regs` (SHIFT, LOCK, PALET, pause) at 1F0000h; `gputest` pans.
 4. The palette path over channel 7.
 5. The original software: `/ipr/IGD480` already runs in the card's boot

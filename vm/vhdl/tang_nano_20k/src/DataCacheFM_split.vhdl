@@ -422,8 +422,11 @@ begin
     cache_en0 <= ((tlb_off and not a0_bus1(31))
                   or (tlb_hit0 and tlb_data0(tlb_tag_ce))) and mem_cacheable0;
 
-    mem_cacheable0 <= '0' when a0_bus1(20 downto 16) >=
-                               conv_std_logic_vector(ram_top_blk, 5)
+    -- The compare spans every address bit the top level decodes (address_size
+    -- is the top's ADDR_BITS: 21 on the 9K, 22 on the 20K since the IGD480
+    -- planes), so the pages above the SDRAM are non-cacheable too.
+    mem_cacheable0 <= '0' when a0_bus1(address_size - 1 downto 16) >=
+                               conv_std_logic_vector(ram_top_blk, address_size - 16)
                       else '1';
     cache_en1 <= tlb_off or (tlb_hit1 and tlb_data1(tlb_tag_ce));
 

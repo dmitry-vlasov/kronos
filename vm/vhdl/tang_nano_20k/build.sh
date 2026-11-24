@@ -15,9 +15,13 @@
 # the same evening with the blitter (gpu_blt behind gpu_arb, GPU.md 6) and
 # the same night with the text drawer (TXT_CHAR, the blitter's 4th operation),
 # and since 2026-11-24 with the soft clock (src/soft_clock.vhdl, I/O 030h-036h:
-# kbusd sets the disk controller's time of day from the host's clock).
-# --flash writes and verifies but does NOT restart a running module: reload
-# from the flash with `openFPGALoader -b tangnano20k -r` (console port closed).
+# kbusd sets the disk controller's time of day from the host's clock), and
+# since 2026-11-24 (afternoon) with the IGD480 scanout mode and 22 address
+# bits (GPU.md 14: the I/O page at 3FF000h, the bus window at 3F4000h, the
+# planes at 1F8000h).
+# --flash writes and verifies; it left the running module alone on 2026-11-23
+# and restarted it on 2026-11-24 -- expect either. A sure reload from the
+# flash is `openFPGALoader -b tangnano20k -r` (console port closed).
 #
 # The cache is regenerated first (RAM_TOP_BLK 27 = the top level's default since
 # step 2d: the SDRAM above 1B0000h is the GPU's, GPU.md 5),

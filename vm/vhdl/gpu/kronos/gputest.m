@@ -42,7 +42,7 @@ CONST VMODE = 100h; FBBASE = 101h; FBNEXT = 102h; STRIDE = 103h; SRCW = 104h;
       SRCH = 105h; STATUS = 106h; IRQ = 107h; WIN = 108h;
       BLTDST = 110h; BLTSRC = 111h; BLTW = 112h; BLTH = 113h; BLTDS = 114h; BLTSS = 115h;
       BLTCOL = 116h; BLTOP = 117h; TXTCHAR = 118h;
-      PLBASE = 109h; IGDSHIFT = 10Ah; IGDPAUSE = 10Bh; PLANES = 1B0000h;
+      PLBASE = 109h; IGDSHIFT = 10Ah; IGDPAUSE = 10Bh; PLANES = 1F8000h;
       bFILL = 0; bCOPY = 1; bTRANS = 2;
       DOOM0 = 1B8000h; DOOM1 = 1BC000h; FULL = 1C0000h;
       RED = 0E0h; YELLOW = 0FCh; GREEN = 1Ch; CYAN = 1Fh; BLUE = 03h;
@@ -340,7 +340,8 @@ BEGIN
   std.print('check: DOOM buffer 0 against picture 0: %d of 16000 words differ; buffer 1 against picture 1: %d differ\n', bad0, bad1)
 END check;
 
-(* the IGD480 mode: four planes at PLANES (the spare region), the picture = index
+(* the IGD480 mode: four planes at PLANES (the original 1F8000h since ADDR_BITS 22,
+   GPU.md 14 step 2; 1B0000h, the spare region, for step 1), the picture = index
    (x DIV 32 + y DIV 32) MOD 16 over the 512x512 planes, a one-pixel frame of index 15
    round the 480x360 window at (row, col); then VMODE 2 *)
 PROCEDURE igd;

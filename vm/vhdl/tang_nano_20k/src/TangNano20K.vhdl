@@ -19,15 +19,20 @@ use ieee.std_logic_unsigned.all;
 --     and LEDs facing the carrier (doc/BUS.md 5b), so the reset is POWER-ON
 --     only and the UART (the BL616's second interface, pins 69/70) is the only
 --     output. The LEDs are kept, with the 9K's meanings, for a bench board.
---   * The address map is the 9K's exactly: 8 MB = 21-bit word addresses,
---     RAM_TOP = 0x1F0000, the I/O page at 0x1FF000. So the split-cache
---     generator's non-cacheable gate and every OS-visible constant carry over.
+--   * The address map was the 9K's exactly (8 MB = 21-bit word addresses,
+--     the I/O page at 0x1FF000) until 2026-11-24, when the IGD480 mode
+--     (GPU.md 14, step 2) needed the planes at their original 1F8000h-1FFFFFh,
+--     under the I/O page: the word address is 22 bits now, so rg_io =
+--     FFFFF000h truncates to 0x3FF000 and the whole SDRAM is addressable.
+--     Nothing above 0x200000 but the I/O page and the bus window answers;
+--     the split-cache generator's non-cacheable gate takes its width from
+--     the CPU's address_size, every OS-visible constant carries over.
 --   * It is NODE 1 of the interprocessor bus (doc/BUS.md), the card side of
 --     the same kbus_node the host runs as node 0, with the host's register
 --     map: registers at I/O words 0E0h-0E8h, the payload window at 7F4000h --
---     which a 21-bit machine sees as 0x1FF0E0 and 0x1F4000, inside its own
---     I/O page and the uncached hole above RAM. So the host's kbusd binary
---     drives this node unchanged.
+--     which this 22-bit machine sees as 0x3FF0E0 and 0x3F4000, inside its own
+--     I/O page and the empty space above the SDRAM (0x1FF0E0 and 0x1F4000 at
+--     21 bits). So the host's kbusd binary drives this node unchanged.
 --   * kbus_alive gates EVERYTHING: until the host's BCLK runs, the node is
 --     held in reset and every bus pin is high-Z (a card driving an unpowered
 --     host half-powers it -- seen 2026-10-24). Meanwhile the CPU still gets
@@ -126,14 +131,21 @@ end TangNano20K;
 
 architecture Behaviour of TangNano20K is
 
-    constant ADDR_BITS : integer := 21;                 -- Kronos WORD address
+    constant ADDR_BITS : integer := 22;                 -- Kronos WORD address: 21 bits of SDRAM
+                                                        -- + 1 so the I/O page sits above it (GPU.md 14 step 2)
     constant TICK_DIV  : integer := CLK_HZ / 50;        -- OS 50 Hz tick
     constant BAUD_DIV  : integer := CLK_HZ / 57600;
 
     -- memory_top() sizes RAM by writing a block top and reading it back, so
     -- there must be a page above this that is neither RAM nor the I/O page,
-    -- and it must be a 64K-word multiple. 0x1F0000..0x1FEFFF is dead, the I/O
-    -- page is 0x1FF000 (rg_io = 0xFFFFF000 truncated to 21 bits).
+    -- and it must be a 64K-word multiple: the GPU's memory reads 0 until
+    -- GPU_WIN opens it. The I/O page is 0x3FF000 (rg_io = 0xFFFFF000 truncated
+    -- to 22 bits); 0x200000..0x3FEFFF, above the SDRAM, is dead but for the
+    -- bus window.
+    -- The pages above the SDRAM, as the CPU truncates them to ADDR_BITS:
+    constant IO_PAGE   : std_logic_vector(ADDR_BITS-13 downto 0) := (others => '1');            -- rg_io FFFFF000h
+    constant KWIN_PAGE : std_logic_vector(ADDR_BITS-13 downto 0) :=
+        conv_std_logic_vector(16#7F4# mod 2 ** (ADDR_BITS-12), ADDR_BITS-12);                   -- the host's 7F4000h
     constant RAM_TOP : std_logic_vector(ADDR_BITS-1 downto 0) :=
         conv_std_logic_vector(RAM_TOP_BLK * 65536, ADDR_BITS);
 
@@ -148,8 +160,10 @@ architecture Behaviour of TangNano20K is
     signal cpu_ireq  : std_logic_vector(3 downto 0);
 
     -- the GPU (doc/GPU.md 5, 6): its registers at I/O page 100h-13Fh, its memory
-    -- above RAM_TOP up to the bus window, its line port into the SDRAM
-    constant GPU_TOP : std_logic_vector(ADDR_BITS-1 downto 0) := conv_std_logic_vector(16#1F4000#, ADDR_BITS);
+    -- above RAM_TOP up to the end of the SDRAM (the IGD480 planes end at
+    -- 1FFFFFh), its line port into the SDRAM
+    constant GPU_TOP_W : natural := 16#200000#;
+    constant GPU_TOP : std_logic_vector(ADDR_BITS-1 downto 0) := conv_std_logic_vector(GPU_TOP_W, ADDR_BITS);
     signal sel_gpu, gpu_stb, gpu_irq, gpu_win, in_gpumem, gpu_mem_ok : std_logic;
     signal gpu_rdata : std_logic_vector(31 downto 0);
     signal ln_req, ln_ack, ln_vld, ln_done : std_logic;
@@ -350,7 +364,7 @@ begin
         gblt_stb  <= gpu_stb and sel_blt;
         gpu_rdata <= dma_rdata when sel_dma = '1' else blt_rdata when sel_blt = '1' else scan_rdata;
         dma : entity work.gpu_dma
-            generic map (ADDR_BITS => ADDR_BITS, RD_LAT => 1)
+            generic map (ADDR_BITS => ADDR_BITS, RD_LAT => 1, LO => RAM_TOP_BLK * 65536, HI => GPU_TOP_W)
             port map (clk => clk, reset => kb_rst,
                       reg_adr => cpu_adr(1 downto 0), reg_dat_i => cpu_dat_o, reg_dat_o => dma_rdata,
                       reg_stb => gdma_stb, reg_we => cpu_we,
@@ -359,7 +373,7 @@ begin
                       wr_ack => d_wr_ack, wr_rdy => d_wr_rdy, wr_done => d_wr_done);
         -- the blitter and the text drawer (GPU.md 6, registers 10h-18h), behind the two arbiters
         blt : entity work.gpu_blt
-            generic map (ADDR_BITS => ADDR_BITS, RD_LAT => 1)
+            generic map (ADDR_BITS => ADDR_BITS, RD_LAT => 1, LO => RAM_TOP_BLK * 65536, HI => GPU_TOP_W)
             port map (clk => clk, reset => reset,
                       reg_adr => cpu_adr(3 downto 0), reg_dat_i => cpu_dat_o, reg_dat_o => blt_rdata,
                       reg_stb => gblt_stb, reg_we => cpu_we,
@@ -462,7 +476,7 @@ begin
     end process;
 
     -- ------------------------------------------------ I/O page decode
-    sel_iopage <= '1' when cpu_adr(ADDR_BITS-1 downto 12) = "111111111" else '0';
+    sel_iopage <= '1' when cpu_adr(ADDR_BITS-1 downto 12) = IO_PAGE else '0';
     sel_disk   <= '1' when sel_iopage = '1' and cpu_adr(11 downto 3) = "000000010" else '0';
     sel_dl11   <= '1' when sel_iopage = '1' and cpu_adr(11 downto 2) = "1111101110" else '0';
     sel_sclk   <= '1' when sel_iopage = '1' and cpu_adr(11 downto 3) = "000000110" else '0';   -- 030h-037h
@@ -484,11 +498,11 @@ begin
 
     -- Interprocessor bus, decoded as on the host: 16 registers at I/O words
     -- 0E0h.., and a 4K-word window where every address is the payload register
-    -- (one WMV moves a payload) at 7F4000h = 0x1F4000 here, clear of RAM_TOP.
+    -- (one WMV moves a payload) at 7F4000h = 0x3F4000 here, above the SDRAM.
     -- The node makes its own ack (a payload write is HELD until the engine has
     -- taken it), so io_ack must not answer for it.
     sel_kreg <= '1' when WITH_KBUS and sel_iopage = '1' and cpu_adr(11 downto 4) = X"0E" else '0';
-    sel_kwin <= '1' when WITH_KBUS and cpu_adr(ADDR_BITS-1 downto 12) = "111110100" else '0';
+    sel_kwin <= '1' when WITH_KBUS and cpu_adr(ADDR_BITS-1 downto 12) = KWIN_PAGE else '0';
     sel_kbus <= sel_kreg or sel_kwin;
 
     -- the GPU's registers: I/O words 100h-13Fh (GPU.md 6)
@@ -539,7 +553,7 @@ begin
         end if;
     end process;
 
-    mem_adr   <= mt_adr when MEMTEST else
+    mem_adr   <= ext(mt_adr, ADDR_BITS) when MEMTEST else
                  dma_adr(ADDR_BITS-1 downto 0) when granted_dma = '1' else cpu_adr;
     mem_dat_i <= mt_dat when MEMTEST else
                  dma_dat when granted_dma = '1' else cpu_dat_o;
