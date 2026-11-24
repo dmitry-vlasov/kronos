@@ -27,6 +27,13 @@ MODULE kbusd; (* the interprocessor bus as two Excelsior devices -- 2026-10-25 *
            the far side, kterm on this one; 2026-11-24): its own ring, which
            DROPS when full instead of refusing, so a terminal nobody reads can
            never stall the bus. CONTROL 5 on kbo0 = the drops (1 word).
+     the clock (channel TIMECH = 6, inside kbusd, 2026-11-24): a card has no
+           RTC, so at start it asks node 0 -- payload (0, 0) -- up to TTRIES
+           times, TWAIT s apart, until a reply (1, time) comes; the host
+           answers every request with its own Time.time(); the card sets its
+           clock with Time.set_time and says so. The host's clock comes from
+           its DS3231 through io2 gettime (XD.doio re-reads it on every disk
+           access), so the cards follow the host, right or wrong.
 
    Two names because the file system holds a device's lock for the whole of a
    request: a reader waiting on kbi0 must not block a writer on kbo0.
@@ -91,6 +98,7 @@ IMPORT  low: lowLevel;
 IMPORT  bio: BIO;
 IMPORT  nos: netKernel;
 IMPORT  drv: netdrv;
+IMPORT  tim: Time;
 
 TYPE ADDRESS = SYSTEM.ADDRESS;
 
@@ -103,6 +111,9 @@ CONST ID = 0E0h; STAT = 0E1h; CTL = 0E2h; ACK = 0E3h; CHMASK = 0E4h;
       NSLOT = 8;
       IPCH = 1;                                (* the channel IP rides on *)
       CONCH = 5;                               (* the console: its own ring, kbi1 *)
+      TIMECH = 6;                              (* the clock: a card asks, the host answers *)
+      TTRIES = 6;                              (* a card's requests (a minute: the host may still be booting) ... *)
+      TWAIT  = 10;                             (* ... this many seconds apart *)
       MTU  = 576;                              (* = ip's receive buffers *)
       NIPB = 4;                                (* IP frames between interrupt and input *)
       TRIES = 8;
@@ -118,6 +129,12 @@ VAR win  : ADDRESS;                            (* the data window, 7F4000h *)
     clen : ARRAY [0..NSLOT-1] OF INTEGER;
     chead, ctail, ccount, cdrop: INTEGER;
     crdy : os.signal_rec;
+    tmsg : ARRAY [0..1] OF INTEGER;            (* a TIMECH payload: kind, time *)
+    treq : INTEGER;                            (* the node that asked for the time, -1 none *)
+    tgot : INTEGER;                            (* the time a reply brought, -1 none *)
+    tsig : os.signal_rec;                      (* wakes timeproc *)
+    tp   : os.process;
+    tsynced: BOOLEAN;
     rdy  : os.signal_rec;                      (* one send per queued message *)
     lastseq: ARRAY [0..15] OF INTEGER;         (* duplicate filter, per source *)
     txseq  : ARRAY [0..15] OF INTEGER;         (* next SEQ, per destination *)
@@ -219,6 +236,15 @@ BEGIN
           END
         END;
         out(ACK, 2)
+      ELSIF field(h,8,8) = TIMECH THEN                    (* the clock: handled here *)
+        src := field(h,0,4); lastseq[src] := field(h,24,4);
+        IF n >= 2 THEN
+          low.move(SYSTEM.ADR(tmsg), win, 2);
+          IF tmsg[0] = 0 THEN treq := src
+          ELSIF (tmsg[0] = 1) & (tmsg[1] >= 0) THEN tgot := tmsg[1] END
+        END;
+        out(ACK, 2);
+        os.send(tsig)
       ELSIF count < NSLOT THEN
         src := field(h,0,4); seq := field(h,24,4);
         IF lastseq[src] = seq THEN
@@ -384,6 +410,47 @@ BEGIN
   os.send(txlock);
   r.len := done
 END send;
+
+(* ---------------------------------------------------------------- the clock *)
+
+(* one packet of n words to dst on chan, numbered like any other; from a process *)
+PROCEDURE sendw(dst,chan: INTEGER; VAR w: ARRAY OF INTEGER; n: INTEGER): BOOLEAN;
+  VAR seq,hdr: INTEGER; ok: BOOLEAN;
+BEGIN
+  IF os.wait_del(-1, txlock) # 0 THEN RETURN FALSE END;
+    seq := txseq[dst]; txseq[dst] := (seq + 1) MOD 16;
+    hdr := INTEGER( ((BITSET(seq)<<24) * {24..27}) + ((BITSET(n)<<16) * {16..23})
+                  + ((BITSET(chan)<<8) * {8..15}) + ((BITSET(dst)<<4) * {4..7})
+                  + (BITSET(me) * {0..3}) );
+    ok := packet(hdr, n, SYSTEM.ADR(w));
+  os.send(txlock);
+  RETURN ok
+END sendw;
+
+PROCEDURE timeproc;
+  VAR m: BITSET; msg: ARRAY [0..1] OF INTEGER; dst,t,tries,i: INTEGER;
+BEGIN
+  tries := 0;
+  LOOP
+    IF (me # 0) & NOT tsynced & (tries < TTRIES) THEN
+      msg[0] := 0; msg[1] := 0;                           (* ask the host *)
+      IF NOT sendw(0, TIMECH, msg, 2) THEN END;
+      INC(tries);
+      i := os.wait_del(tim.eval(tim.sec, TWAIT, tim.tick), tsig)
+    ELSE
+      os.wait(tsig)
+    END;
+    m := di(); dst := treq; treq := -1; t := tgot; tgot := -1; ei(m);
+    IF dst >= 0 THEN
+      msg[0] := 1; msg[1] := tim.time();                  (* answer *)
+      IF NOT sendw(dst, TIMECH, msg, 2) THEN END
+    END;
+    IF (t >= 0) & NOT tsynced THEN
+      tim.set_time(t); tsynced := TRUE;
+      std.print('kbusd: the clock is set from node 0\n')
+    END
+  END
+END timeproc;
 
 (* ---------------------------------------------------------------- IP: kb0 *)
 
@@ -656,6 +723,7 @@ BEGIN
   FOR i := 0 TO 15 DO lastseq[i] := -1; txseq[i] := 0 END;
   head := 0; tail := 0; count := 0; rxoff := FALSE;
   chead := 0; ctail := 0; ccount := 0; cdrop := 0;
+  treq := -1; tgot := -1; tsynced := FALSE;
   txn := 0; txretry := 0; txfail := 0; rxn := 0; rxdup := 0; rxfull := 0;
   FOR i := 0 TO 4 DO why[i] := 0; abt[i] := 0 END;
   hasabt := field(inp(ID),8,8) >= 2;
@@ -664,6 +732,7 @@ BEGIN
   IF hasdma THEN out(STGWIN, 1) END;             (* the staging window: open while this driver runs *)
   os.ini_signal(rdy, os.break + os.sendup, 0);
   os.ini_signal(crdy, os.break + os.sendup, 0);
+  os.ini_signal(tsig, os.sendup, 0);
   os.ini_signal(txlock, os.break, 1);
   FOR i := 0 TO 255 DO iprot[i].used := FALSE END;
   FOR i := 0 TO NIPB-1 DO iplen[i] := -1 END;
@@ -678,6 +747,10 @@ BEGIN
   i := fs.define_driver("kbi1", "", 0, fs.spec, con_doio);
   IF i # err.ok THEN std.print('kbusd: kbi1: error %h\n', i); HALT(i) END;
   node("/dev/kbo0", "kbo0"); node("/dev/kbi0", "kbi0"); node("/dev/kbi1", "kbi1");
+  IF os.make_process(tp, timeproc, 512) # err.ok THEN
+    std.print('kbusd: no clock service (cannot create its process)\n')
+  ELSE os.start(tp)
+  END;
 
   (* the IP link kb0: optional -- without the net kernel the devices still work *)
   IF NOT nos.new(im, rxwork, 256, 31) THEN

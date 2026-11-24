@@ -809,6 +809,18 @@ what it gets) — no second Kronos core is on the bus yet.
   every HOSTBUF variant). The new kbusd runs on both machines (the host after
   a power cycle), the 20K's rc starts TT2KB after gpud.
 
+- 2026-11-24 (later) — **the cards' clock over the bus, and the host's RTC is
+  dead.** Channel 6 inside kbusd: a card asks node 0 at start (3 tries, 10 s
+  apart), the host answers with its clock, the card sets its own (`kbusd: the
+  clock is set from node 0`). Built and pushed to both machines; the host's
+  copy needs a power cycle. While checking `dt`: the host itself showed Jul 19
+  2017 + uptime — io2 gettime's fallback — because the DS3231 had lost its
+  time (an illegal date keeps i2c_rtc's `valid` low). `rtcset` from the PC's
+  clock restored it; the host's `dt` is right again. The chip only keeps time
+  while powered, so its backup battery is the suspect. The 20K's prompt is now
+  `20K %t %/ ! ` — set in `/sys/profile.@`, the sys user's hidden home profile,
+  which overrides whatever the boot profile sets; `bye` logs a shell out.
+
 ## Direction 3 — Physical layout on the 50-pin internal/external connector
 
 **Goal.** A signed-off assignment of every bus signal (direction 2) to a slot

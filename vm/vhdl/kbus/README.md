@@ -251,3 +251,20 @@ Proven 2026-11-24 after a cold reload of the 20K: `kterm`, Enter, `sys`, `ls`,
    of `kbus_cpu_sim`) passes in every HOSTBUF variant: the hardware was never
    stuck. The duplicate filter's blind spot after 16n lost packets remains
    (kbusd.m's header).
+
+## The cards' clock (2026-11-24)
+
+A card has no RTC, so its `dt` says Jul 19 2017 00:00 plus the uptime (io2
+gettime's fallback). Channel **6** inside kbusd: a card's `timeproc` asks node 0
+(payload `0, 0`) up to 3 times, 10 s apart, until a reply `1, time` arrives, and
+sets its clock with `Time.set_time`, printing `kbusd: the clock is set from
+node 0`; the host's kbusd answers every request with its `Time.time()`. The
+cards follow the host, right or wrong — and on 2026-11-24 the host was wrong
+too: `dt` said Jul 19 2017 + uptime, io2 gettime's fallback, because the
+DS3231 had LOST its time (its registers no longer decoded to a legal date, so
+i2c_rtc's `valid` stayed low). `rtcset 2026 11 24 13 37 09` (os_util/rtcset.m,
+built with build_kronos.sh, pushed to /usr1/c2) restored it: the chip is read
+at its next 1-s poll, and the OS clock follows at the next disk access — a
+`dt` one second after the set still shows the old time. Since the chip keeps
+time only while the board is powered, its backup battery is the suspect.
+`kronos/rtcbusy.m` reads the set block's busy flag (I/O 36h).

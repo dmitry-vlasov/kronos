@@ -607,7 +607,9 @@ way — its GPU's DMA path into the SDRAM (GPU.md 7). Software channels today:
 (`SIOkbus`/`TT2KB` on the card, `kterm` on the host; kbusd's third device
 `kbi1` is that channel's own receive ring and DROPS when full instead of
 refusing, so an unread terminal never stalls the bus — 2026-11-24, kbus
-README), 16.. = tests.
+README), **6 = the clock** (inside kbusd: a card asks node 0 at start, the
+host answers with its Time.time(), the card sets its clock — a card has no
+RTC), 16.. = tests.
 
 | channel | served by | |
 |---|---|---|
