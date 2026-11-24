@@ -934,6 +934,20 @@ addresses truncate to the new pages by themselves).
    address.
    `pm` in earlier notes was a misreading (it is the Project Manager); the
    drawing programs are `users/leo/graph/testgraphics0.m`, fed, wnd, PCX.
+   **Option (b) taken and built the same evening — `vm/vhdl/gpu/kronos/bmg/`
+   (its README): `mk_bmg.py` derives a software `BMG.m` from the original by
+   replacing only the CODE wrappers with Modula-2 ports of the VM's C++;
+   compiled against the world's unchanged BMG.sym it is a drop-in `BMG.cod`.
+   Proven in the VM against the microcoded original plane for plane
+   (`bmgtest`): every primitive, mode, block copy, scroll, pattern and text
+   path identical; the only divergence is deliberate — the VM's `clip()`
+   stops clipped lines one pixel short (a double `-1`), this library clips to
+   the full rectangle (`--vmclip` builds the VM-exact test variant). Two
+   Kronos facts on the way: a BITSET's `<<`/`>>` ROTATE, and anonymous array
+   types are distinct. ON THE CARD (19:22): `igdfirst` from /usr1/c2 (where
+   the new BMG.cod sits first on BIN) ran through — the first IGD480 picture
+   drawn by the 1990 driver, Screen and BMG; the eye now settles the vertical
+   convention.**
 6. The input channel over the bus (keyboard, then MOUSEqq), for interactivity.
 
 ## 13. Decisions log

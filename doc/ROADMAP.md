@@ -1736,6 +1736,20 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   is plane row 511 (`H-1-y`), so the original hardware showed rows
   SHIFT+1..SHIFT+360 — a `+1` in vid_scan once the first picture confirms.
 
+- 2026-11-24 (19:22) — **the SOFTWARE BMG: the first IGD480 picture drawn by
+  the original stack.** Decision: option (b). `vm/vhdl/gpu/kronos/bmg/`
+  (README): `mk_bmg.py` derives `BMG.m` from the original source with only
+  the microcode wrappers replaced by Modula-2 (gbblt/bmv/dch/in_rect/_vline/
+  _line/_clip/_circ/_circf/_trif as the VM does them; `arc` dot by dot);
+  compiled against the unchanged BMG.sym = a drop-in BMG.cod. `bmgtest` in
+  the VM compares it with the microcoded original plane for plane: ~120
+  checks identical, the clipped-line cases differ by the VM's own double
+  `-1` in clip() (deliberately not copied; `--vmclip` for the exact
+  comparison). Kronos facts: BITSET `<<`/`>>` rotate; anonymous array types
+  differ. On the card `igdfirst` ran through from /usr1/c2 — bands, frame,
+  diagonal, disc through the 1990 driver + Screen + BMG. Next: the eye on
+  the panel (vertical convention, the +1), then BMG.cod into /bin.
+
 **Brief for the GPU session (step 2, written 2026-10-26 for a fresh
 `/direction 4`).** Read BUS.md §9a (the design: all video made in the 20K,
 returned as 1024x768@60 8-bit palette indexes over the slot into the
