@@ -951,6 +951,18 @@ addresses truncate to the new pages by themselves).
    on the card is the software BMG (the original kept as
    `/usr1/kb/BMG.hw.cod`), `igdfirst` from `/` draws through it; the eye now
    settles the vertical convention.**
+   **The first original program: `ped`** (21:30), the 1987-89 PCB editor
+   (`excelsior/src/users/eugene/ped`, 29 modules; two later generations
+   `ped.6`, `ped-exciv` share its core). `vm/vhdl/gpu/kronos/ped/`
+   (README): `build_ped.sh` compiles all of it in the VM in 90 s (one source
+   patched: `fs.root` is a function now; `cdsHash` left out, it wants the
+   missing `mCodeMnem`); its VG addresses the IGD480 registers off the
+   bitmap base exactly as igd_regs lays them out. It needs a mouse device or
+   CPD's attach fails and it HALTs: `busmouse.m` is a `mou0` driver with
+   MOUSEqq's protocol that reports no events (step 6 will feed it over the
+   bus); `mknode /dev/mou0 mou0` once. Pushed to the card's /usr1/ped with
+   `mbus.mdl`; run from the serial console (picocom on /dev/ttyUSB2) with
+   the panel as the screen.
 6. The input channel over the bus (keyboard, then MOUSEqq), for interactivity.
 
 ## 13. Decisions log

@@ -1753,6 +1753,14 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   by `igdfirst` from `/`. Next: the eye on the panel (vertical convention,
   the +1), then the original drawing programs (fed, wnd, PCX) and step 6.
 
+- 2026-11-24 (21:30) — **`ped`, the 1989 PCB editor, built for the card**
+  (`vm/vhdl/gpu/kronos/ped/`, README): 28 modules compiled in the VM in 90 s
+  (pedMouse patched for `fs.root()`, cdsHash dropped), the stub mouse driver
+  `busmouse` (`mou0`, MOUSEqq's protocol, no events yet — step 6 feeds it
+  over the bus) installed on the card with `/dev/mou0`, the .cod set and
+  `mbus.mdl` pushed to /usr1/ped. To run: picocom on the card's console,
+  `cd /usr1/ped; ped`, the panel is the screen. Not yet started.
+
 **Brief for the GPU session (step 2, written 2026-10-26 for a fresh
 `/direction 4`).** Read BUS.md §9a (the design: all video made in the 20K,
 returned as 1024x768@60 8-bit palette indexes over the slot into the
