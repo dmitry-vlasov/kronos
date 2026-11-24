@@ -28,8 +28,27 @@ driver with MOUSEqq's protocol that reports no events (READ waits for ever,
 READY 0, WAIT times out, CONTROL _info gives a relative 2-key device); step 6
 of GPU.md 14 will feed it from the host's mouse over the bus. On the card:
 
-    /usr1/ped/busmouse           # once per boot (an IPR; put it in /usr1/rc.@)
-    mknode /dev/mou0 mou0        # once ever
+    /usr1/ped/busmouse           # once per boot (an IPR; in /usr1/rc.@ since 2026-11-24)
+    mknode /dev/mou0 mou0        # once ever (done on the card)
+
+## What the first start taught (2026-11-24 evening)
+
+ped died at once with `#BREAK` (OS error 50h). The bisection with sixteen
+one-module probes (`probe/`) put it in pedVG's initialisation, then VF's
+loader, then the open of the second font — all red herrings: the real cause
+was busmouse rejecting CPD's `_info` control. CPD's `bioctl` passes `r.len` as
+the number of argument WORDS (one), busmouse checked for four bytes, the
+attach failed, pedMouse's mouse process HALTed, and a HALT in a secondary
+process stops the task's main process with `abort_tag`, which fires as trap
+50h at its next `unlock` — the shell's `#BREAK`. Lessons: a `#BREAK` without a
+Ctrl-C is a secondary process halting; a driver's CONTROL lengths are words.
+
+Two more facts for later. ModelPbl, ped's exception mechanism, raises by
+`os.stop(process)` + stack surgery + `os.start`; this kernel's `stop` on a
+running process only marks it for abort, so an exception at run time will
+end ped the same way until ModelPbl is ported (`os.suspend`?). And the
+`#BREAK` that a probe prints is the task's own exit code, not pedMouse's
+waiting processes: a normal end prints nothing.
 
 ## Run
 

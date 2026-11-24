@@ -3,7 +3,10 @@ MODULE busmouse; (* 2026-11-24: the card's mouse device "mou0", so that CPD atta
                     REPORTS NO EVENTS -- READ waits for ever, READY says 0, WAIT times out --
                     the hardware mouse is on the host; GPU.md 14 step 6 feeds this driver
                     over the bus. The protocol is MOUSEqq's (sys/drvvm/MOUSEqq.m):
-                    READ len=-1 -> {x,y: INTEGER; st: BITSET}, CONTROL _info/_reset/_restore.
+                    READ len=-1 -> {x,y: INTEGER; st: BITSET}, CONTROL _info/_reset/_restore
+                    (CPD's bioctl passes r.len = the number of argument WORDS: a byte-count
+                    check here rejected _info, the attach failed, and ped died of the HALT
+                    in its mouse process -- shown by the shell as #BREAK, 2026-11-24).
                     Install: busmouse  then  mknode /dev/mou0 mou0 *)
 
 IMPORT  sys: SYSTEM;
@@ -22,7 +25,7 @@ PROCEDURE control(no: INTEGER; VAR r: req.REQUEST): INTEGER;
   VAR pps: POINTER TO POINTER TO def.STATE; a: sys.ADDRESS;
 BEGIN
   CASE no OF
-  |def._info   : IF r.len<4 THEN RETURN err.bad_parm END;
+  |def._info   : IF r.len<1 THEN RETURN err.bad_parm END;      (* CPD counts the arguments in WORDS *)
                  a:=r.buf; pps:=a; pps^:=sys.ADR(state)
   |def._reset  :
   |def._restore:
