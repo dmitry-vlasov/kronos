@@ -57,6 +57,20 @@ architecture sim of tb_vid_scan is
     begin
         return (x + 3 * y + 17 * i) mod 256;
     end function;
+    -- the IGD480 test picture: colour index of plane pixel (row r, column c)
+    function pix4(r, c : integer) return integer is
+    begin
+        return ((c / 16) + (r / 8) + 3 * (c mod 3) + r * c) mod 16;
+    end function;
+    -- plane p, row r, word w: bit b = bit p of the index of pixel 32w+b (LSB first)
+    function plane_word(p, r, w : integer) return std_logic_vector is
+        variable v : std_logic_vector(31 downto 0);
+    begin
+        for b in 0 to 31 loop
+            if (pix4(r, 32 * w + b) / (2 ** p)) mod 2 = 1 then v(b) := '1'; else v(b) := '0'; end if;
+        end loop;
+        return v;
+    end function;
     function word(i, x4, y : integer) return std_logic_vector is
         variable w : std_logic_vector(31 downto 0);
     begin
@@ -133,6 +147,37 @@ begin
             end loop;
             check(bad = 0 and good = 1024 * 768, tag & ": " & integer'image(good) & " pixels right, " & integer'image(bad) & " wrong");
         end procedure;
+        -- the IGD480 frame: 480x360 at (srow, scol) of the planes, doubled, centred, black around
+        procedure igd_check(srow, scol : integer; tag : string) is
+            variable want, pr, pc : integer;
+        begin
+            bad := 0; good := 0; hs_p := '1'; vs_p := '1'; vs_falls := 0; k := 0; cyc := 0;
+            loop
+                wait until rising_edge(pclk);
+                cyc := cyc + 1;
+                if hs = '0' and hs_p = '1' then cyc := 0; k := k + 1; end if;
+                if vs = '0' and vs_p = '1' then k := 0; vs_falls := vs_falls + 1; exit when vs_falls = 2; end if;
+                if vs_falls = 1 and k >= 35 and k < 35 + 768 then
+                    y := k - 35; x := cyc - VIS_OFS;
+                    if x >= 0 and x < 1024 then
+                        if x >= 32 and x < 992 and y >= 24 and y < 744 then
+                            pr := (srow + (y - 24) / 2) mod 512; pc := (scol + (x - 32) / 2) mod 512;
+                            want := pix4(pr, pc);
+                        else
+                            want := 0;
+                        end if;
+                        if to_integer(unsigned(vd)) = want then good := good + 1;
+                        else
+                            bad := bad + 1;
+                            if bad <= 5 then report "  mismatch " & tag & " x=" & integer'image(x) & " y=" & integer'image(y)
+                                 & " got " & integer'image(to_integer(unsigned(vd))) & " want " & integer'image(want) severity note; end if;
+                        end if;
+                    end if;
+                end if;
+                hs_p := hs; vs_p := vs;
+            end loop;
+            check(bad = 0 and good = 1024 * 768, tag & ": " & integer'image(good) & " pixels right, " & integer'image(bad) & " wrong");
+        end procedure;
     begin
         wait for 3 * PERIOD; reset <= '0';
         wait until rising_edge(clk) and ready = '1';
@@ -149,6 +194,16 @@ begin
             for x4 in 0 to 255 loop
                 adr <= std_logic_vector(to_unsigned(16#1C0000# + y * 256 + x4, 21)); di <= word(2, x4, y); we <= '1'; stb <= '1';
                 wait until rising_edge(clk) and ack = '1';
+            end loop;
+        end loop;
+        -- the IGD480 planes at 1B0000h (the spare region; plane p at + p * 2000h), 512 rows x 16 words
+        for pl in 0 to 3 loop
+            for r in 0 to 511 loop
+                for w in 0 to 15 loop
+                    adr <= std_logic_vector(to_unsigned(16#1B0000# + pl * 16#2000# + r * 16 + w, 21));
+                    di <= plane_word(pl, r, w); we <= '1'; stb <= '1';
+                    wait until rising_edge(clk) and ack = '1';
+                end loop;
             end loop;
         end loop;
         stb <= '0'; we <= '0';
@@ -195,6 +250,27 @@ begin
         wait for 40 ms;
         check(vd = x"A5" or vd = x"00", "mode 0 again");
         wait for 1 us;
+        -- the IGD480 mode: planes at 1B0000h, the window at row 151, column 16 (the driver's start),
+        -- then at row 0, column 0, then panned to row 300, column 496 (wrapping in both)
+        wr(reg_adr, reg_di, reg_stb, reg_we, 9, 16#1B0000#);
+        wr(reg_adr, reg_di, reg_stb, reg_we, 10, 151 * 2 ** 19 + 16 * 2 ** 10);
+        wr(reg_adr, reg_di, reg_stb, reg_we, 0, 2);
+        wait until vs = '1'; wait until rising_edge(pclk) and vs = '0'; wait until rising_edge(pclk) and vs = '0';
+        igd_check(151, 16, "IGD480 at row 151, column 16");
+        check(reg_do(2) = '0', "no underrun in the IGD480 mode");
+        reg_adr <= "001010"; wait for 2 * PERIOD;
+        check(reg_do(31 downto 19) = std_logic_vector(to_unsigned(151, 13)), "IGD_SHIFT reads back its row");
+        wr(reg_adr, reg_di, reg_stb, reg_we, 10, 0);
+        wait until vs = '1'; wait until rising_edge(pclk) and vs = '0'; wait until rising_edge(pclk) and vs = '0';
+        igd_check(0, 0, "IGD480 at row 0, column 0");
+        wr(reg_adr, reg_di, reg_stb, reg_we, 10, 300 * 2 ** 19 + 496 * 2 ** 10);
+        wait until vs = '1'; wait until rising_edge(pclk) and vs = '0'; wait until rising_edge(pclk) and vs = '0';
+        igd_check(300, 496, "IGD480 at row 300, column 496 (wrapping)");
+        reg_adr <= "000110"; wait for 2 * PERIOD;
+        check(reg_do(2) = '0', "no underrun while panning");
+        wr(reg_adr, reg_di, reg_stb, reg_we, 0, 0);
+        wait for 20 ms;
+        check(vd = x"A5" or vd = x"00", "mode 0 after the IGD480");
         if fails = 0 then report "ALL PASS" severity note; else report integer'image(fails) & " FAILED" severity note; end if;
         finished <= true; stop;
     end process;

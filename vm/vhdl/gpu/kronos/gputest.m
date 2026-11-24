@@ -23,6 +23,11 @@ MODULE gputest; (* $N+ *)
                            transparent text over colour bands, 'A' checked pixel by pixel
                            against the font ROM (aligned and shifted), a screen of text timed
 
+     gputest igd [row=151] [col=16]  the IGD480 mode (GPU.md 14): four 512x512 bit planes
+                           drawn at 1B0000h (index = x DIV 32 + y DIV 32, a frame of index 15
+                           round the 480x360 window), PLANE_BASE/IGD_SHIFT set, VMODE 2;
+                           row/col pan the window (wrapping); the host's palette entries
+                           0..15 colour it (RGB332 by default: dark shades)
    The top band of the DOOM picture is the BYTE-ORDER check (GPU.md decision 5):
    every word holds the pixels red, green, blue, white in bytes 0..3, so the
    screen must show stripes in that order left to right; reversed = byte 0 high. *)
@@ -37,6 +42,7 @@ CONST VMODE = 100h; FBBASE = 101h; FBNEXT = 102h; STRIDE = 103h; SRCW = 104h;
       SRCH = 105h; STATUS = 106h; IRQ = 107h; WIN = 108h;
       BLTDST = 110h; BLTSRC = 111h; BLTW = 112h; BLTH = 113h; BLTDS = 114h; BLTSS = 115h;
       BLTCOL = 116h; BLTOP = 117h; TXTCHAR = 118h;
+      PLBASE = 109h; IGDSHIFT = 10Ah; IGDPAUSE = 10Bh; PLANES = 1B0000h;
       bFILL = 0; bCOPY = 1; bTRANS = 2;
       DOOM0 = 1B8000h; DOOM1 = 1BC000h; FULL = 1C0000h;
       RED = 0E0h; YELLOW = 0FCh; GREEN = 1Ch; CYAN = 1Fh; BLUE = 03h;
@@ -334,6 +340,36 @@ BEGIN
   std.print('check: DOOM buffer 0 against picture 0: %d of 16000 words differ; buffer 1 against picture 1: %d differ\n', bad0, bad1)
 END check;
 
+(* the IGD480 mode: four planes at PLANES (the spare region), the picture = index
+   (x DIV 32 + y DIV 32) MOD 16 over the 512x512 planes, a one-pixel frame of index 15
+   round the 480x360 window at (row, col); then VMODE 2 *)
+PROCEDURE igd;
+  VAR p, r, w, b, idx, row, col, c0, c1: INTEGER; pl: POINTER TO WORDS; v: BITSET;
+BEGIN
+  IF NOT arg.number("row",row) THEN row := 151 END;
+  IF NOT arg.number("col",col) THEN col := 16 END;
+  row := row MOD 512; col := col MOD 512;
+  pl := sys.ADDRESS(PLANES);
+  FOR p := 0 TO 3 DO
+    FOR r := 0 TO 511 DO
+      FOR w := 0 TO 15 DO
+        idx := (w + r DIV 32) MOD 16;
+        IF p IN BITSET(idx) THEN v := {0..31} ELSE v := {} END;
+        c0 := (r + 512 - row) MOD 512;                        (* the window's top and bottom rows *)
+        IF (c0 = 0) OR (c0 = 359) THEN v := {0..31} END;
+        c1 := (w*32 + 512 - col) MOD 512;                     (* its left and right columns, in this word? *)
+        FOR b := 0 TO 31 DO
+          IF ((c1 + b) MOD 512 = 0) OR ((c1 + b) MOD 512 = 479) THEN INCL(v, b) END
+        END;
+        pl^[p*2000h + r*16 + w] := INTEGER(v)
+      END
+    END
+  END;
+  out(PLBASE, PLANES); out(IGDSHIFT, row*80000h + col*400h); out(VMODE, 2);
+  std.print('igd: planes at %$6h, window at row %d column %d; PLANE_BASE %$6h, IGD_SHIFT %$8h, pause %d\n',
+            PLANES, row, col, inp(PLBASE), inp(IGDSHIFT), inp(IGDPAUSE))
+END igd;
+
 VAR n, k: INTEGER;
 
 BEGIN
@@ -343,7 +379,7 @@ BEGIN
   glyphA[5] := 0C6h; glyphA[6] := 0C6h; glyphA[7] := 0FEh; glyphA[8] := 0C6h; glyphA[9] := 0C6h;
   glyphA[10] := 0C6h; glyphA[11] := 0C6h; glyphA[12] := 00h; glyphA[13] := 00h;
   IF arg.flag('-','-') OR word("help") OR (HIGH(arg.words) < 0) THEN
-    std.print('gputest regs | doom [k=0|1] | full | flip [n=100] | fill [n=10] | blt | bfill [n=10] | bscroll [n=30] | glyph | check | text\n');
+    std.print('gputest regs | doom [k=0|1] | full | flip [n=100] | fill [n=10] | blt | bfill [n=10] | bscroll [n=30] | glyph | check | igd [row= col=] | text\n');
     HALT
   END;
   IF word("regs") THEN regs; HALT END;
@@ -379,6 +415,8 @@ BEGIN
     glyph
   ELSIF word("check") THEN
     check
+  ELSIF word("igd") THEN
+    igd
   ELSE
     std.print('gputest: what? try "gputest help"\n')
   END;

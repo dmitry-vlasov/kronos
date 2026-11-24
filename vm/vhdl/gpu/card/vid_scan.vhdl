@@ -21,7 +21,7 @@
 -- pixel poke.
 --
 -- Registers (word offsets in the block; the top maps it at I/O page 100h-13Fh):
---   00h VMODE     bits 1..0: 0 text console, 1 framebuffer          (r/w)
+--   00h VMODE     bits 1..0: 0 text console, 1 framebuffer, 2 IGD480 (r/w)
 --   01h FB_BASE   word address of the frame being shown               (r/w; also set by the flip)
 --   02h FB_NEXT   becomes FB_BASE at the next vblank                  (r/w; write sets "flip pending")
 --   03h FB_STRIDE words per source row (256 full, 80 DOOM)            (r/w)
@@ -34,6 +34,21 @@
 --   08h GPU_WIN   bit 0: the CPU may READ the SDRAM above RAM_TOP (writes always
 --                 land there; reads return 0 while closed so the boot-time memory
 --                 probe still finds RAM_TOP)                           (r/w)
+--   09h PLANE_BASE word address of IGD480 plane 0 (plane p at + p * 2000h), default
+--                 1F8000h, the original's                              (r/w)
+--   0Ah IGD_SHIFT  the IGD480's SHIFT word as its driver writes it: bits 27..19 the
+--                 first plane row shown, 18..10 the first column; read: the written
+--                 value with bit 0 = in vertical blanking (the driver polls that) (r/w)
+--   0Bh IGD_PAUSE  read: bit 0 = in vertical blanking (the driver's `pause` word) (r)
+--
+-- Mode 2, the IGD480 (GPU.md 14): four 512x512 bit planes, 16 words a line, the
+-- visible 480x360 window at (row, col) of SHIFT with wrap-around, shown doubled
+-- and centred: raster lines 24..743, pixels 32..991; black (index 0) around.
+-- Per source row the fetcher reads the whole 16-word line of each plane (four
+-- 16-word bursts, 64 words a row) into the half's offsets 0/16/32/48 of the
+-- line buffer and into four 2x16-word plane RAMs; the pixel side reads the four
+-- plane RAMs at word (col+x)/32, picks bit (col+x) MOD 32 of each (LSB first,
+-- the CPU's bit order) and emits the 4-bit index twice.
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -93,6 +108,8 @@ architecture rtl of vid_scan is
     signal src_w    : unsigned(10 downto 0) := to_unsigned(1024, 11);
     signal src_h    : unsigned(9 downto 0)  := to_unsigned(768, 10);
     signal irq_en, win_en, flip_pend : std_logic := '0';
+    signal plane_base : unsigned(ADDR_BITS-1 downto 0) := to_unsigned(16#1F8000#, ADDR_BITS);
+    signal igd_shift  : std_logic_vector(31 downto 0) := (others => '0');
     signal frames   : unsigned(15 downto 0) := (others => '0');
     signal underrun_c : std_logic := '0';
     -- ---------------------------------------------------------------- fetcher (clk)
@@ -106,11 +123,19 @@ architecture rtl of vid_scan is
     signal f_half   : std_logic := '0';
     signal f_off    : unsigned(8 downto 0) := (others => '0');          -- words done so far in this row
     signal f_total  : unsigned(8 downto 0) := (others => '0');          -- words in a row
+    signal f_mode   : std_logic_vector(1 downto 0) := "00";             -- the mode the row is fetched for
+    signal f_add    : unsigned(ADDR_BITS-1 downto 0);                    -- the burst's offset from row_adr
     signal f_chunk  : unsigned(7 downto 0) := (others => '0');          -- words - 1 of the current run
     signal wr_cnt   : unsigned(8 downto 0) := (others => '0');          -- write pointer within the half
     signal lb_we    : std_logic := '0';
     signal lb_waddr : unsigned(8 downto 0) := (others => '0');
     signal lb_wdata : std_logic_vector(31 downto 0) := (others => '0');   -- registered WITH lb_we: ln_dat moves on every clock
+    -- the IGD480's plane RAMs: 2 halves x 16 words each, written beside the line buffer
+    type pl_q_t is array (0 to 3) of std_logic_vector(31 downto 0);
+    signal pl_we    : std_logic_vector(3 downto 0) := (others => '0');
+    signal pl_waddr : unsigned(4 downto 0) := (others => '0');
+    signal pl_raddr : unsigned(4 downto 0) := (others => '0');
+    signal pl_q     : pl_q_t;
     signal vs_s     : std_logic_vector(2 downto 0) := (others => '0');  -- the pixel side's frame toggle, synced
     signal und_s    : std_logic_vector(2 downto 0) := (others => '0');
     -- ---------------------------------------------------------------- pixel side (pclk)
@@ -137,6 +162,14 @@ architecture rtl of vid_scan is
     signal lb_raddr : unsigned(8 downto 0) := (others => '0');
     signal lb_q     : std_logic_vector(31 downto 0);
     signal bsel_1, bsel_2 : unsigned(1 downto 0) := (others => '0');
+    -- mode 2
+    signal col_x    : unsigned(8 downto 0);                           -- SHIFT's column, crossing (quasi-static)
+    signal col_p    : unsigned(8 downto 0) := (others => '0');        -- ... sampled once per frame
+    signal pos      : unsigned(8 downto 0) := (others => '0');        -- the plane bit shown: col + source x
+    signal ix       : integer range 0 to 1024 := 0;                   -- the raster pixel within the visible line (1024 after the last)
+    signal igd_on   : std_logic := '0';                               -- inside the 960x720 window
+    signal bit_1, bit_2 : unsigned(4 downto 0) := (others => '0');    -- the bit within the plane word
+    signal igd_on_2 : std_logic := '0';
     signal vis_1, vis_2, hs_1, vs_1, hs_2, vs_2, hs_3, vs_3 : std_logic := '0';   -- three stages: address, RAM, byte mux
     signal fb_vd    : std_logic_vector(7 downto 0) := (others => '0');
     signal vs_sync  : std_logic_vector(1 downto 0) := (others => '1');   -- the output vsync, in the clk domain
@@ -174,6 +207,8 @@ begin
                         when 5 => src_h <= unsigned(reg_dat_i(9 downto 0));
                         when 7 => irq_en <= reg_dat_i(0);
                         when 8 => win_en <= reg_dat_i(0);
+                        when 9 => plane_base <= unsigned(reg_dat_i(ADDR_BITS-1 downto 0));
+                        when 10 => igd_shift <= reg_dat_i;
                         when others => null;
                     end case;
                 end if;
@@ -182,15 +217,23 @@ begin
                     when F_IDLE =>
                         if req_s(2) /= req_s(1) then
                             f_row <= req_row; f_half <= req_half;
-                            if req_row = 0 then
-                                row_adr <= fb_base;
-                            elsif req_row = last_row + 1 then
-                                row_adr <= row_adr + resize(stride, ADDR_BITS);
+                            if req_row = 0 then f_mode <= mode_r; end if;    -- a frame runs in one mode
+                            if mode_r = "10" or (req_row /= 0 and f_mode = "10") then
+                                -- IGD480: plane row (SHIFT row + source row) MOD 512, 16 words a line
+                                row_adr <= plane_base
+                                           + resize((unsigned(igd_shift(27 downto 19)) + resize(req_row, 9)) & "0000", ADDR_BITS);
+                                f_total <= to_unsigned(64, 9);     -- four planes x 16 words
                             else
-                                row_adr <= fb_base;        -- cannot happen; show row 0 rather than garbage
+                                if req_row = 0 then
+                                    row_adr <= fb_base;
+                                elsif req_row = last_row + 1 then
+                                    row_adr <= row_adr + resize(stride, ADDR_BITS);
+                                else
+                                    row_adr <= fb_base;        -- cannot happen; show row 0 rather than garbage
+                                end if;
+                                f_total <= src_w(10 downto 2);     -- words per row
                             end if;
                             last_row <= req_row;
-                            f_total <= src_w(10 downto 2);     -- words per row
                             f_off <= (others => '0'); wr_cnt <= (others => '0');
                             fstate <= F_REQ;
                         end if;
@@ -198,7 +241,8 @@ begin
                         if f_off >= f_total then
                             done_tog <= not done_tog; fstate <= F_IDLE;
                         else
-                            if f_total - f_off > 128 then f_chunk <= to_unsigned(127, 8);
+                            if f_mode = "10" then f_chunk <= to_unsigned(15, 8);          -- one plane's line
+                            elsif f_total - f_off > 128 then f_chunk <= to_unsigned(127, 8);
                             else f_chunk <= resize(f_total - f_off - 1, 8); end if;
                             ln_req <= '1'; fstate <= F_RUN;
                         end if;
@@ -215,7 +259,15 @@ begin
             end if;
         end if;
     end process;
-    ln_adr <= std_logic_vector(row_adr + resize(f_off, ADDR_BITS));
+    -- the burst's address: the next words of the row, or the next plane's line (plane p at + p * 2000h)
+    f_add  <= resize(f_off(5 downto 4) & "0000000000000", ADDR_BITS) when f_mode = "10" else resize(f_off, ADDR_BITS);
+    ln_adr <= std_logic_vector(row_adr + f_add);
+    -- the plane RAMs take the words beside the line buffer: plane p = words 16p..16p+15 of the row
+    pl_waddr <= f_half & lb_waddr(3 downto 0);
+    pl_we(0) <= lb_we when lb_waddr(5 downto 4) = "00" else '0';
+    pl_we(1) <= lb_we when lb_waddr(5 downto 4) = "01" else '0';
+    pl_we(2) <= lb_we when lb_waddr(5 downto 4) = "10" else '0';
+    pl_we(3) <= lb_we when lb_waddr(5 downto 4) = "11" else '0';
     ln_len <= std_logic_vector(f_chunk);
     win_open <= win_en;
 
@@ -229,6 +281,9 @@ begin
                                                                  when reg_adr = "000110" else
                  x"0000000" & "000" & irq_en                     when reg_adr = "000111" else
                  x"0000000" & "000" & win_en                     when reg_adr = "001000" else
+                 std_logic_vector(resize(plane_base, 32))        when reg_adr = "001001" else
+                 igd_shift(31 downto 1) & (not vs_sync(1))       when reg_adr = "001010" else
+                 x"0000000" & "000" & (not vs_sync(1))           when reg_adr = "001011" else
                  (others => '0');
 
     -- ================================================================ the line buffer
@@ -237,8 +292,16 @@ begin
         port map (wclk => clk, we => lb_we, waddr => lb_waddr, wdata => lb_wdata,
                   rclk => pclk, raddr => lb_raddr, rdata => lb_q);
 
+    planes : for p in 0 to 3 generate
+        pr : entity work.kbus_dpram
+            generic map (AW => 5, RD_LAT => 1)
+            port map (wclk => clk, we => pl_we(p), waddr => pl_waddr, wdata => lb_wdata,
+                      rclk => pclk, raddr => pl_raddr, rdata => pl_q(p));
+    end generate;
+
     -- ================================================================ the pixel side
     vmode_x <= mode_r; srcw_x <= src_w; srch_x <= src_h;      -- quasi-static, sampled once per frame
+    col_x   <= unsigned(igd_shift(18 downto 10));
     process (pclk)
         variable new_row : boolean;
         variable acc_vn  : unsigned(10 downto 0);
@@ -265,11 +328,24 @@ begin
                     end if;
                     if vy = V_PREFETCH then
                         -- next frame: its parameters, and row 0 into half 0
-                        mode_p <= vmode_x; srcw_p <= srcw_x; srch_p <= srch_x;
+                        mode_p <= vmode_x; srcw_p <= srcw_x; srch_p <= srch_x; col_p <= col_x;
                         acc_v <= (others => '0'); src_row <= (others => '0'); show_half <= '0';
-                        if vmode_x = "01" then
+                        if vmode_x = "01" or vmode_x = "10" then
                             req_row <= (others => '0'); req_half <= '0';
                             req_tog <= not req_tog; req_pend <= '1';
+                        end if;
+                    elsif vy >= 24 and vy < 744 and mode_p = "10" then
+                        -- the IGD480: a source row every two lines, 360 rows from line 24
+                        if (vy - 24) mod 2 = 0 then
+                            if vy /= 24 then src_row <= src_row + 1; show_half <= not show_half; end if;
+                            if req_pend = '1' and done_s(2) = done_s(1) then und_tog <= not und_tog; end if;
+                            if vy = 24 then
+                                req_row <= to_unsigned(1, 10); req_half <= '1';
+                                req_tog <= not req_tog; req_pend <= '1';
+                            elsif src_row + 2 < 360 then
+                                req_row <= src_row + 2; req_half <= show_half;   -- show_half = the OLD half
+                                req_tog <= not req_tog; req_pend <= '1';
+                            end if;
                         end if;
                     elsif vy < V_VIS_E and mode_p = "01" then
                         if vy = 0 then
@@ -304,7 +380,7 @@ begin
                 -- the horizontal scaler and the line-buffer read
                 if fx = H_VIS_S - 1 then
                     acc_h <= (others => '0'); src_x <= (others => '0'); px <= 0;
-                    vis_1 <= '0';
+                    vis_1 <= '0'; igd_on <= '0'; ix <= 0; pos <= col_p;
                 elsif fx >= H_VIS_S and fx < H_VIS_E then
                     if acc_h + resize(srcw_p, 12) >= 1024 then
                         acc_h <= acc_h + resize(srcw_p, 12) - 1024;
@@ -313,18 +389,31 @@ begin
                         acc_h <= acc_h + resize(srcw_p, 12);
                     end if;
                     if vy < V_VIS_E then vis_1 <= '1'; else vis_1 <= '0'; end if;
+                    -- the IGD480's window: pixels 32..991 doubled, lines 24..743
+                    if ix >= 32 and ix < 992 and vy >= 24 and vy < 744 then igd_on <= '1'; else igd_on <= '0'; end if;
+                    if ix >= 33 and (ix - 33) mod 2 = 0 then pos <= pos + 1; end if;    -- after a pixel pair
+                    ix <= ix + 1;
                 else
-                    vis_1 <= '0';
+                    vis_1 <= '0'; igd_on <= '0';
                 end if;
                 -- stage 1: the address of the word holding src_x goes to the RAM
                 lb_raddr <= show_half & src_x(9 downto 2);
                 bsel_1 <= src_x(1 downto 0);
+                pl_raddr <= show_half & pos(8 downto 5);
+                bit_1 <= pos(4 downto 0);
                 if fx >= H_SYN_S and fx < H_SYN_E then hs_1 <= '0'; else hs_1 <= '1'; end if;
                 if vy >= V_SYN_S and vy < V_SYN_E then vs_1 <= '0'; else vs_1 <= '1'; end if;
                 -- stage 2: the word is out; pick the byte
-                bsel_2 <= bsel_1; vis_2 <= vis_1; hs_2 <= hs_1; vs_2 <= vs_1;
+                bsel_2 <= bsel_1; vis_2 <= vis_1; hs_2 <= hs_1; vs_2 <= vs_1; bit_2 <= bit_1; igd_on_2 <= igd_on;
                 hs_3 <= hs_2; vs_3 <= vs_2;                      -- level with fb_vd below
-                if vis_2 = '1' then
+                if mode_p = "10" then
+                    if vis_2 = '1' and igd_on_2 = '1' then
+                        fb_vd <= "0000" & pl_q(3)(to_integer(bit_2)) & pl_q(2)(to_integer(bit_2))
+                                        & pl_q(1)(to_integer(bit_2)) & pl_q(0)(to_integer(bit_2));
+                    else
+                        fb_vd <= (others => '0');
+                    end if;
+                elsif vis_2 = '1' then
                     case bsel_2 is
                         when "00" => if BYTE0_HIGH then fb_vd <= lb_q(31 downto 24); else fb_vd <= lb_q(7 downto 0); end if;
                         when "01" => if BYTE0_HIGH then fb_vd <= lb_q(23 downto 16); else fb_vd <= lb_q(15 downto 8); end if;
