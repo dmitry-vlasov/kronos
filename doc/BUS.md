@@ -603,7 +603,11 @@ raises RX_PKT or interrupts but surfaces on `hw_pkt`/`hw_hdr`, is read out of
 the receive buffer through `hw_raddr`/`hw_q` and freed with `hw_free` (buffered
 receivers only; the host's mask is empty). The 20K serves channels 2 and 4 this
 way — its GPU's DMA path into the SDRAM (GPU.md 7). Software channels today:
-1 = IP (`kbusd`), 3 = GPU commands (`gpud`), 16.. = tests.
+1 = IP (`kbusd`), 3 = GPU commands (`gpud`), **5 = the console terminal**
+(`SIOkbus`/`TT2KB` on the card, `kterm` on the host; kbusd's third device
+`kbi1` is that channel's own receive ring and DROPS when full instead of
+refusing, so an unread terminal never stalls the bus — 2026-11-24, kbus
+README), 16.. = tests.
 
 | channel | served by | |
 |---|---|---|

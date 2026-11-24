@@ -39,6 +39,7 @@ entity kbus_regnode_sim is
         rd_gap   : in integer;
         wr_gap   : in integer;
         use_irq  : in std_logic;
+        hold     : in std_logic := '0';
         c_go     : in std_logic;
         c_op, c_dst, c_chan, c_len, c_seq, c_max : in integer;
         c_done_cnt, c_result, c_attempts, c_hwatt : out integer;
@@ -107,7 +108,7 @@ begin
         port map (
             cclk => cclk, crst => rst, stb => stb, we => we, win => win, adr => adr,
             dat_o => cdat_o, dat_i => cdat_i, ack => ack, irq => irq,
-            rd_gap => rd_gap, wr_gap => wr_gap, use_irq => use_irq,
+            rd_gap => rd_gap, wr_gap => wr_gap, use_irq => use_irq, hold => hold,
             c_go => c_go, c_op => c_op, c_dst => c_dst, c_chan => c_chan, c_len => c_len,
             c_seq => c_seq, c_max => c_max,
             c_done_cnt => c_done_cnt, c_result => c_result, c_attempts => c_attempts,

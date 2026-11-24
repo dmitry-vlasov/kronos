@@ -192,3 +192,62 @@ controller and model, a full packet costs 111 us TXDMA → TX_DONE, ~30 of them
 the reads; on silicon a DOOM frame 9 ms over the bus (17 before), 0 aborts,
 the card's buffers bit-exact.
 
+## The console terminal over the bus (2026-11-24)
+
+Log into the 20K from the host's console: `kterm` on the host, the 20K's
+login shell on its tty1. Four pieces, all in `kronos/`:
+
+* `kbusd` — a third device **`kbi1`**: the receive ring for channel **5** alone,
+  the console channel; it DROPS when full instead of refusing, so a terminal
+  nobody reads can never stall the bus (`CONTROL 5` on kbo0 = the drops; `kbusd
+  stat` prints them). kbi0 keeps every other software channel.
+* `SIOkbus.d/.m` — `SIOqqBUS`'s interface (the DL11 serial line under
+  `TT2ANSI`) served by kbusd's devices: one byte per payload word, up to 255 a
+  packet, keys in through kbi1, output out through kbo0 to the peer node
+  (init's `csr` = the node, 0 = the host).
+* `TT2KB.m` — `TT2ANSI.m` (sys/drvvm) with `IMPORT sio: SIOkbus`, no
+  `SYSLOG<n>`, defaults `tno 1, node 0`; registers tty1 and key1. `TT2KB 1 0 0 &`
+  from `/usr1/kb` in the 20K's rc (the loader finds `SIOkbus.cod` through BIN's
+  "."), after kbusd; the profile's `login &` on tty1/key1 then serves the host.
+* `kterm.m` — the host side: `kterm [node]` (default 1) reads the keyboard with
+  the break key off, sends every key as a packet, writes what comes back on
+  kbi1 to its own terminal as it is (TT2KB emits the same ANSI sequences the
+  host's TT2ANSI would), **Ctrl-Q leaves**. Falls back to kbi0 on a kbusd
+  without kbi1 (then do not run gpush at the same time).
+
+Proven 2026-11-24 after a cold reload of the 20K: `kterm`, Enter, `sys`, `ls`,
+`kbusd stat` on the card, Ctrl-Q; 36 keys out, 49 packets back, 0 dropped,
+0 refused. The lessons, each cost a round of silicon debugging:
+
+1. **A driver's doio runs in the CLIENT's process**, where only the resident
+   kernel modules may be called. A library such as BIO is another task's
+   instance there: a call does nothing, silently (even a `std.print`). So
+   SIOkbus's `read`/`write` only move bytes between rings and signals; the
+   bus I/O happens in TT2KB's own processes — TT2ANSI's monitor (`get()`,
+   blocking in the kbi1 read) and a `sender` process made at init
+   (`os.make_process`, a counting `os.sendup` signal) that drains the output
+   ring into kbo0 packets. kbusd's own doio only calls os/low/fs, which is why
+   it never met this.
+2. **`bio.read` calls a short read an error** (`no_data`, A3h) and gpud, gpush,
+   kbdtest all use `bio.fread`, which does not. A packet is always shorter
+   than the buffer. kterm and SIOkbus both lost every packet to this at first.
+3. **The 20K's `/dev/tty1` was a plain file** (57 bytes, "Jul 19"), not a device
+   node (`ls -l`: no `TT` flag; `bio.kind` = 1): every write to tty1 went into
+   that file, so no request ever reached TT2KB, and the boot-time `login` on
+   tty1 printed into the file while reading real keys from key1 — a second
+   reader that then took every other keystroke of a login started by hand.
+   `rm /dev/tty1`, `mknode /dev/tty1 tty1` (as sys) fixed it on the card's
+   disk; key1, tty0 and kbi1 were proper nodes. `kronos/ttyw.m` is the probe
+   that showed it (open, kind, write, doio WRITE with every result printed);
+   `kronos/kbregs.m` dumps the node's registers (`kbregs knock` clears the
+   sticky KNOCK flag first).
+4. **The host's old kbusd refused the card for minutes** while its kbi0 ring was
+   full of console packets nobody read (flow control, as designed: the
+   console ring's DROP policy exists for this), and the lost packets then
+   advanced node 1's sequence numbers so that a later packet with the same
+   number modulo 16 was dropped as a duplicate (`gpush status` "no answer"
+   once). `tb_kbus_regs` R13 (the receiver holds a packet unacknowledged,
+   senders are refused, the release lets the next one in — the `hold` input
+   of `kbus_cpu_sim`) passes in every HOSTBUF variant: the hardware was never
+   stuck. The duplicate filter's blind spot after 16n lost packets remains
+   (kbusd.m's header).

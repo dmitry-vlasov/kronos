@@ -23,6 +23,10 @@ MODULE kbusd; (* the interprocessor bus as two Excelsior devices -- 2026-10-25 *
            23..16 payload words, 27..24 sequence) and its payload words;
            a buffer shorter than the message gets as many words as fit.
            READY = bytes of the next message (0 = none); WAIT = until one.
+     kbi1  the same for channel CONCH = 5 alone, the console (SIOkbus/TT2KB on
+           the far side, kterm on this one; 2026-11-24): its own ring, which
+           DROPS when full instead of refusing, so a terminal nobody reads can
+           never stall the bus. CONTROL 5 on kbo0 = the drops (1 word).
 
    Two names because the file system holds a device's lock for the whole of a
    request: a reader waiting on kbi0 must not block a writer on kbo0.
@@ -32,7 +36,11 @@ MODULE kbusd; (* the interprocessor bus as two Excelsior devices -- 2026-10-25 *
    interrupt). A full ring switches the receive interrupt off and leaves the
    packet in the node; the bus then refuses senders until a reader makes room
    (flow control -- nothing is lost). A repeated SEQ from the same source (a
-   retried packet whose acknowledge was lost) is dropped.
+   retried packet whose acknowledge was lost) is dropped. Blind spot: a packet
+   given up by the sender still consumed its SEQ, so after 16n lost packets in
+   a row the next good one carries the dropped one's number and is dropped as
+   a duplicate too (seen 2026-11-24 after 47 refused console packets: one
+   gpud reply lost). The console ring's drop policy keeps such storms short.
    Send: in the writer's process. This node transmits unbuffered and the bus
    waits only 64 BCLK (~5 us) for each word, so the payload goes into the
    window with ONE block move, with interrupts off for that move -- straight
@@ -94,6 +102,7 @@ CONST ID = 0E0h; STAT = 0E1h; CTL = 0E2h; ACK = 0E3h; CHMASK = 0E4h;
       VECTOR = 13h * 2;                        (* interrupt line 3 -> Ipt 13h *)
       NSLOT = 8;
       IPCH = 1;                                (* the channel IP rides on *)
+      CONCH = 5;                               (* the console: its own ring, kbi1 *)
       MTU  = 576;                              (* = ip's receive buffers *)
       NIPB = 4;                                (* IP frames between interrupt and input *)
       TRIES = 8;
@@ -105,6 +114,10 @@ VAR win  : ADDRESS;                            (* the data window, 7F4000h *)
     rlen : ARRAY [0..NSLOT-1] OF INTEGER;      (* words, header included *)
     head, tail, count: INTEGER;                (* count: written with interrupts off *)
     rxoff: BOOLEAN;                            (* the ring was full: IE_RX is off *)
+    cring: ARRAY [0..NSLOT-1] OF ARRAY [0..255] OF INTEGER;   (* channel CONCH: kbi1 *)
+    clen : ARRAY [0..NSLOT-1] OF INTEGER;
+    chead, ctail, ccount, cdrop: INTEGER;
+    crdy : os.signal_rec;
     rdy  : os.signal_rec;                      (* one send per queued message *)
     lastseq: ARRAY [0..15] OF INTEGER;         (* duplicate filter, per source *)
     txseq  : ARRAY [0..15] OF INTEGER;         (* next SEQ, per destination *)
@@ -190,6 +203,22 @@ BEGIN
             INC(ipc[1]); out(ACK, 2)                    (* ring full or not a frame *)
           END
         END
+      ELSIF field(h,8,8) = CONCH THEN                     (* the console: dropped when full *)
+        src := field(h,0,4); seq := field(h,24,4);
+        IF lastseq[src] = seq THEN
+          INC(rxdup)
+        ELSE
+          lastseq[src] := seq;
+          IF ccount < NSLOT THEN
+            cring[ctail][0] := h;
+            IF n > 0 THEN low.move(SYSTEM.ADR(cring[ctail][1]), win, n) END;
+            clen[ctail] := n + 1;
+            ctail := (ctail + 1) MOD NSLOT; INC(ccount); INC(rxn);
+            os.send(crdy)
+          ELSE INC(cdrop)
+          END
+        END;
+        out(ACK, 2)
       ELSIF count < NSLOT THEN
         src := field(h,0,4); seq := field(h,24,4);
         IF lastseq[src] = seq THEN
@@ -237,6 +266,32 @@ BEGIN
   ELSE        r.res := err.inv_op
   END
 END in_doio;
+
+PROCEDURE ctake(VAR r: req.REQUEST);           (* kbi1: the console ring *)
+  VAR m: BITSET; w,n: INTEGER;
+BEGIN
+  IF (r.pos MOD 4 # 0) OR (r.len < 4) THEN r.res := err.bad_parm; RETURN END;
+  IF os.wait_del(-1, crdy) # 0 THEN r.res := err.ipted_op; RETURN END;
+  w := clen[chead]; n := r.len DIV 4;
+  IF n > w THEN n := w END;
+  low.move(r.buf + r.pos DIV 4, SYSTEM.ADR(cring[chead]), n);
+  r.len := n * 4;
+  m := di();
+    chead := (chead + 1) MOD NSLOT; DEC(ccount);
+  ei(m)
+END ctake;
+
+PROCEDURE con_doio(VAR r: req.REQUEST);
+BEGIN
+  r.res := err.ok;
+  CASE r.op MOD 256 OF
+  |req.NOP:
+  |req.READ:  ctake(r)
+  |req.READY: IF ccount > 0 THEN r.len := clen[chead] * 4 ELSE r.len := 0 END
+  |req.WAIT:  IF os.wait_del(-1, crdy) = 0 THEN os.send(crdy) ELSE r.res := err.ipted_op END
+  ELSE        r.res := err.inv_op
+  END
+END con_doio;
 
 (* ---------------------------------------------------------------- transmit *)
 
@@ -490,6 +545,15 @@ BEGIN
   r.len := 20
 END reasons;
 
+PROCEDURE condrops(VAR r: req.REQUEST);        (* CONTROL 5: console packets dropped *)
+  VAR a: ADDRESS;
+BEGIN
+  IF (r.len < 4) OR (r.pos MOD 4 # 0) THEN r.res := err.bad_parm; RETURN END;
+  a := r.buf + r.pos DIV 4;
+  a^ := cdrop;
+  r.len := 4
+END condrops;
+
 PROCEDURE out_doio(VAR r: req.REQUEST);
 BEGIN
   r.res := err.ok;
@@ -500,6 +564,7 @@ BEGIN
                 ELSIF r.op DIV 256 = 2 THEN reasons(r)
                 ELSIF r.op DIV 256 = 3 THEN aborts(r)
                 ELSIF r.op DIV 256 = 4 THEN ipcount(r)
+                ELSIF r.op DIV 256 = 5 THEN condrops(r)
                 ELSE  r.res := err.inv_op END
   ELSE        r.res := err.inv_op
   END
@@ -560,6 +625,9 @@ BEGIN
     std.print('kbusd: ip kb0 -- in %d (dropped %d, bad %d), out %d (failed %d)\n',
               c[0], c[1], c[2], c[3], c[4])
   END;
+  r.op := req.CONTROL + 5*256; r.buf := SYSTEM.ADR(c); r.pos := 0; r.len := 4;
+  bio.doio(f, r);
+  IF r.res = err.ok THEN std.print('kbusd: console (kbi1, channel 5) packets dropped %d\n', c[0]) END;
   bio.close(f)
 END stat;
 
@@ -587,6 +655,7 @@ BEGIN
   cold := arg.flag('-','c');
   FOR i := 0 TO 15 DO lastseq[i] := -1; txseq[i] := 0 END;
   head := 0; tail := 0; count := 0; rxoff := FALSE;
+  chead := 0; ctail := 0; ccount := 0; cdrop := 0;
   txn := 0; txretry := 0; txfail := 0; rxn := 0; rxdup := 0; rxfull := 0;
   FOR i := 0 TO 4 DO why[i] := 0; abt[i] := 0 END;
   hasabt := field(inp(ID),8,8) >= 2;
@@ -594,6 +663,7 @@ BEGIN
   nodma := arg.flag('-','m');
   IF hasdma THEN out(STGWIN, 1) END;             (* the staging window: open while this driver runs *)
   os.ini_signal(rdy, os.break + os.sendup, 0);
+  os.ini_signal(crdy, os.break + os.sendup, 0);
   os.ini_signal(txlock, os.break, 1);
   FOR i := 0 TO 255 DO iprot[i].used := FALSE END;
   FOR i := 0 TO NIPB-1 DO iplen[i] := -1 END;
@@ -605,7 +675,9 @@ BEGIN
   IF i # err.ok THEN std.print('kbusd: kbo0: error %h (already running?)\n', i); HALT(i) END;
   i := fs.define_driver("kbi0", "", 0, fs.spec, in_doio);
   IF i # err.ok THEN std.print('kbusd: kbi0: error %h\n', i); HALT(i) END;
-  node("/dev/kbo0", "kbo0"); node("/dev/kbi0", "kbi0");
+  i := fs.define_driver("kbi1", "", 0, fs.spec, con_doio);
+  IF i # err.ok THEN std.print('kbusd: kbi1: error %h\n', i); HALT(i) END;
+  node("/dev/kbo0", "kbo0"); node("/dev/kbi0", "kbi0"); node("/dev/kbi1", "kbi1");
 
   (* the IP link kb0: optional -- without the net kernel the devices still work *)
   IF NOT nos.new(im, rxwork, 256, 31) THEN
@@ -631,7 +703,7 @@ BEGIN
     out(CTL, IE_RX + ARM);
   ei(m);
   env.final(stop);
-  std.print('kbusd: node %d, kbo0 (send) and kbi0 (receive) up', me);
+  std.print('kbusd: node %d, kbo0 (send), kbi0 and kbi1 (receive) up', me);
   IF ipup THEN std.print(', IP link kb0 = 10.0.0.%d', me + 1) END;
   IF nodi THEN std.print(' (-n: interrupts stay on during a send)') END;
   IF cold THEN std.print(' (-c: the move NOT warmed up)') END;

@@ -36,6 +36,8 @@ entity kbus_cpu_sim is
         rd_gap  : in integer;                 -- idle CPU cycles before each window read
         wr_gap  : in integer;                 --   ... and before each window write
         use_irq : in std_logic;               -- idle loop acts only on irq (else it polls)
+        hold    : in std_logic := '0';        -- a full ring (kbusd): read the header, leave the
+                                              -- packet unacknowledged, receive interrupt off
         c_go    : in std_logic;
         c_op    : in integer;
         c_dst   : in integer;
@@ -73,6 +75,7 @@ begin
         variable res, att, n, idle : integer;
         variable ctl_base : std_logic_vector(31 downto 0);
         variable poison : integer := -1;              -- payload index to falsify (op 8)
+        variable held   : boolean := false;           -- a packet left in the node (hold)
 
         procedure tick(k : integer) is
         begin
@@ -156,7 +159,7 @@ begin
 
         -- look at the status once and do what it asks for
         procedure service is
-            variable s : std_logic_vector(31 downto 0);
+            variable s, h : std_logic_vector(31 downto 0);
             variable spins : integer;
         begin
             rd('0', A_STAT, s);
@@ -179,7 +182,13 @@ begin
                 publish;
             end if;
             if s(4) = '1' then
-                recv;
+                if hold = '1' then                      -- kbusd's ring-full path, to the letter
+                    rd('0', A_RXHDR, h);
+                    wr('0', A_CTL, x"00000008");        -- ARM alone: no receive interrupt
+                    held := true;
+                else
+                    recv;
+                end if;
             end if;
         end procedure;
 
@@ -309,6 +318,9 @@ begin
                 ncmd := ncmd + 1;
                 c_result <= res; c_attempts <= att; c_hwatt <= n;
                 c_done_cnt <= ncmd;
+            elsif held and hold = '0' then              -- the ring has room again (kbusd's take)
+                wr('0', A_CTL, ctl_base);
+                held := false;
             elsif irq = '1' then
                 service;
             elsif use_irq = '0' then

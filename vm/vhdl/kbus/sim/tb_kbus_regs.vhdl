@@ -51,6 +51,7 @@ architecture sim of tb_kbus_regs is
     signal corrupt_bd : byte_arr := (others => (others => '0'));
     signal rd_gap, wr_gap : int_arr := (others => 0);
     signal use_irq : sl_arr := (others => '1');
+    signal hold    : sl_arr := (others => '0');
     signal c_go : sl_arr := (others => '0');
     signal c_op, c_dst, c_chan, c_len, c_seq, c_max : int_arr := (others => 0);
     signal c_done_cnt, c_result, c_attempts, c_hwatt : int_arr;
@@ -84,7 +85,7 @@ begin
                 bd => bd, frame_w => frame_w, vld_w => vld_w, rdy_w => rdy_w,
                 req_w => req_w(i), gnt_w => gnt_w(i), areq_n => areq, agnt_n => agnt_n(i),
                 corrupt_bd => corrupt_bd(i),
-                rd_gap => rd_gap(i), wr_gap => wr_gap(i), use_irq => use_irq(i),
+                rd_gap => rd_gap(i), wr_gap => wr_gap(i), use_irq => use_irq(i), hold => hold(i),
                 c_go => c_go(i), c_op => c_op(i), c_dst => c_dst(i), c_chan => c_chan(i),
                 c_len => c_len(i), c_seq => c_seq(i), c_max => c_max(i),
                 c_done_cnt => c_done_cnt(i), c_result => c_result(i),
@@ -125,7 +126,7 @@ begin
         variable pend  : int_arr := (others => 0);
         variable seqno : int_arr := (others => 0);
         variable s_ok, s_bad, s_dup, s_knock : int_arr;
-        variable f0, e0, seed, d, l, hw_total : integer := 0;
+        variable f0, e0, seed, d, l, hw_total, a : integer := 0;
 
         procedure check(c : boolean; msg : string) is
         begin
@@ -377,6 +378,40 @@ begin
                   & integer'image(c_result(0) mod 16) & ", expected 8");
             settle;
         end if;
+
+        -- 2026-11-24: the host's node on silicon refused every packet after its
+        -- driver's ring had filled once (the packet left in the node, IE_RX off),
+        -- the ring was drained and the held packet acknowledged. This is that
+        -- sequence, with the host and then a card as the receiver that holds.
+        banner("R13 a full ring: a held packet, refused senders, then the release must let packets in");
+        for h in 0 to 1 loop
+            if h = 1 or HOSTBUF >= 1 then
+                snap;
+                if h = 0 then a := 1; else a := 0; end if;
+                hold(h) <= '1';
+                send_ok(a, h, 60, 5);                   -- taken by the hardware, held by the CPU
+                settle;
+                check(n_rx_ok(h) = s_ok(h), "R13: the held packet was counted before its release");
+                for k in 1 to 3 loop                    -- meanwhile every sender is refused
+                    cmd(a, 0, h, 61, 3, 2); wait_done(a); expect(a, R_REFUSED);
+                    cmd(2, 0, h, 62, 7, 2); wait_done(2); expect(2, R_REFUSED);
+                end loop;
+                check(c_hwatt(2) = 8, "R13: the hardware should have tried 8 times, tried "
+                      & integer'image(c_hwatt(2)));
+                hold(h) <= '0';                         -- room again: the driver re-enables, reads, acknowledges
+                settle;
+                check(n_rx_ok(h) = s_ok(h) + 1, "R13: the held packet was not delivered after the release");
+                cmd(a, 0, h, 63, 5, 4); wait_done(a);   -- THE check: the receiver takes packets again
+                check(c_result(a) = R_OK, "R13: node " & integer'image(h) & " still refuses after the release (result "
+                      & integer'image(c_result(a)) & ")");
+                cmd(2, 0, h, 64, 9, 4); wait_done(2);
+                check(c_result(2) = R_OK, "R13: node " & integer'image(h) & " refuses node 2 after the release (result "
+                      & integer'image(c_result(2)) & ")");
+                settle;
+                check(n_rx_ok(h) = s_ok(h) + 3, "R13: delivered after the release: "
+                      & integer'image(n_rx_ok(h) - s_ok(h)) & " of 3");
+            end if;
+        end loop;
 
         check(n_word_bad(0) + n_word_bad(1) + n_word_bad(2) = 0,
               "a packet passed its CRC with wrong contents");

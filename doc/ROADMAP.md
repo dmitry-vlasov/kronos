@@ -791,6 +791,24 @@ what it gets) — no second Kronos core is on the bus yet.
 
 ---
 
+- 2026-11-24 — **THE CONSOLE TERMINAL OVER THE BUS: from the host's console,
+  `kterm` logs into the 20K.** Channel 5 = the console; `kbusd` gained a third
+  device `kbi1` (that channel's own receive ring, dropping when full, `CONTROL
+  5` = drops); `SIOkbus` serves `SIOqqBUS`'s interface over kbusd's devices and
+  `TT2KB` = `TT2ANSI` with that import, registering tty1/key1 on the card for
+  the profile's `login`; `kterm [node]` on the host (keys out, ANSI back,
+  Ctrl-Q leaves). Proven after a cold reload: Enter, `sys`, `ls`, `kbusd stat`
+  on the card, 36 keys / 49 packets, 0 dropped. Three silicon lessons in the
+  kbus README: a driver's doio runs in the client's process (no library
+  calls there — the bus I/O moved into TT2KB's own sender process), `bio.read`
+  calls a short read an error (use `fread`), and the 20K's `/dev/tty1` was a
+  plain file, not a node (`mknode /dev/tty1 tty1`). On the way the host's old
+  kbusd refused the card for minutes with its ring full of unread console
+  packets: flow control as designed, and `tb_kbus_regs` R13 now holds a packet
+  unacknowledged, lets senders be refused and checks the release (passes in
+  every HOSTBUF variant). The new kbusd runs on both machines (the host after
+  a power cycle), the 20K's rc starts TT2KB after gpud.
+
 ## Direction 3 — Physical layout on the 50-pin internal/external connector
 
 **Goal.** A signed-off assignment of every bus signal (direction 2) to a slot
