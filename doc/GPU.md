@@ -895,6 +895,14 @@ addresses truncate to the new pages by themselves).
    visible lines = 37 lines per 806; the host's `gpush stream` 10/10
    meanwhile. Not in the flash.
 4. The palette path over channel 7.
+   **DONE 2026-11-24 (18:22):** kbusd's palette service on both ends (see
+   *The palette path* above; kbusd.cod 7324/63059 on both machines, the host's
+   live after its power cycle). Proven on silicon: `gputest pal` on the card
+   writes palet0, PALSTAT reads 1 right after and 0 four frames later, the
+   card's `kbusd stat` says palette sent 1, the host's says received 1 — the
+   host's palette RAM holds the driver's default colours. (The card's serial
+   console bridge died during the work and came back with the power cycle;
+   the card itself was fine throughout, reached through the bus terminal.)
 5. The original software: `/ipr/IGD480` already runs in the card's boot
    profile (it halts today: nothing answers at 1F0000h); then BMG, `pm`, the
    first picture; the vertical convention settled.

@@ -1705,8 +1705,22 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   31/31, boot sim, clean build (Fmax 53.3 MHz), silicon from an SRAM load
   (`gputest igd/pal/vbl`: SHIFT through memory = the I/O register, palette
   round trip, PALSTAT, the driver's own init wait returns, blanking measured
-  37 lines of 806; `gpush stream` 10/10 meanwhile). **Not in the flash** (it
-  holds step 2). Next: step 4, the palette to the host over channel 7.
+  37 lines of 806; `gpush stream` 10/10 meanwhile). **In the flash since
+  ~17:45** (backup `~/dev/kronos-backups/2026-11-24-igd480-step3/`).
+
+- 2026-11-24 (18:22) — **IGD480 step 4 DONE: the palette reaches the host
+  over channel 7** (kbusd on both ends, BUS.md, kbus README, GPU.md 14): a
+  card's kbusd polls its igd_regs' PALSTAT once a tick and sends the 16
+  PALET words; the host's kbusd decodes them through the driver's `ptrans`
+  and loads its palette RAM entries 0..15. Proven after the host's power
+  cycle: `gputest pal` (the driver's default palette) → PALSTAT taken within
+  four frames, card sent 1, host received 1. The IGD test picture now shows
+  the driver's sixteen colours. Found on the way: the 20K's USB-serial
+  bridge (the "20K's FRIEND", interface 1) can die mid-session in both
+  directions while the card runs on — a USB device reset does not revive
+  it, a power cycle does; the bus terminal (`kterm`) is the way in
+  meanwhile. Next: step 5, the original software (`/ipr/IGD480`, BMG, `pm`)
+  for the first picture and the vertical convention.
 
 **Brief for the GPU session (step 2, written 2026-10-26 for a fresh
 `/direction 4`).** Read BUS.md §9a (the design: all video made in the 20K,
