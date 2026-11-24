@@ -4,7 +4,6 @@ IMPORT  SYSTEM;
 IMPORT  req: defRequest;
 
 VAR coder: ARRAY CHAR OF CHAR;
-    nwrq : INTEGER;                          (* diagnostics: tty requests seen by TT2KB *)
 ----------------------------- Hady. 06-Mar-90.
 
 PROCEDURE raw_out(on: BOOLEAN);

@@ -46,12 +46,13 @@ MODULE kbusd; (* the interprocessor bus as two Excelsior devices -- 2026-10-25 *
    NSLOT messages and frees the node's buffer (that also drops the level
    interrupt). A full ring switches the receive interrupt off and leaves the
    packet in the node; the bus then refuses senders until a reader makes room
-   (flow control -- nothing is lost). A repeated SEQ from the same source (a
-   retried packet whose acknowledge was lost) is dropped. Blind spot: a packet
-   given up by the sender still consumed its SEQ, so after 16n lost packets in
-   a row the next good one carries the dropped one's number and is dropped as
-   a duplicate too (seen 2026-11-24 after 47 refused console packets: one
-   gpud reply lost). The console ring's drop policy keeps such storms short.
+   (flow control -- nothing is lost). A retried packet (header bit 28, the
+   RETRY flag, set by `packet` on every try but the first) that repeats the
+   last SEQ seen from its source is a copy whose acknowledge was lost, and is
+   dropped. The flag matters: a packet the sender gave up on still consumed
+   its SEQ, so after 16n lost packets in a row the next good one carries the
+   dropped one's number -- without the flag it was dropped as a duplicate too
+   (2026-11-24: 47 refused console packets, then one gpud reply lost).
    Send: in the writer's process. This node transmits unbuffered and the bus
    waits only 64 BCLK (~5 us) for each word, so the payload goes into the
    window with ONE block move, with interrupts off for that move -- straight
@@ -212,7 +213,7 @@ BEGIN
       h := inp(RXHDR); n := field(h,16,8);
       IF (field(h,8,8) = IPCH) & ipup THEN              (* IP: never refused *)
         src := field(h,0,4); seq := field(h,24,4);
-        IF lastseq[src] = seq THEN
+        IF (lastseq[src] = seq) & bit(h,28) THEN
           INC(rxdup); out(ACK, 2)
         ELSE
           lastseq[src] := seq;
@@ -227,7 +228,7 @@ BEGIN
         END
       ELSIF field(h,8,8) = CONCH THEN                     (* the console: dropped when full *)
         src := field(h,0,4); seq := field(h,24,4);
-        IF lastseq[src] = seq THEN
+        IF (lastseq[src] = seq) & bit(h,28) THEN
           INC(rxdup)
         ELSE
           lastseq[src] := seq;
@@ -252,7 +253,7 @@ BEGIN
         os.send(tsig)
       ELSIF count < NSLOT THEN
         src := field(h,0,4); seq := field(h,24,4);
-        IF lastseq[src] = seq THEN
+        IF (lastseq[src] = seq) & bit(h,28) THEN
           INC(rxdup)                                    (* a retry we already have *)
         ELSE
           lastseq[src] := seq;
@@ -374,6 +375,7 @@ BEGIN
       IF field(ab,8,8) = n THEN INC(abt[4]) END
     END;
     INC(txretry);
+    hdr := INTEGER(BITSET(hdr) + {28});                          (* RETRY: the next try is a copy *)
     IF bit(st,1) & (res = 1) & (busy < BUSY) THEN
       (* refused: the receiver's ring is full -- wait for its reader *)
       INC(busy); guard := 0; WHILE guard < 2000 DO INC(guard) END

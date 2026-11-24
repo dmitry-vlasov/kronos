@@ -248,7 +248,6 @@ BEGIN
     |req.LOCK   :
     |req.UNLOCK :
   ELSE
-    INC(sio.nwrq);
     sio.doio(r)
   END
 END tt_doio;

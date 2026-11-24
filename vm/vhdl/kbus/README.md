@@ -249,8 +249,11 @@ Proven 2026-11-24 after a cold reload of the 20K: `kterm`, Enter, `sys`, `ls`,
    once). `tb_kbus_regs` R13 (the receiver holds a packet unacknowledged,
    senders are refused, the release lets the next one in — the `hold` input
    of `kbus_cpu_sim`) passes in every HOSTBUF variant: the hardware was never
-   stuck. The duplicate filter's blind spot after 16n lost packets remains
-   (kbusd.m's header).
+   stuck. The duplicate filter's blind spot after 16n lost packets is closed
+   since the same day: `packet` sets header bit 28, the RETRY flag, on every
+   try but the first, and the receiver drops a repeated SEQ only when the flag
+   is set (kbusd.m's header). The flag rides in the header's four unused bits,
+   which the hardware passes through untouched.
 
 ## The cards' clock (2026-11-24)
 

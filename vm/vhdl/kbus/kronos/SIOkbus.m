@@ -42,7 +42,6 @@ VAR   NL, NULL: CHAR;
       sp    : os.process;                    (* the sender *)
       up    : BOOLEAN;
       nsent, nfail, rfail: INTEGER;          (* packets sent, sends failed, reads failed *)
-      nwr   : INTEGER;                       (* write() calls (with nwrq: for a debugger) *)
 
 TYPE str_ptr = POINTER TO ARRAY [0..0] OF CHAR;
 
@@ -75,7 +74,6 @@ PROCEDURE write(VAR r: req.REQUEST);         (* the client's process: ring and s
   VAR s: str_ptr;  ch: CHAR;
   p,l: INTEGER;
 BEGIN
-  INC(nwr);
   l:=r.len; p:=r.pos; s:=r.buf;
   IF l<=0 THEN RETURN END;
   WHILE l>0 DO
@@ -223,6 +221,6 @@ VAR ch: CHAR;
 BEGIN
   NULL:=377c; NL:=36c;
   kbeg:=0; kend:=0; ibeg:=0; iend:=0; obeg:=0; oend:=0; up:=FALSE;
-  nsent:=0; nfail:=0; rfail:=0; nwr:=0; nwrq:=0;
+  nsent:=0; nfail:=0; rfail:=0;
   FOR ch:=MIN(CHAR) TO MAX(CHAR) DO coder[ch]:=ch END
 END SIOkbus.
