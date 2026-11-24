@@ -821,10 +821,16 @@ the sync. LOCK (1F000Fh) is a scratch word. PALET holds 16 words; any write
 sets a "changed" flag that our own word **1F0021h `PALSTAT`** reports in bit 0
 and any write to it clears — the palette daemon's poll. Unused words read 0.
 
-**The palette path**: the host owns the palette RAM (section 9). A card-side
-daemon (in kbusd, as the clock: channel 7) watches the changed flag and sends
-the 16 words; the host's kbusd decodes the nibbles through `ptrans`, widens
-4 to 6 bits and writes PAL_ADDR/PAL_DATA (0x040/0x041) for entries 0..15.
+**The palette path** (step 4, built 2026-11-24): the host owns the palette RAM
+(section 9). A card-side daemon in kbusd (as the clock: channel 7) polls
+PALSTAT once a tick, clears it first, reads the 16 PALET words and sends
+them to node 0; the host's kbusd decodes each word's nibbles through
+`ptrans` (R = bits 3..0, G = 7..4, B = 11..8, each complemented and
+bit-reversed), widens 4 to 6 bits (`v*4 + v DIV 4`) and writes PAL_ADDR 0
+then 16 PAL_DATA words. `kbusd stat` counts them (CONTROL 6); `-p` disables
+a card's poll. `gputest pal` writes the driver's default palette `palet0`
+(black, red, green, yellow, blue, magenta, cyan, grey, dark grey, then the
+same six bright, white), `gputest pal test` the pattern i*111h+5.
 
 **Addresses**: plane 3's upper half (1FF000h-1FFFFFh) was the 20K's I/O page,
 so the real plane addresses needed **`ADDR_BITS` 22** on the 20K: the I/O

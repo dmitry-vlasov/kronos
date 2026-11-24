@@ -374,19 +374,33 @@ BEGIN
             PLANES, row, col, inp(PLBASE), rg^[0], inp(IGDSHIFT), rg^[20h], rg^[0Fh])
 END igd;
 
-(* the driver's register block at 1F0000h: PALET written and read back, PALSTAT set and cleared *)
+(* the driver's register block at 1F0000h: the 16 PALET words written (the driver's default
+   palette palet0, or the test pattern i*111h+5 with "test") and read back; PALSTAT goes 1
+   and, within a few frames, kbusd's palette daemon takes it (clears it) and sends the words
+   to the host, whose palette RAM then colours the picture *)
 PROCEDURE pal;
-  VAR rg: POINTER TO WORDS; i, bad: INTEGER;
+  CONST palet0 = ARRAY OF INTEGER
+                 { 0FFFh, 0FFEh, 0FEFh, 0FEEh, 0EFFh, 0EFEh, 0EEFh, 0EEEh,
+                   0DDDh, 0FFCh, 0FCFh, 0FCCh, 0CFFh, 0CFCh, 0CCFh, 0CCCh };
+  VAR rg: POINTER TO WORDS; i, bad, v: INTEGER; test: BOOLEAN;
 BEGIN
+  test := word("test");
   rg := sys.ADDRESS(IGDM);
-  rg^[21h] := 0;
-  std.print('pal: PALSTAT %d after a clear; ', rg^[21h]);
-  FOR i := 0 TO 15 DO rg^[10h+i] := i*111h + 5 END;
+  rg^[0Fh] := 1;
+  FOR i := 0 TO 15 DO
+    IF test THEN v := i*111h + 5 ELSE v := palet0[i] END;
+    rg^[10h+i] := v
+  END;
   bad := 0;
-  FOR i := 0 TO 15 DO IF rg^[10h+i] # i*111h + 5 THEN INC(bad) END END;
-  std.print('16 PALET words written, %d read back wrong, PALSTAT %d; ', bad, rg^[21h]);
-  rg^[21h] := 0; rg^[0Fh] := 1;
-  std.print('%d after the clear; LOCK written 1 reads %d; word +5 reads %d\n', rg^[21h], rg^[0Fh], rg^[5])
+  FOR i := 0 TO 15 DO
+    IF test THEN v := i*111h + 5 ELSE v := palet0[i] END;
+    IF rg^[10h+i] # v THEN INC(bad) END
+  END;
+  std.print('pal: 16 PALET words written (%s), %d read back wrong, PALSTAT %d right after; ',
+            arg.words[HIGH(arg.words)], bad, rg^[21h]);
+  FOR i := 1 TO 4 DO REPEAT UNTIL NOT ODD(rg^[20h]); REPEAT UNTIL ODD(rg^[20h]) END;   (* 4 frames *)
+  std.print('%d four frames later (0 = kbusd took it); LOCK written 1 reads %d, word +5 reads %d\n',
+            rg^[21h], rg^[0Fh], rg^[5])
 END pal;
 
 (* the vertical blanking as the driver sees it: the duty of pause bit 0, then its own init wait *)
@@ -414,7 +428,7 @@ BEGIN
   glyphA[5] := 0C6h; glyphA[6] := 0C6h; glyphA[7] := 0FEh; glyphA[8] := 0C6h; glyphA[9] := 0C6h;
   glyphA[10] := 0C6h; glyphA[11] := 0C6h; glyphA[12] := 00h; glyphA[13] := 00h;
   IF arg.flag('-','-') OR word("help") OR (HIGH(arg.words) < 0) THEN
-    std.print('gputest regs | doom [k=0|1] | full | flip [n=100] | fill [n=10] | blt | bfill [n=10] | bscroll [n=30] | glyph | check | igd [row= col=] | pal | vbl | text\n');
+    std.print('gputest regs | doom [k=0|1] | full | flip [n=100] | fill [n=10] | blt | bfill [n=10] | bscroll [n=30] | glyph | check | igd [row= col=] | pal [test] | vbl | text\n');
     HALT
   END;
   IF word("regs") THEN regs; HALT END;

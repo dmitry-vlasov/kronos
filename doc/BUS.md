@@ -610,7 +610,12 @@ refusing, so an unread terminal never stalls the bus — 2026-11-24, kbus
 README), **6 = the clock** (inside kbusd: a card asks node 0 at start, the
 host answers with its Time.time(), the card sets its OS clock and its
 bitstream's soft clock, the settable time of day behind io2 gettime that
-XD.doio plants on every disk access — a card has no RTC), 16.. = tests.
+XD.doio plants on every disk access — a card has no RTC), **7 = the IGD480
+palette** (inside kbusd, 2026-11-24, GPU.md 14: the card's kbusd polls its
+igd_regs' PALSTAT every tick and sends the 16 PALET words to node 0 when one
+was written; the host's kbusd decodes the nibbles through the driver's
+`ptrans` and loads entries 0..15 of its palette RAM — the colours live where
+the pixels are turned into light), 16.. = tests.
 
 | channel | served by | |
 |---|---|---|

@@ -38,6 +38,17 @@ MODULE kbusd; (* the interprocessor bus as two Excelsior devices -- 2026-10-25 *
            access: a card with the SOFT CLOCK (I/O 30h-36h, 36h reads 5Ch;
            tang_nano_20k/src/soft_clock.vhdl) gets the six fields written and
            committed too, and its gettime runs on from the host's time.
+     the palette (channel PALCH = 7, inside kbusd, 2026-11-24, GPU.md 14): the
+           IGD480's 16 PALET words live in the card's igd_regs (memory
+           1F0010h..), but the palette RAM that colours the card's pixels is
+           the host's (video_in, I/O 040h/041h). On a card kbusd polls PALSTAT
+           (1F0021h) every tick; when a word was written it clears the flag,
+           reads the 16 words and sends them to node 0. On the host kbusd
+           decodes each word's three nibbles through the driver's `ptrans`
+           (complement + bit reverse, an involution), widens 4 to 6 bits and
+           writes entries 0..15 of the palette RAM. -p turns the poll off (a
+           card whose bitstream has no igd_regs). CONTROL 6 = sent, failed,
+           received (3 words); `kbusd stat` prints them.
 
    Two names because the file system holds a device's lock for the whole of a
    request: a reader waiting on kbi0 must not block a writer on kbo0.
@@ -106,6 +117,7 @@ IMPORT  drv: netdrv;
 IMPORT  tim: Time;
 
 TYPE ADDRESS = SYSTEM.ADDRESS;
+     PAL = ARRAY [0..15] OF INTEGER;             (* the IGD480's 16 PALET words *)
 
 CONST ID = 0E0h; STAT = 0E1h; CTL = 0E2h; ACK = 0E3h; CHMASK = 0E4h;
       TXHDR = 0E6h; RXHDR = 0E7h; ERRCNT = 0E8h; TXABT = 0E9h;  (* TXABT: ID version >= 2 *)
@@ -117,6 +129,12 @@ CONST ID = 0E0h; STAT = 0E1h; CTL = 0E2h; ACK = 0E3h; CHMASK = 0E4h;
       IPCH = 1;                                (* the channel IP rides on *)
       CONCH = 5;                               (* the console: its own ring, kbi1 *)
       TIMECH = 6;                              (* the clock: a card asks, the host answers *)
+      PALCH  = 7;                              (* the palette: a card sends its 16 PALET words, the host loads them *)
+      IGDPAL = 1F0010h;                        (* the card's igd_regs: the 16 PALET words ... *)
+      IGDSTAT = 1F0021h;                       (* ... and PALSTAT: bit 0 = written since the last clear *)
+      PALA = 40h; PALD = 41h; VSTATUS = 42h;   (* the host's video_in: PAL_ADDR, PAL_DATA (R 17..12, G 11..6, B 5..0), bit 16 of VSTATUS = present *)
+      ptrans = ARRAY OF INTEGER                (* the IGD480 driver's nibble code: complemented and bit-reversed *)
+               { 0Fh,07h,0Bh,03h,0Dh,05h,09h,01h,0Eh,06h,0Ah,02h,0Ch,04h,08h,00h };
       TTRIES = 6;                              (* a card's requests (a minute: the host may still be booting) ... *)
       TWAIT  = 10;                             (* ... this many seconds apart *)
       SCLK = 30h;                              (* the soft clock: year month day hour min sec, 36h commit / marker *)
@@ -141,6 +159,13 @@ VAR win  : ADDRESS;                            (* the data window, 7F4000h *)
     tsig : os.signal_rec;                      (* wakes timeproc *)
     tp   : os.process;
     tsynced: BOOLEAN;
+    pmsg : PAL;                                (* a PALCH payload: the 16 PALET words *)
+    pgot : BOOLEAN;                            (* one arrived (the interrupt sets it, palproc takes it) *)
+    psig : os.signal_rec;                      (* wakes palproc *)
+    pp   : os.process;
+    nopal: BOOLEAN;                            (* -p: no PALSTAT poll on this card *)
+    hasvid: BOOLEAN;                           (* the host's video_in is here (VSTATUS bit 16) *)
+    palsent, palfail, palgot: INTEGER;         (* CONTROL 6 *)
     rdy  : os.signal_rec;                      (* one send per queued message *)
     lastseq: ARRAY [0..15] OF INTEGER;         (* duplicate filter, per source *)
     txseq  : ARRAY [0..15] OF INTEGER;         (* next SEQ, per destination *)
@@ -251,6 +276,11 @@ BEGIN
         END;
         out(ACK, 2);
         os.send(tsig)
+      ELSIF field(h,8,8) = PALCH THEN                     (* the palette: handled here *)
+        src := field(h,0,4); lastseq[src] := field(h,24,4);
+        IF n >= 16 THEN low.move(SYSTEM.ADR(pmsg), win, 16); pgot := TRUE END;
+        out(ACK, 2);
+        os.send(psig)
       ELSIF count < NSLOT THEN
         src := field(h,0,4); seq := field(h,24,4);
         IF (lastseq[src] = seq) & bit(h,28) THEN
@@ -472,6 +502,40 @@ BEGIN
   END
 END timeproc;
 
+(* The palette: on a card, poll PALSTAT every tick and send the 16 words when
+   one was written (clear the flag FIRST: a write after that re-arms it, so
+   nothing is lost, at worst a palette is sent twice); on the host, take what
+   the interrupt stored and load the palette RAM, entries 0..15. *)
+PROCEDURE palproc;
+  VAR m: BITSET; got: BOOLEAN; i,c,r,g,b: INTEGER; a: ADDRESS; w: PAL;
+BEGIN
+  LOOP
+    IF (me # 0) & NOT nopal THEN
+      i := os.wait_del(1, psig);                         (* a tick *)
+      a := SYSTEM.ADDRESS(IGDSTAT);
+      IF INTEGER(a^) MOD 2 = 1 THEN
+        a^ := 0;
+        low.move(SYSTEM.ADR(w), SYSTEM.ADDRESS(IGDPAL), 16);
+        IF sendw(0, PALCH, w, 16) THEN INC(palsent) ELSE INC(palfail) END
+      END
+    ELSE
+      os.wait(psig)
+    END;
+    m := di(); got := pgot; pgot := FALSE; IF got THEN w := pmsg END; ei(m);
+    IF got THEN
+      INC(palgot);
+      IF hasvid THEN
+        out(PALA, 0);                                     (* PAL_DATA auto-increments *)
+        FOR i := 0 TO 15 DO
+          c := w[i];
+          r := ptrans[c MOD 16]; g := ptrans[(c DIV 16) MOD 16]; b := ptrans[(c DIV 256) MOD 16];
+          out(PALD, (r*4 + r DIV 4)*1000h + (g*4 + g DIV 4)*40h + (b*4 + b DIV 4))
+        END
+      END
+    END
+  END
+END palproc;
+
 (* ---------------------------------------------------------------- IP: kb0 *)
 
 (* A well-formed IPv4 header of total length l: version 4, IHL >= 5 and
@@ -641,6 +705,15 @@ BEGIN
   r.len := 4
 END condrops;
 
+PROCEDURE palcount(VAR r: req.REQUEST);        (* CONTROL 6: palettes sent, failed, received *)
+  VAR a: ADDRESS;
+BEGIN
+  IF (r.len < 12) OR (r.pos MOD 4 # 0) THEN r.res := err.bad_parm; RETURN END;
+  a := r.buf + r.pos DIV 4;
+  a^ := palsent; a := a + 1; a^ := palfail; a := a + 1; a^ := palgot;
+  r.len := 12
+END palcount;
+
 PROCEDURE out_doio(VAR r: req.REQUEST);
 BEGIN
   r.res := err.ok;
@@ -652,6 +725,7 @@ BEGIN
                 ELSIF r.op DIV 256 = 3 THEN aborts(r)
                 ELSIF r.op DIV 256 = 4 THEN ipcount(r)
                 ELSIF r.op DIV 256 = 5 THEN condrops(r)
+                ELSIF r.op DIV 256 = 6 THEN palcount(r)
                 ELSE  r.res := err.inv_op END
   ELSE        r.res := err.inv_op
   END
@@ -715,6 +789,11 @@ BEGIN
   r.op := req.CONTROL + 5*256; r.buf := SYSTEM.ADR(c); r.pos := 0; r.len := 4;
   bio.doio(f, r);
   IF r.res = err.ok THEN std.print('kbusd: console (kbi1, channel 5) packets dropped %d\n', c[0]) END;
+  r.op := req.CONTROL + 6*256; r.buf := SYSTEM.ADR(c); r.pos := 0; r.len := 12;
+  bio.doio(f, r);
+  IF r.res = err.ok THEN
+    std.print('kbusd: palette (channel 7) -- sent %d (failed %d), received %d\n', c[0], c[1], c[2])
+  END;
   bio.close(f)
 END stat;
 
@@ -744,6 +823,9 @@ BEGIN
   head := 0; tail := 0; count := 0; rxoff := FALSE;
   chead := 0; ctail := 0; ccount := 0; cdrop := 0;
   treq := -1; tgot := -1; tsynced := FALSE;
+  pgot := FALSE; palsent := 0; palfail := 0; palgot := 0;
+  nopal := arg.flag('-','p');
+  hasvid := 16 IN BITSET(inp(VSTATUS));
   txn := 0; txretry := 0; txfail := 0; rxn := 0; rxdup := 0; rxfull := 0;
   FOR i := 0 TO 4 DO why[i] := 0; abt[i] := 0 END;
   hasabt := field(inp(ID),8,8) >= 2;
@@ -753,6 +835,7 @@ BEGIN
   os.ini_signal(rdy, os.break + os.sendup, 0);
   os.ini_signal(crdy, os.break + os.sendup, 0);
   os.ini_signal(tsig, os.sendup, 0);
+  os.ini_signal(psig, os.sendup, 0);
   os.ini_signal(txlock, os.break, 1);
   FOR i := 0 TO 255 DO iprot[i].used := FALSE END;
   FOR i := 0 TO NIPB-1 DO iplen[i] := -1 END;
@@ -770,6 +853,10 @@ BEGIN
   IF os.make_process(tp, timeproc, 512) # err.ok THEN
     std.print('kbusd: no clock service (cannot create its process)\n')
   ELSE os.start(tp)
+  END;
+  IF os.make_process(pp, palproc, 512) # err.ok THEN
+    std.print('kbusd: no palette service (cannot create its process)\n')
+  ELSE os.start(pp)
   END;
 
   (* the IP link kb0: optional -- without the net kernel the devices still work *)

@@ -149,6 +149,22 @@ framebuffer, audio), broadcast (DST 15), multi-packet queues on the cards, the
 anything loaded into a board. (The node IS in `OneChipBook.vhdl` since 2026-09-19, behind
 `WITH_KBUS`, default off; the full host closes timing with it on — see doc/BUS.md §8.)
 
+## The cards' palette (2026-11-24)
+
+Channel 7, inside kbusd like the clock. The IGD480 driver writes its 16
+colours into the card's `igd_regs` (memory 1F0010h..), but the palette RAM
+that colours the card's pixel indexes is in the host's `video_in`. A card's
+kbusd polls PALSTAT (1F0021h, bit 0 = a PALET word was written since the last
+clear) once a tick, clears it FIRST, reads the 16 words and sends them to node
+0; the host's kbusd takes the packet in its interrupt handler, hands it to a
+process that decodes each word's three nibbles through the driver's `ptrans`
+table (complement + bit reverse, its own inverse), widens 4 to 6 bits and
+writes PAL_ADDR 0 then 16 PAL_DATA words (auto-increment). `-p` turns a card's
+poll off (a bitstream without igd_regs would read SDRAM there). CONTROL 6 on
+kbo0 = sent, failed, received; `kbusd stat` prints them. Both kbusd copies
+are one binary, so the host's is live only after its next power cycle
+(rc-started, invisible to ps).
+
 ## Hardware-served channels (2026-11-23)
 
 `kbus_regs` has the generic `HW_CHANS : std_logic_vector(15 downto 0)` (bit i =
