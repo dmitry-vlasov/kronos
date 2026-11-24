@@ -947,8 +947,10 @@ addresses truncate to the new pages by themselves).
    bisection's midpoints truncate like the VM's C), and anonymous array types
    are distinct. ON THE CARD (19:22): `igdfirst` from /usr1/c2 (where
    the new BMG.cod sits first on BIN) ran through — the first IGD480 picture
-   drawn by the 1990 driver, Screen and BMG; the eye now settles the vertical
-   convention.**
+   drawn by the 1990 driver, Screen and BMG. INSTALLED 19:45: `/bin/BMG.cod`
+   on the card is the software BMG (the original kept as
+   `/usr1/kb/BMG.hw.cod`), `igdfirst` from `/` draws through it; the eye now
+   settles the vertical convention.**
 6. The input channel over the bus (keyboard, then MOUSEqq), for interactivity.
 
 ## 13. Decisions log

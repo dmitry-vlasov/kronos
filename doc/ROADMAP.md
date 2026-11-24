@@ -1748,8 +1748,10 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   exact comparison) and C's truncating halves against the Kronos floor DIV
   in the bisection. Kronos facts: BITSET `<<`/`>>` rotate; DIV floors;
   anonymous array types differ. On the card `igdfirst` ran through from /usr1/c2 — bands, frame,
-  diagonal, disc through the 1990 driver + Screen + BMG. Next: the eye on
-  the panel (vertical convention, the +1), then BMG.cod into /bin.
+  diagonal, disc through the 1990 driver + Screen + BMG. 19:45: INSTALLED as
+  the card's `/bin/BMG.cod` (original kept at /usr1/kb/BMG.hw.cod), proven
+  by `igdfirst` from `/`. Next: the eye on the panel (vertical convention,
+  the +1), then the original drawing programs (fed, wnd, PCX) and step 6.
 
 **Brief for the GPU session (step 2, written 2026-10-26 for a fresh
 `/direction 4`).** Read BUS.md §9a (the design: all video made in the 20K,
