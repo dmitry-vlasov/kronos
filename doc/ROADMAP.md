@@ -809,11 +809,23 @@ what it gets) — no second Kronos core is on the bus yet.
   every HOSTBUF variant). The new kbusd runs on both machines (the host after
   a power cycle), the 20K's rc starts TT2KB after gpud.
 
-- 2026-11-24 (later) — **the cards' clock over the bus, and the host's RTC is
-  dead.** Channel 6 inside kbusd: a card asks node 0 at start (3 tries, 10 s
-  apart), the host answers with its clock, the card sets its own (`kbusd: the
-  clock is set from node 0`). Built and pushed to both machines; the host's
-  copy needs a power cycle. While checking `dt`: the host itself showed Jul 19
+- 2026-11-24 (later) — **the cards' clock over the bus, and the host's RTC had
+  lost its time.** Channel 6 inside kbusd: a card asks node 0 at start (6
+  tries, 10 s apart), the host answers with its clock, the card sets its own
+  (`kbusd: the clock is set from node 0`). Built and pushed to both machines;
+  the host's copy went live with the power cycle and answered the card's first
+  request — and the card's `dt` stayed 2017: `XD.doio` re-reads io2 gettime on
+  every disk access and plants it as the OS clock, so a card's clock is slaved
+  to its disk controller's 2017 fallback. Hence the **soft clock** in the 20K's
+  bitstream (`src/soft_clock.vhdl`, I/O 030h-036h, marker 5Ch): six fields
+  and a commit pulse the controller's `rtc_valid` once, its counters run on
+  from the host's time; kbusd writes it after the reply. Bench on the real
+  controller and SD model passes (`tb_soft_clock`, in run_sd_checks.sh).
+  **ON SILICON (SRAM load): the card's `dt` reads `Tue Nov 24 14:15.56 2026`,
+  6 s behind the PC, its prompt `20K 14:15 c !`; the request answered on the
+  first try.** The flash still holds the previous image (text drawer, DMA):
+  `openFPGALoader -b tangnano20k -f --verify impl/pnr/kronos20k.fs` with the
+  console port closed puts the soft clock there. While checking `dt`: the host itself showed Jul 19
   2017 + uptime — io2 gettime's fallback — because the DS3231 had lost its
   time (an illegal date keeps i2c_rtc's `valid` low). `rtcset` from the PC's
   clock restored it; the host's `dt` is right again. The chip only keeps time

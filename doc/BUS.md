@@ -608,8 +608,9 @@ way — its GPU's DMA path into the SDRAM (GPU.md 7). Software channels today:
 `kbi1` is that channel's own receive ring and DROPS when full instead of
 refusing, so an unread terminal never stalls the bus — 2026-11-24, kbus
 README), **6 = the clock** (inside kbusd: a card asks node 0 at start, the
-host answers with its Time.time(), the card sets its clock — a card has no
-RTC), 16.. = tests.
+host answers with its Time.time(), the card sets its OS clock and its
+bitstream's soft clock, the settable time of day behind io2 gettime that
+XD.doio plants on every disk access — a card has no RTC), 16.. = tests.
 
 | channel | served by | |
 |---|---|---|

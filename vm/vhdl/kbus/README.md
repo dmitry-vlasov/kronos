@@ -256,10 +256,22 @@ Proven 2026-11-24 after a cold reload of the 20K: `kterm`, Enter, `sys`, `ls`,
 
 A card has no RTC, so its `dt` says Jul 19 2017 00:00 plus the uptime (io2
 gettime's fallback). Channel **6** inside kbusd: a card's `timeproc` asks node 0
-(payload `0, 0`) up to 3 times, 10 s apart, until a reply `1, time` arrives, and
-sets its clock with `Time.set_time`, printing `kbusd: the clock is set from
-node 0`; the host's kbusd answers every request with its `Time.time()`. The
-cards follow the host, right or wrong — and on 2026-11-24 the host was wrong
+(payload `0, 0`) up to 6 times, 10 s apart, until a reply `1, time` arrives;
+the host's kbusd answers every request with its `Time.time()`. Setting the OS
+clock is not enough: `XD.doio` re-reads io2 gettime on EVERY disk access and
+plants it as the OS clock (that is how the host's RTC reaches the OS), so on a
+card `Time.set_time` lasts until the next disk access. Hence the **soft clock**
+in the 20K's bitstream (`tang_nano_20k/src/soft_clock.vhdl`, I/O 030h-036h,
+036h reads the marker 5Ch): six binary fields and a commit, which pulses the
+disk controller's `rtc_valid` for one clock — the load it is built for — and
+its counters run on from the host's time. kbusd's `setclock` does both and
+prints `kbusd: the clock is set from node 0 (... into the soft clock)`; on a
+card without the block, or on the host (036h reads the rtcset busy flag), it
+sets the OS clock only. Bench: `onechipbook_kronos/sim/tb_soft_clock.vhdl` on
+the real controller and SD model (in `run_sd_checks.sh` there). On silicon
+2026-11-24 (SRAM load): the card's `dt` reads the real date 6 s behind the PC,
+answered on the first request.
+The cards follow the host, right or wrong — and on 2026-11-24 the host was wrong
 too: `dt` said Jul 19 2017 + uptime, io2 gettime's fallback, because the
 DS3231 had LOST its time (its registers no longer decoded to a legal date, so
 i2c_rtc's `valid` stayed low). `rtcset 2026 11 24 13 37 09` (os_util/rtcset.m,

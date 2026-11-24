@@ -33,7 +33,11 @@ MODULE kbusd; (* the interprocessor bus as two Excelsior devices -- 2026-10-25 *
            answers every request with its own Time.time(); the card sets its
            clock with Time.set_time and says so. The host's clock comes from
            its DS3231 through io2 gettime (XD.doio re-reads it on every disk
-           access), so the cards follow the host, right or wrong.
+           access), so the cards follow the host, right or wrong. XD.doio does
+           the same on a card, so set_time alone lasts until the next disk
+           access: a card with the SOFT CLOCK (I/O 30h-36h, 36h reads 5Ch;
+           tang_nano_20k/src/soft_clock.vhdl) gets the six fields written and
+           committed too, and its gettime runs on from the host's time.
 
    Two names because the file system holds a device's lock for the whole of a
    request: a reader waiting on kbi0 must not block a writer on kbo0.
@@ -114,6 +118,7 @@ CONST ID = 0E0h; STAT = 0E1h; CTL = 0E2h; ACK = 0E3h; CHMASK = 0E4h;
       TIMECH = 6;                              (* the clock: a card asks, the host answers *)
       TTRIES = 6;                              (* a card's requests (a minute: the host may still be booting) ... *)
       TWAIT  = 10;                             (* ... this many seconds apart *)
+      SCLK = 30h;                              (* the soft clock: year month day hour min sec, 36h commit / marker *)
       MTU  = 576;                              (* = ip's receive buffers *)
       NIPB = 4;                                (* IP frames between interrupt and input *)
       TRIES = 8;
@@ -427,6 +432,20 @@ BEGIN
   RETURN ok
 END sendw;
 
+PROCEDURE setclock(t: INTEGER);              (* the OS clock, and the hardware's if it is settable *)
+  VAR y,mo,d,h,mi,s: INTEGER;
+BEGIN
+  tim.set_time(t);
+  IF inp(SCLK+6) MOD 256 = 5Ch THEN
+    tim.unpack(t, y,mo,d,h,mi,s);
+    out(SCLK,y); out(SCLK+1,mo); out(SCLK+2,d); out(SCLK+3,h); out(SCLK+4,mi); out(SCLK+5,s);
+    out(SCLK+6,1);
+    std.print('kbusd: the clock is set from node 0 (%d-%02d-%02d %02d:%02d.%02d, into the soft clock)\n', y,mo,d,h,mi,s)
+  ELSE
+    std.print('kbusd: the clock is set from node 0 (the OS clock only: no soft clock here)\n')
+  END
+END setclock;
+
 PROCEDURE timeproc;
   VAR m: BITSET; msg: ARRAY [0..1] OF INTEGER; dst,t,tries,i: INTEGER;
 BEGIN
@@ -446,8 +465,7 @@ BEGIN
       IF NOT sendw(dst, TIMECH, msg, 2) THEN END
     END;
     IF (t >= 0) & NOT tsynced THEN
-      tim.set_time(t); tsynced := TRUE;
-      std.print('kbusd: the clock is set from node 0\n')
+      setclock(t); tsynced := TRUE
     END
   END
 END timeproc;

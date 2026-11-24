@@ -226,6 +226,15 @@ architecture Behaviour of TangNano20K is
     -- (the 9K's invisible-LED lesson)
     signal tx_seen, disk_seen : std_logic := '0';
     signal dsk_rdata : std_logic_vector(31 downto 0);
+    -- the soft clock (src/soft_clock.vhdl): the CPU sets the disk controller's
+    -- time of day, which XD.m plants as the OS clock on every disk access
+    signal sel_sclk, sclk_stb, sclk_valid : std_logic;
+    signal sclk_rdata : std_logic_vector(31 downto 0);
+    signal sclk_year  : integer range 0 to 4095;
+    signal sclk_month : integer range 0 to 15;
+    signal sclk_day   : integer range 0 to 31;
+    signal sclk_hour  : integer range 0 to 31;
+    signal sclk_min, sclk_sec : integer range 0 to 63;
 
     signal dl11_rdata : std_logic_vector(31 downto 0);
     signal dl11_rx_irq, dl11_tx_irq, dl11_tx_idle, dl11_tx_ack : std_logic;
@@ -456,6 +465,7 @@ begin
     sel_iopage <= '1' when cpu_adr(ADDR_BITS-1 downto 12) = "111111111" else '0';
     sel_disk   <= '1' when sel_iopage = '1' and cpu_adr(11 downto 3) = "000000010" else '0';
     sel_dl11   <= '1' when sel_iopage = '1' and cpu_adr(11 downto 2) = "1111101110" else '0';
+    sel_sclk   <= '1' when sel_iopage = '1' and cpu_adr(11 downto 3) = "000000110" else '0';   -- 030h-037h
     sel_legacy <= '1' when sel_iopage = '1' and cpu_adr(11 downto 0) = X"000" else '0';
 
     -- Out of range (>= RAM_TOP, not I/O): reads 0, writes dropped, one-cycle
@@ -498,6 +508,7 @@ begin
     end process;
 
     io_rdata <= dsk_rdata   when sel_disk = '1'   else
+                sclk_rdata  when sel_sclk = '1'   else
                 dl11_rdata  when sel_dl11 = '1'   else
                 gpu_rdata   when sel_gpu = '1'    else
                 X"00000001" when sel_legacy = '1' else
@@ -562,6 +573,13 @@ begin
     -- held in reset until the memory can take the boot DMA
     disk_reset <= '1' when MEMTEST else reset or (not mem_ready);
     disk_stb   <= sel_disk and cpu_cyc and cpu_stb and not io_ack;
+    sclk_stb   <= sel_sclk and cpu_cyc and cpu_stb and not io_ack;
+
+    sclk : entity work.soft_clock
+        port map (clk => clk, reset => reset, stb => sclk_stb, we => cpu_we,
+                  adr => cpu_adr(2 downto 0), dat_i => cpu_dat_o, dat_o => sclk_rdata,
+                  rtc_valid => sclk_valid, rtc_year => sclk_year, rtc_month => sclk_month,
+                  rtc_day => sclk_day, rtc_hour => sclk_hour, rtc_min => sclk_min, rtc_sec => sclk_sec);
     dl11_stb   <= sel_dl11 and cpu_cyc and cpu_stb and not io_ack;
 
     disk : entity work.sd_disk_controller
@@ -580,6 +598,8 @@ begin
             dbg_o => disk_dbg, dbg_st => dd_st, dbg_rst => dd_rst,
             dbg_ops => dd_ops, dbg_fail => dd_fail, dbg_wdn => dd_wdn,
             dbg_rrs => dd_rrs, dbg_lba => dd_lba,
+            rtc_valid => sclk_valid, rtc_year => sclk_year, rtc_month => sclk_month,
+            rtc_day => sclk_day, rtc_hour => sclk_hour, rtc_min => sclk_min, rtc_sec => sclk_sec,
             sd_clk => sd_clk, sd_cs => sd_cs, sd_mosi => sd_mosi, sd_miso => sd_miso);
 
     -- ------------------------------------------------ interprocessor bus

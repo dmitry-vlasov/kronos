@@ -93,6 +93,9 @@ if [ "${1:-}" != quick ]; then
     check "io2 write to unit 1"                  pass tb_sdwrite tb_sdwrite 4000ms -gDISKNO=1
     check "io2 write to a unit that is not there" pass tb_sdwrite tb_sdwrite 4000ms -gDISKNO=2
     check "gettime"                              pass tb_gettime tb_gettime 200ms
+    # the 20K's soft clock: the CPU sets the controller's time of day (2026-11-24)
+    build tb_soft_clock $RDR tb_soft_clock ../src/sd_disk_controller.vhdl sd_model_xd0.vhdl ../../tang_nano_20k/src/soft_clock.vhdl
+    check "soft clock: a card's settable gettime"  pass tb_soft_clock tb_soft_clock 300ms
     check "MBR partition map"                    pass tb_mbr tb_mbr 4000ms
     # tb_io2 prints checksums instead of PASS: compare with xd0.dsk's (July 2026)
     out=$(ghdl -r $STD --workdir=$TMP/tb_io2 tb_io2 --stop-time=4000ms 2>&1 | grep DONE)

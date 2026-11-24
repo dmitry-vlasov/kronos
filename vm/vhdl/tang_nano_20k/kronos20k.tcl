@@ -22,6 +22,7 @@ add_file -type vhdl src/Kronos.vhdl
 
 add_file -type vhdl $OCB/sd_reader.vhdl
 add_file -type vhdl $OCB/sd_disk_controller.vhdl
+add_file -type vhdl src/soft_clock.vhdl
 add_file -type vhdl $OCB/dl11_console.vhdl
 
 set KB ../kbus/rtl
