@@ -76,6 +76,10 @@ differs from it in that one constant.
 
 ## On the card
 
-`/bin/BMG.cod` is the original (a hidden file). `BIN='. /bin /usr/bin'`, so a
-program started from a directory holding this `BMG.cod` loads it first — how
-`igdfirst` drew the first IGD480 picture from /usr1/c2 (2026-11-24 19:22).
+Since 2026-11-24 19:45 `/bin/BMG.cod` on the 20K's card IS this library
+(14,620 bytes, csum 12453, a visible file); the original microcoded one is
+kept as `/usr1/kb/BMG.hw.cod` (and in the world images). Every program that
+imports BMG now draws on the IGD480 planes — `igdfirst` run from `/` was the
+proof. (Before the install, `BIN='. /bin /usr/bin'` let a copy in the current
+directory take precedence: how the first picture was drawn from /usr1/c2 at
+19:22.) To go back: `rm /bin/BMG.cod`, `cp /usr1/kb/BMG.hw.cod /bin/BMG.cod`.
