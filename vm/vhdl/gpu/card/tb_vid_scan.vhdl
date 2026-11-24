@@ -38,6 +38,11 @@ architecture sim of tb_vid_scan is
     signal reg_di, reg_do : std_logic_vector(31 downto 0) := (others => '0');
     signal reg_stb, reg_we : std_logic := '0';
     signal irq, win_open : std_logic;
+    -- the IGD480's memory-mapped registers (igd_regs on the dut's second port)
+    signal ig_adr : std_logic_vector(7 downto 0) := (others => '0');
+    signal ig_di, ig_do : std_logic_vector(31 downto 0) := (others => '0');
+    signal ig_stb, ig_we, ig_vbl, ig_swe, ig_chg : std_logic := '0';
+    signal ig_sdat, ig_sq : std_logic_vector(31 downto 0);
     -- pixels
     signal con_vd : std_logic_vector(7 downto 0) := x"A5";
     signal hs, vs : std_logic;
@@ -49,6 +54,14 @@ architecture sim of tb_vid_scan is
     begin
         wait until rising_edge(clk);
         adr_s <= std_logic_vector(to_unsigned(areg, 6)); d <= std_logic_vector(to_unsigned(v, 32)); st <= '1'; w <= '1';
+        wait until rising_edge(clk);
+        st <= '0'; w <= '0';
+    end procedure;
+    procedure wrm(signal adr_s : out std_logic_vector(7 downto 0); signal d : out std_logic_vector(31 downto 0);
+                  signal st, w : out std_logic; areg : integer; v : integer) is
+    begin
+        wait until rising_edge(clk);
+        adr_s <= std_logic_vector(to_unsigned(areg, 8)); d <= std_logic_vector(to_unsigned(v, 32)); st <= '1'; w <= '1';
         wait until rising_edge(clk);
         st <= '0'; w <= '0';
     end procedure;
@@ -102,14 +115,20 @@ begin
         port map (clk => clk, reset => reset,
                   reg_adr => reg_adr, reg_dat_i => reg_di, reg_dat_o => reg_do, reg_stb => reg_stb, reg_we => reg_we,
                   irq => irq, win_open => win_open,
+                  igd_we => ig_swe, igd_dat => ig_sdat, igd_shift_o => ig_sq, vblank => ig_vbl,
                   ln_req => ln_req, ln_adr => ln_adr, ln_len => ln_len, ln_ack => ln_ack,
                   ln_dat => ln_dat, ln_vld => ln_vld, ln_done => ln_done,
                   pclk => pclk, prst => reset, con_hs => '1', con_vs => '1', con_vd => con_vd,
                   hs => hs, vs => vs, vd => vd);
 
+    igd : entity work.igd_regs
+        port map (clk => clk, reset => reset, adr => ig_adr, dat_i => ig_di, dat_o => ig_do, stb => ig_stb, we => ig_we,
+                  vblank => ig_vbl, shift_q => ig_sq, shift_d => ig_sdat, shift_we => ig_swe, pal_changed => ig_chg);
+
     main : process
         variable hs_p, vs_p : std_logic := '1';
         variable cyc, k, vs_falls, x, y : integer := 0;
+        variable nbad : integer := 0;
         variable bad, good : integer := 0;
         variable sx, sy, img : integer;
         variable ok : boolean;
@@ -260,14 +279,57 @@ begin
         check(reg_do(2) = '0', "no underrun in the IGD480 mode");
         reg_adr <= "001010"; wait for 2 * PERIOD;
         check(reg_do(31 downto 19) = std_logic_vector(to_unsigned(151, 13)), "IGD_SHIFT reads back its row");
-        wr(reg_adr, reg_di, reg_stb, reg_we, 10, 0);
+        -- the driver's path: SHIFT written at memory word 1F0000h, through igd_regs
+        wrm(ig_adr, ig_di, ig_stb, ig_we, 0, 0);
         wait until vs = '1'; wait until rising_edge(pclk) and vs = '0'; wait until rising_edge(pclk) and vs = '0';
-        igd_check(0, 0, "IGD480 at row 0, column 0");
+        igd_check(0, 0, "IGD480 at row 0, column 0 (SHIFT written through igd_regs)");
+        ig_adr <= x"00"; wait for 2 * PERIOD;
+        check(unsigned(ig_do(31 downto 1)) = 0, "SHIFT reads back 0 through igd_regs");
         wr(reg_adr, reg_di, reg_stb, reg_we, 10, 300 * 2 ** 19 + 496 * 2 ** 10);
         wait until vs = '1'; wait until rising_edge(pclk) and vs = '0'; wait until rising_edge(pclk) and vs = '0';
         igd_check(300, 496, "IGD480 at row 300, column 496 (wrapping)");
         reg_adr <= "000110"; wait for 2 * PERIOD;
         check(reg_do(2) = '0', "no underrun while panning");
+        -- igd_regs: SHIFT reads back what the I/O register holds; LOCK; the 16 PALET words and PALSTAT
+        ig_adr <= x"00"; wait for 2 * PERIOD;
+        check(unsigned(ig_do(31 downto 1)) = to_unsigned((300 * 2 ** 19 + 496 * 2 ** 10) / 2, 31), "SHIFT reads back the panned position through igd_regs");
+        wrm(ig_adr, ig_di, ig_stb, ig_we, 16#0F#, 1);
+        ig_adr <= x"0F"; wait for 2 * PERIOD;
+        check(ig_do = x"00000001", "LOCK holds what the driver wrote");
+        wrm(ig_adr, ig_di, ig_stb, ig_we, 16#21#, 0);
+        ig_adr <= x"21"; wait for 2 * PERIOD;
+        check(ig_do(0) = '0' and ig_chg = '0', "PALSTAT clear before the palette");
+        for i in 0 to 15 loop wrm(ig_adr, ig_di, ig_stb, ig_we, 16 + i, i * 16#111# + 5); end loop;
+        nbad := 0;
+        for i in 0 to 15 loop
+            ig_adr <= std_logic_vector(to_unsigned(16 + i, 8)); wait for 2 * PERIOD;
+            if ig_do /= std_logic_vector(to_unsigned(i * 16#111# + 5, 32)) then nbad := nbad + 1; end if;
+        end loop;
+        check(nbad = 0, "the 16 PALET words read back");
+        ig_adr <= x"21"; wait for 2 * PERIOD;
+        check(ig_do(0) = '1' and ig_chg = '1', "PALSTAT: the palette changed");
+        wrm(ig_adr, ig_di, ig_stb, ig_we, 16#21#, 0);
+        ig_adr <= x"21"; wait for 2 * PERIOD;
+        check(ig_do(0) = '0' and ig_chg = '0', "PALSTAT cleared by a write");
+        wrm(ig_adr, ig_di, ig_stb, ig_we, 16#17#, 16#ABC#);
+        ig_adr <= x"21"; wait for 2 * PERIOD;
+        check(ig_do(0) = '1', "PALSTAT set again by one PALET write");
+        ig_adr <= x"05"; wait for 2 * PERIOD;
+        check(ig_do = x"00000000", "an unused word of the block reads 0");
+        -- pause (20h) and SHIFT bit 0 = the WHOLE vertical blanking: set in the sync, still set
+        -- 400 us after the sync ended (29 blank lines = 600 us remain), clear 1 ms after it
+        wait until vs = '1'; wait until rising_edge(pclk) and vs = '0'; wait for 1 us;
+        ig_adr <= x"20"; wait for 2 * PERIOD;
+        check(ig_do(0) = '1', "pause bit 0 set during the vertical sync");
+        ig_adr <= x"00"; wait for 2 * PERIOD;
+        check(ig_do(0) = '1', "SHIFT bit 0 set during the vertical sync");
+        reg_adr <= "001011"; wait for 2 * PERIOD;
+        check(reg_do(0) = '1', "IGD_PAUSE (I/O 0Bh) agrees");
+        wait until vs = '1'; wait for 400 us;
+        ig_adr <= x"20"; wait for 2 * PERIOD;
+        check(ig_do(0) = '1', "pause still set 400 us after the sync ended (the blanking is 38 lines, the sync 6)");
+        wait for 600 us;
+        check(ig_do(0) = '0', "pause clear 1 ms after the sync (visible lines)");
         wr(reg_adr, reg_di, reg_stb, reg_we, 0, 0);
         wait for 20 ms;
         check(vd = x"A5" or vd = x"00", "mode 0 after the IGD480");

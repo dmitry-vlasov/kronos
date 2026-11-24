@@ -1694,6 +1694,20 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   report broke when its header grew under the running shell; the bitstream
   itself was fine). Next: step 3, `igd_regs` at 1F0000h.
 
+- 2026-11-24 (17:40) — **IGD480 step 3 DONE: the driver's registers at
+  1F0000h** (`gpu/card/igd_regs.vhdl`, GPU.md 14): SHIFT, LOCK, the 16 PALET
+  words and pause as the 1990 driver reads and writes them, decoded by the
+  top ahead of the SDRAM and independent of GPU_WIN; a SHIFT write lands in
+  vid_scan's own IGD_SHIFT through a second write port; "in vertical
+  blanking" is the whole 38-line blanking (the driver's window for its
+  palette writes), which vid_scan now exports; our own PALSTAT (1F0021h) =
+  "a palette word was written", for step 4's daemon. Proof: `tb_vid_scan`
+  31/31, boot sim, clean build (Fmax 53.3 MHz), silicon from an SRAM load
+  (`gputest igd/pal/vbl`: SHIFT through memory = the I/O register, palette
+  round trip, PALSTAT, the driver's own init wait returns, blanking measured
+  37 lines of 806; `gpush stream` 10/10 meanwhile). **Not in the flash** (it
+  holds step 2). Next: step 4, the palette to the host over channel 7.
+
 **Brief for the GPU session (step 2, written 2026-10-26 for a fresh
 `/direction 4`).** Read BUS.md §9a (the design: all video made in the 20K,
 returned as 1024x768@60 8-bit palette indexes over the slot into the

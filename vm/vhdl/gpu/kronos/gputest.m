@@ -43,6 +43,8 @@ CONST VMODE = 100h; FBBASE = 101h; FBNEXT = 102h; STRIDE = 103h; SRCW = 104h;
       BLTDST = 110h; BLTSRC = 111h; BLTW = 112h; BLTH = 113h; BLTDS = 114h; BLTSS = 115h;
       BLTCOL = 116h; BLTOP = 117h; TXTCHAR = 118h;
       PLBASE = 109h; IGDSHIFT = 10Ah; IGDPAUSE = 10Bh; PLANES = 1F8000h;
+      IGDM = 1F0000h;                                      (* the driver's registers: memory words
+                                                              SHIFT +0, LOCK +0Fh, PALET +10h.., pause +20h, PALSTAT +21h *)
       bFILL = 0; bCOPY = 1; bTRANS = 2;
       DOOM0 = 1B8000h; DOOM1 = 1BC000h; FULL = 1C0000h;
       RED = 0E0h; YELLOW = 0FCh; GREEN = 1Ch; CYAN = 1Fh; BLUE = 03h;
@@ -345,7 +347,7 @@ END check;
    (x DIV 32 + y DIV 32) MOD 16 over the 512x512 planes, a one-pixel frame of index 15
    round the 480x360 window at (row, col); then VMODE 2 *)
 PROCEDURE igd;
-  VAR p, r, w, b, idx, row, col, c0, c1: INTEGER; pl: POINTER TO WORDS; v: BITSET;
+  VAR p, r, w, b, idx, row, col, c0, c1: INTEGER; pl, rg: POINTER TO WORDS; v: BITSET;
 BEGIN
   IF NOT arg.number("row",row) THEN row := 151 END;
   IF NOT arg.number("col",col) THEN col := 16 END;
@@ -366,10 +368,42 @@ BEGIN
       END
     END
   END;
-  out(PLBASE, PLANES); out(IGDSHIFT, row*80000h + col*400h); out(VMODE, 2);
-  std.print('igd: planes at %$6h, window at row %d column %d; PLANE_BASE %$6h, IGD_SHIFT %$8h, pause %d\n',
-            PLANES, row, col, inp(PLBASE), inp(IGDSHIFT), inp(IGDPAUSE))
+  rg := sys.ADDRESS(IGDM);
+  out(PLBASE, PLANES); rg^[0] := row*80000h + col*400h; out(VMODE, 2);   (* SHIFT the driver's way *)
+  std.print('igd: planes at %$6h, window at row %d column %d; PLANE_BASE %$6h, SHIFT (1F0000h) %$8h = I/O IGD_SHIFT %$8h, pause %d, LOCK %$8h\n',
+            PLANES, row, col, inp(PLBASE), rg^[0], inp(IGDSHIFT), rg^[20h], rg^[0Fh])
 END igd;
+
+(* the driver's register block at 1F0000h: PALET written and read back, PALSTAT set and cleared *)
+PROCEDURE pal;
+  VAR rg: POINTER TO WORDS; i, bad: INTEGER;
+BEGIN
+  rg := sys.ADDRESS(IGDM);
+  rg^[21h] := 0;
+  std.print('pal: PALSTAT %d after a clear; ', rg^[21h]);
+  FOR i := 0 TO 15 DO rg^[10h+i] := i*111h + 5 END;
+  bad := 0;
+  FOR i := 0 TO 15 DO IF rg^[10h+i] # i*111h + 5 THEN INC(bad) END END;
+  std.print('16 PALET words written, %d read back wrong, PALSTAT %d; ', bad, rg^[21h]);
+  rg^[21h] := 0; rg^[0Fh] := 1;
+  std.print('%d after the clear; LOCK written 1 reads %d; word +5 reads %d\n', rg^[21h], rg^[0Fh], rg^[5])
+END pal;
+
+(* the vertical blanking as the driver sees it: the duty of pause bit 0, then its own init wait *)
+PROCEDURE vbl;
+  VAR rg: POINTER TO WORDS; i, n, m: INTEGER;
+BEGIN
+  rg := sys.ADDRESS(IGDM);
+  n := 0;
+  FOR i := 1 TO 100000 DO IF ODD(rg^[20h]) THEN INC(n) END END;
+  std.print('vbl: pause bit set in %d of 100000 reads (the blanking is 38 of 806 lines, 4.7 percent); ', n);
+  REPEAT UNTIL NOT ODD(rg^[0]); REPEAT UNTIL ODD(rg^[0]);      (* the driver's init *)
+  n := 0; REPEAT INC(n) UNTIL NOT ODD(rg^[0]);                  (* the rest of this blanking *)
+  m := 0; REPEAT INC(m) UNTIL ODD(rg^[0]);                      (* the visible lines, 768 *)
+  n := 0; REPEAT INC(n) UNTIL NOT ODD(rg^[0]);                  (* one whole blanking, 38 lines *)
+  std.print("the driver's 0-then-1 wait on SHIFT returned; then %d reads visible, %d reads blanking: %d lines of blanking per 806\n",
+            m, n, (806*n) DIV (m+n))
+END vbl;
 
 VAR n, k: INTEGER;
 
@@ -380,7 +414,7 @@ BEGIN
   glyphA[5] := 0C6h; glyphA[6] := 0C6h; glyphA[7] := 0FEh; glyphA[8] := 0C6h; glyphA[9] := 0C6h;
   glyphA[10] := 0C6h; glyphA[11] := 0C6h; glyphA[12] := 00h; glyphA[13] := 00h;
   IF arg.flag('-','-') OR word("help") OR (HIGH(arg.words) < 0) THEN
-    std.print('gputest regs | doom [k=0|1] | full | flip [n=100] | fill [n=10] | blt | bfill [n=10] | bscroll [n=30] | glyph | check | igd [row= col=] | text\n');
+    std.print('gputest regs | doom [k=0|1] | full | flip [n=100] | fill [n=10] | blt | bfill [n=10] | bscroll [n=30] | glyph | check | igd [row= col=] | pal | vbl | text\n');
     HALT
   END;
   IF word("regs") THEN regs; HALT END;
@@ -418,6 +452,10 @@ BEGIN
     check
   ELSIF word("igd") THEN
     igd
+  ELSIF word("pal") THEN
+    pal
+  ELSIF word("vbl") THEN
+    vbl
   ELSE
     std.print('gputest: what? try "gputest help"\n')
   END;

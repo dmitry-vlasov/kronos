@@ -40,6 +40,11 @@
 --                 first plane row shown, 18..10 the first column; read: the written
 --                 value with bit 0 = in vertical blanking (the driver polls that) (r/w)
 --   0Bh IGD_PAUSE  read: bit 0 = in vertical blanking (the driver's `pause` word) (r)
+-- "In vertical blanking" for the IGD480 registers is the WHOLE blanking, raster
+-- lines 768..805 (38 lines, 786 us), the window the driver has for its palette
+-- and SHIFT writes; STATUS bit 0 stays the sync pulse. The driver's own registers
+-- live at memory 1F0000h.. in igd_regs, which writes IGD_SHIFT through the second
+-- port (igd_we/igd_dat) and reads it and the blanking back (igd_shift_o, vblank).
 --
 -- Mode 2, the IGD480 (GPU.md 14): four 512x512 bit planes, 16 words a line, the
 -- visible 480x360 window at (row, col) of SHIFT with wrap-around, shown doubled
@@ -68,6 +73,12 @@ entity vid_scan is
         reg_we    : in  std_logic;
         irq       : out std_logic;                       -- one clk pulse per frame when enabled
         win_open  : out std_logic;
+        -- the IGD480's memory-mapped registers (igd_regs): a second way to write
+        -- IGD_SHIFT, its value for read-back, and the vertical blanking flag
+        igd_we    : in  std_logic := '0';
+        igd_dat   : in  std_logic_vector(31 downto 0) := (others => '0');
+        igd_shift_o : out std_logic_vector(31 downto 0);
+        vblank    : out std_logic;                       -- in vertical blanking (lines 768..805), clk domain
         -- the SDRAM's line port
         ln_req    : out std_logic;
         ln_adr    : out std_logic_vector(ADDR_BITS-1 downto 0);
@@ -173,6 +184,8 @@ architecture rtl of vid_scan is
     signal vis_1, vis_2, hs_1, vs_1, hs_2, vs_2, hs_3, vs_3 : std_logic := '0';   -- three stages: address, RAM, byte mux
     signal fb_vd    : std_logic_vector(7 downto 0) := (others => '0');
     signal vs_sync  : std_logic_vector(1 downto 0) := (others => '1');   -- the output vsync, in the clk domain
+    signal vbl_p    : std_logic := '0';                                   -- in vertical blanking, pclk domain
+    signal vbl_sync : std_logic_vector(1 downto 0) := (others => '0');   -- ... in the clk domain
 begin
     -- ================================================================ registers
     process (clk)
@@ -181,6 +194,7 @@ begin
             irq <= '0'; lb_we <= '0';
             req_s <= req_s(1 downto 0) & req_tog;
             vs_sync <= vs_sync(0) & vs_3;
+            vbl_sync <= vbl_sync(0) & vbl_p;
             vs_s  <= vs_s(1 downto 0) & frame_tog;
             und_s <= und_s(1 downto 0) & und_tog;
             if reset = '1' then
@@ -212,6 +226,7 @@ begin
                         when others => null;
                     end case;
                 end if;
+                if igd_we = '1' then igd_shift <= igd_dat; end if;   -- the driver's SHIFT, through igd_regs
                 -- ---------------------------------------------- the fetcher
                 case fstate is
                     when F_IDLE =>
@@ -282,9 +297,11 @@ begin
                  x"0000000" & "000" & irq_en                     when reg_adr = "000111" else
                  x"0000000" & "000" & win_en                     when reg_adr = "001000" else
                  std_logic_vector(resize(plane_base, 32))        when reg_adr = "001001" else
-                 igd_shift(31 downto 1) & (not vs_sync(1))       when reg_adr = "001010" else
-                 x"0000000" & "000" & (not vs_sync(1))           when reg_adr = "001011" else
+                 igd_shift(31 downto 1) & vbl_sync(1)            when reg_adr = "001010" else
+                 x"0000000" & "000" & vbl_sync(1)                when reg_adr = "001011" else
                  (others => '0');
+    igd_shift_o <= igd_shift;
+    vblank      <= vbl_sync(1);
 
     -- ================================================================ the line buffer
     lb : entity work.kbus_dpram
@@ -403,6 +420,7 @@ begin
                 bit_1 <= pos(4 downto 0);
                 if fx >= H_SYN_S and fx < H_SYN_E then hs_1 <= '0'; else hs_1 <= '1'; end if;
                 if vy >= V_SYN_S and vy < V_SYN_E then vs_1 <= '0'; else vs_1 <= '1'; end if;
+                if vy >= V_VIS_E then vbl_p <= '1'; else vbl_p <= '0'; end if;   -- the whole blanking
                 -- stage 2: the word is out; pick the byte
                 bsel_2 <= bsel_1; vis_2 <= vis_1; hs_2 <= hs_1; vs_2 <= vs_1; bit_2 <= bit_1; igd_on_2 <= igd_on;
                 hs_3 <= hs_2; vs_3 <= vs_2;                      -- level with fb_vd below

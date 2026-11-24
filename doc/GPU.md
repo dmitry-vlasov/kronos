@@ -150,7 +150,7 @@ it where the microcode's truncation of the OS's 32-bit addresses puts them
 | 1B0000h-1B7FFFh | spare GPU region (fonts, cursors) | 128 KB |
 | 1B8000h-1BBFFFh, 1BC000h-1BFFFFh | DOOM frames 0 and 1 | 16,000 words each, 384 spare |
 | 1C0000h-1EFFFFh | the 1024x768 framebuffer | 196,608 words |
-| 1F0000h-1F00FFh | IGD480 registers (SHIFT 1F0000h, LOCK 1F000Fh, PALET 1F0010h.., pause 1F0020h) | step 3: decoded by the GPU |
+| 1F0000h-1F00FFh | IGD480 registers (SHIFT 1F0000h, LOCK 1F000Fh, PALET 1F0010h.., pause 1F0020h, ours PALSTAT 1F0021h) | `igd_regs`, since step 3 (2026-11-24); registers, not SDRAM |
 | 1F8000h-1FFFFFh | IGD480 planes, 4 x 8K words | SDRAM, inside the GPU's memory since step 2 |
 | 3F4000h-3F4FFFh | the bus node's window | 1F4000h until step 2 |
 | 3FF000h-3FFFFFh | the Kronos I/O page | 1FF000h until step 2 |
@@ -808,10 +808,18 @@ into one half of the line buffer, offsets 0/16/32/48 — a row is shown twice, s
 pixel twice. The host's palette entries 0..15 then colour it; the console
 keeps using 00h/FFh, unaffected.
 
-**Registers on the card** (`igd_regs`, a new block): the memory range
-1F0000h-1F00FFh is decoded to CPU-side registers, not the SDRAM, independent of
-`GPU_WIN` (the driver READS SHIFT and pause). SHIFT and pause bit 0 both report
-the scanout's vertical blanking. PALET holds 16 words and a "changed" flag.
+**Registers on the card** (`igd_regs`, `gpu/card/igd_regs.vhdl`, step 3): the
+memory range 1F0000h-1F00FFh is decoded by the top to CPU-side registers, not
+the SDRAM, ahead of the GPU-memory decode and independent of `GPU_WIN` (the
+driver READS SHIFT and pause). A SHIFT write goes to vid_scan's `IGD_SHIFT`
+through a second write port (so the I/O register 0Ah and the driver's word are
+one register); SHIFT reads back that register with bit 0 = in vertical
+blanking, pause (1F0020h) bit 0 the same. "In vertical blanking" is the WHOLE
+blanking, raster lines 768..805 (38 lines, 786 us — the driver's window for
+its palette and SHIFT writes), not the 6-line sync pulse; `STATUS` bit 0 stays
+the sync. LOCK (1F000Fh) is a scratch word. PALET holds 16 words; any write
+sets a "changed" flag that our own word **1F0021h `PALSTAT`** reports in bit 0
+and any write to it clears — the palette daemon's poll. Unused words read 0.
 
 **The palette path**: the host owns the palette RAM (section 9). A card-side
 daemon (in kbusd, as the clock: channel 7) watches the changed flag and sends
@@ -868,6 +876,18 @@ addresses truncate to the new pages by themselves).
    bfill` 11.2 ms, the host's `gpush status` and `gpush stream` (10 frames,
    0 failed, 0 dropped, 10 ms a frame) work. Not yet in the flash.
 3. `igd_regs` (SHIFT, LOCK, PALET, pause) at 1F0000h; `gputest` pans.
+   **DONE 2026-11-24 (17:40):** the block as described under *Registers on
+   the card*, plus vid_scan's second write port and whole-blanking flag;
+   `tb_vid_scan` 31 checks (a frame panned through the memory-mapped SHIFT,
+   the palette round trip, PALSTAT, the blanking flag set in the sync, still
+   set 400 us after it, clear in the visible lines); boot sim as before;
+   build clean (cpu_clk Fmax 53.3 MHz, logic 60 %). ON SILICON from an SRAM
+   load: `gputest igd` writes SHIFT at 1F0000h and the I/O register reads
+   the same value, the picture is up; `gputest pal` 16 words back, PALSTAT
+   1 then 0, LOCK 1, an unused word 0; `gputest vbl`: the driver's 0-then-1
+   wait returns, 972 consecutive reads of blanking against ~20000 of
+   visible lines = 37 lines per 806; the host's `gpush stream` 10/10
+   meanwhile. Not in the flash.
 4. The palette path over channel 7.
 5. The original software: `/ipr/IGD480` already runs in the card's boot
    profile (it halts today: nothing answers at 1F0000h); then BMG, `pm`, the

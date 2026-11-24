@@ -209,6 +209,11 @@ architecture Behaviour of TangNano20K is
     constant KBUS_HW : std_logic_vector(15 downto 0) := hw_mask(WITH_VIDEO);
     signal con_hs, con_vs : std_logic;
     signal con_vd : std_logic_vector(7 downto 0);
+    -- the IGD480's registers at memory 1F0000h-1F00FFh (igd_regs, GPU.md 14)
+    signal sel_igd, igd_stb : std_logic;
+    signal igd_ack : std_logic := '0';
+    signal igd_rdata, igd_sdat, igd_sq : std_logic_vector(31 downto 0);
+    signal igd_vbl, igd_swe : std_logic;
 
     signal sel_iopage, sel_disk, sel_dl11, sel_legacy, sel_oor : std_logic;
     signal cpu_stb_mem : std_logic;
@@ -351,10 +356,16 @@ begin
             port map (clk => clk, reset => reset,
                       reg_adr => cpu_adr(5 downto 0), reg_dat_i => cpu_dat_o, reg_dat_o => scan_rdata,
                       reg_stb => scan_stb, reg_we => cpu_we, irq => gpu_irq, win_open => gpu_win,
+                      igd_we => igd_swe, igd_dat => igd_sdat, igd_shift_o => igd_sq, vblank => igd_vbl,
                       ln_req => s_ln_req, ln_adr => s_ln_adr, ln_len => s_ln_len, ln_ack => s_ln_ack,
                       ln_dat => ln_dat, ln_vld => s_ln_vld, ln_done => s_ln_done,
                       pclk => vclk, prst => vrst_s(3), con_hs => con_hs, con_vs => con_vs, con_vd => con_vd,
                       hs => vid_hs, vs => vid_vs, vd => vid_vd);
+        -- the IGD480's registers at memory 1F0000h.. (its 1990 driver's view, GPU.md 14)
+        igd : entity work.igd_regs
+            port map (clk => clk, reset => reset,
+                      adr => cpu_adr(7 downto 0), dat_i => cpu_dat_o, dat_o => igd_rdata, stb => igd_stb, we => cpu_we,
+                      vblank => igd_vbl, shift_q => igd_sq, shift_d => igd_sdat, shift_we => igd_swe, pal_changed => open);
         pa_en <= '0';
         -- the node's DMA path: bus channels 2 and 4 straight into the GPU's memory
         sel_dma   <= '1' when cpu_adr(5 downto 2) = "0011" else '0';     -- 0Ch-0Fh of the block
@@ -403,7 +414,7 @@ begin
     end generate;
     g_no_video : if not WITH_VIDEO generate
         vid_pclk <= '0'; vid_hs <= '1'; vid_vs <= '1'; vid_vd <= (others => '0'); pa_en <= '0';
-        gpu_rdata <= (others => '0'); gpu_irq <= '0'; gpu_win <= '0';
+        gpu_rdata <= (others => '0'); gpu_irq <= '0'; gpu_win <= '0'; igd_rdata <= (others => '0');
         ln_req <= '0'; ln_adr <= (others => '0'); ln_len <= (others => '0');
         wr_req <= '0'; wr_vld <= '0'; wr_adr <= (others => '0'); wr_len <= (others => '0'); wr_dat <= (others => '0');
         wr_msk <= "1111";
@@ -492,9 +503,9 @@ begin
     in_gpumem  <= '1' when cpu_adr >= RAM_TOP and cpu_adr < GPU_TOP else '0';
     gpu_mem_ok <= in_gpumem and (cpu_we or gpu_win);
     sel_oor <= '1' when cpu_cyc = '1' and cpu_stb = '1' and sel_iopage = '0'
-                        and sel_kwin = '0' and cpu_adr >= RAM_TOP and gpu_mem_ok = '0' else '0';
+                        and sel_kwin = '0' and sel_igd = '0' and cpu_adr >= RAM_TOP and gpu_mem_ok = '0' else '0';
     cpu_stb_mem <= cpu_cyc and cpu_stb and not sel_iopage and not sel_oor
-                   and not sel_kwin;
+                   and not sel_kwin and not sel_igd;
 
     -- Interprocessor bus, decoded as on the host: 16 registers at I/O words
     -- 0E0h.., and a 4K-word window where every address is the payload register
@@ -509,14 +520,20 @@ begin
     sel_gpu <= '1' when WITH_VIDEO and sel_iopage = '1' and cpu_adr(11 downto 6) = "000100" else '0';
     gpu_stb <= sel_gpu and cpu_cyc and cpu_stb and not io_ack;
 
+    -- the IGD480's registers (GPU.md 14): the memory words 1F0000h-1F00FFh are
+    -- registers, not SDRAM, whatever GPU_WIN says -- the 1990 driver reads them
+    sel_igd <= '1' when WITH_VIDEO and cpu_adr(ADDR_BITS-1 downto 8) = conv_std_logic_vector(16#1F00#, ADDR_BITS-8) else '0';
+    igd_stb <= sel_igd and cpu_cyc and cpu_stb and not igd_ack;
+
     process (clk)
     begin
         if rising_edge(clk) then
             if reset = '1' then
-                io_ack <= '0'; oor_ack <= '0';
+                io_ack <= '0'; oor_ack <= '0'; igd_ack <= '0';
             else
                 io_ack  <= sel_iopage and not sel_kreg and cpu_cyc and cpu_stb and not io_ack;
                 oor_ack <= sel_oor    and cpu_cyc and cpu_stb and not oor_ack;
+                igd_ack <= sel_igd    and cpu_cyc and cpu_stb and not igd_ack;
             end if;
         end if;
     end process;
@@ -531,10 +548,12 @@ begin
     cpu_dat_i <= (others => '0') when sel_oor = '1'    else
                  kbus_rdata      when sel_kbus = '1'   else
                  io_rdata        when sel_iopage = '1' else
+                 igd_rdata       when sel_igd = '1'    else
                  mem_dat_o;
     cpu_ack   <= oor_ack  when sel_oor = '1'    else
                  kbus_ack when sel_kbus = '1'   else
                  io_ack   when sel_iopage = '1' else
+                 igd_ack  when sel_igd = '1'    else
                  (mem_ack and not granted_dma);
     cpu_err   <= '0';
 

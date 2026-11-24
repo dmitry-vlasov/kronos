@@ -54,7 +54,7 @@ $G -a $STD  $W $K/kbus_pkg.vhdl $K/kbus_arbiter.vhdl $K/kbus_engine.vhdl $K/kbus
                  $K/kbus_dpram.vhdl $K/kbus_regs.vhdl $K/kbus_node.vhdl $K/kbus_alive.vhdl \
                  $K/kbus_exerciser.vhdl $K/kbus_bench_report.vhdl $K/kbus_bench_top.vhdl
 GPU=../../gpu/card
-$G -a $STD  $W $GPU/font_rom.vhdl $GPU/vga_console.vhdl $GPU/con_rx.vhdl $GPU/vid_console.vhdl $GPU/vid_scan.vhdl $GPU/gpu_dma.vhdl $GPU/gpu_blt.vhdl $GPU/gpu_arb.vhdl
+$G -a $STD  $W $GPU/font_rom.vhdl $GPU/vga_console.vhdl $GPU/con_rx.vhdl $GPU/vid_console.vhdl $GPU/vid_scan.vhdl $GPU/igd_regs.vhdl $GPU/gpu_dma.vhdl $GPU/gpu_blt.vhdl $GPU/gpu_arb.vhdl
 $G -a $STD  $W ../src/disk_report.vhdl ../src/mem_bist.vhdl ../src/soft_clock.vhdl ../src/TangNano20K.vhdl tb_kronos20k.vhdl
 case $G in
     ghdl|ghdl-mcode) $G -e $STD $W tb_kronos20k; RUN="$G -r $STD $W tb_kronos20k" ;;
