@@ -1671,8 +1671,14 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   IGD_SHIFT / IGD_PAUSE (09h-0Bh), four plane RAMs, four 16-word bursts a
   row; `tb_vid_scan` pixel-exact on three panned frames (wrapping both
   ways); the bitstream meets timing; **on silicon from an SRAM load `gputest
-  igd` runs the mode with no underrun** (the flash still holds the soft-clock
-  image; the picture's look is for the user's eye).
+  igd` runs the mode with no underrun**; the eye confirmed the geometry
+  (centred 960x720 window, blocks, index-15 frame); the colours are the host
+  palette's RGB332 indices 0-15 (no red: black to dark greens and blues) as
+  expected until step 4. **IN THE MODULE'S FLASH since 16:38 the same day,
+  cold start proven** (the write restarted the module: login, clock right,
+  rc daemons up, `gpush status` answers; backup
+  `~/dev/kronos-backups/2026-11-24-igd480-step1/`). Next: step 2,
+  `ADDR_BITS` 22.
 
 **Brief for the GPU session (step 2, written 2026-10-26 for a fresh
 `/direction 4`).** Read BUS.md §9a (the design: all video made in the 20K,

@@ -835,8 +835,16 @@ RAM_TOP as before).
    50.3 MHz against 30.9). ON SILICON the same afternoon (SRAM load): `gputest
    igd` reports VMODE 2, IGD_SHIFT 04B84000h, no underrun, frames running — the
    panel shows the 960x720 window in the host palette's first 16 RGB332
-   shades (dark) with the index-15 frame; the picture's geometry awaits the
-   eye, the colours wait for step 4.**
+   shades (dark) with the index-15 frame. **The eye confirmed the geometry
+   the same afternoon** (the centred 960x720 window, the blocks, the frame);
+   the colours were black to dark greens and blues, which is right: RGB332
+   indices 0-15 have no red bit (two bits of green, two of blue) — the IGD480
+   colours come with step 4. **IN THE MODULE'S FLASH since 2026-11-24 (16:38,
+   verified; backup `~/dev/kronos-backups/2026-11-24-igd480-step1/`). The
+   write itself restarted the module this time (it had not the day before),
+   which made the cold start the proof: the card booted from the new image to
+   login with the right clock (channel 6), rc started kbusd/gpud/TT2KB,
+   `gputest regs` and the host's `gpush status` answer.**
 2. `ADDR_BITS` 22, planes at their real address, boot sim and silicon.
 3. `igd_regs` (SHIFT, LOCK, PALET, pause) at 1F0000h; `gputest` pans.
 4. The palette path over channel 7.
