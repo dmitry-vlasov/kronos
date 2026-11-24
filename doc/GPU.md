@@ -904,8 +904,36 @@ addresses truncate to the new pages by themselves).
    console bridge died during the work and came back with the power cycle;
    the card itself was fine throughout, reached through the bus terminal.)
 5. The original software: `/ipr/IGD480` already runs in the card's boot
-   profile (it halts today: nothing answers at 1F0000h); then BMG, `pm`, the
+   profile (it halted while nothing answered at 1F0000h); then BMG, the
    first picture; the vertical convention settled.
+   **STARTED 2026-11-24 (18:33) — the driver works, the drawing library does
+   not.** `gpu/kronos/igdfirst.m` (Screen + BMG, the original API) attaches
+   to `$SCR` = `/dev/scr0`: the 1990 driver's init runs (its SHIFT wait
+   returns), the screen it describes is the original (type 49h, 480x360, 4
+   bpp, steps 16/1, RGB range 4) and so is the bitmap (512x512, 16 words a
+   line, BASE 1F8000h, layers 1F8000h/1FA000h/1FC000h/1FE000h, mask 0Fh);
+   `set_palette` through the driver's `set_rgb` reached the host (6 palettes
+   sent and received). Then `BMG.rect` died with TRAP 7 (unimplemented
+   instruction): BMG's inner loops are the Kronos 2.6 GRAPHICS MICROCODE —
+   `bmg` (F9h; sub-ops inrect, dvl, bblt, dch, clip, line, circ, arc, ftri,
+   fcirc), `bblt` (EEh), `bmv` (97h), `bbu`/`bbp` (ECh/EDh) — which the FPGA
+   core's microcode (`5.0/cpu/Kronos.mkas`) does not have at all. The VM
+   (`vm/int/src/VM.cpp`: BMG, gbblt, bitBlt, BBU, BBP) implements every one
+   of them: the golden model. Three ways on: (a) the opcodes in microcode
+   (weeks: line/circle/arc/triangle steppers in 40-bit words); (b) a
+   SOFTWARE BMG — a new `BMG.m` behind the unchanged `BMG.d`/`BMG.sym` (an
+   implementation compiled against the existing .sym keeps the key, so every
+   client stays binary-compatible), the CODE wrappers replaced by Modula-2
+   ports of the VM's C++, proven in the VM against the microcoded original
+   plane for plane; (c) emulating the opcodes in the kernel's trap-7 handler.
+   Recommendation: (b). Also settled by reading BMG: bitmap row = `H-1-y`
+   (y = 0 is plane row 511 and grows UPWARD), so SHIFT row 151 at ldcy 0
+   shows rows 151..510 = y 360..1 and y = 0 falls off the bottom — the
+   original hardware most likely displayed rows SHIFT+1..SHIFT+360; the
+   first drawn picture will confirm, and the fix is `+1` in vid_scan's row
+   address.
+   `pm` in earlier notes was a misreading (it is the Project Manager); the
+   drawing programs are `users/leo/graph/testgraphics0.m`, fed, wnd, PCX.
 6. The input channel over the bus (keyboard, then MOUSEqq), for interactivity.
 
 ## 13. Decisions log

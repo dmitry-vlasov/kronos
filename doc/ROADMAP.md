@@ -1719,8 +1719,22 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   bridge (the "20K's FRIEND", interface 1) can die mid-session in both
   directions while the card runs on — a USB device reset does not revive
   it, a power cycle does; the bus terminal (`kterm`) is the way in
-  meanwhile. Next: step 5, the original software (`/ipr/IGD480`, BMG, `pm`)
+  meanwhile. Next: step 5, the original software (`/ipr/IGD480`, BMG)
   for the first picture and the vertical convention.
+
+- 2026-11-24 (18:35) — **IGD480 step 5 STARTED: the 1990 driver runs
+  unmodified on the card, BMG needs the graphics microcode.** `igdfirst`
+  (Screen + BMG) attached to `/dev/scr0`: the driver's init ran, the screen
+  and bitmap it describes are the originals (480x360, 4 planes at
+  1F8000h..1FE000h), its palette writes reached the host (6/6). `BMG.rect`
+  then trapped (TRAP 7, unimplemented instruction): BMG's inner loops are the
+  Kronos 2.6 graphics opcodes (`bmg` F9h and its ten sub-ops, `bblt`, `bmv`,
+  `bbu`, `bbp`), absent from the FPGA core's microcode, present in the VM
+  (VM.cpp) as a golden model. DECISION PENDING: microcode (weeks) / a
+  software BMG behind the unchanged BMG.sym (days, recommended) / trap-7
+  emulation. Reading BMG also settled the vertical convention on paper: y = 0
+  is plane row 511 (`H-1-y`), so the original hardware showed rows
+  SHIFT+1..SHIFT+360 — a `+1` in vid_scan once the first picture confirms.
 
 **Brief for the GPU session (step 2, written 2026-10-26 for a fresh
 `/direction 4`).** Read BUS.md §9a (the design: all video made in the 20K,
