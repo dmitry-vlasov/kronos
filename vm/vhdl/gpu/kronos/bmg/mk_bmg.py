@@ -181,6 +181,12 @@ BEGIN
   END
 END _vline;
 
+PROCEDURE half(v: INTEGER): INTEGER;
+(* v/2 rounded towards zero, as the VM's C does -- the Kronos DIV would floor *)
+BEGIN
+  IF v<0 THEN RETURN -((-v) DIV 2) ELSE RETURN v DIV 2 END
+END half;
+
 PROCEDURE bisect(VAR x0,y0,x1,y1: INTEGER; w,h: INTEGER): BOOLEAN;
 (* the microcode's clip of a line to 0..w-1 x 0..h-1 by bisection; FALSE = nothing left *)
   VAR x2,y2,xc,yc,xx,yy: INTEGER;
@@ -189,7 +195,7 @@ BEGIN
   IF in_rect(x1,y1,w,h) THEN x2:=x1; y2:=y1 END;
   IF NOT in_rect(x2,y2,w,h) THEN
     LOOP
-      x2:=(x2+x1) DIV 2;  y2:=(y2+y1) DIV 2;
+      x2:=half(x2+x1);  y2:=half(y2+y1);
       IF in_rect(x2,y2,w,h) THEN EXIT END;
       IF (x0=x2) & (y0=y2) OR (x1=x2) & (y1=y2) THEN RETURN FALSE END;
       IF ((x2<0)=(x0<0)) OR ((y2<0)=(y0<0)) THEN x0:=x2; y0:=y2 ELSE x1:=x2; y1:=y2 END
@@ -198,7 +204,7 @@ BEGIN
   IF NOT in_rect(x0,y0,w,h) THEN
     xx:=x2;  yy:=y2;
     LOOP
-      xc:=(x0+xx) DIV 2;  yc:=(y0+yy) DIV 2;
+      xc:=half(x0+xx);  yc:=half(y0+yy);
       IF (xc=x0) & (yc=y0) OR (xc=xx) & (yc=yy) THEN EXIT END;
       IF in_rect(xc,yc,w,h) THEN xx:=xc; yy:=yc ELSE x0:=xc; y0:=yc END
     END;
@@ -207,7 +213,7 @@ BEGIN
   IF NOT in_rect(x1,y1,w,h) THEN
     xx:=x2;  yy:=y2;
     LOOP
-      xc:=(x1+xx) DIV 2;  yc:=(y1+yy) DIV 2;
+      xc:=half(x1+xx);  yc:=half(y1+yy);
       IF (xc=x1) & (yc=y1) OR (xc=xx) & (yc=yy) THEN EXIT END;
       IF in_rect(xc,yc,w,h) THEN xx:=xc; yy:=yc ELSE x1:=xc; y1:=yc END
     END;

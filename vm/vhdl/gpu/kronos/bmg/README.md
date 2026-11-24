@@ -36,11 +36,14 @@ existing .sym keeps it).
 | `_circ`, `_circf`, `_trif` | bmg 6, 9, 8 | the VM's steppers, verbatim |
 | `_arc` | bmg 7 | gone: the VM never had it either; `arc` always takes BMG's own dot-by-dot path |
 
-Two Kronos facts the port ran into: `<<` and `>>` of a BITSET are ROTATES
+Three Kronos facts the port ran into: `<<` and `>>` of a BITSET are ROTATES
 (rol/ror) — the original masks after every shift and clears bit 0 before a
-`>>1`, and so does this code (`shl`/`shr` helpers); and two anonymous
-`ARRAY [0..15] OF INTEGER` types are distinct, so buffers that get assigned
-need a named type.
+`>>1`, and so does this code (`shl`/`shr` helpers); `DIV` FLOORS (-7 DIV 2 =
+-4, the microcode's shift-subtract division as the VM implements it) while
+the VM's C++ clip halves with truncation towards zero, so the bisection's
+midpoints use a `half()` that truncates, or clipped lines land a pixel off;
+and two anonymous `ARRAY [0..15] OF INTEGER` types are distinct, so buffers
+that get assigned need a named type.
 
 ## The proof: `bmgtest.m` in the VM
 
