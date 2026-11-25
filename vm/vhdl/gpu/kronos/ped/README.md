@@ -78,12 +78,21 @@ model to open). The screen is the panel; the keyboard is the card's console,
 i.e. the serial line /dev/ttyUSB2 on the PC — open it with a terminal program
 and watch the panel:
 
-    picocom -b 57600 /dev/ttyUSB2        # Ctrl-A Ctrl-X leaves
+    picocom --noreset -b 57600 /dev/ttyUSB2    # Ctrl-A Ctrl-X leaves; --noreset: see below
     20K % cd /usr1/ped
     20K % /usr1/c2/igdfirst              # puts the panel into the IGD480 mode (ped does not)
     20K % ped                            # Ctrl-C ends it; /usr1/c2/gputest text brings the console back
 
 While a terminal program holds /dev/ttyUSB2 nothing else may use that port.
+
+**The 20K's USB-serial bridge dies when the modem lines drop** (2026-11-24/25,
+four times: twice after `openFPGALoader -r`, twice right after a plain picocom
+session ended — picocom lowers DTR/RTS on exit). The card runs on, both
+directions of the console are silent, raising the lines again, a line break and
+a USB device reset do not revive it, only a power cycle does. Hence
+`picocom --noreset` (the port's lines are left as they are on exit), the SRAM
+loader `load20k.sh` (port held open) instead of `-r`, and the bus terminal
+`kterm` as the way in meanwhile.
 
 ## Driving it without a mouse (2026-11-25)
 
