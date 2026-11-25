@@ -1,0 +1,6 @@
+IMPLEMENTATION MODULE Image; (* 2026-11-25 *)
+IMPORT SYSTEM;
+IMPORT str: Strings;
+PROCEDURE image0(VAR s: ARRAY OF CHAR; fmt: ARRAY OF CHAR; SEQ args: SYSTEM.WORD);
+BEGIN str.print(s,fmt,args) END image0;
+END Image.

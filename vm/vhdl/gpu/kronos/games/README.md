@@ -46,3 +46,28 @@ there:
     xonix      # 8/2/4/6 (or arrows where they arrive as key codes), 5 stops, +/- speed
     lr         # Lode Runner: arrows or 8/2/4/6; + / - pick the level after a game
     chess
+
+## The 1987-88 generation: udav (2026-11-25)
+
+cave, udav, r2 and robot (Dima, 1988) were written for the Kronos system
+before Excelsior, on libraries that are lost: the old StdIO (streams),
+Terminal and Keyboard, and Clock, Image, Edit, Args. `old88/` rebuilds what
+the games call, from their call sites: `oStdIO`, `oTerminal`, `oKeyboard`
+(new names, because today's StdIO, Terminal and Keyboard have other
+interfaces), `Clock`, `Image`, `Edit`, `Args` (free names, so the games' imports
+stay). `udav.m` here is the game pointed at them (plus one cast-as-lvalue the
+compiler refuses); `old88/build_old88.sh` builds the set against ../out's
+LabtamVDU.sym.
+
+**Only udav can come back as it was.** Its data survives in
+`users/leo/games` (`.udav.pict`, levels `.udav.0`-`.5` and `.9`, `.udav.best`;
+`misc/games` has the same files with the picture truncated to `.udav.pic`).
+cave's picture and level files and robot's/r2's (`.robot.pict`, `.robot.N`)
+exist nowhere, so those three would need new levels drawn.
+
+udav ("boa"): steer the snake's head (arrows; 5 = no move), eat every frog
+`@`, then the gate `=` opens and the head must reach it. Each keypress is one
+step, the score is the number of steps, fewer is better. Stones `O` can be
+pushed if there is room behind them; `x` is poison. Space restarts the level,
+`+`/`-` change it; `udav N` starts at level N. Arrows work from the
+OneChipBook's keyboard (kterm); the serial console only gives 5/space/+/-.
