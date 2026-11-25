@@ -375,7 +375,8 @@ BEGIN
 END BBP;'''
     return s.replace(old, new)
 
-out = sys.argv[1]; os.makedirs(out, exist_ok=True)
-open(os.path.join(out, 'VG.m'), 'w', encoding='latin-1').write(gen_vg())
-open(os.path.join(out, 'Menu.m'), 'w', encoding='latin-1').write(gen_menu())
-print('wrote', out + '/VG.m', out + '/Menu.m')
+if __name__ == '__main__':          # importable: ../games/mk_videogames.py reuses HELPERS, STEPPERS1
+    out = sys.argv[1]; os.makedirs(out, exist_ok=True)
+    open(os.path.join(out, 'VG.m'), 'w', encoding='latin-1').write(gen_vg())
+    open(os.path.join(out, 'Menu.m'), 'w', encoding='latin-1').write(gen_menu())
+    print('wrote', out + '/VG.m', out + '/Menu.m')

@@ -267,9 +267,10 @@ BEGIN
   time:=tim.sys_time(tim.tick);
   LOOP
     busy_read(ch);
-    IF    ch='7' THEN left
-    ELSIF ch='8' THEN rol
-    ELSIF ch='9' THEN right
+    IF    (ch='7') OR (ch=203c) THEN left          (* 203c/202c/200c/201c: the arrow keys, 2026-11-25 *)
+    ELSIF (ch='8') OR (ch=200c) THEN rol
+    ELSIF (ch='9') OR (ch=202c) THEN right
+    ELSIF ch=201c THEN drop
     ELSIF ch=' ' THEN drop
     ELSIF ch='p' THEN REPEAT read(ch1) UNTIL ch1='p';
       time:=tim.sys_time(tim.tick);

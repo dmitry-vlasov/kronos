@@ -1,8 +1,10 @@
 IMPLEMENTATION MODULE LabtamVDU; (* 2026-11-25: the Labtam VDU of the 1988 Kronos games on the
    20K's FRAMEBUFFER. The original kept two 800x300 bit planes in the Labtam terminal's
    shared memory and asked its 8086 to transfer rectangles. Here the two planes are RAM
-   arrays behind the same `layer` pointers, and `block` converts the rectangle into the
-   card's 1024x768 8-bit framebuffer (VMODE 1, FB 1C0000h), centred, pixel value = bit of
+   arrays behind the same `layer` pointers, and `block` converts the rectangle into an
+   800x300 8-bit framebuffer (VMODE 1 at 1C0000h, stride 200 words) that the scanout's
+   scaler STRETCHES to the full 1024x768 panel: the original 4:3 monitor's proportions,
+   whose pixels were 2.56 times taller than wide (2026-11-25). Pixel value = bit of
    layer 0 + 2 * bit of layer 1, four colours set through the IGD480 palette registers
    (black, white, red, yellow -> the host's palette entries 0..3). Nothing else changes:
    the games draw into the planes and call block, as they always did. Leo's interface. *)
@@ -12,7 +14,7 @@ IMPORT  tsk: tskEnv;
 
 CONST VMODE = 100h; FBBASE = 101h; STRIDE = 103h; SRCW = 104h; SRCH = 105h;
       FULL  = 1C0000h;                       (* the 1024x768 framebuffer *)
-      LX = 112;  TY = 234;                   (* 800x300 centred: (1024-800)/2, (768-300)/2 *)
+      FSTRIDE = 200;                         (* 800 pixels = 200 words a line *)
       PALET = 1F0010h;                       (* the IGD480's 16 palette words (igd_regs) *)
       W = 800;  H = 300;  WPL = 25;
 
@@ -36,7 +38,7 @@ BEGIN
   IF (w<=0) OR (h<=0) THEN RETURN END;
   g0:=x DIV 4;  g1:=(x+w-1) DIV 4;           (* 4-pixel groups = framebuffer words *)
   FOR r:=y TO y+h-1 DO
-    row:=(TY+r)*256 + LX DIV 4;
+    row:=r*FSTRIDE;
     FOR g:=g0 TO g1 DO
       k:=(g MOD 8)*4;
       w0:=lay0[r][g DIV 8];  w1:=lay1[r][g DIV 8];
@@ -63,8 +65,8 @@ PROCEDURE runVDU;
 BEGIN
   IF runned THEN RETURN END;
   fb:=sys.ADDRESS(FULL);
-  FOR i:=0 TO HIGH(fb^) DO fb^[i]:={} END;
-  out(FBBASE,FULL); out(STRIDE,256); out(SRCW,1024); out(SRCH,768);
+  FOR i:=0 TO H*FSTRIDE-1 DO fb^[i]:={} END;
+  out(FBBASE,FULL); out(STRIDE,FSTRIDE); out(SRCW,W); out(SRCH,H);   (* the scaler does the rest *)
   palette;
   out(VMODE,1);
   runned:=TRUE;

@@ -9,26 +9,39 @@ shipped to an 8086-based graphics terminal, reached only through the small
 rectangle, `auto` for a periodic refresh).
 
 `LabtamVDU.m` here is that module for the card's framebuffer: the two planes
-are RAM arrays behind the same pointers, `block` converts the rectangle into
-the 1024x768 8-bit framebuffer (VMODE 1 at 1C0000h), centred, pixel value =
-bit of layer 0 + 2 x bit of layer 1, through a 256-entry nibble table; the
-four colours (black, white, red, yellow) go to the host's palette entries 0..3
-through the IGD480 palette registers. `stopVDU` (and the task's end) puts the
-panel back to the text console.
+are RAM arrays behind the same pointers, and `block` converts the rectangle
+into an 800x300 8-bit framebuffer (VMODE 1 at 1C0000h, stride 200 words) that
+the scanout's scaler stretches to the whole 1024x768 panel. That restores the
+original proportions: the Labtam showed 800x300 on a 4:3 monitor, so its
+pixels were 2.56 times taller than wide, and a 20x10 tetris block was square.
+(The first version copied 1:1, centred, and the blocks came out flat.) Pixel
+value = bit of layer 0 + 2 x bit of layer 1; the four colours (black, white,
+red, yellow) go to the host's palette entries 0..3 through the IGD480 palette
+registers. `stopVDU` (and the task's end) puts the panel back to the console.
 
-Two drifts of this world patched on the way: the games' own `Random`
-(next/reset; the system has another module of that name) is compiled with
-them, and `Keyboard.busy_read` is gone, so `tetris.m` carries a two-line
-`busy_read` on `Keyboard.ready`. tetris's `bbp` opcode wrapper is Modula-2 (no
-such opcode on the FPGA), as in ped's Menu.
+`videoGames` (Leo 1988, the sprite and drawing layer of xonix, lr and chess)
+calls the graphics microcode like ped's VG; `mk_videogames.py` replaces those
+CODE procedures with the same Modula-2 (it imports ../ped/mk_vg.py's helpers).
 
-    ./build_games.sh out          # Random, LabtamVDU, tetris -> out/
+Drifts of this world patched on the way: the games' own `Random` (next/reset;
+the system has another module of that name) is compiled with them;
+`Keyboard.busy_read` is gone (tetris carries a two-line one on
+`Keyboard.ready`) and `Keyboard.pressed` is now `ready` (xonix, lr); lr's
+`buf.ADR` on a STRING is refused by this mx (word 0 of the descriptor
+instead). tetris's `bbp` wrapper is Modula-2, and it takes the arrow keys
+besides 7/8/9 (down = drop).
 
-On the card: /usr1/games holds the .cod files, `FONT10.fnt` (the tree's
-`fnt/font10.fnt`: 10x12, 12300 bytes) and `tetris.best`. Run from there:
+    ./build_games.sh out          # the whole set -> out/, ~3 minutes in the VM
+
+(lr sometimes comes back empty from the VM's write-back race; rebuild it alone
+against the set: `EXTRA="$(ls out/*.sym)" build_kronos.sh out/lr1 lr.m`.)
+
+On the card everything lives in /usr1/games: the .cod files, `FONT10.fnt` (the
+tree's `fnt/font10.fnt`, 10x12), `tetris.best`, `lr.bmf` and `lr.dat`. Run from
+there:
 
     cd /usr1/games
-    tetris            # 7 left, 9 right, 8 rotate, space drop, p pause, Enter after game over
-
-Next: `videoGames` (the sprite layer of xonix, lr and chess) needs the same
-treatment as ped's VG — its CODE procedures are the graphics microcode.
+    tetris     # arrows or 7/9 left/right, 8 or up rotate, space or down drop, p pause
+    xonix      # arrows; 5 stops
+    lr         # Lode Runner: arrows or 8/2/4/6
+    chess
