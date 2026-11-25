@@ -53,7 +53,10 @@ PROCEDURE control(no: INTEGER; VAR r: req.REQUEST): INTEGER;
 BEGIN
   CASE no OF
   |def._info   : IF r.len<1 THEN RETURN err.bad_parm END;      (* CPD counts the arguments in WORDS *)
-                 a:=r.buf; pps:=a; pps^:=sys.ADR(state)
+                 (* the first argument WORD is the address of the caller's pointer: write
+                    through it, as MOUSEqq does (adr:=x[0]). Writing into the argument array
+                    itself left CPD.state garbage -> bCAD's cpd.state^ trapped, 2026-11-25 *)
+                 args:=r.buf; a:=sys.ADDRESS(args^[0]); pps:=a; pps^:=sys.ADR(state)
   |def._reset  :
   |def._restore:
   |_inject     : IF r.len<3 THEN RETURN err.bad_parm END;

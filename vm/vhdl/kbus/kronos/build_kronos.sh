@@ -1,5 +1,6 @@
 #!/bin/bash
 # Compile Kronos Modula-2 programs with mx in the emulator, against the board's world,
+# REFS=1 also exports each module's .ref (mx creates it HIDDEN, 'hw') so `hi` can map a trap to a line.
 # EXTRA="a.sym b.sym" stages existing .sym files without compiling them (an implementation
 # compiled against an existing .sym keeps its version key); TMO=seconds bounds the whole run
 # (default 400; ~60 modules need 3600); OUTDIR/compile.log keeps the compiler's messages.
@@ -38,6 +39,7 @@ rc=0
 for f in "$@"; do
   case "$f" in *.d) n=$(basename "${f%.d}"); ext=sym;; *) n=$(basename "${f%.m}"); ext=cod;; esac
   python3 $X export "$W/stage.dsk" "/u/$n.$ext" "$out" >/dev/null 2>&1 || true
+  [ -n "${REFS:-}" ] && [ "$ext" = cod ] && { python3 $X export "$W/stage.dsk" "/u/$n.ref" "$out" >/dev/null 2>&1 || true; }   # REFS=1: the (hidden) .ref too, for `hi`
   if [ -s "$out/$n.$ext" ]; then
     python3 -c "b=open('$out/$n.$ext','rb').read(); print('built  $n.$ext', len(b), 'bytes, csum', sum(b)%65521)"
   else
