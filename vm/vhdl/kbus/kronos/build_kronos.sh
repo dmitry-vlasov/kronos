@@ -1,5 +1,8 @@
 #!/bin/bash
 # Compile Kronos Modula-2 programs with mx in the emulator, against the board's world,
+# EXTRA="a.sym b.sym" stages existing .sym files without compiling them (an implementation
+# compiled against an existing .sym keeps its version key); TMO=seconds bounds the whole run
+# (default 400; ~60 modules need 3600); OUTDIR/compile.log keeps the compiler's messages.
 # and export the .cod files -- checked, so an empty or missing one can never be pushed.
 #   vm/vhdl/kbus/kronos/build_kronos.sh OUTDIR file.m [file.d file.m ...]   (a .d before its .m)
 # Needs the world images in ~/dev/kronos-migration/world (copied, never written).
@@ -12,7 +15,8 @@ out=${1:?outdir}; shift
 cd "$(dirname "$0")/../../../.."                      # repo root
 W=$(mktemp -d); M=${WORLD:-$HOME/dev/kronos-migration/world}
 mkdir -p "$W/stage/u" "$W/vm" "$out"
-cp "$@" "$W/stage/u/"; cp -p "$M/xd0.dsk" "$M/xd1.dsk" "$W/vm/"
+cp "$@" "$W/stage/u/"; for x in ${EXTRA:-}; do cp "$x" "$W/stage/u/"; done   # EXTRA: staged, not compiled (existing .sym files)
+cp -p "$M/xd0.dsk" "$M/xd1.dsk" "$W/vm/"
 X=vm/vhdl/onechipbook_kronos/mkxd.py
 python3 $X create "$W/stage.dsk" --size-mb 8 --label stage >/dev/null
 python3 $X import "$W/stage.dsk" "$W/stage" >/dev/null
@@ -25,9 +29,10 @@ for f in "$@"; do
     *)   cmds="$cmds;{ SYM='. /sym /usr/sym /sys' mxOUT=*=. } mx $(basename "${f%.m}")";;
   esac
 done
-cmds="$cmds;delay 10;ls -l /usr1/u;delay 5"
+cmds="$cmds;delay 20;ls -l /usr1/u;delay 10"      # the write-back race: a .cod reported compiled was empty with 10/5
 KUSER=sys YES=1 KRONOS_YEAR=real XD0="$W/vm/xd0.dsk" XD1="$W/vm/xd1.dsk" XD2="$W/stage.dsk" \
-  WAIT=180 LOG="$W/compile.log" CMDS="$cmds" timeout 400 python3 vm/int/tools/vmdrive.py >/dev/null 2>&1 || true
+  WAIT=${WAIT:-180} LOG="$W/compile.log" CMDS="$cmds" timeout ${TMO:-400} python3 vm/int/tools/vmdrive.py >/dev/null 2>&1 || true
+cp "$W/compile.log" "$out/compile.log" 2>/dev/null || true     # the compiler's messages survive the cleanup
 sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$W/compile.log" | grep -a -E 'lines [0-9]+|errors|  [0-9]+: ' || true
 rc=0
 for f in "$@"; do

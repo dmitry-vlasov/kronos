@@ -66,3 +66,4 @@ vm/pcc-host/**/*.i
 /esp_slip_router/
 # vm/uart/sercmd.py writes its last capture into the current directory.
 sercmd_last.bin
+vm/vhdl/gpu/kronos/ped/out/

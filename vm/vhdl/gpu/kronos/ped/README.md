@@ -50,6 +50,27 @@ end ped the same way until ModelPbl is ported (`os.suspend`?). And the
 `#BREAK` that a probe prints is the task's own exit code, not pedMouse's
 waiting processes: a normal end prints nothing.
 
+## The second microcode layer: VG and Menu (2026-11-25)
+
+With busmouse fixed, ped started and sat in its event loop with a black panel:
+nothing drawn yet, because the cursor starts off and the menu draws on the first
+event. The drawing would have trapped: ped's own graphics layer VG does not
+use BMG — it calls the Kronos 2.6 graphics microcode directly (`bitmove` = bmg
+2, `in_rect` = bmg 0 with the raw inclusive test, `dch` = bmg 3, `ddt`/`dvl` =
+bmg 1, `crc`/`ARC`/`crf`/`trf` = bmg 6/7/9/8, `clp`/`dln` = bmg 4/5, plus the
+`bbp`/`bbu` bit-field opcodes), and Menu uses `bbp` too. `mk_vg.py` derives
+`gen/VG.m` and `gen/Menu.m` with those CODE procedures replaced by Modula-2,
+the same way and with the same helpers as `../bmg/mk_bmg.py`; `build_ped.sh`
+compiles them in place of the originals. VG's records (BMD: w,h,wpl,base,…;
+the font: w,h,base) are what the microcode expected, so the ports are direct.
+The arc stepper has no VM model; it is BMG.m's own dot-by-dot arc loop as one
+step. Every other CODE in ped is standard Kronos instructions.
+
+The output directory `out/` (git-ignored) holds the consistent .cod/.sym set;
+the symbol files MUST be kept with the binaries on the card, because a module
+rebuilt alone must be compiled against them (`build_kronos.sh EXTRA=…`), or the
+version keys disagree and the loader refuses it.
+
 ## Run
 
 Everything lives in /usr1/ped on the card (the .cod files and `mbus.mdl`, a
@@ -59,6 +80,7 @@ and watch the panel:
 
     picocom -b 57600 /dev/ttyUSB2        # Ctrl-A Ctrl-X leaves
     20K % cd /usr1/ped
-    20K % ped
+    20K % /usr1/c2/igdfirst              # puts the panel into the IGD480 mode (ped does not)
+    20K % ped                            # Ctrl-C ends it; /usr1/c2/gputest text brings the console back
 
 While a terminal program holds /dev/ttyUSB2 nothing else may use that port.

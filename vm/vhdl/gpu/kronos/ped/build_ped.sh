@@ -9,10 +9,11 @@ out=${1:?outdir}
 H=$(cd "$(dirname "$0")" && pwd); R=$H/../../../../..
 P=$R/excelsior/src/users/eugene/ped
 D="VF VG SCRtty ModelPbl Model ModelFS ModelIO ModelMisc Windows Menu pedEditor cdsHeap cdsImp cdsSeq Points Chain DWS Layout pedVG pedChipType pedChips pedEdit pedMacro pedMouse pedScreen pedTools pedTopology"
-M="Chain DWS Layout Menu pedChipType pedChips pedEdit Model ModelFS ModelIO ModelMisc pedEditor pedMacro pedScreen ModelPbl Points SCRtty VF pedTools pedTopology pedVG VG Windows cdsHeap cdsImp cdsSeq ped"
+M="Chain DWS Layout pedChipType pedChips pedEdit Model ModelFS ModelIO ModelMisc pedEditor pedMacro pedScreen ModelPbl Points SCRtty VF pedTools pedTopology pedVG Windows cdsHeap cdsImp cdsSeq ped"
 files=""
 for n in $D; do files="$files $P/$n.d"; done
 for n in $M; do files="$files $P/$n.m"; done
-files="$files $H/pedMouse.m"
+python3 $H/mk_vg.py $H/gen >/dev/null                 # VG.m and Menu.m without the graphics microcode
+files="$files $H/pedMouse.m $H/gen/VG.m $H/gen/Menu.m"
 B=${BUILD:-$R/vm/vhdl/kbus/kronos/build_kronos.sh}
-$B "$out" $files
+TMO=${TMO:-3600} WAIT=${WAIT:-300} $B "$out" $files
