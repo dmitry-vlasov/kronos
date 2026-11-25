@@ -1,4 +1,4 @@
-MODULE xonix; (* 2026-11-25: key.pressed -> key.ready (renamed in this world) *) (* Dima 10-Apr-88. (c) KRONOS *)
+MODULE xonix; (* 2026-11-25: key.pressed -> key.ready (renamed in this world); 8/2/4/6 *) (* Dima 10-Apr-88. (c) KRONOS *)
 
 IMPORT  vdu: videoGames;
 IMPORT  sys: SYSTEM;
@@ -244,10 +244,10 @@ PROCEDURE play(): INTEGER;
     IF key.ready()=0 THEN RETURN END;
     key.read(ch);
     CASE ch OF
-     |UP : me.movv:=dw; me.movh:=00
-     |DW : me.movv:=up; me.movh:=00
-     |LE : me.movv:=00; me.movh:=le
-     |RI : me.movv:=00; me.movh:=ri
+     |UP,'8': me.movv:=dw; me.movh:=00          (* 8/2/4/6: the keypad, 2026-11-25 -- *)
+     |DW,'2': me.movv:=up; me.movh:=00          (* the serial console's arrows do not *)
+     |LE,'4': me.movv:=00; me.movh:=le          (* arrive as key.up etc. *)
+     |RI,'6': me.movv:=00; me.movh:=ri
      |ST : me.movv:=00; me.movh:=00
      |'+': IF level<9 THEN INC(level); showlevel(level) END
      |'-': IF level>0 THEN DEC(level); showlevel(level) END

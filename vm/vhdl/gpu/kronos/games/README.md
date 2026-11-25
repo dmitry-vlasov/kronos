@@ -42,6 +42,6 @@ there:
 
     cd /usr1/games
     tetris     # arrows or 7/9 left/right, 8 or up rotate, space or down drop, p pause
-    xonix      # arrows; 5 stops
+    xonix      # 8/2/4/6 (or arrows where they arrive as key codes), 5 stops, +/- speed
     lr         # Lode Runner: arrows or 8/2/4/6
     chess
