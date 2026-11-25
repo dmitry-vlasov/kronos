@@ -28,6 +28,14 @@ for a, b in pairs:
 for a in vals[:10]:
     CASES.append(([0x9D], [f2i(a)], f2i(abs(r32(a))), 'FABS %r' % a))
     CASES.append(([0x9E], [f2i(a)], f2i(-r32(a)) if a != 0 else f2i(-0.0), 'FNEG %r' % a))
+CMP = []   # FCMP: (a, b) -> lt then gt, two result words
+for a, b in ((2500.12, 16000.0), (2500.12, -16000.0), (-16000.0, 2500.12), (1940.38, 1940.38),
+             (0.0, -16000.0), (0.0, 16000.0), (-1.5, -2.5), (-2.5, -1.5), (0.0, -0.0), (1e-3, 0.0),
+             (-3.0e7, 3.0e7), (16000.0, 16000.01)):
+    CMP.append((a, b))
+for a in (2500.12, 1940.38, 0.0, -16000.0, 16000.0, 1e-3, -0.01):
+    CASES.append(([0x99], [f2i(a), f2i(0.01)], f2i(r32(r32(a) - r32(0.01))), 'FSUB %r 0.01' % a))
+    CASES.append(([0x98], [f2i(a), f2i(0.01)], f2i(r32(r32(a) + r32(0.01))), 'FADD %r 0.01' % a))
 RES = 0x800
 code = []
 def liw(v): code.extend([0x12] + list((v & M32).to_bytes(4, 'little')))
@@ -35,6 +43,14 @@ for k, (ops, args, exp, name) in enumerate(CASES):
     liw(RES + k)
     for v in args: liw(v)
     code.extend(ops + [0x70])
+for a, b in CMP:
+    k = len(CASES)
+    liw(f2i(a)); liw(f2i(b)); code.append(0x9C)
+    liw(RES + k); code.extend([0xF0, 0x70])          # lt (top): SWAP, STW
+    liw(RES + k + 1); code.extend([0xF0, 0x70])      # gt
+    ra, rb = r32(a), r32(b)
+    CASES.append(([], [], int(ra < rb), 'FCMP-LT %r %r' % (a, b)))
+    CASES.append(([], [], int(ra > rb), 'FCMP-GT %r %r' % (a, b)))
 code.extend([0x00, 0x83, 0x87, 0x00, 0x00, 0x00, 0x00])
 while len(code) % 4: code.append(0)
 F = 64; P = 16; G = 32

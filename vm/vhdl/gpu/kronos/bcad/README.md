@@ -17,3 +17,10 @@ workstation's 2D drafting system: the editor `bcad` and the vector-font editor `
 The mouse: bCAD is mouse-driven (pmCrs follows CPD only). The KEYBOARD MOUSE MODE in TT2KB
 (F5 in kterm) feeds busmouse: arrows move, F1 left click, F2 left down/up, F3 right click,
 F4 step 1/4/16/64.
+
+**tt.bdf and junk z (2026-11-25):** the sample drawing's vertices carry a junk third word
+(702, FFFFFFFFh = NaN) -- a 2D-era file. The VM's IEEE floats carry the NaN silently; the FPGA
+traps 42h "real overflow" in bcBase.extr (found with `hi` + .ref maps, `REFS=1` in
+build_kronos.sh). `mk_bcfile.py` makes the reader turn any word that is not a valid REAL into
+0.0; build_bcad.sh compiles that copy. Debugging on the card: push the module's .ref next to
+it, run the program from kterm, then `hi` there (HISTORY is per shell).

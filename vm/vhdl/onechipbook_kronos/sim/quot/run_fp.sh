@@ -34,7 +34,7 @@ for k, e, name in exp:
     k = int(k); e = int(e); g = got.get(k)
     if g != e:
         bad += 1
-        isf = not name.startswith('TRUNC')
+        isf = not name.startswith(('TRUNC','FCMP'))
         print('  %-28s got %-12s want %-12s' % (name, ('%g' % f(g)) if (isf and g is not None) else g, ('%g' % f(e)) if isf else e))
 print('%d/%d right' % (len(exp) - bad, len(exp)))
 PY

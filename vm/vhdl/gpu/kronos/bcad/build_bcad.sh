@@ -9,7 +9,8 @@ P=$R/excelsior/src/users/bCad
 D="bcDef bcObj bcMath bcPM bcText bcBase bcDraft bcDim bcSet bcTool bcFile"
 files=""
 for n in $D; do files="$files $P/$n.d"; done
-for n in $D; do files="$files $P/$n.m"; done
+python3 $H/mk_bcfile.py $H/gen >/dev/null          # bcFile.m that turns junk REALs (a 2D file's z) into 0.0
+for n in $D; do if [ -f $H/gen/$n.m ] && [ $n = bcFile ]; then files="$files $H/gen/$n.m"; else files="$files $P/$n.m"; fi; done
 files="$files $P/bcad.m $P/pf.m"
 B=${BUILD:-$R/vm/vhdl/kbus/kronos/build_kronos.sh}
 TMO=${TMO:-3600} WAIT=${WAIT:-300} $B "$out" $files
