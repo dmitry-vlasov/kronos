@@ -1,12 +1,15 @@
 MODULE busmouse; (* 2026-11-24: the card's mouse device "mou0", so that CPD attaches and the
-                    programs that need a mouse (ped, the window library) can start. TODAY IT
-                    REPORTS NO EVENTS -- READ waits for ever, READY says 0, WAIT times out --
-                    the hardware mouse is on the host; GPU.md 14 step 6 feeds this driver
-                    over the bus. The protocol is MOUSEqq's (sys/drvvm/MOUSEqq.m):
-                    READ len=-1 -> {x,y: INTEGER; st: BITSET}, CONTROL _info/_reset/_restore
+                    programs that need a mouse (ped, bCAD, the pm window library) can run.
+                    The protocol is MOUSEqq's (sys/drvvm/MOUSEqq.m): READ len=-1 ->
+                    {x,y: INTEGER; st: BITSET} relative moves (dy > 0 = up), READY = the
+                    number of queued events, WAIT len = ms, CONTROL _info/_reset/_restore
                     (CPD's bioctl passes r.len = the number of argument WORDS: a byte-count
                     check here rejected _info, the attach failed, and ped died of the HALT
                     in its mouse process -- shown by the shell as #BREAK, 2026-11-24).
+                    2026-11-25: the events come from the KEYBOARD MOUSE MODE of TT2KB (the
+                    kterm terminal driver, F5 toggles it): CONTROL _inject = 10h with three
+                    argument words {dx, dy, keys} queues one event; GPU.md 14 step 6 (the
+                    host's mouse over the bus) would feed the same request.
                     Install: busmouse  then  mknode /dev/mou0 mou0 *)
 
 IMPORT  sys: SYSTEM;
@@ -15,24 +18,66 @@ IMPORT  fs : osFiles;
 IMPORT  def: defCPD;
 IMPORT  err: defErrors;
 IMPORT  req: defRequest;
+IMPORT  cod: defCodes;
 IMPORT  env: tskEnv;
 IMPORT  std: Terminal;
 
-VAR rdy  : os.signal_rec;                    (* an event: nobody sends it yet *)
+CONST _inject = 10h;
+      QN = 256;
+
+VAR rdy  : os.signal_rec;                    (* one send per queued event *)
     state: def.STATE;
+    qdx,qdy: ARRAY [0..QN-1] OF INTEGER;
+    qst    : ARRAY [0..QN-1] OF BITSET;
+    beg,end: INTEGER;
+
+PROCEDURE di(): BITSET; CODE cod.getm cod.copt cod.li3 cod.bic cod.setm END di;
+PROCEDURE ei(m: BITSET); CODE cod.setm END ei;
+
+PROCEDURE inject(dx,dy: INTEGER; st: BITSET);
+  VAR m: BITSET; i: INTEGER;
+BEGIN
+  m:=di();
+  i:=(end+1) MOD QN;
+  IF i#beg THEN
+    qdx[end]:=dx; qdy[end]:=dy; qst[end]:=st*{0..2}; end:=i;
+    state.keys:=st*{0..2};
+    ei(m); os.send(rdy)
+  ELSE ei(m)
+  END
+END inject;
 
 PROCEDURE control(no: INTEGER; VAR r: req.REQUEST): INTEGER;
   VAR pps: POINTER TO POINTER TO def.STATE; a: sys.ADDRESS;
+      args: POINTER TO ARRAY [0..2] OF INTEGER;
 BEGIN
   CASE no OF
   |def._info   : IF r.len<1 THEN RETURN err.bad_parm END;      (* CPD counts the arguments in WORDS *)
                  a:=r.buf; pps:=a; pps^:=sys.ADR(state)
   |def._reset  :
   |def._restore:
+  |_inject     : IF r.len<3 THEN RETURN err.bad_parm END;
+                 args:=r.buf; inject(args^[0],args^[1],BITSET(args^[2]))
   ELSE RETURN err.inv_op
   END;
   RETURN err.ok
 END control;
+
+PROCEDURE read(VAR r: req.REQUEST);
+  VAR bf: POINTER TO RECORD x,y: INTEGER; st: BITSET END; m: BITSET; i: INTEGER;
+BEGIN
+  IF (r.len#-1) OR (r.pos#0) OR (r.ofs#0) THEN r.res:=err.bad_parm; RETURN END;
+  i:=os.wait_del(-1,rdy);
+  IF i#0 THEN r.res:=err.ipted_op; RETURN END;
+  m:=di();
+  bf:=r.buf;
+  IF beg#end THEN
+    bf^.x:=qdx[beg]; bf^.y:=qdy[beg]; bf^.st:=qst[beg]; beg:=(beg+1) MOD QN
+  ELSE
+    bf^.x:=0; bf^.y:=0; bf^.st:=state.keys
+  END;
+  ei(m)
+END read;
 
 PROCEDURE doio(VAR r: req.REQUEST);
   VAR i: INTEGER;
@@ -40,10 +85,8 @@ BEGIN
   r.res:=err.ok;
   CASE r.op MOD 256 OF
   |req.NOP    :
-  |req.READY  : r.len:=0
-  |req.READ   : IF (r.len#-1) OR (r.pos#0) OR (r.ofs#0) THEN r.res:=err.bad_parm; RETURN END;
-                i:=os.wait_del(-1,rdy);                   (* for ever: no events yet *)
-                IF i#0 THEN r.res:=err.ipted_op END
+  |req.READY  : IF beg<=end THEN r.len:=end-beg ELSE r.len:=QN-(beg-end) END
+  |req.READ   : read(r)
   |req.WAIT   : i:=(r.len+19) DIV 20;
                 i:=os.wait_del(i,rdy);
                 IF    i=1 THEN r.res:=err.ipted_op
@@ -59,10 +102,11 @@ VAR r: INTEGER;
 
 BEGIN
   WITH state DO type:=1; nokeys:=2; x_max:=0; y_max:=0; rel:=TRUE; x:=0; y:=0; keys:={} END;
+  beg:=0; end:=0;
   os.ini_signal(rdy,{},0);
   r:=fs.define_driver("mou0","",0,fs.spec,doio);
   IF r#err.ok THEN std.print('busmouse: cannot define mou0 (error %h)\n', r); HALT(r) END;
-  std.print('busmouse: mou0 up (no events yet); mknode /dev/mou0 mou0 if the node is missing\n');
+  std.print('busmouse: mou0 up (events from the keyboard mouse mode: F5 in kterm)\n');
   env.become_ipr;
   os.suspend(os.active(),-1)
 END busmouse.

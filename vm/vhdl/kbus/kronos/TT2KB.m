@@ -5,7 +5,8 @@ MODULE TT2KB; (* TT2ANSI over the interprocessor bus -- 2026-11-24. Leo 22-Oct-8
    Registers tty<n> and key<n> (no SYSLOG<n>), so a `login` on them serves the
    peer's `kterm`.   TT2KB [tno [node]]   defaults: tno 1, node 0 (the host).
    Start it from the directory holding SIOkbus.cod (BIN's "."), after kbusd.
-   Everything below the import is TT2ANSI.m (sys/drvvm) unchanged.  *)
+   Everything below the import is TT2ANSI.m (sys/drvvm) unchanged, but for the keyboard
+   mouse mode (F5) before monitor, 2026-11-25.  *)
 
 IMPORT  err: defErrors;         IMPORT   fs: osFiles;
 IMPORT  dtt: defTerminal;       IMPORT  sio: SIOkbus;
@@ -487,12 +488,56 @@ BEGIN
   sio.put(ch)
 END normal;
 
+(* 2026-11-25: THE KEYBOARD MOUSE MODE. F5 toggles it; in it the arrows move the pointer
+   (dy > 0 = up, as a mouse), F1 = left click, F2 = left button down/up (drag), F3 = right
+   click, F4 = step 1 -> 4 -> 16 -> 64; every other key goes to the program as before. The
+   events go to busmouse (/dev/mou0) as CONTROL 10h {dx, dy, keys}; its doio runs here, in
+   this process. So ped, bCAD and everything on CPD get a mouse from the host's keyboard. *)
+
+VAR mmode : BOOLEAN;
+    mopen : BOOLEAN;
+    mstep : INTEGER;
+    mkeys : BITSET;
+    mfile : fs.FILE;
+
+PROCEDURE mpost(dx,dy: INTEGER; k: BITSET);
+  VAR r: req.REQUEST; a: ARRAY [0..2] OF INTEGER; res: INTEGER; dev: fs.FILE;
+BEGIN
+  IF NOT mopen THEN
+    IF fs.open(fs.root(),dev,"dev",{})#ok THEN RETURN END;
+    IF fs.open(dev,mfile,"mou0",{})#ok THEN RETURN END;
+    mopen:=TRUE
+  END;
+  a[0]:=dx; a[1]:=dy; a[2]:=INTEGER(k);
+  r.op:=req.CONTROL+10h*256; r.buf:=SYSTEM.ADR(a); r.len:=3; r.pos:=0; r.ofs:=0;
+  res:=fs.doio(mfile,r)
+END mpost;
+
+PROCEDURE mouse_key(ch: CHAR): BOOLEAN;      (* TRUE: the key was the mouse's *)
+BEGIN
+  IF ch=dkb.f5 THEN mmode:=NOT mmode; RETURN TRUE END;
+  IF NOT mmode THEN RETURN FALSE END;
+  IF    ch=dkb.up    THEN mpost(0, mstep,mkeys)
+  ELSIF ch=dkb.dw    THEN mpost(0,-mstep,mkeys)
+  ELSIF ch=dkb.right THEN mpost( mstep,0,mkeys)
+  ELSIF ch=dkb.left  THEN mpost(-mstep,0,mkeys)
+  ELSIF ch=dkb.f1    THEN mpost(0,0,mkeys+{0}); mpost(0,0,mkeys-{0})
+  ELSIF ch=dkb.f2    THEN mkeys:=mkeys/{0}; mpost(0,0,mkeys)
+  ELSIF ch=dkb.f3    THEN mpost(0,0,mkeys+{1}); mpost(0,0,mkeys-{1})
+  ELSIF ch=dkb.f4    THEN IF mstep>=64 THEN mstep:=1 ELSE mstep:=mstep*4 END
+  ELSE RETURN FALSE
+  END;
+  RETURN TRUE
+END mouse_key;
+
 PROCEDURE monitor;
   VAR ch: CHAR;
 BEGIN
+  mmode:=FALSE; mopen:=FALSE; mstep:=16; mkeys:={};
   LOOP
     ch:=sio.get();
-    IF kstate.raw#0 THEN sio.put(ch);
+    IF mouse_key(ch) THEN
+    ELSIF kstate.raw#0 THEN sio.put(ch);
     ELSIF ch=33c    THEN esc();
     ELSIF ch=233c   THEN e233();
     ELSIF ch=000c   THEN e000();
