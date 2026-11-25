@@ -1,0 +1,3 @@
+cd /usr1/games
+/usr1/games/tetris $1
+/usr1/c2/gputest text
