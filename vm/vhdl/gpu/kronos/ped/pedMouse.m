@@ -114,7 +114,8 @@ PROCEDURE keyboard;
 (* 2026-11-25: the card's console is a serial terminal and there is no mouse yet, so the
    terminal's keys drive the POINTER: arrows move it by the step (16 pixels at start;
    PgUp coarser up to 64, PgDn finer down to 1), Home is the mouse button down, End the
-   button up, Ins a click; everything else is a key as before. 2026-11-25: the key driver
+   button up, Ins a click; the same on F1 click, F2 down, F3 up, F4 coarser, F5 finer
+   (the OneChipBook's keyboard has no Ins/Home/End/PgUp/PgDn); everything else is a key. 2026-11-25: the key driver
    (TT2KB/TT2ANSI) hands over DECODED keys (200c..211c), not ESC [ A -- both are accepted.
    (ped is mouse-only: a menu highlights the item under the pointer and Enter or a button
    selects it; keys reach a window only while the pointer is inside it.) *)
@@ -147,6 +148,11 @@ BEGIN
     ELSIF ch=206c THEN put(0,0,266c)                   (* Home: button down *)
     ELSIF ch=207c THEN put(0,0,267c)                   (* End:  button up   *)
     ELSIF ch=211c THEN put(0,0,266c); put(0,0,267c)    (* Ins:  a click     *)
+    ELSIF ch=220c THEN put(0,0,266c); put(0,0,267c)    (* F1: a click (the OneChipBook's keyboard has  *)
+    ELSIF ch=221c THEN put(0,0,266c)                   (* F2: button down   no Ins/Home/End/PgUp/PgDn) *)
+    ELSIF ch=222c THEN put(0,0,267c)                   (* F3: button up     *)
+    ELSIF ch=223c THEN IF step<64 THEN step:=step*4 END   (* F4: coarser *)
+    ELSIF ch=224c THEN IF step>1  THEN step:=step DIV 4 END (* F5: finer *)
     ELSIF ch=33c THEN                                    (* ESC: a terminal key sequence *)
       ch:=get();
       IF (ch='[') OR (ch='O') THEN
