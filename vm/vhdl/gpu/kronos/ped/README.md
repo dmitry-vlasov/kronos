@@ -84,3 +84,14 @@ and watch the panel:
     20K % ped                            # Ctrl-C ends it; /usr1/c2/gputest text brings the console back
 
 While a terminal program holds /dev/ttyUSB2 nothing else may use that port.
+
+## Driving it without a mouse (2026-11-25)
+
+ped is mouse-only: a menu highlights the item under the POINTER and selects it
+on Enter or a mouse button, keys reach a window only while the pointer is
+inside it, and only mouse events move the pointer. Until step 6 feeds busmouse
+from a real mouse over the bus, `pedMouse.m` here turns the serial terminal's
+key sequences into pointer events: the arrow keys move the pointer 16 pixels,
+Ctrl-arrows 64, Home is the mouse button down and End the button up (the
+editor's drag), Enter selects a menu item, and the pointer starts mid-screen.
+The panel shows the pointer as ped's own cursor.

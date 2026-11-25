@@ -8,6 +8,7 @@ IMPORT  cod : defCodes;
 IMPORT  req : defRequest;
 IMPORT  cpd : CPD;
 IMPORT  tsk : tskEnv;
+IMPORT  std : Terminal;
 
 CONST
   bufsz=32;
@@ -110,19 +111,58 @@ BEGIN
 END Read;
 
 PROCEDURE keyboard;
-  VAR ch: CHAR; r: req.REQUEST; res: INTEGER;
-BEGIN
-  LOOP
-    ch:=0c;
+(* 2026-11-25: the card's console is a serial terminal and there is no mouse yet, so the
+   terminal's key sequences drive the POINTER: arrows move it 16 pixels, Ctrl-arrows 64,
+   Home is the mouse button down, End the button up; everything else is a key as before.
+   (ped is mouse-only: a menu highlights the item under the pointer and Enter or a button
+   selects it; keys reach a window only while the pointer is inside it.) *)
+  VAR ch: CHAR; r: req.REQUEST; res: INTEGER; num,step: INTEGER;
+
+  PROCEDURE get(): CHAR;
+    VAR c: CHAR;
+  BEGIN
+    c:=0c;
     r.op:=req.READ;
-    r.buf:=ADR(ch);
+    r.buf:=ADR(c);
     r.pos:=0;
     r.len:=1;
     r.ofs:=0;
     res:=fs.doio(file,r);
-    IF res#0 THEN HALT(res) END;
-    put(0,0,ch);
-  END;
+    IF res#0 THEN std.print('pedMouse: key read failed, error %$8h\n', res); HALT(res) END;
+    RETURN c
+  END get;
+
+BEGIN
+  LOOP
+    ch:=get();
+    IF ch=33c THEN                                    (* ESC: a terminal key sequence *)
+      ch:=get();
+      IF (ch='[') OR (ch='O') THEN
+        num:=0; ch:=get();
+        WHILE ((ch>='0') & (ch<='9')) OR (ch=';') DO
+          IF ch=';' THEN num:=0 ELSE num:=num*10+ORD(ch)-ORD('0') END;
+          ch:=get()
+        END;
+        IF num=5 THEN step:=64 ELSE step:=16 END;      (* ESC [ 1 ; 5 A = Ctrl-arrow *)
+        CASE ch OF
+        |'A': put(0,-step,0c)
+        |'B': put(0, step,0c)
+        |'C': put( step,0,0c)
+        |'D': put(-step,0,0c)
+        |'H': put(0,0,266c)                           (* Home: button down *)
+        |'F': put(0,0,267c)                           (* End:  button up   *)
+        |'~': IF (num=1) OR (num=7) THEN put(0,0,266c)
+              ELSIF (num=4) OR (num=8) THEN put(0,0,267c)
+              END
+        ELSE                                          (* an unknown sequence: dropped *)
+        END
+      ELSE
+        put(0,0,33c); put(0,0,ch)                     (* a lone ESC and whatever followed *)
+      END
+    ELSE
+      put(0,0,ch)
+    END
+  END
 END keyboard;
 
 VAR
@@ -155,4 +195,5 @@ BEGIN
   r:=os.make_process(prs,mouse,300);
   IF r#0 THEN HALT(r) END;
   os.start(prs);
+  put(240,180,0c);                                    (* the pointer starts mid-screen, not at a corner *)
 END pedMouse.
