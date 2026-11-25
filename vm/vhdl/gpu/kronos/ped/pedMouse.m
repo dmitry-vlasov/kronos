@@ -138,8 +138,8 @@ BEGIN
   step:=16;
   LOOP
     ch:=get();
-    IF    ch=200c THEN put(0,-step,0c)                 (* the key driver has decoded the arrows: *)
-    ELSIF ch=201c THEN put(0, step,0c)                 (* up dw right left = 200c..203c         *)
+    IF    ch=200c THEN put(0, step,0c)                 (* up = +dy, as a mouse: Windows DEC(mouseY,dy) *)
+    ELSIF ch=201c THEN put(0,-step,0c)                 (* up dw right left = 200c..203c         *)
     ELSIF ch=202c THEN put( step,0,0c)
     ELSIF ch=203c THEN put(-step,0,0c)
     ELSIF ch=204c THEN IF step<64 THEN step:=step*4 END   (* PgUp: coarser, 1 -> 4 -> 16 -> 64 *)
@@ -157,8 +157,8 @@ BEGIN
         END;
         (* raw ANSI (a terminal in raw mode): arrows by the current step *)
         CASE ch OF
-        |'A': put(0,-step,0c)
-        |'B': put(0, step,0c)
+        |'A': put(0, step,0c)
+        |'B': put(0,-step,0c)
         |'C': put( step,0,0c)
         |'D': put(-step,0,0c)
         |'H': put(0,0,266c)                           (* Home: button down *)
