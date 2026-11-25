@@ -67,3 +67,4 @@ vm/pcc-host/**/*.i
 # vm/uart/sercmd.py writes its last capture into the current directory.
 sercmd_last.bin
 vm/vhdl/gpu/kronos/ped/out/
+vm/vhdl/gpu/kronos/games/out/
