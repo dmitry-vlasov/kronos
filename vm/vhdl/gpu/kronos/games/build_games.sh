@@ -14,6 +14,6 @@ python3 $H/mk_videogames.py $H/gen >/dev/null
 TMO=${TMO:-1800} WAIT=${WAIT:-300} $B "$out" \
   $H/Random.d $H/LabtamVDU.d $G/videoGames.d $G/chessBoard.d \
   $H/Random.m $H/LabtamVDU.m $H/gen/videoGames.m $H/tetris.m \
-  $H/xonix.m $H/lr.m $G/chessBoard.m $G/chess.m
+  $H/xonix.m $H/lr.m $G/chessBoard.m $G/chess.m || echo "(some module failed: see $out/compile.log)"
 cp $R/excelsior/src/fnt/font10.fnt "$out/FONT10.fnt"
 cp $G/tetris.best $G/lr.bmf $G/lr.dat "$out/"
