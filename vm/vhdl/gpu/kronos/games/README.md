@@ -27,8 +27,9 @@ Drifts of this world patched on the way: the games' own `Random` (next/reset;
 the system has another module of that name) is compiled with them;
 `Keyboard.busy_read` is gone (tetris carries a two-line one on
 `Keyboard.ready`) and `Keyboard.pressed` is now `ready` (xonix, lr); lr's
-`buf.ADR` on a STRING is refused by this mx (word 0 of the descriptor
-instead). tetris's `bbp` wrapper is Modula-2, and it takes the arrow keys
+`buf.ADR` on a STRING is refused by this mx, so lr reads its font into heap
+memory instead (a first workaround through the descriptor read garbage and
+ended in a bounds-check trap). tetris's `bbp` wrapper is Modula-2, and it takes the arrow keys
 besides 7/8/9 (down = drop).
 
     ./build_games.sh out          # the whole set -> out/, ~3 minutes in the VM
@@ -43,5 +44,5 @@ there:
     cd /usr1/games
     tetris     # arrows or 7/9 left/right, 8 or up rotate, space or down drop, p pause
     xonix      # 8/2/4/6 (or arrows where they arrive as key codes), 5 stops, +/- speed
-    lr         # Lode Runner: arrows or 8/2/4/6
+    lr         # Lode Runner: arrows or 8/2/4/6; + / - pick the level after a game
     chess

@@ -1,4 +1,4 @@
-MODULE lr; (* 2026-11-25: key.pressed -> key.ready, buf.ADR -> ADR(buf[0]) *) (* 06-Feb-90. (c) KRONOS *)
+MODULE lr; (* 2026-11-25: key.pressed -> key.ready; the font read into heap memory (buf.ADR refused) *) (* 06-Feb-90. (c) KRONOS *)
 
 IMPORT       SYSTEM;
 IMPORT   tm: Time;
@@ -248,8 +248,7 @@ PROCEDURE make_font;
   CONST TITLE = "СОБЕРИ ЧЕМОДАНЧИКИ";
 
   VAR i: INTEGER;
-    buf: STRING;
-    ptr: SYSTEM.ADDRESS;
+    ptr,mem: SYSTEM.ADDRESS; size: INTEGER;    (* 2026-11-25: the font in heap memory, not a STRING *)
     W,H: INTEGER;
     j,k: INTEGER;  s,x,xx: BITSET;
       f: bio.FILE;
@@ -257,12 +256,13 @@ PROCEDURE make_font;
 BEGIN
   bio.open(f,'lr.bmf','r');
   IF NOT bio.done THEN HALT(1) END;
-  NEW(buf,bio.eof(f));
-  bio.get(f,buf,BYTES(buf));
+  size:=(bio.eof(f)+3) DIV 4;
+  Heap.ALLOCATE(mem,size);
+  bio.read(f,mem,bio.eof(f));
   IF NOT bio.done THEN HALT(1) END;
   bio.close(f);
   FOR i:=0 TO 255 DO FONT[CHAR(i)].w:=0; FONT[CHAR(i)].h:=0 END;
-  ptr:=SYSTEM.ADR(buf); ptr:=ptr^;   (* 2026-11-25: buf.ADR -- word 0 of the DYNARR descriptor *)
+  ptr:=mem;
   W:=ptr^;  INC(ptr);
   H:=ptr^;  INC(ptr);
             INC(ptr);
@@ -282,7 +282,7 @@ BEGIN
       END
     END
   END;
-  DISPOSE(buf);
+  Heap.DEALLOCATE(mem,size);
   size_X:=W*2;
   size_Y:=H
 END make_font;
