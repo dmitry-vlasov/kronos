@@ -1216,19 +1216,48 @@ inl1:   [ x_const=1 alu=alu_rol_xy y=1 z=3 ]
         [ x=3 alu=alu_and y=4 z=3 ]
         [ x=3 alu=alu_neq y_const=0 z=rg_stk return ]
 
-QUOT:   [ x=rg_stk z=2 ]
+QUOT:   // E3h n: 0 SHRQ, 1 QUOT, 2 ANDQ, 3 REM (2026-11-25: the dispatch had its conditional
+        // jumps on the decrementing lines themselves, so 0 ran QUOT and 2 ran REM -- x/2^k by a
+        // constant gave x/k, x REM 2^k gave x REM (2^k-1); SHRQ/ANDQ were never written).
+        // A goto is decided by the PREVIOUS line's flag= test on that line's result, so each test
+        // line is followed by its own jump (the old SHRQ/ANDQ gotos were cancelled that way); SHRQ and ANDQ
+        // follow the 1987 microcode (fw/2.6ws/kr6main.mas :QUOT_1). Bench: sim/quot/run_quot.sh
+        [ x=rg_stk z=2 ]
         [ x_const=1 z=4 ]
         [ alu=alu_y y_imm8 z=1 flag=flag_z ]
-        [ x=1 alu=alu_sub y=4 z=1 flag=flag_z goto=QUOT-SHRQ ]
-        [ x=1 alu=alu_sub y=4 z=1 flag=flag_z goto=QUOT-QUOT ]
-        [ x=1 alu=alu_sub y=4 z=1 flag=flag_z goto=QUOT-ANDQ ]
+        [ goto=QUOT-SHRQ ]
+        [ x=1 alu=alu_sub y=4 z=1 flag=flag_z ]
+        [ goto=QUOT-QUOT ]
+        [ x=1 alu=alu_sub y=4 z=1 flag=flag_z ]
+        [ goto=QUOT-ANDQ ]
+        [ x=1 alu=alu_sub y=4 z=1 flag=flag_z ]
         [ goto=QUOT-REM ]
         [ x=2 z=rg_stk ]
         [ x=3 z=rg_stk ]
         [ x=rg_pc alu=alu_sub y=4 z=rg_pc goto=trap-7 ]
 
-QUOT-SHRQ:
-        [ goto=trap-7 ]
+QUOT-SHRQ:  // r2 = x, r3 = n (the dispatch entry at 0x7e3 popped n): x / 2^n towards zero --
+            // n steps of (x<0 ? x+1 : x) shifted right arithmetically; stops early at 0
+        [ x=3 flag=flag_z ]
+        [ goto=SHRQ-done ]
+SHRQ-loop:
+        [ x=2 flag=flag_z ]
+        [ goto=SHRQ-done ]
+        [ x=2 flag=flag_p ]
+        [ goto=SHRQ-pos ]
+        [ x=2 alu=alu_add y_const=1 z=2 flag=flag_p ]
+        [ goto=SHRQ-pos ]
+        [ x=2 alu=alu_not_x z=2 ]       // negative: asr(t) = not(shr(not t))
+        [ x=2 alu=alu_shr z=2 ]
+        [ x=2 alu=alu_not_x z=2 ]
+        [ goto=SHRQ-next ]
+SHRQ-pos:
+        [ x=2 alu=alu_shr z=2 ]
+SHRQ-next:
+        [ x=3 alu=alu_sub y_const=1 z=3 flag=flag_not_z ]
+        [ goto=SHRQ-loop ]
+SHRQ-done:
+        [ x=2 z=rg_stk return ]
 
 QUOT-QUOT:
         [ call=div ]
@@ -1236,8 +1265,16 @@ QUOT-QUOT:
         [ x=5 z=rg_stk goto=trap ]
         [ return ]
 
-QUOT-ANDQ:
-        [ goto=trap-7 ]
+QUOT-ANDQ:  // r2 = x, r3 = m (= 2^k-1): x REM (m+1) with the sign of x -- x AND m, and for a
+            // negative x with a non-zero result the bits above the mask set
+        [ x=2 alu=alu_and y=3 z=1 flag=flag_z ]
+        [ goto=ANDQ-done ]
+        [ x=2 flag=flag_p ]
+        [ goto=ANDQ-done ]
+        [ x=3 alu=alu_not_x z=3 ]
+        [ x=1 alu=alu_or y=3 z=1 ]
+ANDQ-done:
+        [ x=1 z=rg_stk return ]
 
 QUOT-REM:
         [ call=div ]
