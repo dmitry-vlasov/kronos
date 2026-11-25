@@ -938,6 +938,35 @@ that — every bus output gated by `kbus_alive` (with the 2026-10-25 power-up
 fix) — may live in a card's flash (user's decision 2026-10-25); anything
 else (probes, wire tests) stays SRAM-only.
 
+**Future: the 2.6 graphics microcode in the FPGA core (noted 2026-11-25, the
+user's request; not scheduled).** The original Kronos 2.6 workstation did its
+graphics in microcode: `excelsior/src/fw/2.6ws/kr6cmd.mas` decodes `BBU`,
+`BBP`, `BBLT` and `BMG`, and `kr6bmd.mas` (~2000 lines, about 1,260
+microinstructions) holds the `GRAPHIC` routines behind `bmg` 0..9 (IN_RECT,
+DDT, BBLT, DCH, CLP, DLN, CRC, ARC, TRF, CRF); a second copy is in
+`users/misc/uprog2.6ws2/`. Our core (`vm/vhdl/5.0/cpu`, "Kronos 5.0 (vhdl)",
+2008) never had them: BMG, ped's VG/Menu and the games' videoGames run on the
+FPGA through SOFTWARE replacements of those CODE procedures
+(`vm/vhdl/gpu/kronos/bmg/mk_bmg.py`, `ped/mk_vg.py`, games), proven against the
+VM's C++ models (`vm/int/src/VM.cpp`), which reimplement the same routines.
+**Estimate:** the core's microcode ROM is 2,048 x 40 bits with ~680 words
+free; the full set does not fit and would need a 4,096-word ROM (12-bit
+microaddress through the sequencer, next-address fields and the micro-stack:
+a core change on both machines, + M4Ks on the host), a hand translation from
+the 2.6 datapath (R1-R6, Time, tmp1, Etop, the looping shifter) to ours, and a
+GHDL bench running graphics instructions on the real core against the VM
+models (reuse `bmg/bmgtest.m`'s plane comparison) — 3 to 6 weeks of sessions.
+**A subset fits today:** BBLT/bmv (bit-blocks), DCH (characters), DDT/DVL
+(dots, vertical lines), BBP/BBU, IN_RECT — roughly 400-500 microinstructions
+into the free 680 words, no core redesign, 1 to 2 weeks; lines, clipping,
+circles, arcs and triangles stay in software. Gains: several times faster
+text and block copies, and the original binaries (BMG, VG, videoGames, any
+other original graphics program) run unmodified. **Order agreed:** first the
+software route for the games (videoGames, xonix, lr, chess) as the baseline
+and reference, then measure, then microcode the subset that is actually slow.
+The real ARC routine (`kr6bmd.mas` :ARC) also checks the software arc, which
+has no VM model.
+
 **Open questions.**
 1. ~~What the 9K is for~~ — SETTLED 2026-10-26: not a card in the bay (no
    room beside the 20K); audio is the 20K's (GPU.md 8: MAC mixer + PCM/ADPCM,
