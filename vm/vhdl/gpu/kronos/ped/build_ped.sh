@@ -12,8 +12,9 @@ D="VF VG SCRtty ModelPbl Model ModelFS ModelIO ModelMisc Windows Menu pedEditor 
 M="Chain DWS Layout pedChipType pedChips pedEdit Model ModelFS ModelIO ModelMisc pedEditor pedMacro pedScreen ModelPbl Points SCRtty VF pedTools pedTopology pedVG Windows cdsHeap cdsImp cdsSeq ped"
 files=""
 for n in $D; do files="$files $P/$n.d"; done
-for n in $M; do files="$files $P/$n.m"; done
 python3 $H/mk_vg.py $H/gen >/dev/null                 # VG.m and Menu.m without the graphics microcode
+python3 $H/mk_ped.py $H/gen >/dev/null                # Windows SCRtty pedVG pedChips pedMacro pedTopology pedScreen, likewise
+for n in $M; do if [ -f $H/gen/$n.m ]; then files="$files $H/gen/$n.m"; else files="$files $P/$n.m"; fi; done
 files="$files $H/pedMouse.m $H/gen/VG.m $H/gen/Menu.m"
 B=${BUILD:-$R/vm/vhdl/kbus/kronos/build_kronos.sh}
 TMO=${TMO:-3600} WAIT=${WAIT:-300} $B "$out" $files
