@@ -112,8 +112,10 @@ END Read;
 
 PROCEDURE keyboard;
 (* 2026-11-25: the card's console is a serial terminal and there is no mouse yet, so the
-   terminal's key sequences drive the POINTER: arrows move it 16 pixels, Ctrl-arrows 64,
-   Home is the mouse button down, End the button up; everything else is a key as before.
+   terminal's keys drive the POINTER: arrows move it by the step (16 pixels at start;
+   PgUp coarser up to 64, PgDn finer down to 1), Home is the mouse button down, End the
+   button up, Ins a click; everything else is a key as before. 2026-11-25: the key driver
+   (TT2KB/TT2ANSI) hands over DECODED keys (200c..211c), not ESC [ A -- both are accepted.
    (ped is mouse-only: a menu highlights the item under the pointer and Enter or a button
    selects it; keys reach a window only while the pointer is inside it.) *)
   VAR ch: CHAR; r: req.REQUEST; res: INTEGER; num,step: INTEGER;
@@ -133,9 +135,19 @@ PROCEDURE keyboard;
   END get;
 
 BEGIN
+  step:=16;
   LOOP
     ch:=get();
-    IF ch=33c THEN                                    (* ESC: a terminal key sequence *)
+    IF    ch=200c THEN put(0,-step,0c)                 (* the key driver has decoded the arrows: *)
+    ELSIF ch=201c THEN put(0, step,0c)                 (* up dw right left = 200c..203c         *)
+    ELSIF ch=202c THEN put( step,0,0c)
+    ELSIF ch=203c THEN put(-step,0,0c)
+    ELSIF ch=204c THEN IF step<64 THEN step:=step*4 END   (* PgUp: coarser, 1 -> 4 -> 16 -> 64 *)
+    ELSIF ch=205c THEN IF step>1  THEN step:=step DIV 4 END (* PgDn: finer *)
+    ELSIF ch=206c THEN put(0,0,266c)                   (* Home: button down *)
+    ELSIF ch=207c THEN put(0,0,267c)                   (* End:  button up   *)
+    ELSIF ch=211c THEN put(0,0,266c); put(0,0,267c)    (* Ins:  a click     *)
+    ELSIF ch=33c THEN                                    (* ESC: a terminal key sequence *)
       ch:=get();
       IF (ch='[') OR (ch='O') THEN
         num:=0; ch:=get();
@@ -143,7 +155,7 @@ BEGIN
           IF ch=';' THEN num:=0 ELSE num:=num*10+ORD(ch)-ORD('0') END;
           ch:=get()
         END;
-        IF num=5 THEN step:=64 ELSE step:=16 END;      (* ESC [ 1 ; 5 A = Ctrl-arrow *)
+        (* raw ANSI (a terminal in raw mode): arrows by the current step *)
         CASE ch OF
         |'A': put(0,-step,0c)
         |'B': put(0, step,0c)

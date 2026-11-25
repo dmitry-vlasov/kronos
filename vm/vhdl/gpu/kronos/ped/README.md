@@ -104,3 +104,11 @@ key sequences into pointer events: the arrow keys move the pointer 16 pixels,
 Ctrl-arrows 64, Home is the mouse button down and End the button up (the
 editor's drag), Enter selects a menu item, and the pointer starts mid-screen.
 The panel shows the pointer as ped's own cursor.
+
+**Correction, 2026-11-25 afternoon:** the card's key driver (TT2KB, the kterm session; TT2ANSI
+underneath) DECODES the terminal's sequences before the program reads them -- an arrow arrives
+as one key code (200c..203c), never as `ESC [ A` -- so the first keyboard pointer would not
+have moved. `pedMouse` now takes the decoded keys: arrows move by the step (16 at start),
+PgUp coarser (up to 64), PgDn finer (down to 1), Home = button down, End = button up,
+Ins = a click; the raw `ESC [` parse stays for a raw-mode terminal. Lone rebuild against the
+set's .sym files: `EXTRA="$(ls out/*.sym)" build_kronos.sh out/kbdmouse2 pedMouse.m`.
