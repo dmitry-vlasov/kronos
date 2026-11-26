@@ -20,7 +20,11 @@ IMPLEMENTATION MODULE SIOkbus; (* SIOqqBUS's interface over the interprocessor b
    top byte, a mouse event from the host's USB mouse (kterm reads it there):
    bits 23:16 buttons (0 left, 1 right, 2 middle), 15:8 dy, 7:0 dx, both signed bytes,
    +dy = UP (CPD's sense). get() hands it to busmouse (/dev/mou0, CONTROL 10h inject,
-   as TT2KB's keyboard mouse mode does) instead of the key stream; no mou0 = dropped.  *)
+   as TT2KB's keyboard mouse mode does) instead of the key stream; no mou0 = dropped.
+   2026-11-26: SCREEN WORDS from kterm. 54h ('T') in the top byte = kterm is leaving: note
+   the GPU's video mode (VMODE, I/O 100h) and show the text console (mode 0), so the host's
+   prompt is visible even when a program here holds a graphics screen. 47h ('G') = kterm is
+   back: restore the noted mode, if any (a program left in graphics shows again).  *)
 
 IMPORT  SYSTEM;
 IMPORT  err: defErrors;
@@ -163,6 +167,23 @@ BEGIN
 END put;
 
 CONST MOUSE = 4Dh;                           (* the top byte of a mouse word *)
+      TEXT  = 54h;  GRAPH = 47h;             (* the top byte of a screen word *)
+      VMODE = 100h;                          (* the GPU's video mode register *)
+
+VAR   saved: INTEGER;                        (* the mode noted at TEXT, 0 = none *)
+
+PROCEDURE inp(reg: INTEGER): INTEGER;   CODE 90h END inp;
+PROCEDURE out(reg,val: INTEGER);        CODE 91h END out;
+
+PROCEDURE screen(w: INTEGER);
+BEGIN
+  IF w DIV 1000000h = TEXT THEN
+    saved:=inp(VMODE) MOD 4;
+    IF saved#0 THEN out(VMODE,0) END
+  ELSIF saved#0 THEN
+    out(VMODE,saved); saved:=0
+  END
+END screen;
 
 PROCEDURE mouse(w: INTEGER);                 (* a mouse word -> busmouse's queue *)
   VAR r: req.REQUEST; a: ARRAY [0..2] OF INTEGER; res: INTEGER; dev: fs.FILE;
@@ -190,6 +211,7 @@ BEGIN
       n:=bio.iolen DIV 4 - 1;                (* payload words = bytes *)
       FOR i:=1 TO n DO
         IF pkt[i] DIV 1000000h = MOUSE THEN mouse(pkt[i])
+        ELSIF (pkt[i] DIV 1000000h = TEXT) OR (pkt[i] DIV 1000000h = GRAPH) THEN screen(pkt[i])
         ELSIF (kend+1) MOD BYTES(kbuf) # kbeg THEN
           kbuf[kend]:=CHAR(pkt[i] MOD 256); kend:=(kend+1) MOD BYTES(kbuf)
         END
@@ -247,6 +269,6 @@ VAR ch: CHAR;
 BEGIN
   NULL:=377c; NL:=36c;
   kbeg:=0; kend:=0; ibeg:=0; iend:=0; obeg:=0; oend:=0; up:=FALSE;
-  nsent:=0; nfail:=0; rfail:=0; mopen:=FALSE;
+  nsent:=0; nfail:=0; rfail:=0; mopen:=FALSE; saved:=0;
   FOR ch:=MIN(CHAR) TO MAX(CHAR) DO coder[ch]:=ch END
 END SIOkbus.

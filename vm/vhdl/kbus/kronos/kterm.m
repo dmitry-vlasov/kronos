@@ -16,7 +16,11 @@ MODULE kterm; (* a terminal on the interprocessor bus: log into the other Kronos
    buttons as MOUSE WORDS in the same packets as the keys: 4Dh in the top byte,
    buttons in 23:16, dy 15:8, dx 7:0 (signed bytes, a bigger move is split; dy
    negated: USB's +dy is down, CPD's is up). The node's SIOkbus hands them to its
-   busmouse (/dev/mou0), so ped and bCAD there follow the host's mouse.  *)
+   busmouse (/dev/mou0), so ped and bCAD there follow the host's mouse.
+   SCREEN WORDS: leaving (Ctrl-Q) sends 54000000h, and the node shows its text console,
+   noting the graphics mode it had -- else a program there keeps the panel in graphics
+   and this machine's prompt is invisible; starting sends 47000000h, and the node
+   restores a noted mode (back into a running bCAD with its picture).  *)
 
 IMPORT  SYSTEM;
 IMPORT  err: defErrors;
@@ -31,6 +35,7 @@ CONST CONCH = 5;
       QUIT  = 021c;                              (* Ctrl-Q *)
       USTAT = 044h;  UMOT = 045h;                (* the USB mouse's registers *)
       MOUSE = 4D000000h;                         (* the top byte of a mouse word *)
+      TEXT  = 54000000h;  GRAPH = 47000000h;     (* screen words: leaving, back *)
 
 VAR fi, fo: bio.FILE;
     ibuf: ARRAY [0..255] OF INTEGER;             (* header + bytes received *)
@@ -53,6 +58,11 @@ BEGIN
   p:=v; IF p>127 THEN p:=127 ELSIF p<-127 THEN p:=-127 END;
   v:=v-p; RETURN p
 END clip;
+
+PROCEDURE ctl(w: INTEGER);                       (* one screen word, alone in a packet *)
+BEGIN
+  obuf[1] := w; bio.write(fo, SYSTEM.ADR(obuf), 8)
+END ctl;
 
 PROCEDURE mouse;                                 (* the USB mouse's news -> obuf[n+1..] *)
   VAR st,m,b,dx,dy: INTEGER;
@@ -105,6 +115,7 @@ BEGIN
   IF pending() > 0 THEN std.print('kterm: (output that waited for a reader follows)\n') END;
   key.set_break(0);
   obuf[0] := node MOD 16 + CONCH*256;
+  ctl(GRAPH);                                    (* a program left in graphics shows again *)
   inpk := 0; outpk := 0; quit := FALSE;
   mbtn := 0; mx := 0; my := 0; nmw := 0;
   IF inp(USTAT) MOD 4 = 2 THEN
@@ -137,6 +148,7 @@ BEGIN
     END;
     IF NOT did THEN key.wait(20) END
   END;
+  ctl(TEXT);                                     (* the node's text console: this prompt shows *)
   key.set_break(1);
   std.print('\nkterm: back (%d packets out, %d in, %d mouse words)\n', outpk, inpk, nmw)
 END kterm.
