@@ -95,6 +95,8 @@ void *I_Alloca (int size)
     return p;
 }
 
+#ifdef kronos	// libc stand-ins: the host build (hostbuild.sh) has the real ones
+
 // sys/stat.h: the size is all DOOM asks for
 int fstat (int fd, struct stat *st)
 {
@@ -120,6 +122,8 @@ int I_Access (char *path, int amode)
     return 0;
 }
 
+#endif
+
 extern boolean demorecording;
 
 void I_Error (char *error, ...)
@@ -139,6 +143,7 @@ void I_Error (char *error, ...)
     exit (-1);
 }
 
+#ifdef kronos
 // strings.h: clib has no strcasecmp/strncasecmp (w_wad, r_data, d_main use them)
 int strncasecmp (const char *a, const char *b, int n)
 {
@@ -160,3 +165,4 @@ int strcasecmp (const char *a, const char *b)
 {
     return strncasecmp (a, b, MAXINT);
 }
+#endif

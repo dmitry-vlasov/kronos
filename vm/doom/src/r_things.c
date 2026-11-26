@@ -187,8 +187,10 @@ void R_InitSpriteDefs (char** namelist)
     int		patched;
 		
     // count the number of sprite names
+    // port: info.c's sprnames[NUMSPRITES] has no NULL at its end, so the
+    // original count ran past the array into whatever followed it
     check = namelist;
-    while (*check != NULL)
+    while (check-namelist < NUMSPRITES && *check != NULL)
 	check++;
 
     numsprites = check-namelist;

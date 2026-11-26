@@ -34,6 +34,7 @@ int M_Random (void);
 
 // As M_Random, but used only by the play simulation.
 int P_Random (void);
+int P_RandomIndex (void);	// Kronos port: G_Trace
 
 // Fix randoms for demos.
 void M_ClearRandom (void);

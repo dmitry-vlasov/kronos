@@ -74,3 +74,9 @@ void M_ClearRandom (void)
 
 
 
+
+// Kronos port: for G_Trace (the play RNG's position = the strongest sync check)
+int P_RandomIndex (void)
+{
+    return prndindex;
+}

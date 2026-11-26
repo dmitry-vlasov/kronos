@@ -602,12 +602,52 @@ boolean G_Responder (event_t* ev)
 // G_Ticker
 // Make ticcmd_ts for the players.
 //
+//
+// G_Trace (Kronos port): -trace N prints the game state every N gametics --
+// the tic, the P_Random index, the player and a hash of every mobj -- so a
+// build can be compared line by line with the host's (the golden model).
+//
+static int	tracestep = -1;
+
+static void G_Trace (void)
+{
+    thinker_t*	th;
+    mobj_t*	mo;
+    unsigned	h = 0;
+    int		n = 0;
+    int		i;
+
+    if (tracestep < 0)
+    {
+	i = M_CheckParm ("-trace");
+	tracestep = (i && i < myargc-1) ? atoi (myargv[i+1]) : 0;
+    }
+    if (!tracestep || gametic % tracestep || gamestate != GS_LEVEL
+	|| !thinkercap.next || !players[consoleplayer].mo)
+	return;
+    for (th = thinkercap.next ; th != &thinkercap ; th = th->next)
+	if (th->function.acp1 == (actionf_p1)P_MobjThinker)
+	{
+	    mo = (mobj_t *)th;
+	    h = h*31 + (unsigned)mo->x;
+	    h = h*31 + (unsigned)mo->y;
+	    h = h*31 + (unsigned)mo->z;
+	    h = h*31 + (unsigned)mo->health;
+	    n++;
+	}
+    mo = players[consoleplayer].mo;
+    printf ("T %d r%d p %d %d %d a%d h%d m%d %x\n", gametic, P_RandomIndex (),
+	    mo->x, mo->y, mo->z, (int)mo->angle, mo->health, n, (int)h);
+}
+
 void G_Ticker (void) 
 { 
     int		i;
     int		buf; 
     ticcmd_t*	cmd;
     
+    G_Trace ();	// Kronos port: -trace N
+
     // do player reborns if needed
     for (i=0 ; i<MAXPLAYERS ; i++) 
 	if (playeringame[i] && players[i].playerstate == PST_REBORN) 

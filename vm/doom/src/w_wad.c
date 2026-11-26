@@ -526,7 +526,7 @@ W_CachePatchNum
 {
     byte*	raw;
     patch_t*	p;
-    int		size, w, i, hdr;
+    int		size, w, i, hdr, shift;
 
     if ((unsigned)lump >= numlumps)
 	I_Error ("W_CachePatchNum: %d >= numlumps",lump);
@@ -545,14 +545,17 @@ W_CachePatchNum
     hdr = 8 + 4*w;
     if (w <= 0 || hdr > size)
 	I_Error ("W_CachePatchNum: lump %.8s is not a patch", lumpinfo[lump].name);
-    p = Z_Malloc (size + 8, tag, &lumpcache[lump]);
+    // the native header is sizeof(patch_t) - 8 ints (16 bytes on the Kronos,
+    // 8 on a byte machine, where this is a plain copy)
+    shift = (int)sizeof(patch_t) - 8*(int)sizeof(int) - 8;
+    p = Z_Malloc (size + shift, tag, &lumpcache[lump]);
     p->width = w;
     p->height = RS16 (raw, 2);
     p->leftoffset = RS16 (raw, 4);
     p->topoffset = RS16 (raw, 6);
     for (i = 0; i < w; i++)
-	p->columnofs[i] = RS32 (raw, 8 + 4*i) + 8;
-    memcpy ((byte *)p + hdr + 8, raw + hdr, size - hdr);
+	p->columnofs[i] = RS32 (raw, 8 + 4*i) + shift;
+    memcpy ((byte *)p + hdr + shift, raw + hdr, size - hdr);
     Z_Free (raw);
     return lumpcache[lump];
 }
