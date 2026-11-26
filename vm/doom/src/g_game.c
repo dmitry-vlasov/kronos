@@ -1536,8 +1536,10 @@ void G_ReadDemoTiccmd (ticcmd_t* cmd)
 	G_CheckDemoStatus (); 
 	return; 
     } 
-    cmd->forwardmove = ((signed char)*demo_p++); 
-    cmd->sidemove = ((signed char)*demo_p++); 
+    // Kronos: pcc ignores `signed`; a byte through a pointer loads zero-
+    // extended, so (signed char) did nothing -- sign-extend by hand
+    cmd->forwardmove = ((*demo_p++ ^ 0x80) - 0x80); 
+    cmd->sidemove = ((*demo_p++ ^ 0x80) - 0x80); 
     cmd->angleturn = ((unsigned char)*demo_p++)<<8; 
     cmd->buttons = (unsigned char)*demo_p++; 
 } 

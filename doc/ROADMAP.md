@@ -2007,6 +2007,8 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   found: **a module's code must stay below 64 KB** (16-bit saved return PC).
   `hostbuild.sh` = the same sources on Linux = the golden model (demo1 in 3 s,
   5026 gametics like woof-doom), `-trace N` to diff the two, `-dump N` frames.
+  **In sync: the Kronos `-trace 35` equals the host model on all 143 samples**
+  (after one fix: pcc ignores `signed`, so `(signed char)*p` stayed unsigned).
   The VM plays about 13 frames/s headless. Inner column loop = ~27
   instructions/pixel (pcc), the first optimisation target. Next: diff the
   traces, the board (real fps), I_GetTime from the OS timer, the 20K as the

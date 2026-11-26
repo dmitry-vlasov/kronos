@@ -64,7 +64,9 @@ VM log's `.err` file.
 
 ## Status
 
-- **2026-11-26:** demo1 plays and renders in the VM (about 13 frames/s
+- **2026-11-26:** demo1 plays IN SYNC in the VM: `-trace 35` identical to the
+  host model on all 143 samples (the one desync was `(signed char)`: pcc ignores
+  `signed` and a byte through a pointer loads zero-extended). About 13 frames/s
   headless). The host model plays it in 3 s (5026 gametics, as woof-doom).
 - **Next:**
   - diff the two traces;
