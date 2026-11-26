@@ -1942,7 +1942,7 @@ README, build_kronos.sh), `excelsior/src/sys/{os,net}/`, `doc/sys1..sys4.doc`,
 reference) runs on the Kronos with the GPU card at a playable frame rate —
 the user's bar is "not 1-3 FPS", i.e. 15+ fps at 320x200.
 
-**Where we are.** Not started; every prerequisite has been built for it. The
+**Where we are (2026-11-26).** STARTED: demo1 plays in the VM (status log). Before that: every prerequisite built. The
 ANSI C toolchain self-hosts on the board and compiles Metamath; pcc is within
 1.15x of the native Modula compiler; the host has 31.75 MB (DOOM needs ~8);
 the July GPU design maps I_FinishUpdate to one WMV blit + FLIP and
@@ -1993,6 +1993,24 @@ I_sound for the PLAY word, once directions 4/5 provide them.
 
 **Status log.**
 - 2026-09-14 — Direction opened.
+- 2026-11-26 — **DOOM RUNS ON THE KRONOS (in the VM): the shareware demo1
+  plays and renders.** `vm/doom/` (README in the commit messages, memory
+  `doom-port`): linuxdoom-1.10 imported pristine (80b2a73), then ported --
+  build.sh = cpp -> pcc **-q** -> aopt -> asm -> clink, 64 modules, 369 KB.
+  Open question 1 answered differently than expected: the obstacle was not
+  pointer punning but the DATA LAYOUT (short = 4 bytes, every struct member
+  word-aligned), so the WAD's packed records are read field by field and
+  patches are converted on load; pointers needed only z_zone's marker fixed.
+  The compiler gained what DOOM needs (627493f, 36f12de, c9d935f, 5391fec):
+  char-matrix string rows, exact-fit strings, enum `^=`, and `-q` = ANSI
+  truncating signed division (QUOT) + real unsigned compares. Platform rule
+  found: **a module's code must stay below 64 KB** (16-bit saved return PC).
+  `hostbuild.sh` = the same sources on Linux = the golden model (demo1 in 3 s,
+  5026 gametics like woof-doom), `-trace N` to diff the two, `-dump N` frames.
+  The VM plays about 13 frames/s headless. Inner column loop = ~27
+  instructions/pixel (pcc), the first optimisation target. Next: diff the
+  traces, the board (real fps), I_GetTime from the OS timer, the 20K as the
+  display, keyboard input.
 
 ---
 
