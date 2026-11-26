@@ -131,7 +131,24 @@ struct hoptab { int opmask; char *opstring; } ioptab[] = {
  UGE,  "geq",
  -1, ""    };
 
+
+/* 2026-11-26, -q: an unsigned comparison is the signed instruction on the
+   operands with their sign bits flipped (a <u b == (a^MIN) <s (b^MIN)).
+   The operands are on the stack [a b]: flip b, swap, flip a -> [b' a'],
+   and compare with the mirrored relational (b' >s a' == a' <s b').
+   Returns the signed op to emit, or o itself when nothing was done. */
 extern int ansidiv;
+int uflip( o ) {
+ if( !ansidiv || o < ULE || o > UGT ) return( o );
+/* tbl */ prints( "\tli\t2147483648\n\txor\n\tswap\n\tli\t2147483648\n\txor\n" );
+ switch( o ){
+ case ULE: return( GE );
+ case ULT: return( GT );
+ case UGE: return( LE );
+ default:  return( LT );   /* UGT */
+ }
+}
+
 hopcode( t, o ) TWORD t; {
 /* output the appropriate string from the above table */
 /* t - type of operands;  o - operator.  */
@@ -143,6 +160,7 @@ hopcode( t, o ) TWORD t; {
   return;
  }
  if( o == MOD ){ prints( " mod\n" ); return; }  /* the old template's text */
+ o = uflip( o );
  for( q = ioptab;  q->opmask>=0; ++q ){
   if( q->opmask == o ){
    if( shiftop(o) && t==UNSIGNED ) /* simulate logical shift */
@@ -776,7 +794,7 @@ cbgen( o, lab, mode ) {
   cerror( 294 );   /* cbgen - illegal mode */
 #endif
  if( mode == 'I' ){        /* the OPLOG with two op. */
-  o = negrel[o-EQ];
+  o = uflip( negrel[o-EQ] );
 /* tbl */ prints( ccbranches[o-EQ] );  /* output log.instr. */
  }
  else if( o == NE )
