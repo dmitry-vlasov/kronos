@@ -119,7 +119,7 @@ void R_DrawColumn (void)
     if ((unsigned)dc_x >= SCREENWIDTH
 	|| dc_yl < 0
 	|| dc_yh >= SCREENHEIGHT) 
-	I_Error ("R_DrawColumn: %i to %i at %i", dc_yl, dc_yh, dc_x); 
+	I_Error ("R_DrawColumn: %d to %d at %d", dc_yl, dc_yh, dc_x); 
 #endif 
 
     // Framebuffer destination address.
@@ -228,7 +228,7 @@ void R_DrawColumnLow (void)
 	|| dc_yh >= SCREENHEIGHT)
     {
 	
-	I_Error ("R_DrawColumn: %i to %i at %i", dc_yl, dc_yh, dc_x);
+	I_Error ("R_DrawColumn: %d to %d at %d", dc_yl, dc_yh, dc_x);
     }
     //	dccount++; 
 #endif 
@@ -308,7 +308,7 @@ void R_DrawFuzzColumn (void)
     if ((unsigned)dc_x >= SCREENWIDTH
 	|| dc_yl < 0 || dc_yh >= SCREENHEIGHT)
     {
-	I_Error ("R_DrawFuzzColumn: %i to %i at %i",
+	I_Error ("R_DrawFuzzColumn: %d to %d at %d",
 		 dc_yl, dc_yh, dc_x);
     }
 #endif
@@ -398,7 +398,7 @@ void R_DrawTranslatedColumn (void)
 	|| dc_yl < 0
 	|| dc_yh >= SCREENHEIGHT)
     {
-	I_Error ( "R_DrawColumn: %i to %i at %i",
+	I_Error ( "R_DrawColumn: %d to %d at %d",
 		  dc_yl, dc_yh, dc_x);
     }
     
@@ -531,7 +531,7 @@ void R_DrawSpan (void)
 	|| ds_x2>=SCREENWIDTH  
 	|| (unsigned)ds_y>SCREENHEIGHT)
     {
-	I_Error( "R_DrawSpan: %i to %i at %i",
+	I_Error( "R_DrawSpan: %d to %d at %d",
 		 ds_x1,ds_x2,ds_y);
     }
 //	dscount++; 
@@ -654,7 +654,7 @@ void R_DrawSpanLow (void)
 	|| ds_x2>=SCREENWIDTH  
 	|| (unsigned)ds_y>SCREENHEIGHT)
     {
-	I_Error( "R_DrawSpan: %i to %i at %i",
+	I_Error( "R_DrawSpan: %d to %d at %d",
 		 ds_x1,ds_x2,ds_y);
     }
 //	dscount++; 
@@ -770,19 +770,19 @@ void R_FillBackScreen (void)
 	} 
     } 
 	
-    patch = W_CacheLumpName ("brdr_t",PU_CACHE);
+    patch = W_CachePatchName ("brdr_t",PU_CACHE);
 
     for (x=0 ; x<scaledviewwidth ; x+=8)
 	V_DrawPatch (viewwindowx+x,viewwindowy-8,1,patch);
-    patch = W_CacheLumpName ("brdr_b",PU_CACHE);
+    patch = W_CachePatchName ("brdr_b",PU_CACHE);
 
     for (x=0 ; x<scaledviewwidth ; x+=8)
 	V_DrawPatch (viewwindowx+x,viewwindowy+viewheight,1,patch);
-    patch = W_CacheLumpName ("brdr_l",PU_CACHE);
+    patch = W_CachePatchName ("brdr_l",PU_CACHE);
 
     for (y=0 ; y<viewheight ; y+=8)
 	V_DrawPatch (viewwindowx-8,viewwindowy+y,1,patch);
-    patch = W_CacheLumpName ("brdr_r",PU_CACHE);
+    patch = W_CachePatchName ("brdr_r",PU_CACHE);
 
     for (y=0 ; y<viewheight ; y+=8)
 	V_DrawPatch (viewwindowx+scaledviewwidth,viewwindowy+y,1,patch);
@@ -792,22 +792,22 @@ void R_FillBackScreen (void)
     V_DrawPatch (viewwindowx-8,
 		 viewwindowy-8,
 		 1,
-		 W_CacheLumpName ("brdr_tl",PU_CACHE));
+		 W_CachePatchName ("brdr_tl",PU_CACHE));
     
     V_DrawPatch (viewwindowx+scaledviewwidth,
 		 viewwindowy-8,
 		 1,
-		 W_CacheLumpName ("brdr_tr",PU_CACHE));
+		 W_CachePatchName ("brdr_tr",PU_CACHE));
     
     V_DrawPatch (viewwindowx-8,
 		 viewwindowy+viewheight,
 		 1,
-		 W_CacheLumpName ("brdr_bl",PU_CACHE));
+		 W_CachePatchName ("brdr_bl",PU_CACHE));
     
     V_DrawPatch (viewwindowx+scaledviewwidth,
 		 viewwindowy+viewheight,
 		 1,
-		 W_CacheLumpName ("brdr_br",PU_CACHE));
+		 W_CachePatchName ("brdr_br",PU_CACHE));
 } 
  
 

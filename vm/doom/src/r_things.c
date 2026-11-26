@@ -113,7 +113,7 @@ R_InstallSpriteLump
 	
     if (frame >= 29 || rotation > 8)
 	I_Error("R_InstallSpriteLump: "
-		"Bad frame characters in lump %i", lump);
+		"Bad frame characters in lump %d", lump);
 	
     if ((int)frame > maxframe)
 	maxframe = frame;
@@ -356,12 +356,12 @@ void R_DrawMaskedColumn (column_t* column)
 	
     basetexturemid = dc_texturemid;
 	
-    for ( ; column->topdelta != 0xff ; ) 
+    for ( ; column[0] != 0xff ; ) 
     {
 	// calculate unclipped screen coordinates
 	//  for post
-	topscreen = sprtopscreen + spryscale*column->topdelta;
-	bottomscreen = topscreen + spryscale*column->length;
+	topscreen = sprtopscreen + spryscale*column[0];
+	bottomscreen = topscreen + spryscale*column[1];
 
 	dc_yl = (topscreen+FRACUNIT-1)>>FRACBITS;
 	dc_yh = (bottomscreen-1)>>FRACBITS;
@@ -374,14 +374,14 @@ void R_DrawMaskedColumn (column_t* column)
 	if (dc_yl <= dc_yh)
 	{
 	    dc_source = (byte *)column + 3;
-	    dc_texturemid = basetexturemid - (column->topdelta<<FRACBITS);
-	    // dc_source = (byte *)column + 3 - column->topdelta;
+	    dc_texturemid = basetexturemid - (column[0]<<FRACBITS);
+	    // dc_source = (byte *)column + 3 - column[0];
 
 	    // Drawn by either R_DrawColumn
 	    //  or (SHADOW) R_DrawFuzzColumn.
 	    colfunc ();	
 	}
-	column = (column_t *)(  (byte *)column + column->length + 4);
+	column = (column_t *)(  (byte *)column + column[1] + 4);
     }
 	
     dc_texturemid = basetexturemid;
@@ -405,7 +405,7 @@ R_DrawVisSprite
     patch_t*		patch;
 	
 	
-    patch = W_CacheLumpNum (vis->patch+firstspritelump, PU_CACHE);
+    patch = W_CachePatchNum (vis->patch+firstspritelump, PU_CACHE);
 
     dc_colormap = vis->colormap;
     
@@ -505,13 +505,13 @@ void R_ProjectSprite (mobj_t* thing)
     // decide which patch to use for sprite relative to player
 #ifdef RANGECHECK
     if ((unsigned)thing->sprite >= numsprites)
-	I_Error ("R_ProjectSprite: invalid sprite number %i ",
+	I_Error ("R_ProjectSprite: invalid sprite number %d ",
 		 thing->sprite);
 #endif
     sprdef = &sprites[thing->sprite];
 #ifdef RANGECHECK
     if ( (thing->frame&FF_FRAMEMASK) >= sprdef->numframes )
-	I_Error ("R_ProjectSprite: invalid sprite frame %i : %i ",
+	I_Error ("R_ProjectSprite: invalid sprite frame %d : %d ",
 		 thing->sprite, thing->frame);
 #endif
     sprframe = &sprdef->spriteframes[ thing->frame & FF_FRAMEMASK];
@@ -658,13 +658,13 @@ void R_DrawPSprite (pspdef_t* psp)
     // decide which patch to use
 #ifdef RANGECHECK
     if ( (unsigned)psp->state->sprite >= numsprites)
-	I_Error ("R_ProjectSprite: invalid sprite number %i ",
+	I_Error ("R_ProjectSprite: invalid sprite number %d ",
 		 psp->state->sprite);
 #endif
     sprdef = &sprites[psp->state->sprite];
 #ifdef RANGECHECK
     if ( (psp->state->frame & FF_FRAMEMASK)  >= sprdef->numframes)
-	I_Error ("R_ProjectSprite: invalid sprite frame %i : %i ",
+	I_Error ("R_ProjectSprite: invalid sprite frame %d : %d ",
 		 psp->state->sprite, psp->state->frame);
 #endif
     sprframe = &sprdef->spriteframes[ psp->state->frame & FF_FRAMEMASK ];

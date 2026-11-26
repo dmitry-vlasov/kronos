@@ -41,6 +41,14 @@ long	SwapLONG(long);
 #define LONG(x)         (x)
 #endif
 
+// Kronos: short is 32 bits and every struct member is word-aligned, so the
+// WAD's packed records are read field by field from a byte pointer p at
+// byte offset o (little endian; RS16 sign-extends, RU16 does not).
+#define RU8(p,o)	((int)((byte *)(p))[o])
+#define RU16(p,o)	(RU8(p,o) | (RU8(p,(o)+1) << 8))
+#define RS16(p,o)	((RU16(p,o) ^ 0x8000) - 0x8000)
+#define RS32(p,o)	(RU16(p,o) | (RU8(p,(o)+2) << 16) | (RU8(p,(o)+3) << 24))
+
 
 
 

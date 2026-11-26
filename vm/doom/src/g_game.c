@@ -683,7 +683,7 @@ void G_Ticker (void)
 		if (gametic > BACKUPTICS 
 		    && consistancy[i][buf] != cmd->consistancy) 
 		{ 
-		    I_Error ("consistency failure (%i should be %i)",
+		    I_Error ("consistency failure (%d should be %d)",
 			     cmd->consistancy, consistancy[i][buf]); 
 		} 
 		if (players[i].mo) 
@@ -901,7 +901,7 @@ void G_DeathMatchSpawnPlayer (int playernum)
 	 
     selections = deathmatch_p - deathmatchstarts; 
     if (selections < 4) 
-	I_Error ("Only %i deathmatch spots, 4 required", selections); 
+	I_Error ("Only %d deathmatch spots, 4 required", selections); 
  
     for (j=0 ; j<20 ; j++) 
     { 
@@ -1212,7 +1212,7 @@ void G_DoLoadGame (void)
     
     // skip the description field 
     memset (vcheck,0,sizeof(vcheck)); 
-    sprintf (vcheck,"version %i",VERSION); 
+    sprintf (vcheck,"version %d",VERSION); 
     if (strcmp (save_p, vcheck)) 
 	return;				// bad version 
     save_p += VERSIONSIZE; 
@@ -1286,7 +1286,7 @@ void G_DoSaveGame (void)
     memcpy (save_p, description, SAVESTRINGSIZE); 
     save_p += SAVESTRINGSIZE; 
     memset (name2,0,sizeof(name2)); 
-    sprintf (name2,"version %i",VERSION); 
+    sprintf (name2,"version %d",VERSION); 
     memcpy (save_p, name2, VERSIONSIZE); 
     save_p += VERSIONSIZE; 
 	 
@@ -1586,7 +1586,10 @@ void G_DoPlayDemo (void)
 	 
     gameaction = ga_nothing; 
     demobuffer = demo_p = W_CacheLumpName (defdemoname, PU_STATIC); 
-    if ( *demo_p++ != VERSION)
+    // Kronos: linuxdoom 1.10 is the 1.9 game, so the 1.9 IWADs' demos (version
+    // 109) play too -- as in Chocolate Doom
+    i = *demo_p++;
+    if ( i != VERSION && i != 109)
     {
       fprintf( stderr, "Demo is from a different game version!\n");
       gameaction = ga_nothing;
@@ -1651,7 +1654,7 @@ boolean G_CheckDemoStatus (void)
     if (timingdemo) 
     { 
 	endtime = I_GetTime (); 
-	I_Error ("timed %i gametics in %i realtics",gametic 
+	I_Error ("timed %d gametics in %d realtics",gametic 
 		 , endtime-starttime); 
     } 
 	 

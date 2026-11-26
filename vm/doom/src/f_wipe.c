@@ -47,21 +47,25 @@ static byte*	wipe_scr_end;
 static byte*	wipe_scr;
 
 
+// Kronos: the melt moves 2-pixel units, which the original typed as short;
+// a short is 4 bytes here, so a unit is copied as two bytes (P2 below).
+#define P2(d,di,s,si)	((d)[2*(di)] = (s)[2*(si)], (d)[2*(di)+1] = (s)[2*(si)+1])
+
 void
 wipe_shittyColMajorXform
-( short*	array,
+( byte*		array,
   int		width,
   int		height )
 {
     int		x;
     int		y;
-    short*	dest;
+    byte*	dest;
 
-    dest = (short*) Z_Malloc(width*height*2, PU_STATIC, 0);
+    dest = (byte*) Z_Malloc(width*height*2, PU_STATIC, 0);
 
     for(y=0;y<height;y++)
 	for(x=0;x<width;x++)
-	    dest[x*height+y] = array[y*width+x];
+	    P2(dest, x*height+y, array, y*width+x);
 
     memcpy(array, dest, width*height*2);
 
@@ -150,8 +154,8 @@ wipe_initMelt
     
     // makes this wipe faster (in theory)
     // to have stuff in column-major format
-    wipe_shittyColMajorXform((short*)wipe_scr_start, width/2, height);
-    wipe_shittyColMajorXform((short*)wipe_scr_end, width/2, height);
+    wipe_shittyColMajorXform(wipe_scr_start, width/2, height);
+    wipe_shittyColMajorXform(wipe_scr_end, width/2, height);
     
     // setup initial column positions
     // (y<0 => not ready to scroll yet)
@@ -179,8 +183,8 @@ wipe_doMelt
     int		dy;
     int		idx;
     
-    short*	s;
-    short*	d;
+    byte*	s;
+    byte*	d;
     boolean	done = true;
 
     width/=2;
@@ -197,21 +201,23 @@ wipe_doMelt
 	    {
 		dy = (y[i] < 16) ? y[i]+1 : 8;
 		if (y[i]+dy >= height) dy = height - y[i];
-		s = &((short *)wipe_scr_end)[i*height+y[i]];
-		d = &((short *)wipe_scr)[y[i]*width+i];
+		s = wipe_scr_end + 2*(i*height+y[i]);
+		d = wipe_scr + 2*(y[i]*width+i);
 		idx = 0;
 		for (j=dy;j;j--)
 		{
-		    d[idx] = *(s++);
+		    P2(d, idx, s, 0);
+		    s += 2;
 		    idx += width;
 		}
 		y[i] += dy;
-		s = &((short *)wipe_scr_start)[i*height];
-		d = &((short *)wipe_scr)[y[i]*width+i];
+		s = wipe_scr_start + 2*(i*height);
+		d = wipe_scr + 2*(y[i]*width+i);
 		idx = 0;
 		for (j=height-y[i];j;j--)
 		{
-		    d[idx] = *(s++);
+		    P2(d, idx, s, 0);
+		    s += 2;
 		    idx += width;
 		}
 		done = false;

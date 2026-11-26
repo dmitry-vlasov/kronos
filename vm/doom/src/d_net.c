@@ -130,7 +130,7 @@ int ExpandTics (int low)
     if (delta < -64)
 	return (maketic&~0xff) + 256 + low;
 		
-    I_Error ("ExpandTics: strange value %i at maketic %i",low,maketic);
+    I_Error ("ExpandTics: strange value %d at maketic %d",low,maketic);
     return 0;
 }
 
@@ -172,12 +172,12 @@ HSendPacket
 	else
 	    realretrans = -1;
 
-	fprintf (debugfile,"send (%i + %i, R %i) [%i] ",
+	fprintf (debugfile,"send (%d + %d, R %d) [%d] ",
 		 ExpandTics(netbuffer->starttic),
 		 netbuffer->numtics, realretrans, doomcom->datalength);
 	
 	for (i=0 ; i<doomcom->datalength ; i++)
-	    fprintf (debugfile,"%i ",((byte *)netbuffer)[i]);
+	    fprintf (debugfile,"%d ",((byte *)netbuffer)[i]);
 
 	fprintf (debugfile,"\n");
     }
@@ -214,7 +214,7 @@ boolean HGetPacket (void)
     if (doomcom->datalength != NetbufferSize ())
     {
 	if (debugfile)
-	    fprintf (debugfile,"bad packet length %i\n",doomcom->datalength);
+	    fprintf (debugfile,"bad packet length %d\n",doomcom->datalength);
 	return false;
     }
 	
@@ -239,13 +239,13 @@ boolean HGetPacket (void)
 	    else
 		realretrans = -1;
 	    
-	    fprintf (debugfile,"get %i = (%i + %i, R %i)[%i] ",
+	    fprintf (debugfile,"get %d = (%d + %d, R %d)[%d] ",
 		     doomcom->remotenode,
 		     ExpandTics(netbuffer->starttic),
 		     netbuffer->numtics, realretrans, doomcom->datalength);
 
 	    for (i=0 ; i<doomcom->datalength ; i++)
-		fprintf (debugfile,"%i ",((byte *)netbuffer)[i]);
+		fprintf (debugfile,"%d ",((byte *)netbuffer)[i]);
 	    fprintf (debugfile,"\n");
 	}
     }
@@ -306,7 +306,7 @@ void GetPackets (void)
 	{
 	    resendto[netnode] = ExpandTics(netbuffer->retransmitfrom);
 	    if (debugfile)
-		fprintf (debugfile,"retransmit from %i\n", resendto[netnode]);
+		fprintf (debugfile,"retransmit from %d\n", resendto[netnode]);
 	    resendcount[netnode] = RESENDCOUNT;
 	}
 	else
@@ -320,7 +320,7 @@ void GetPackets (void)
 	{
 	    if (debugfile)
 		fprintf (debugfile,
-			 "out of order packet (%i + %i)\n" ,
+			 "out of order packet (%d + %d)\n" ,
 			 realstart,netbuffer->numtics);
 	    continue;
 	}
@@ -331,7 +331,7 @@ void GetPackets (void)
 	    // stop processing until the other system resends the missed tics
 	    if (debugfile)
 		fprintf (debugfile,
-			 "missed tics from %i (%i - %i)\n",
+			 "missed tics from %d (%d - %d)\n",
 			 netnode, realstart, nettics[netnode]);
 	    remoteresend[netnode] = true;
 	    continue;
@@ -404,7 +404,7 @@ void NetUpdate (void)
 	if (maketic - gameticdiv >= BACKUPTICS/2-1)
 	    break;          // can't hold any more
 	
-	//printf ("mk:%i ",maketic);
+	//printf ("mk:%d ",maketic);
 	G_BuildTiccmd (&localcmds[maketic%BACKUPTICS]);
 	maketic++;
     }
@@ -574,7 +574,7 @@ void D_CheckNetGame (void)
     if (netgame)
 	D_ArbitrateNetStart ();
 
-    printf ("startskill %i  deathmatch: %i  startmap: %i  startepisode: %i\n",
+    printf ("startskill %d  deathmatch: %d  startmap: %d  startepisode: %d\n",
 	    startskill, deathmatch, startmap, startepisode);
 	
     // read values out of doomcom
@@ -588,7 +588,7 @@ void D_CheckNetGame (void)
     for (i=0 ; i<doomcom->numnodes ; i++)
 	nodeingame[i] = true;
 	
-    printf ("player %i of %i (%i nodes)\n",
+    printf ("player %d of %d (%d nodes)\n",
 	    consoleplayer+1, doomcom->numplayers, doomcom->numnodes);
 
 }
@@ -680,7 +680,7 @@ void TryRunTics (void)
 
     if (debugfile)
 	fprintf (debugfile,
-		 "=======real: %i  avail: %i  game: %i\n",
+		 "=======real: %d  avail: %d  game: %d\n",
 		 realtics, availabletics,counts);
 
     if (!demoplayback)

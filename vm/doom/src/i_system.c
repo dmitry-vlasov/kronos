@@ -1,183 +1,162 @@
-// Emacs style mode select   -*- C++ -*- 
-//-----------------------------------------------------------------------------
-//
-// $Id:$
-//
-// Copyright (C) 1993-1996 by id Software, Inc.
-//
-// This source is available for distribution and/or modification
-// only under the terms of the DOOM Source Code License as
-// published by id Software. All rights reserved.
-//
-// The source is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// FITNESS FOR A PARTICULAR PURPOSE. See the DOOM Source Code License
-// for more details.
-//
-// $Log:$
-//
-// DESCRIPTION:
-//
-//-----------------------------------------------------------------------------
-
-static const char
-rcsid[] = "$Id: m_bbox.c,v 1.1 1997/02/03 22:45:10 b1 Exp $";
-
+// i_system.c -- Kronos (Excelsior OS, the ANSI C world of vm/pcc-host).
 
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
-
+#include <ctype.h>
 #include <stdarg.h>
-#include <sys/time.h>
+#include <time.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 
 #include "doomdef.h"
 #include "m_misc.h"
+#include "m_argv.h"
 #include "i_video.h"
 #include "i_sound.h"
-
 #include "d_net.h"
 #include "g_game.h"
-
-#ifdef __GNUG__
-#pragma implementation "i_system.h"
-#endif
 #include "i_system.h"
 
+// the zone: -mb N on the command line (default 4: the VM has 7.5 MB in
+// all, the code and clib's arena take the rest)
+int	mb_used = 4;
 
-
-
-int	mb_used = 6;
-
-
-void
-I_Tactile
-( int	on,
-  int	off,
-  int	total )
-{
-  // UNUSED.
-  on = off = total = 0;
-}
+void I_Tactile (int on, int off, int total) { on = off = total = 0; }
 
 ticcmd_t	emptycmd;
-ticcmd_t*	I_BaseTiccmd(void)
-{
-    return &emptycmd;
-}
+ticcmd_t*	I_BaseTiccmd (void) { return &emptycmd; }
 
+int I_GetHeapSize (void) { return mb_used*1024*1024; }
 
-int  I_GetHeapSize (void)
+byte* I_ZoneBase (int* size)
 {
-    return mb_used*1024*1024;
-}
+    byte *p;
+    int i = M_CheckParm ("-mb");
 
-byte* I_ZoneBase (int*	size)
-{
+    if (i && i < myargc-1)
+	mb_used = atoi (myargv[i+1]);
     *size = mb_used*1024*1024;
-    return (byte *) malloc (*size);
+    p = (byte *) malloc (*size);
+    if (!p)
+	I_Error ("I_ZoneBase: no %d MB for the zone", mb_used);
+    return p;
 }
 
-
-
-//
-// I_GetTime
-// returns time in 1/70th second tics
-//
-int  I_GetTime (void)
+// I_GetTime: tics of 1/35 s.  For now the clock is clib's time() in whole
+// seconds (CLOCKS_PER_SEC is 1); a timedemo does not depend on it.
+int I_GetTime (void)
 {
-    struct timeval	tp;
-    struct timezone	tzp;
-    int			newtics;
-    static int		basetime=0;
-  
-    gettimeofday(&tp, &tzp);
+    static long basetime = 0;
+    long t = time ((long *)0);
+
     if (!basetime)
-	basetime = tp.tv_sec;
-    newtics = (tp.tv_sec-basetime)*TICRATE + tp.tv_usec*TICRATE/1000000;
-    return newtics;
+	basetime = t;
+    return (int)(t - basetime) * TICRATE;
 }
 
-
-
-//
-// I_Init
-//
 void I_Init (void)
 {
-    I_InitSound();
-    //  I_InitGraphics();
+    I_InitSound ();
 }
 
-//
-// I_Quit
-//
 void I_Quit (void)
 {
     D_QuitNetGame ();
-    I_ShutdownSound();
-    I_ShutdownMusic();
+    I_ShutdownSound ();
+    I_ShutdownMusic ();
     M_SaveDefaults ();
-    I_ShutdownGraphics();
-    exit(0);
+    I_ShutdownGraphics ();
+    exit (0);
 }
 
-void I_WaitVBL(int count)
-{
-#ifdef SGI
-    sginap(1);                                           
-#else
-#ifdef SUN
-    sleep(0);
-#else
-    usleep (count * (1000000/70) );                                
-#endif
-#endif
-}
+void I_WaitVBL (int count) {}
+void I_BeginRead (void) {}
+void I_EndRead (void) {}
 
-void I_BeginRead(void)
+byte* I_AllocLow (int length)
 {
-}
+    byte* mem = (byte *) malloc (length);
 
-void I_EndRead(void)
-{
-}
-
-byte*	I_AllocLow(int length)
-{
-    byte*	mem;
-        
-    mem = (byte *)malloc (length);
-    memset (mem,0,length);
+    if (!mem)
+	I_Error ("I_AllocLow: no %d bytes", length);
+    memset (mem, 0, length);
     return mem;
 }
 
+// alloca.h: start-up only, never freed
+void *I_Alloca (int size)
+{
+    void *p = malloc (size);
 
-//
-// I_Error
-//
+    if (!p)
+	I_Error ("I_Alloca: no %d bytes", size);
+    return p;
+}
+
+// sys/stat.h: the size is all DOOM asks for
+int fstat (int fd, struct stat *st)
+{
+    long here = lseek (fd, 0L, 1);
+
+    st->st_size = lseek (fd, 0L, 2);
+    st->st_mode = 0;
+    lseek (fd, here, 0);
+    return st->st_size < 0 ? -1 : 0;
+}
+
+int mkdir (const char *path, int mode) { return -1; }
+
+// unistd.h: the C bridge's _access always fails (vm/pcc-host/bridge/c_run.m);
+// a file DOOM can open is a file that exists
+int I_Access (char *path, int amode)
+{
+    int fd = open (path, (amode & W_OK) ? O_RDWR : O_RDONLY);
+
+    if (fd < 0)
+	return -1;
+    close (fd);
+    return 0;
+}
+
 extern boolean demorecording;
 
 void I_Error (char *error, ...)
 {
     va_list	argptr;
 
-    // Message first.
-    va_start (argptr,error);
+    va_start (argptr, error);
     fprintf (stderr, "Error: ");
-    vfprintf (stderr,error,argptr);
+    vfprintf (stderr, error, argptr);
     fprintf (stderr, "\n");
     va_end (argptr);
-
-    fflush( stderr );
-
-    // Shutdown. Here might be other errors.
+    fflush (stderr);
     if (demorecording)
-	G_CheckDemoStatus();
-
+	G_CheckDemoStatus ();
     D_QuitNetGame ();
-    I_ShutdownGraphics();
-    
-    exit(-1);
+    I_ShutdownGraphics ();
+    exit (-1);
+}
+
+// strings.h: clib has no strcasecmp/strncasecmp (w_wad, r_data, d_main use them)
+int strncasecmp (const char *a, const char *b, int n)
+{
+    int ca, cb;
+
+    for ( ; n > 0; n--, a++, b++)
+    {
+	ca = toupper ((unsigned char)*a);
+	cb = toupper ((unsigned char)*b);
+	if (ca != cb)
+	    return ca - cb;
+	if (!ca)
+	    break;
+    }
+    return 0;
+}
+
+int strcasecmp (const char *a, const char *b)
+{
+    return strncasecmp (a, b, MAXINT);
 }

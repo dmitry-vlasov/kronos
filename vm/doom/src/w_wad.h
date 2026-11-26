@@ -77,6 +77,8 @@ void    W_ReadLump (int lump, void *dest);
 
 void*	W_CacheLumpNum (int lump, int tag);
 void*	W_CacheLumpName (char* name, int tag);
+void*	W_CachePatchNum (int lump, int tag);	// Kronos: a patch in the native layout
+void*	W_CachePatchName (char* name, int tag);
 
 
 

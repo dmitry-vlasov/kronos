@@ -289,7 +289,10 @@ typedef struct
 } post_t;
 
 // column_t is a list of 0 or more post_t, (byte)-1 terminated
-typedef post_t	column_t;
+// Kronos: a struct of two bytes takes two WORDS here (every member is
+// word-aligned), so a column is addressed as bytes: column[0] = topdelta
+// (0xff ends the column), column[1] = length, the pixels from column + 3.
+typedef byte	column_t;
 
 
 

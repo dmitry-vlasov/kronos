@@ -47,6 +47,7 @@ rcsid[] = "$Id: w_wad.c,v 1.5 1997/02/03 16:47:57 b1 Exp $";
 #pragma implementation "w_wad.h"
 #endif
 #include "w_wad.h"
+#include "r_defs.h"	// patch_t (W_CachePatchNum)
 
 
 
@@ -62,6 +63,7 @@ lumpinfo_t*		lumpinfo;
 int			numlumps;
 
 void**			lumpcache;
+static byte*		lumpkind;	// Kronos: 0 unused, 1 raw, 2 patch (W_CachePatchNum)
 
 
 #define strcmpi	strcasecmp
@@ -313,6 +315,10 @@ void W_InitMultipleFiles (char** filenames)
 	I_Error ("Couldn't allocate lumpcache");
 
     memset (lumpcache,0, size);
+    lumpkind = malloc (numlumps);
+    if (!lumpkind)
+	I_Error ("Couldn't allocate lumpkind");
+    memset (lumpkind, 0, numlumps);
 }
 
 
@@ -416,7 +422,7 @@ int W_GetNumForName (char* name)
 int W_LumpLength (int lump)
 {
     if (lump >= numlumps)
-	I_Error ("W_LumpLength: %i >= numlumps",lump);
+	I_Error ("W_LumpLength: %d >= numlumps",lump);
 
     return lumpinfo[lump].size;
 }
@@ -438,7 +444,7 @@ W_ReadLump
     int		handle;
 	
     if (lump >= numlumps)
-	I_Error ("W_ReadLump: %i >= numlumps",lump);
+	I_Error ("W_ReadLump: %d >= numlumps",lump);
 
     l = lumpinfo+lump;
 	
@@ -457,7 +463,7 @@ W_ReadLump
     c = read (handle, dest, l->size);
 
     if (c < l->size)
-	I_Error ("W_ReadLump: only read %i of %i on lump %i",
+	I_Error ("W_ReadLump: only read %d of %d on lump %d",
 		 c,l->size,lump);	
 
     if (l->handle == -1)
@@ -480,25 +486,84 @@ W_CacheLumpNum
     byte*	ptr;
 
     if ((unsigned)lump >= numlumps)
-	I_Error ("W_CacheLumpNum: %i >= numlumps",lump);
+	I_Error ("W_CacheLumpNum: %d >= numlumps",lump);
 		
+    if (lumpkind[lump] == 2)
+	I_Error ("W_CacheLumpNum: lump %.8s is cached as a patch", lumpinfo[lump].name);
+    lumpkind[lump] = 1;
     if (!lumpcache[lump])
     {
 	// read the lump in
 	
-	//printf ("cache miss on lump %i\n",lump);
+	//printf ("cache miss on lump %d\n",lump);
 	ptr = Z_Malloc (W_LumpLength (lump), tag, &lumpcache[lump]);
 	W_ReadLump (lump, lumpcache[lump]);
     }
     else
     {
-	//printf ("cache hit on lump %i\n",lump);
+	//printf ("cache hit on lump %d\n",lump);
 	Z_ChangeTag (lumpcache[lump],tag);
     }
 	
     return lumpcache[lump];
 }
 
+
+
+//
+// W_CachePatchNum (Kronos)
+// A patch lump in the native layout: patch_t's four shorts are four words
+// here, so the 8-byte header becomes 16 bytes, the column offsets move up
+// by 8 and the posts (bytes) are copied as they are.  Everything that reads
+// patch->width or (byte *)patch + patch->columnofs[c] then works unchanged.
+// The converted copy lives in lumpcache like any lump; a lump is either
+// always a patch or never (lumpkind).
+//
+void*
+W_CachePatchNum
+( int		lump,
+  int		tag )
+{
+    byte*	raw;
+    patch_t*	p;
+    int		size, w, i, hdr;
+
+    if ((unsigned)lump >= numlumps)
+	I_Error ("W_CachePatchNum: %d >= numlumps",lump);
+    if (lumpkind[lump] == 1)
+	I_Error ("W_CachePatchNum: lump %.8s is cached raw", lumpinfo[lump].name);
+    lumpkind[lump] = 2;
+    if (lumpcache[lump])
+    {
+	Z_ChangeTag (lumpcache[lump],tag);
+	return lumpcache[lump];
+    }
+    size = W_LumpLength (lump);
+    raw = Z_Malloc (size, PU_STATIC, 0);
+    W_ReadLump (lump, raw);
+    w = RS16 (raw, 0);
+    hdr = 8 + 4*w;
+    if (w <= 0 || hdr > size)
+	I_Error ("W_CachePatchNum: lump %.8s is not a patch", lumpinfo[lump].name);
+    p = Z_Malloc (size + 8, tag, &lumpcache[lump]);
+    p->width = w;
+    p->height = RS16 (raw, 2);
+    p->leftoffset = RS16 (raw, 4);
+    p->topoffset = RS16 (raw, 6);
+    for (i = 0; i < w; i++)
+	p->columnofs[i] = RS32 (raw, 8 + 4*i) + 8;
+    memcpy ((byte *)p + hdr + 8, raw + hdr, size - hdr);
+    Z_Free (raw);
+    return lumpcache[lump];
+}
+
+void*
+W_CachePatchName
+( char*		name,
+  int		tag )
+{
+    return W_CachePatchNum (W_GetNumForName(name), tag);
+}
 
 
 //

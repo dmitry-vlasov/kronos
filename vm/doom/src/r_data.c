@@ -41,9 +41,7 @@ rcsid[] = "$Id: r_data.c,v 1.4 1997/02/03 16:47:55 b1 Exp $";
 #include "doomstat.h"
 #include "r_sky.h"
 
-#ifdef LINUX
-#include  <alloca.h>
-#endif
+#include  <alloca.h>	// Kronos: kinc/alloca.h (was #ifdef LINUX)
 
 
 #include "r_data.h"
@@ -195,11 +193,11 @@ R_DrawColumnInCache
 	
     dest = (byte *)cache + 3;
 	
-    while (patch->topdelta != 0xff)
+    while (patch[0] != 0xff)
     {
 	source = (byte *)patch + 3;
-	count = patch->length;
-	position = originy + patch->topdelta;
+	count = patch[1];
+	position = originy + patch[0];
 
 	if (position < 0)
 	{
@@ -213,7 +211,7 @@ R_DrawColumnInCache
 	if (count > 0)
 	    memcpy (cache + position, source, count);
 		
-	patch = (column_t *)(  (byte *)patch + patch->length + 4); 
+	patch = (column_t *)(  (byte *)patch + patch[1] + 4); 
     }
 }
 
@@ -255,7 +253,7 @@ void R_GenerateComposite (int texnum)
 	 i<texture->patchcount;
 	 i++, patch++)
     {
-	realpatch = W_CacheLumpNum (patch->patch, PU_CACHE);
+	realpatch = W_CachePatchNum (patch->patch, PU_CACHE);
 	x1 = patch->originx;
 	x2 = x1 + SHORT(realpatch->width);
 
@@ -327,7 +325,7 @@ void R_GenerateLookup (int texnum)
 	 i<texture->patchcount;
 	 i++, patch++)
     {
-	realpatch = W_CacheLumpNum (patch->patch, PU_CACHE);
+	realpatch = W_CachePatchNum (patch->patch, PU_CACHE);
 	x1 = patch->originx;
 	x2 = x1 + SHORT(realpatch->width);
 	
@@ -364,7 +362,7 @@ void R_GenerateLookup (int texnum)
 	    
 	    if (texturecompositesize[texnum] > 0x10000-texture->height)
 	    {
-		I_Error ("R_GenerateLookup: texture %i is >64k",
+		I_Error ("R_GenerateLookup: texture %d is >64k",
 			 texnum);
 	    }
 	    
@@ -392,7 +390,7 @@ R_GetColumn
     ofs = texturecolumnofs[tex][col];
     
     if (lump > 0)
-	return (byte *)W_CacheLumpNum(lump,PU_CACHE)+ofs;
+	return (byte *)W_CachePatchNum(lump,PU_CACHE)+ofs;
 
     if (!texturecomposite[tex])
 	R_GenerateComposite (tex);
@@ -410,9 +408,9 @@ R_GetColumn
 //
 void R_InitTextures (void)
 {
-    maptexture_t*	mtexture;
+    byte*		mtex;		// Kronos: the packed maptexture_t
     texture_t*		texture;
-    mappatch_t*		mpatch;
+    byte*		mp;		// Kronos: the packed mappatch_t
     texpatch_t*		patch;
 
     int			i;
@@ -519,34 +517,39 @@ void R_InitTextures (void)
 	if (offset > maxoff)
 	    I_Error ("R_InitTextures: bad texture directory");
 	
-	mtexture = (maptexture_t *) ( (byte *)maptex + offset);
+	// Kronos: maptexture_t/mappatch_t are packed records at any byte
+	// offset; read them field by field (name 0, masked 8, width 12,
+	// height 14, patchcount 20, patches from 22, 10 bytes each:
+	// originx 0, originy 2, patch 4)
+	mtex = (byte *)maptex + offset;
 
 	texture = textures[i] =
 	    Z_Malloc (sizeof(texture_t)
-		      + sizeof(texpatch_t)*(SHORT(mtexture->patchcount)-1),
+		      + sizeof(texpatch_t)*(RS16(mtex,20)-1),
 		      PU_STATIC, 0);
 	
-	texture->width = SHORT(mtexture->width);
-	texture->height = SHORT(mtexture->height);
-	texture->patchcount = SHORT(mtexture->patchcount);
+	texture->width = RS16(mtex,12);
+	texture->height = RS16(mtex,14);
+	texture->patchcount = RS16(mtex,20);
 
-	memcpy (texture->name, mtexture->name, sizeof(texture->name));
-	mpatch = &mtexture->patches[0];
+	memcpy (texture->name, mtex, sizeof(texture->name));
+	mp = mtex + 22;
 	patch = &texture->patches[0];
 
-	for (j=0 ; j<texture->patchcount ; j++, mpatch++, patch++)
+	for (j=0 ; j<texture->patchcount ; j++, mp += 10, patch++)
 	{
-	    patch->originx = SHORT(mpatch->originx);
-	    patch->originy = SHORT(mpatch->originy);
-	    patch->patch = patchlookup[SHORT(mpatch->patch)];
+	    patch->originx = RS16(mp,0);
+	    patch->originy = RS16(mp,2);
+	    patch->patch = patchlookup[RS16(mp,4)];
 	    if (patch->patch == -1)
 	    {
 		I_Error ("R_InitTextures: Missing patch in texture %s",
 			 texture->name);
 	    }
 	}		
-	texturecolumnlump[i] = Z_Malloc (texture->width*2, PU_STATIC,0);
-	texturecolumnofs[i] = Z_Malloc (texture->width*2, PU_STATIC,0);
+	// Kronos: sizeof(short) is 4 here, not 2
+	texturecolumnlump[i] = Z_Malloc (texture->width*sizeof(short), PU_STATIC,0);
+	texturecolumnofs[i] = Z_Malloc (texture->width*sizeof(short), PU_STATIC,0);
 
 	j = 1;
 	while (j*2 <= texture->width)
@@ -618,7 +621,7 @@ void R_InitSpriteLumps (void)
 	if (!(i&63))
 	    printf (".");
 
-	patch = W_CacheLumpNum (firstspritelump+i, PU_CACHE);
+	patch = W_CachePatchNum (firstspritelump+i, PU_CACHE);
 	spritewidth[i] = SHORT(patch->width)<<FRACBITS;
 	spriteoffset[i] = SHORT(patch->leftoffset)<<FRACBITS;
 	spritetopoffset[i] = SHORT(patch->topoffset)<<FRACBITS;
@@ -811,7 +814,7 @@ void R_PrecacheLevel (void)
 	{
 	    lump = texture->patches[j].patch;
 	    texturememory += lumpinfo[lump].size;
-	    W_CacheLumpNum(lump , PU_CACHE);
+	    W_CachePatchNum(lump , PU_CACHE);
 	}
     }
     
@@ -838,7 +841,7 @@ void R_PrecacheLevel (void)
 	    {
 		lump = firstspritelump + sf->lump[k];
 		spritememory += lumpinfo[lump].size;
-		W_CacheLumpNum(lump , PU_CACHE);
+		W_CachePatchNum(lump , PU_CACHE);
 	    }
 	}
     }

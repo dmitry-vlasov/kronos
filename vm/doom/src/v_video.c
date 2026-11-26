@@ -245,18 +245,18 @@ V_DrawPatch
 	column = (column_t *)((byte *)patch + LONG(patch->columnofs[col])); 
  
 	// step through the posts in a column 
-	while (column->topdelta != 0xff ) 
+	while (column[0] != 0xff ) 
 	{ 
 	    source = (byte *)column + 3; 
-	    dest = desttop + column->topdelta*SCREENWIDTH; 
-	    count = column->length; 
+	    dest = desttop + column[0]*SCREENWIDTH; 
+	    count = column[1]; 
 			 
 	    while (count--) 
 	    { 
 		*dest = *source++; 
 		dest += SCREENWIDTH; 
 	    } 
-	    column = (column_t *)(  (byte *)column + column->length 
+	    column = (column_t *)(  (byte *)column + column[1] 
 				    + 4 ); 
 	} 
     }			 
@@ -310,18 +310,18 @@ V_DrawPatchFlipped
 	column = (column_t *)((byte *)patch + LONG(patch->columnofs[w-1-col])); 
  
 	// step through the posts in a column 
-	while (column->topdelta != 0xff ) 
+	while (column[0] != 0xff ) 
 	{ 
 	    source = (byte *)column + 3; 
-	    dest = desttop + column->topdelta*SCREENWIDTH; 
-	    count = column->length; 
+	    dest = desttop + column[0]*SCREENWIDTH; 
+	    count = column[1]; 
 			 
 	    while (count--) 
 	    { 
 		*dest = *source++; 
 		dest += SCREENWIDTH; 
 	    } 
-	    column = (column_t *)(  (byte *)column + column->length 
+	    column = (column_t *)(  (byte *)column + column[1] 
 				    + 4 ); 
 	} 
     }			 
@@ -376,18 +376,18 @@ V_DrawPatchDirect
  
 	// step through the posts in a column 
 	 
-	while (column->topdelta != 0xff ) 
+	while (column[0] != 0xff ) 
 	{ 
 	    source = (byte *)column + 3; 
-	    dest = desttop + column->topdelta*SCREENWIDTH/4; 
-	    count = column->length; 
+	    dest = desttop + column[0]*SCREENWIDTH/4; 
+	    count = column[1]; 
  
 	    while (count--) 
 	    { 
 		*dest = *source++; 
 		dest += SCREENWIDTH/4; 
 	    } 
-	    column = (column_t *)(  (byte *)column + column->length 
+	    column = (column_t *)(  (byte *)column + column[1] 
 				    + 4 ); 
 	} 
 	if ( ((++x)&3) == 0 ) 

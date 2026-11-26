@@ -76,6 +76,7 @@ static const char rcsid[] = "$Id: d_main.c,v 1.8 1997/02/03 22:45:09 b1 Exp $";
 
 
 #include "d_main.h"
+#include "tables.h"
 
 //
 // D-DoomLoop()
@@ -307,7 +308,7 @@ void D_Display (void)
 	else
 	    y = viewwindowy+4;
 	V_DrawPatchDirect(viewwindowx+(scaledviewwidth-68)/2,
-			  y,0,W_CacheLumpName ("M_PAUSE", PU_CACHE));
+			  y,0,W_CachePatchName ("M_PAUSE", PU_CACHE));
     }
 
 
@@ -359,7 +360,7 @@ void D_DoomLoop (void)
     if (M_CheckParm ("-debugfile"))
     {
 	char    filename[20];
-	sprintf (filename,"debug%i.txt",consoleplayer);
+	sprintf (filename,"debug%d.txt",consoleplayer);
 	printf ("debug output to: %s\n",filename);
 	debugfile = fopen (filename,"w");
     }
@@ -433,7 +434,7 @@ void D_PageTicker (void)
 //
 void D_PageDrawer (void)
 {
-    V_DrawPatch (0,0, 0, W_CacheLumpName(pagename, PU_CACHE));
+    V_DrawPatch (0,0, 0, W_CachePatchName(pagename, PU_CACHE));
 }
 
 
@@ -577,41 +578,42 @@ void IdentifyVersion (void)
     char *doomwaddir;
     doomwaddir = getenv("DOOMWADDIR");
     if (!doomwaddir)
-	doomwaddir = ".";
+	doomwaddir = "";	// Kronos: bare names in the current directory
 
     // Commercial.
     doom2wad = malloc(strlen(doomwaddir)+1+9+1);
-    sprintf(doom2wad, "%s/doom2.wad", doomwaddir);
+    sprintf(doom2wad, "%s%sdoom2.wad", doomwaddir, *doomwaddir ? "/" : "");
 
     // Retail.
     doomuwad = malloc(strlen(doomwaddir)+1+8+1);
-    sprintf(doomuwad, "%s/doomu.wad", doomwaddir);
+    sprintf(doomuwad, "%s%sdoomu.wad", doomwaddir, *doomwaddir ? "/" : "");
     
     // Registered.
     doomwad = malloc(strlen(doomwaddir)+1+8+1);
-    sprintf(doomwad, "%s/doom.wad", doomwaddir);
+    sprintf(doomwad, "%s%sdoom.wad", doomwaddir, *doomwaddir ? "/" : "");
     
     // Shareware.
     doom1wad = malloc(strlen(doomwaddir)+1+9+1);
-    sprintf(doom1wad, "%s/doom1.wad", doomwaddir);
+    sprintf(doom1wad, "%s%sdoom1.wad", doomwaddir, *doomwaddir ? "/" : "");
 
      // Bug, dear Shawn.
     // Insufficient malloc, caused spurious realloc errors.
     plutoniawad = malloc(strlen(doomwaddir)+1+/*9*/12+1);
-    sprintf(plutoniawad, "%s/plutonia.wad", doomwaddir);
+    sprintf(plutoniawad, "%s%splutonia.wad", doomwaddir, *doomwaddir ? "/" : "");
 
     tntwad = malloc(strlen(doomwaddir)+1+9+1);
-    sprintf(tntwad, "%s/tnt.wad", doomwaddir);
+    sprintf(tntwad, "%s%stnt.wad", doomwaddir, *doomwaddir ? "/" : "");
 
 
     // French stuff.
     doom2fwad = malloc(strlen(doomwaddir)+1+10+1);
-    sprintf(doom2fwad, "%s/doom2f.wad", doomwaddir);
+    sprintf(doom2fwad, "%s%sdoom2f.wad", doomwaddir, *doomwaddir ? "/" : "");
 
     home = getenv("HOME");
     if (!home)
-      I_Error("Please set $HOME to your home directory");
-    sprintf(basedefault, "%s/.doomrc", home);
+	strcpy(basedefault, "doomrc");	// Kronos: no $HOME -> the current directory
+    else
+	sprintf(basedefault, "%s/.doomrc", home);
 #endif
 
     if (M_CheckParm ("-shdev"))
@@ -798,6 +800,8 @@ void D_DoomMain (void)
     int             p;
     char                    file[256];
 
+    T_InitFinesine ();	// Kronos: the upper half of finesine (tables_s.c)
+
     FindResponseFile ();
 	
     IdentifyVersion ();
@@ -814,33 +818,34 @@ void D_DoomMain (void)
     else if (M_CheckParm ("-deathmatch"))
 	deathmatch = 1;
 
+
     switch ( gamemode )
     {
       case retail:
 	sprintf (title,
 		 "                         "
-		 "The Ultimate DOOM Startup v%i.%i"
+		 "The Ultimate DOOM Startup v%d.%d"
 		 "                           ",
 		 VERSION/100,VERSION%100);
 	break;
       case shareware:
 	sprintf (title,
 		 "                            "
-		 "DOOM Shareware Startup v%i.%i"
+		 "DOOM Shareware Startup v%d.%d"
 		 "                           ",
 		 VERSION/100,VERSION%100);
 	break;
       case registered:
 	sprintf (title,
 		 "                            "
-		 "DOOM Registered Startup v%i.%i"
+		 "DOOM Registered Startup v%d.%d"
 		 "                           ",
 		 VERSION/100,VERSION%100);
 	break;
       case commercial:
 	sprintf (title,
 		 "                         "
-		 "DOOM 2: Hell on Earth v%i.%i"
+		 "DOOM 2: Hell on Earth v%d.%d"
 		 "                           ",
 		 VERSION/100,VERSION%100);
 	break;
@@ -848,14 +853,14 @@ void D_DoomMain (void)
        case pack_plut:
 	sprintf (title,
 		 "                   "
-		 "DOOM 2: Plutonia Experiment v%i.%i"
+		 "DOOM 2: Plutonia Experiment v%d.%d"
 		 "                           ",
 		 VERSION/100,VERSION%100);
 	break;
       case pack_tnt:
 	sprintf (title,
 		 "                     "
-		 "DOOM 2: TNT - Evilution v%i.%i"
+		 "DOOM 2: TNT - Evilution v%d.%d"
 		 "                           ",
 		 VERSION/100,VERSION%100);
 	break;
@@ -863,7 +868,7 @@ void D_DoomMain (void)
       default:
 	sprintf (title,
 		 "                     "
-		 "Public DOOM - v%i.%i"
+		 "Public DOOM - v%d.%d"
 		 "                           ",
 		 VERSION/100,VERSION%100);
 	break;
@@ -894,7 +899,7 @@ void D_DoomMain (void)
 	    scale = 10;
 	if (scale > 400)
 	    scale = 400;
-	printf ("turbo scale: %i%%\n",scale);
+	printf ("turbo scale: %d%%\n",scale);
 	forwardmove[0] = forwardmove[0]*scale/100;
 	forwardmove[1] = forwardmove[1]*scale/100;
 	sidemove[0] = sidemove[0]*scale/100;
@@ -927,9 +932,9 @@ void D_DoomMain (void)
 	  default:
 	    p = atoi (myargv[p+1]);
 	    if (p<10)
-	      sprintf (file,"~"DEVMAPS"cdata/map0%i.wad", p);
+	      sprintf (file,"~"DEVMAPS"cdata/map0%d.wad", p);
 	    else
-	      sprintf (file,"~"DEVMAPS"cdata/map%i.wad", p);
+	      sprintf (file,"~"DEVMAPS"cdata/map%d.wad", p);
 	    break;
 	}
 	D_AddFile (file);

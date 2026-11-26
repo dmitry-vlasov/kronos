@@ -40,6 +40,8 @@ typedef int fixed_t;
 fixed_t FixedMul	(fixed_t a, fixed_t b);
 fixed_t FixedDiv	(fixed_t a, fixed_t b);
 fixed_t FixedDiv2	(fixed_t a, fixed_t b);
+unsigned FixedRecip32 (int b);	// 0xffffffffu / b for 0 < b < 2^31 (Kronos: see m_fixed.c)
+unsigned UDiv (unsigned a, unsigned b);	// unsigned a / b, 0 < b < 2^31 (Kronos: see m_fixed.c)
 
 
 

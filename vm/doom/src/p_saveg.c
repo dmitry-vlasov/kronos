@@ -315,7 +315,7 @@ void P_UnArchiveThinkers (void)
 	    break;
 			
 	  default:
-	    I_Error ("Unknown tclass %i in savegame",tclass);
+	    I_Error ("Unknown tclass %d in savegame",tclass);
 	}
 	
     }
@@ -576,7 +576,7 @@ void P_UnArchiveSpecials (void)
 	    break;
 				
 	  default:
-	    I_Error ("P_UnarchiveSpecials:Unknown tclass %i "
+	    I_Error ("P_UnarchiveSpecials:Unknown tclass %d "
 		     "in savegame",tclass);
 	}
 	
