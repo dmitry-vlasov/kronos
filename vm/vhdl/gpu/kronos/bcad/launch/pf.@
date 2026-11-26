@@ -1,3 +1,4 @@
 cd /usr1/bcad
 /usr1/c2/igdfirst
 /usr1/bcad/pf $1
+/usr1/c2/gputest text

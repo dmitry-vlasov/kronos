@@ -1,3 +1,4 @@
 cd /usr1/ped
 /usr1/c2/igdfirst
 /usr1/ped/ped $1
+/usr1/c2/gputest text
