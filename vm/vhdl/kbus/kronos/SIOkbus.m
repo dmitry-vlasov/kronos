@@ -20,7 +20,8 @@ IMPLEMENTATION MODULE SIOkbus; (* SIOqqBUS's interface over the interprocessor b
    top byte, a mouse event from the host's USB mouse (kterm reads it there):
    bits 23:16 buttons (0 left, 1 right, 2 middle), 15:8 dy, 7:0 dx, both signed bytes,
    +dy = UP (CPD's sense). get() hands it to busmouse (/dev/mou0, CONTROL 10h inject,
-   as TT2KB's keyboard mouse mode does) instead of the key stream; no mou0 = dropped.
+   as TT2KB's keyboard mouse mode does; since 2026-11-26 as an unlocked READY with r.len =
+   'MOUS', see busmouse.m) instead of the key stream; no mou0 = dropped.
    2026-11-26: SCREEN WORDS from kterm. 54h ('T') in the top byte = kterm is leaving: note
    the GPU's video mode (VMODE, I/O 100h) and show the text console (mode 0), so the host's
    prompt is visible even when a program here holds a graphics screen. 47h ('G') = kterm is
@@ -196,7 +197,9 @@ BEGIN
   a[0]:=w MOD 256;           IF a[0]>=128 THEN a[0]:=a[0]-256 END;
   a[1]:=w DIV 256 MOD 256;   IF a[1]>=128 THEN a[1]:=a[1]-256 END;
   a[2]:=w DIV 10000h MOD 8;
-  r.op:=req.CONTROL+10h*256; r.buf:=SYSTEM.ADR(a); r.len:=3; r.pos:=0; r.ofs:=0;
+  (* READY with r.len = 'MOUS': busmouse queues it WITHOUT the device lock, which a
+     reader blocked in READ holds (a CONTROL here deadlocked against ped, 2026-11-26) *)
+  r.op:=req.READY; r.buf:=SYSTEM.ADR(a); r.len:=4D4F5553h; r.pos:=0; r.ofs:=0;
   res:=fs.doio(mfile,r)
 END mouse;
 

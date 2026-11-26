@@ -509,7 +509,8 @@ BEGIN
     mopen:=TRUE
   END;
   a[0]:=dx; a[1]:=dy; a[2]:=INTEGER(k);
-  r.op:=req.CONTROL+10h*256; r.buf:=SYSTEM.ADR(a); r.len:=3; r.pos:=0; r.ofs:=0;
+  (* READY with r.len = 'MOUS': queued without the device lock (busmouse.m, 2026-11-26) *)
+  r.op:=req.READY; r.buf:=SYSTEM.ADR(a); r.len:=4D4F5553h; r.pos:=0; r.ofs:=0;
   res:=fs.doio(mfile,r)
 END mpost;
 

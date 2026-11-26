@@ -10,6 +10,14 @@ MODULE busmouse; (* 2026-11-24: the card's mouse device "mou0", so that CPD atta
                     kterm terminal driver, F5 toggles it): CONTROL _inject = 10h with three
                     argument words {dx, dy, keys} queues one event; GPU.md 14 step 6 (the
                     host's mouse over the bus) would feed the same request.
+                    2026-11-26: INJECT THROUGH READY. osFileSystem.doio holds the
+                    device's lock around every request but GET_SPEC and READY, and
+                    CPD's READ waits for an event INSIDE it (ped's mouse process does
+                    exactly that): a CONTROL inject then waits for the lock, the reader
+                    for the inject -- ped froze, and so did the terminal driver that
+                    injects (it stopped taking keys). A READY with r.len = MAGIC and
+                    r.buf -> {dx, dy, keys} queues the event without the lock; a plain
+                    READY (r.len anything else) answers as before. CONTROL _inject stays.
                     Install: busmouse  then  mknode /dev/mou0 mou0 *)
 
 IMPORT  sys: SYSTEM;
@@ -24,6 +32,7 @@ IMPORT  std: Terminal;
 
 CONST _inject = 10h;
       QN = 256;
+      MAGIC = 4D4F5553h;                     (* 'MOUS': a READY that injects *)
 
 VAR rdy  : os.signal_rec;                    (* one send per queued event *)
     state: def.STATE;
@@ -83,12 +92,14 @@ BEGIN
 END read;
 
 PROCEDURE doio(VAR r: req.REQUEST);
-  VAR i: INTEGER;
+  VAR i: INTEGER; args: POINTER TO ARRAY [0..2] OF INTEGER;
 BEGIN
   r.res:=err.ok;
   CASE r.op MOD 256 OF
   |req.NOP    :
-  |req.READY  : IF beg<=end THEN r.len:=end-beg ELSE r.len:=QN-(beg-end) END
+  |req.READY  : IF (r.len=MAGIC) & (r.buf#NIL) THEN                 (* an inject, unlocked *)
+                  args:=r.buf; inject(args^[0],args^[1],BITSET(args^[2])); r.len:=0
+                ELSIF beg<=end THEN r.len:=end-beg ELSE r.len:=QN-(beg-end) END
   |req.READ   : read(r)
   |req.WAIT   : i:=(r.len+19) DIV 20;
                 i:=os.wait_del(i,rdy);
