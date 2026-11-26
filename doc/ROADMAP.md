@@ -1790,6 +1790,24 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   `mbus.mdl` pushed to /usr1/ped. To run: picocom on the card's console,
   `cd /usr1/ped; ped`, the panel is the screen. Not yet started.
 
+- 2026-11-25 — **the original software on the card.** The 1988 games
+  (`vm/vhdl/gpu/kronos/games/`: tetris, xonix, chess, lr, udav on rebuilt
+  1987-88 libraries) on a software `videoGames` + the LabtamVDU framebuffer;
+  ped's VG/Menu without the graphics microcode (`ped/mk_vg.py`); **a
+  microcode bug fixed in the core** (QUOT SHRQ/ANDQ: x DIV 2^k by a constant
+  gave x DIV k, 5e5ce32), in the 20K's flash and the host's EPCS; launchers in
+  /etc; **bCAD (1991)** built and running (d6fa068, 1ae7b18); the plan for the
+  2.6 graphics microcode noted (above).
+- 2026-11-26 — **GPU.md 14 step 6 DONE: a USB mouse on the host drives ped
+  and bCAD on the card.** The host decodes a low-speed USB mouse on its
+  Type-A socket (usb_hid_host in VHDL, SET_PROTOCOL(boot) added to its
+  firmware; 518 LE + 1 M4K, the host is at 97 %; in the EPCS, backup
+  `~/dev/kronos-backups/2026-11-26-usb-mouse-setproto/`); `kterm` carries
+  the mouse in its key packets, the card's SIOkbus feeds busmouse (through
+  READY: a CONTROL inject deadlocked against CPD); Ctrl-Q in kterm shows
+  the card's text console. Same day: **the IGD480 +1 row** in vid_scan
+  (GPU.md 14 step 5, GHDL).
+
 **Brief for the GPU session (step 2, written 2026-10-26 for a fresh
 `/direction 4`).** Read BUS.md §9a (the design: all video made in the 20K,
 returned as 1024x768@60 8-bit palette indexes over the slot into the

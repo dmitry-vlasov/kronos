@@ -234,9 +234,11 @@ begin
                             f_row <= req_row; f_half <= req_half;
                             if req_row = 0 then f_mode <= mode_r; end if;    -- a frame runs in one mode
                             if mode_r = "10" or (req_row /= 0 and f_mode = "10") then
-                                -- IGD480: plane row (SHIFT row + source row) MOD 512, 16 words a line
+                                -- IGD480: plane row (SHIFT row + 1 + source row) MOD 512, 16 words a line;
+                                -- the original showed rows SHIFT+1..SHIFT+360 (BMG's row = H-1-y, VG
+                                -- writes SHIFT 511 for its 360-row bitmap, the driver 151 for 512 rows)
                                 row_adr <= plane_base
-                                           + resize((unsigned(igd_shift(27 downto 19)) + resize(req_row, 9)) & "0000", ADDR_BITS);
+                                           + resize((unsigned(igd_shift(27 downto 19)) + resize(req_row, 9) + 1) & "0000", ADDR_BITS);
                                 f_total <= to_unsigned(64, 9);     -- four planes x 16 words
                             else
                                 if req_row = 0 then

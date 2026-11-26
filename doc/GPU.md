@@ -963,7 +963,26 @@ addresses truncate to the new pages by themselves).
    bus); `mknode /dev/mou0 mou0` once. Pushed to the card's /usr1/ped with
    `mbus.mdl`; run from the serial console (picocom on /dev/ttyUSB2) with
    the panel as the screen.
+   **The vertical convention SETTLED (2026-11-24 23:40, by the software):**
+   ped's VG writes SHIFT row 511 for its 360-row bitmap and the driver row
+   151 for its 512 rows — both only make sense if the original showed rows
+   SHIFT+1..SHIFT+360. **vid_scan adds the 1 since 2026-11-26** (plane row =
+   SHIFT row + 1 + source row, mod 512; tb_vid_scan ALL PASS with the model
+   moved the same way).
 6. The input channel over the bus (keyboard, then MOUSEqq), for interactivity.
+   **DONE 2026-11-26.** Keyboard: `kterm` on the host (channel 5) feeds
+   TT2KB on the card; F5 there toggles a keyboard-mouse mode for busmouse.
+   Mouse: a wired low-speed USB mouse on the host's Type-A socket
+   (`onechipbook_kronos/src/usb/`: nand2mario's usb_hid_host in VHDL, UKP
+   firmware patched to send SET_PROTOCOL(boot); I/O 044h STATUS, 045h
+   MOTION; in the host's EPCS); `kterm` polls it and sends mouse words
+   (4Dh in the top byte, buttons, dy, dx) in the key packets; the card's
+   SIOkbus injects them into `busmouse` through READY with `r.len` = 'MOUS'
+   (a CONTROL inject deadlocked against CPD's blocking READ — doio holds
+   the device lock for everything but GET_SPEC and READY). ped and bCAD
+   are driven by the mouse. Screen words: Ctrl-Q in kterm sets the card to
+   text mode (54000000h), kterm's start restores the graphics mode it noted
+   (47000000h). Wireless receivers (full-speed) do not work.
 
 ## 13. Decisions log
 

@@ -180,7 +180,7 @@ begin
                     y := k - 35; x := cyc - VIS_OFS;
                     if x >= 0 and x < 1024 then
                         if x >= 32 and x < 992 and y >= 24 and y < 744 then
-                            pr := (srow + (y - 24) / 2) mod 512; pc := (scol + (x - 32) / 2) mod 512;
+                            pr := (srow + 1 + (y - 24) / 2) mod 512; pc := (scol + (x - 32) / 2) mod 512;
                             want := pix4(pr, pc);
                         else
                             want := 0;
