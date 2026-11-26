@@ -223,7 +223,7 @@ MOD, INTAREG|FORCC,
  STAREG, TANY,    /* was ANYFIXED */
  STAREG, TANY,    /* was ANYFIXED */
   0, RLEFT|RESCC,
-  " mod\n",  /* integer modulo */
+  "O",  /* integer modulo: "mod", or "quot 3" under -q */
 
 
 ASSIGN,  INTAREG|FOREFF|FORCC,

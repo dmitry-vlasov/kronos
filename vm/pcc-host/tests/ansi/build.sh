@@ -14,7 +14,8 @@ cp -f ../../crts/build3/clib.lib build/
 for src in *.c; do
   n=${src%.c}
   $CPP -Dkronos -DexcII -I$INC $src > build/$n.i 2> build/$n.cpperr
-  $PCC build/$n.i > build/$n.a 2> build/$n.pccerr || true
+  q=""; [ $n = qdiv ] && q=-q    # qdiv tests ANSI division (pcc -q)
+  $PCC $q build/$n.i > build/$n.a 2> build/$n.pccerr || true
   if grep -qiE "error" build/$n.pccerr; then echo "PCC ERROR in $n:"; head -5 build/$n.pccerr; exit 1; fi
   [ -s build/$n.pccerr ] && { echo "pcc warnings in $n:"; head -5 build/$n.pccerr; }
   python3 $B/aopt.py < build/$n.a > build/$n.at && mv build/$n.at build/$n.a

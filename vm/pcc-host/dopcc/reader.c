@@ -54,6 +54,7 @@ int mdebug;
 int odebug;
 #endif
 int verbose; /* output function names, line numbers */
+int ansidiv = 0; /* 2026-11-26: -q = ANSI (truncating) signed / and % via QUOT */
 int m2calls = 0; /* SS 28.sep.88 if set then pass args on the E-stack.
 	2026: DEFAULT OFF again.  The E-stack convention is UNSOUND for
 	1988 K&R code: a call with fewer args than the callee's arity
@@ -102,6 +103,11 @@ p2init( argc, argv ) char *argv[];{
 
     case 'f':  /* function calls as in Modula-2 */
      ++m2calls;  /* SS 28.sep.88 */
+     break;
+
+    case 'q':  /* 2026-11-26: signed / and % truncate (ANSI) -- QUOT 1/3
+                  instead of the flooring DIV/MOD (Modula semantics) */
+     ++ansidiv;
      break;
 
     case 'F':  /* 2026: old memory-passing call convention */

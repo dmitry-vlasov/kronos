@@ -110,6 +110,7 @@ struct hoptab { int opmask; char *opstring; } ioptab[] = {
  MINUS,   "sub",
  MUL,  "mul",
  DIV,  "div",
+ MOD,  "mod",
  OR,  "or",
  ER,  "xor",
  AND,  "and",
@@ -130,12 +131,18 @@ struct hoptab { int opmask; char *opstring; } ioptab[] = {
  UGE,  "geq",
  -1, ""    };
 
+extern int ansidiv;
 hopcode( t, o ) TWORD t; {
 /* output the appropriate string from the above table */
 /* t - type of operands;  o - operator.  */
 
  register struct hoptab *q;
 
+ if( ansidiv && (o == DIV || o == MOD) && !ISFLOAT(t) && t != UNSIGNED ){
+/* tbl */  printf( "\tquot\t%d\n", o == DIV ? 1 : 3 );  /* -q: ANSI truncation */
+  return;
+ }
+ if( o == MOD ){ prints( " mod\n" ); return; }  /* the old template's text */
  for( q = ioptab;  q->opmask>=0; ++q ){
   if( q->opmask == o ){
    if( shiftop(o) && t==UNSIGNED ) /* simulate logical shift */
