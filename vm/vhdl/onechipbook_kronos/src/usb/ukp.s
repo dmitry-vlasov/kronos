@@ -132,6 +132,22 @@ in10lp:
 ; ---- send ACK
 	jmp sendack
 	hiz
+
+; ---- SET_PROTOCOL(boot) on interface 0 (Kronos, 2026-11-26): a mouse in REPORT protocol
+; ---- may pack 12-bit X/Y (dy came out ~16x too fast, dx slow); in BOOT protocol every
+; ---- boot mouse sends {buttons, dx, dy} as the HID front end reads them
+	wait
+	jmp  setproto
+	hiz
+	jmp  rcvdt
+in10lp2:
+	jmp  in10
+	hiz
+	jmp  rcvdt
+	bnak	in10lp2
+	jmp  sendack
+	hiz
+
 	toggle
 	jmp  cstart
 
@@ -276,6 +292,28 @@ setconfig1:			; set active configuration of device 1 to 1 (default config)
 	outb 0x00
 	outb 0x27
 	outb 0x25
+	out4 0x03
+	ret
+
+setproto:			; SET_PROTOCOL(0 = boot) to interface 0 of device 1 (Kronos, 2026-11-26)
+	outb 0x80
+	outb 0x2d
+	outb 0x01
+	outb 0xe8
+	out4 0x03
+
+	outb 0x80
+	outb 0xc3
+	outb 0x21		; bmRequestType: class, interface
+	outb 0x0b		; bRequest=11 SET_PROTOCOL
+	outb 0x00		; wValue=0: boot protocol
+	outb 0x00
+	outb 0x00		; wIndex=0: interface 0
+	outb 0x00
+	outb 0x00		; wLength=0
+	outb 0x00
+	outb 0xc6		; CRC16
+	outb 0xe0
 	out4 0x03
 	ret
 

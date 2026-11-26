@@ -35,7 +35,7 @@ architecture sim of tb_usb_mouse is
     signal reg_dat : std_logic_vector(31 downto 0);
 
     -- what the model saw / did (for the checks)
-    signal saw_setaddr, saw_setconf, saw_cfgreq : boolean := false;
+    signal saw_setaddr, saw_setconf, saw_cfgreq, saw_setproto : boolean := false;
     signal sent_reports : integer := 0;
     signal sum_dx, sum_dy : integer := 0;
     signal last_btn : integer := 0;
@@ -82,6 +82,7 @@ begin
         variable ctl_len, ctl_pos : integer := 0;   -- control IN data stage, -1 = status stage
         variable toggle1 : std_logic := '0';        -- DATA0/1 for endpoint 1
         variable rep_no : integer := 0;
+        variable boot : boolean := false;     -- SET_PROTOCOL(0) seen: boot reports
         variable tx : bytes_t(0 to 15);
         variable tdx, tdy, tbtn : integer;
 
@@ -219,7 +220,7 @@ begin
             end if;
             if nrx = -1 then
                 report "mouse: bus reset";
-                addr := 0; pend_addr := -1; ctl_len := 0;
+                addr := 0; pend_addr := -1; ctl_len := 0; boot := false;
             elsif nrx >= 3 and (rx(0) = x"2D" or rx(0) = x"69" or rx(0) = x"E1") then
                 last_tok := rx(0);
                 tok_addr := to_integer(unsigned(rx(1)(6 downto 0)));
@@ -246,7 +247,16 @@ begin
                             tx(1) := std_logic_vector(to_signed(tdx, 8));
                             tx(2) := std_logic_vector(to_signed(tdy, 8));
                             tx(3) := x"00";
-                            if toggle1 = '0' then send_data(x"C3", tx, 4); else send_data(x"4B", tx, 4); end if;
+                            if not boot then
+                                -- REPORT protocol, as the M-901 (2026-11-26): 12-bit X and Y packed
+                                -- {buttons, X 7:0, Y 3:0 & X 11:8, Y 11:4, wheel}
+                                tx(1) := std_logic_vector(to_signed(tdx, 12)(7 downto 0));
+                                tx(2) := std_logic_vector(to_signed(tdy, 12)(3 downto 0))
+                                         & std_logic_vector(to_signed(tdx, 12)(11 downto 8));
+                                tx(3) := std_logic_vector(to_signed(tdy, 12)(11 downto 4));
+                                tx(4) := x"00";
+                                if toggle1 = '0' then send_data(x"C3", tx, 5); else send_data(x"4B", tx, 5); end if;
+                            elsif toggle1 = '0' then send_data(x"C3", tx, 4); else send_data(x"4B", tx, 4); end if;
                             toggle1 := not toggle1;
                             sent_reports <= rep_no; last_btn <= tbtn;
                             sum_dx <= sum_dx + tdx; sum_dy <= sum_dy + tdy;
@@ -267,6 +277,10 @@ begin
                     pend_addr := to_integer(unsigned(setup(2)));
                     if addr = 0 and pend_addr = 1 then saw_setaddr <= true; end if;
                     report "mouse: SET_ADDRESS " & integer'image(pend_addr);
+                elsif setup(0) = x"21" and setup(1) = x"0B" then
+                    boot := setup(2) = x"00"; saw_setproto <= addr = 1 and setup(2) = x"00";
+                    report "mouse: SET_PROTOCOL " & integer'image(to_integer(unsigned(setup(2))))
+                           & " at address " & integer'image(addr);
                 elsif setup(0) = x"00" and setup(1) = x"09" then
                     if addr = 1 and setup(2) = x"01" then saw_setconf <= true; end if;
                     report "mouse: SET_CONFIGURATION " & integer'image(to_integer(unsigned(setup(2))))
@@ -318,12 +332,13 @@ begin
                & ", dy sum " & integer'image(sum_dy) & "; MOTION gave dx " & integer'image(got_dx)
                & ", dy " & integer'image(got_dy);
         if st(1 downto 0) /= "10" then report "FAIL: device type is not mouse" severity error; ok := false; end if;
+        if not saw_setproto then report "FAIL: no SET_PROTOCOL(boot)" severity error; ok := false; end if;
         if not (saw_cfgreq and saw_setaddr and saw_setconf) then
             report "FAIL: enumeration incomplete" severity error; ok := false; end if;
         if sent_reports < 10 then report "FAIL: too few reports" severity error; ok := false; end if;
         -- STATUS counts every DATA packet after the type is known, so the zero-length status
-        -- stages of SET_ADDRESS and SET_CONFIGURATION add two (with dx = dy = 0, as upstream)
-        if to_integer(unsigned(st(23 downto 16))) /= sent_reports + 2 then
+        -- stages of SET_ADDRESS, SET_CONFIGURATION and SET_PROTOCOL add three (dx = dy = 0)
+        if to_integer(unsigned(st(23 downto 16))) /= sent_reports + 3 then
             report "FAIL: report count" severity error; ok := false; end if;
         if got_dx /= sum_dx or got_dy /= sum_dy then report "FAIL: motion sums" severity error; ok := false; end if;
         if to_integer(unsigned(st(15 downto 8))) /= last_btn then report "FAIL: buttons" severity error; ok := false; end if;
