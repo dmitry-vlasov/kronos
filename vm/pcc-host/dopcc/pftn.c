@@ -1060,8 +1060,11 @@ getstr(){ /* decide if the string is external or an initializer, and get the con
 
       /* make a label, and get the contents and stash them away */
   if( iclass != SNULL ){ /* initializing */
-   /* fill out previous word, to permit pointer */
-   vfdalign( ALPOINT );
+   /* fill out previous word, to permit pointer -- but not when the string
+      fills a char array (a row of char m[5][26] starts mid-word) */
+   TWORD ct = pstk->in_t;
+   while( ISARY(ct) ) ct = DECREF(ct);
+   if( !ISCHAR(ct) ) vfdalign( ALPOINT );
   }
 /* MK 10.02.87 deflab( l = getlab() ); */
   l = getlab();
@@ -1411,6 +1414,34 @@ doinit( p ) register NODE *p; {
 
    ilbrace();
    flag = 1;
+   /* 2026-11-26: a row of a char matrix that does not start on a word
+      (row 1.. of char m[5][26] = {"..",..}, DOOM; a row that starts on a
+      word keeps the word move, which over-copies only zero padding)
+      cannot be placed by the word move below: copy it byte by byte */
+   if ((dd = dimtab[pk->in_d]) == 0) dd = dimtab[curdim];
+   if (inoff % 32 != 0) {
+    int i, n = dimtab[curdim] < dd ? dimtab[curdim] : dd;
+    OFFSZ b = inoff / 8;
+    if (dd < dimtab[curdim]) uerror( 76 );  /* String too long */
+/* tbl */  prints("\tdrop\n");
+    for (i = 0; i < n; i++) {
+/* tbl */   prints("\tli\t0\n\tlw\t");
+     globalname(pp);
+     if (!ischarary(pp->stype))
+/* tbl */    prints("\tshl2\n");
+     if (b + i > 0) {
+      if (b + i < 256) printf("\tlsa\t%d\n", (int)(b + i));
+      else printf("\tli\t%d\n\tadd\n", (int)(b + i));
+     }
+/* tbl */   printf("\tli\t0\n\tlsta\tM%d\n\tshl2\n", -left->tn.rval);
+     if (i > 0) { if (i < 256) printf("\tlsa\t%d\n", i); else printf("\tli\t%d\n\tadd\n", i); }
+/* tbl */   prints("\tlxb\n\tsxb\n");
+    }
+    inoff += dd * 8;
+    pk->in_n = dd;
+    irbrace();
+    break;
+   }
    size = dimtab[curdim] * 8;
    SETOFF (size, ALINT);
    if (ischarary(pp->stype))

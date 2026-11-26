@@ -218,7 +218,13 @@ buildtree( o, l, r ) register NODE *l, *r; {
  actions = opact(p);
  if( actions == -1 ){
   enumretry = 0;
-  if( l != NIL && l->in.type == ENUMTY ) p->in.left = l = makety( l, INT, 0, INT );
+  /* an assignment operator's left side must stay an lvalue: retype it
+     in place (enums are ints) instead of wrapping it in a conversion
+     (2026-11-26: DOOM's `paused ^= 1` on an enum boolean) */
+  if( l != NIL && l->in.type == ENUMTY && asgop(o) && !notlval(l) ){
+   l->in.type = INT; l->fn.cdim = 0; l->fn.csiz = INT;
+   }
+  else if( l != NIL && l->in.type == ENUMTY ) p->in.left = l = makety( l, INT, 0, INT );
   if( r != NIL && r->in.type == ENUMTY ) p->in.right = r = makety( r, INT, 0, INT );
   actions = opact(p);
   }
