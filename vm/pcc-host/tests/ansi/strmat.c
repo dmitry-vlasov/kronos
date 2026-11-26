@@ -9,6 +9,8 @@ char g4[2][4] = { "abc", "def" };
 static char s9[2][9] = { "12345678", "abc" };
 struct rec { char name[9]; int n; char tag[3]; } recs[2] = { { "SHOTGUN", 7, "ab" }, { "PLASMA", 9, "c" } };
 char after[4] = "end";
+char exact[3][8] = { "abc", "spida1d1", "x" };   /* ANSI: an exact fit drops the NUL */
+char ex5[2][5] = { "abcde", "fg" };
 typedef enum { no, yes } boolean;
 boolean flag;
 static int bad;
@@ -30,6 +32,15 @@ int main(void)
 	if (recs[0].n != 7 || recs[1].n != 9) { printf("FAIL recs n %d %d\n", recs[0].n, recs[1].n); bad++; }
 	chk(after, "end", "after");
 	for (i = 0; i < 26; i++) if (i >= 8 && g26[4][i] != 0) { printf("FAIL g26[4][%d]=%d\n", i, g26[4][i]); bad++; break; }
+	if (memcmp(exact[1], "spida1d1", 8) != 0) { printf("FAIL exact[1]\n"); bad++; }
+	chk(exact[0], "abc", "exact[0]"); chk(exact[2], "x", "exact[2]");
+	if (memcmp(ex5[0], "abcde", 5) != 0) { printf("FAIL ex5[0]\n"); bad++; }
+	chk(ex5[1], "fg", "ex5[1]");
+	{
+		char loc[4][6] = { "one", "two", "three", "fours!" };   /* auto, like d_main's name[23][8] */
+		chk(loc[0], "one", "loc[0]"); chk(loc[1], "two", "loc[1]"); chk(loc[2], "three", "loc[2]");
+		if (memcmp(loc[3], "fours!", 6) != 0) { printf("FAIL loc[3]\n"); bad++; }
+	}
 	flag = no; flag ^= 1; if (flag != yes) { printf("FAIL enum ^=\n"); bad++; }
 	flag += 0; flag |= 1; if (flag != yes) { printf("FAIL enum |=\n"); bad++; }
 	printf(bad ? "STRMAT FAIL %d\n" : "STRMAT PASS\n", bad);

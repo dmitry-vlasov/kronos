@@ -1410,7 +1410,7 @@ doinit( p ) register NODE *p; {
       if (!aggr) 
    uerror( 75 );  /* illegal initialization with string */
       else {
-   int dd, size;
+   int dd, size, len;
 
    ilbrace();
    flag = 1;
@@ -1418,13 +1418,17 @@ doinit( p ) register NODE *p; {
       (row 1.. of char m[5][26] = {"..",..}, DOOM; a row that starts on a
       word keeps the word move, which over-copies only zero padding)
       cannot be placed by the word move below: copy it byte by byte */
-   if ((dd = dimtab[pk->in_d]) == 0) dd = dimtab[curdim];
+   /* len = the bytes to copy: the string with its NUL, or without it when
+      the string exactly fills the array (ANSI: char a[8] = "spida1d1") */
+   len = dimtab[curdim];
+   if ((dd = dimtab[pk->in_d]) == 0) dd = len;
+   else if (dd < len - 1) uerror( 76 );  /* String too long */
+   if (len > dd) len = dd;
    if (inoff % 32 != 0) {
-    int i, n = dimtab[curdim] < dd ? dimtab[curdim] : dd;
+    int i;
     OFFSZ b = inoff / 8;
-    if (dd < dimtab[curdim]) uerror( 76 );  /* String too long */
 /* tbl */  prints("\tdrop\n");
-    for (i = 0; i < n; i++) {
+    for (i = 0; i < len; i++) {
 /* tbl */   prints("\tli\t0\n\tlw\t");
      globalname(pp);
      if (!ischarary(pp->stype))
@@ -1442,7 +1446,7 @@ doinit( p ) register NODE *p; {
     irbrace();
     break;
    }
-   size = dimtab[curdim] * 8;
+   size = len * 8;
    SETOFF (size, ALINT);
    if (ischarary(pp->stype))
 /* tbl */   prints("\tshr2\n");
@@ -1453,10 +1457,6 @@ doinit( p ) register NODE *p; {
 /* tbl */   prints("\tlsw\t0\n\tssw\t0\n");
    else 
 /* tbl */                printf("\tli\t%d\n\tmove\n",size/32);
-   if ((dd = dimtab[pk->in_d])==0)
-    dd = dimtab[curdim];
-   else if (dd < dimtab[curdim])
-    uerror( 76 );  /* String too long */
    size = dd * 8;
 /*   SETOFF (size, ALINT); */
 /* MK 09.01.87 */
