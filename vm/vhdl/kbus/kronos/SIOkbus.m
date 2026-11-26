@@ -15,12 +15,18 @@ IMPLEMENTATION MODULE SIOkbus; (* SIOqqBUS's interface over the interprocessor b
    write only move bytes between rings and signals; the bus I/O is done by this
    task's own processes: get() in TT2ANSI's monitor (blocking in kbusd's kbi1
    read) and `sender`, a process made at init that drains the output ring into
-   kbo0 packets.  *)
+   kbo0 packets.
+   2026-11-26: MOUSE WORDS. A payload word is a byte (0..255) or, with 4Dh ('M') in its
+   top byte, a mouse event from the host's USB mouse (kterm reads it there):
+   bits 23:16 buttons (0 left, 1 right, 2 middle), 15:8 dy, 7:0 dx, both signed bytes,
+   +dy = UP (CPD's sense). get() hands it to busmouse (/dev/mou0, CONTROL 10h inject,
+   as TT2KB's keyboard mouse mode does) instead of the key stream; no mou0 = dropped.  *)
 
 IMPORT  SYSTEM;
 IMPORT  err: defErrors;
 IMPORT  req: defRequest;
 IMPORT   os: osKernel;
+IMPORT   fs: osFiles;
 IMPORT  bio: BIO;
 IMPORT  std: Terminal;                       (* this task's console: the first failures *)
 
@@ -42,6 +48,8 @@ VAR   NL, NULL: CHAR;
       sp    : os.process;                    (* the sender *)
       up    : BOOLEAN;
       nsent, nfail, rfail: INTEGER;          (* packets sent, sends failed, reads failed *)
+      mfile : fs.FILE;                       (* /dev/mou0, opened at the first mouse word *)
+      mopen : BOOLEAN;
 
 TYPE str_ptr = POINTER TO ARRAY [0..0] OF CHAR;
 
@@ -154,6 +162,23 @@ BEGIN
   IF i#ibeg THEN ibuf[iend]:=ch; iend:=i; os.send(iready) END
 END put;
 
+CONST MOUSE = 4Dh;                           (* the top byte of a mouse word *)
+
+PROCEDURE mouse(w: INTEGER);                 (* a mouse word -> busmouse's queue *)
+  VAR r: req.REQUEST; a: ARRAY [0..2] OF INTEGER; res: INTEGER; dev: fs.FILE;
+BEGIN
+  IF NOT mopen THEN
+    IF fs.open(fs.root(),dev,"dev",{})#err.ok THEN RETURN END;
+    IF fs.open(dev,mfile,"mou0",{})#err.ok THEN RETURN END;
+    mopen:=TRUE
+  END;
+  a[0]:=w MOD 256;           IF a[0]>=128 THEN a[0]:=a[0]-256 END;
+  a[1]:=w DIV 256 MOD 256;   IF a[1]>=128 THEN a[1]:=a[1]-256 END;
+  a[2]:=w DIV 10000h MOD 8;
+  r.op:=req.CONTROL+10h*256; r.buf:=SYSTEM.ADR(a); r.len:=3; r.pos:=0; r.ofs:=0;
+  res:=fs.doio(mfile,r)
+END mouse;
+
 PROCEDURE get(): CHAR;
   VAR ch: CHAR; n,i: INTEGER;
 BEGIN
@@ -164,7 +189,8 @@ BEGIN
     IF bio.done THEN
       n:=bio.iolen DIV 4 - 1;                (* payload words = bytes *)
       FOR i:=1 TO n DO
-        IF (kend+1) MOD BYTES(kbuf) # kbeg THEN
+        IF pkt[i] DIV 1000000h = MOUSE THEN mouse(pkt[i])
+        ELSIF (kend+1) MOD BYTES(kbuf) # kbeg THEN
           kbuf[kend]:=CHAR(pkt[i] MOD 256); kend:=(kend+1) MOD BYTES(kbuf)
         END
       END
@@ -221,6 +247,6 @@ VAR ch: CHAR;
 BEGIN
   NULL:=377c; NL:=36c;
   kbeg:=0; kend:=0; ibeg:=0; iend:=0; obeg:=0; oend:=0; up:=FALSE;
-  nsent:=0; nfail:=0; rfail:=0;
+  nsent:=0; nfail:=0; rfail:=0; mopen:=FALSE;
   FOR ch:=MIN(CHAR) TO MAX(CHAR) DO coder[ch]:=ch END
 END SIOkbus.
