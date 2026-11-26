@@ -23,6 +23,9 @@ set_global_assignment -name VHDL_FILE src/system_pll.vhdl
 set_global_assignment -name VHDL_FILE src/console_selftest.vhdl
 set_global_assignment -name VHDL_FILE src/perf_report.vhdl
 set_global_assignment -name VHDL_FILE src/ps2_keyboard.vhdl
+set_global_assignment -name VHDL_FILE src/usb/usb_hid_rom.vhdl
+set_global_assignment -name VHDL_FILE src/usb/usb_ukp.vhdl
+set_global_assignment -name VHDL_FILE src/usb/usb_mouse.vhdl
 set_global_assignment -name VHDL_FILE src/i2c_rtc.vhdl
 set_global_assignment -name VHDL_FILE src/OneChipBookTop.vhdl
 set_global_assignment -name VHDL_FILE ../5.0/cpu/uCmdBits.vhdl
@@ -237,3 +240,8 @@ set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to vid_pclk
 set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to vid_hs
 set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to vid_vs
 set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to vid_vd[*]
+
+# ---- USB Type-A socket as a low-speed HOST for a mouse (src/usb/usb_mouse.vhdl, 2026-11-26).
+# TR p.13: DP2 = FPGA 239, DN2 = FPGA 238; the socket's pin 1 carries 5 V (measured).
+set_location_assignment PIN_239 -to usb_dp
+set_location_assignment PIN_238 -to usb_dm

@@ -91,8 +91,10 @@ FPGA-side pin groups, for reference: 1#DB9 uses FPGA 1..7,
 ## Audio — 6-bit R/L resistor DACs
 - R[5:0] = 120,119,118,117,116,115 ; L[5:0] = 114,113,108,107,106,105
 
-## USB (device)
-- DP 239, DN 238
+## USB (Type-A socket = HOST side)
+- DP 239, DN 238 (TR p.13: DP2/DN2), straight to the FPGA. Pin 1 carries **5 V** (measured
+  2026-11-26), so a device plugged in is powered. Used as a low-speed host for a mouse:
+  `src/usb/usb_mouse.vhdl` (registers 0x044-0x045, bench `sim/usb/run_usb.sh`).
 
 ## DIP switches (×8)
 - SW1..8 = 53,54,55,56,57,58,59,60. SW1 & SW2 also drive the VGA line-scan generator.

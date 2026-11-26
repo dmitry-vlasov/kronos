@@ -96,6 +96,8 @@ entity OneChipBook is
         -- offsets 0E0h-0EFh, the data window at 7F4000h-7F4FFFh (uncached hole),
         -- interrupt line 3 (trap 13h). OFF: no logic, every slot pin stays hi-Z.
         WITH_KBUS             : boolean := false;
+        -- a USB mouse on the Type-A socket (src/usb/usb_mouse.vhdl), registers 0x044-0x045
+        WITH_USB              : boolean := false;
         KBUS_TX_AW            : natural := 8;        -- 256-word transmit buffer (2 M4K) since 2026-11-23;
                                                      -- 0 = a WMV paces the transmitter (the host until then)
         KBUS_RX_AW            : natural := 8;        -- 256-word receive buffer (2 M4K)
@@ -175,6 +177,9 @@ entity OneChipBook is
         -- '0' during a reset pulse or hold, 'Z' otherwise):
         --   (0) FPGA 14  (1) FPGA 12  (2) FPGA 13  (3) FPGA 15  (4) FPGA 16
         esp_rst   : out  std_logic_vector(4 downto 0);
+        -- the Type-A USB socket, low-speed HOST (FPGA 239 = D+, 238 = D-; 5 V on pin 1)
+        usb_dp    : inout std_logic := 'Z';
+        usb_dm    : inout std_logic := 'Z';
         -- interprocessor bus on the expansion slot (contacts per doc/BUS.md section 4)
         xb_clk     : out   std_logic;
         xb_bd      : inout std_logic_vector(7 downto 0);
@@ -417,6 +422,8 @@ architecture Behaviour of OneChipBook is
     signal rbuf_seen  : std_logic := '0';              -- latched
     signal fclk       : std_logic;                     -- the host's own ~65 MHz video clock (fallback raster)
     signal vid_rdata  : std_logic_vector(31 downto 0);
+    signal usb_rdata  : std_logic_vector(31 downto 0);
+    signal sel_usb, usb_rd : std_logic;
     signal sel_video, vid_stb, vid_irq : std_logic;
     signal con_txd    : std_logic;                     -- the DL11's transmit line: DB9 and CON_TX
 
@@ -655,6 +662,9 @@ begin
     -- the video return path's registers, 0x040-0x043 (free: between the RTC block and the ESP UART)
     sel_video    <= '1' when sel_iopage = '1' and cpu_adr(11 downto 2) = "0000010000" else '0';
     vid_stb      <= sel_video and cpu_cyc and cpu_stb and not io_ack;
+    -- the USB mouse's two registers, 0x044-0x045 (free: right after the video block)
+    sel_usb      <= '1' when WITH_USB and sel_iopage = '1' and cpu_adr(11 downto 1) = "00000100010" else '0';
+    usb_rd       <= sel_usb and cpu_cyc and cpu_stb and not cpu_we and not io_ack;
 
     -- Setting the clock from the machine. The OS writes the six fields and then
     -- commits, and i2c_rtc performs the I2C write at its next poll boundary --
@@ -724,6 +734,7 @@ begin
                 esp_rdata          when sel_esp = '1' else
                 espx_rdata         when sel_espx = '1' else
                 vid_rdata          when sel_video = '1' else
+                usb_rdata          when sel_usb = '1' else
                 X"00000001"        when sel_legacy = '1' else
                 (others => '0');
 
@@ -1140,6 +1151,17 @@ begin
     vpll : entity work.video_pll
         generic map (USE_PLL => USE_PLL)
         port map (inclk => clk_ref, pclk => fclk, locked => open);
+
+    -- ------------------------------------------------ USB mouse (GPU.md 14 step 6)
+    gen_usb : if WITH_USB generate
+        usb : entity work.usb_mouse
+            generic map (CLK_HZ => CLK_HZ)
+            port map (clk => clk, reset => reset, usb_dp => usb_dp, usb_dm => usb_dm,
+                      reg_adr => cpu_adr(0), reg_rd => usb_rd, reg_dat_o => usb_rdata);
+    end generate;
+    gen_nousb : if not WITH_USB generate
+        usb_rdata <= (others => '0'); usb_dp <= 'Z'; usb_dm <= 'Z';
+    end generate;
 
     video : entity work.video_in
         generic map (CLK_HZ => CLK_HZ, PRESENT_MS => 100)

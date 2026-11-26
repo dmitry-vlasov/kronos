@@ -73,6 +73,9 @@ entity OneChipBookTop is
         -- ESP-01S RST, open drain, on one of the rear 2# DB9's spare lines:
         -- (0) FPGA 14 (1) FPGA 12 (2) FPGA 13 (3) FPGA 15 (4) FPGA 16
         esp_rst   : out   std_logic_vector(4 downto 0);
+        -- the Type-A USB socket as a low-speed host for a mouse (FPGA 239 / 238)
+        usb_dp    : inout std_logic;
+        usb_dm    : inout std_logic;
         -- interprocessor bus on the expansion slot (doc/BUS.md sections 4, 5b); hi-Z
         -- if WITH_KBUS below is set to false
         xb_clk     : out   std_logic;                      -- FPGA 144 = contact 42
@@ -181,7 +184,9 @@ begin
             -- on the slot. ON since 2026-10-25 -- this is what the board runs
             -- (kronos_onechip_kbus_epcs4.pof, proven with the 20K on the internal
             -- slot). false = no logic at all and every slot pin hi-Z.
-            WITH_KBUS           => true)
+            WITH_KBUS           => true,
+            -- USB mouse on the Type-A socket (src/usb, registers 0x044-0x045)
+            WITH_USB            => true)
         port map (
             clk => clk_sys, clk_ref => clk, rst_n => rst_n, led => led, sw => sw,
             sd_sclk => sd_sclk, sd_mosi => sd_mosi, sd_cs => sd_cs, sd_miso => sd_miso,
@@ -195,6 +200,7 @@ begin
             vid_pclk => vid_pclk, vid_hs => vid_hs, vid_vs => vid_vs, vid_vd => vid_vd, vid_con_tx => vid_con_tx,
             rtc_scl => rtc_scl, rtc_sda => rtc_sda,
             esp_txd => esp_txd, esp_rxd => esp_rxd, esp_rst => esp_rst,
+            usb_dp => usb_dp, usb_dm => usb_dm,
             xb_clk => xb_clk, xb_bd => xb_bd, xb_frame_n => xb_frame_n, xb_vld_n => xb_vld_n,
             xb_rdy_n => xb_rdy_n, xb_req_n => xb_req_n, xb_gnt_n => xb_gnt_n,
             -- testbench-only taps: left open so the fitter prunes them
