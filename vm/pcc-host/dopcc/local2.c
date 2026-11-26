@@ -159,6 +159,9 @@ hopcode( t, o ) TWORD t; {
 /* tbl */  printf( "\tquot\t%d\n", o == DIV ? 1 : 3 );  /* -q: ANSI truncation */
   return;
  }
+ if( ansidiv && (o == DIV || o == MOD) && t == UNSIGNED )   /* not ANSI for a >= 2^31 */
+  fprintf( stderr, "%s, line %d: warning: unsigned %s is the signed instruction\n",
+           ftitle, lineno, o == DIV ? "/" : "%" );
  if( o == MOD ){ prints( " mod\n" ); return; }  /* the old template's text */
  o = uflip( o );
  for( q = ioptab;  q->opmask>=0; ++q ){
