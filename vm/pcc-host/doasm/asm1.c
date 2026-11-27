@@ -815,7 +815,7 @@ typedef  struct  instrtab INSTR;
 
 
 #define  BEG  0
-#define  END  95
+#define  END  96          /* the last index: 97 entries since "sys" (2026-11-27) */
 
 static INSTR instr [] = {
  
@@ -910,6 +910,7 @@ static INSTR instr [] = {
  "swap",      O_MACRO, 4, {3},
  "sxb",   0, 3,  {SXB},
  "sxw",   0, 3,  {SXW},
+ "sys",       O_NUM, 3,  {SYS}, /* 2026-11-27: SYS n -- 10h DOOM's column, 11h its span */
  "tr",   0, 2, {TR},
  "tra",   0, 3,  {TRA},
  "trap",  0, 4,  {TRAP},

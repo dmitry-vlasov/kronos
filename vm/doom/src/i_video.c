@@ -30,6 +30,8 @@
 static byte	palette[768];
 static int	frames;
 static int	dumpat, dumpevery;
+static int	fsumevery;	// -fsum N: a checksum of every N-th frame (no file I/O)
+static unsigned	framesum (byte *p, int n);	// defined last (see gpu_palette)
 
 #define GPU		((volatile int *) 0xFFFFF100)	// the 20K's GPU registers
 #define G_VMODE		0	// 0 text, 1 framebuffer
@@ -104,6 +106,10 @@ void I_FinishUpdate (void)
 	printf ("kdebug: frame %d\n", frames);
     if (frames % 500 == 0)
 	printf ("frame %d gametic %d\n", frames, gametic);
+    // -fsum N: compare the frames of two builds without writing files (the
+    // Kronos -dump runs died in the OS's file writes, 2026-11-27)
+    if (fsumevery && frames % fsumevery == 0)
+	printf ("S %d %08x\n", frames, framesum (screens[0], SCREENWIDTH*SCREENHEIGHT));
     if (dumpat && (frames == dumpat
 		   || (dumpevery && frames > dumpat && (frames - dumpat) % dumpevery == 0)))
 	dumpframe ();
@@ -138,6 +144,9 @@ void I_InitGraphics (void)
 
     if (i && i < myargc-1)
 	dumpat = atoi (myargv[i+1]);
+    i = M_CheckParm ("-fsum");
+    if (i && i < myargc-1)
+	fsumevery = atoi (myargv[i+1]);
     i = M_CheckParm ("-dumpevery");
     if (i && i < myargc-1)
 	dumpevery = atoi (myargv[i+1]);
@@ -166,4 +175,16 @@ static void gpu_palette (byte *rgb)
     memcpy ((char *) (PALBOX + 2), rgb, 768);
     PALBOX[1] = PALBOX[1] + 1;
     PALBOX[0] = PALMAGIC;
+}
+
+// FNV-1a over the frame's bytes: 32-bit unsigned arithmetic only, so pcc and
+// gcc compute the same value
+static unsigned framesum (byte *p, int n)
+{
+    unsigned	h = 2166136261u;
+    int		i;
+
+    for (i = 0; i < n; i++)
+	h = (h ^ p[i]) * 16777619u;
+    return h;
 }

@@ -42,6 +42,23 @@ rcsid[] = "$Id: r_draw.c,v 1.4 1997/02/03 16:47:55 b1 Exp $";
 // State.
 #include "doomstat.h"
 
+#ifdef kronos
+#include "m_argv.h"
+// Kronos (2026-11-27, ROADMAP direction 6): R_DrawColumn's and R_DrawSpan's
+// pixel loops are microcode instructions, SYS 10h and SYS 11h (Kronos.mkas;
+// the VM's FC 10h / 11h, checked against each other by sim/dcol). Each takes
+// the word address of a block of words -- the profile had the two C loops at
+// 62 % of a frame (27 and 37 instructions a pixel; the microcode needs ~24
+// and ~27 cycles). The colormaps are 256-aligned and the flats word-aligned,
+// which the instructions rely on (they ignore those addresses' low 2 bits).
+// -cdraw keeps the C loops, for comparison. The blocks live in k_draw.c: a
+// variable defined here would move every exported one (dc_x, dc_colormap ...),
+// and the other modules address those by offsets fixed at THEIR link.
+extern int	k_dcblk[7];	// dest, n, frac, step, source, colormap, stride
+extern int	k_dsblk[8];	// dest, n, xfrac, yfrac, xstep, ystep, source, colormap
+extern int	k_cdraw;	// -1 not looked at yet, 1 -cdraw
+#endif
+
 
 // ?
 #define MAXWIDTH			1120
@@ -131,6 +148,24 @@ void R_DrawColumn (void)
     //  which is the only mapping to be done.
     fracstep = dc_iscale; 
     frac = dc_texturemid + (dc_yl-centery)*fracstep; 
+
+#ifdef kronos
+    if (k_cdraw < 0)
+	k_cdraw = M_CheckParm ("-cdraw") != 0;
+    if (!k_cdraw)
+    {
+	k_dcblk[0] = (int) dest;
+	k_dcblk[1] = count + 1;
+	k_dcblk[2] = frac;
+	k_dcblk[3] = fracstep;
+	k_dcblk[4] = (int) dc_source;
+	k_dcblk[5] = (int) dc_colormap;
+	k_dcblk[6] = SCREENWIDTH;
+	asm (" lw k_dcblk");	// a global array's word holds a POINTER to its storage
+	asm (" sys 16");
+	return;
+    }
+#endif
 
     // Inner loop that does the actual texture mapping,
     //  e.g. a DDA-lile scaling.
@@ -545,6 +580,25 @@ void R_DrawSpan (void)
 
     // We do not check for zero spans here?
     count = ds_x2 - ds_x1; 
+
+#ifdef kronos
+    if (k_cdraw < 0)
+	k_cdraw = M_CheckParm ("-cdraw") != 0;
+    if (!k_cdraw)
+    {
+	k_dsblk[0] = (int) dest;
+	k_dsblk[1] = count + 1;
+	k_dsblk[2] = xfrac;
+	k_dsblk[3] = yfrac;
+	k_dsblk[4] = ds_xstep;
+	k_dsblk[5] = ds_ystep;
+	k_dsblk[6] = (int) ds_source;
+	k_dsblk[7] = (int) ds_colormap;
+	asm (" lw k_dsblk");
+	asm (" sys 17");
+	return;
+    }
+#endif
 
     do 
     {

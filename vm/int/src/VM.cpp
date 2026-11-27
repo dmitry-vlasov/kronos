@@ -2087,6 +2087,48 @@ void VM::Run(bool init_bDebug)
                     case 0x1: printf("\n%08X\n", Pop()); break;
                     case 0x2: // microcode vers.
                               Push(2); break;
+                    case 0x10: // DOOM's column (2026-11-27, ROADMAP direction 6; the
+                    {          // FPGA microcode's SYS 10h does the same, sim/dcol checks it).
+                               // Pops the word address of {dest, n, frac, step, source,
+                               // colormap, stride}: n pixels (n = 0: none), each
+                               //   byte[dest] = byte[(colormap & ~3) + byte[source + ((frac >> 16) & 127)]]
+                               //   dest += stride; frac += step
+                        int b = Pop();
+                        unsigned dest = mem[b], n = mem[b + 1];
+                        unsigned frac = mem[b + 2], step = mem[b + 3];   // unsigned: wraps, no UB
+                        unsigned src = mem[b + 4], cmap = (unsigned)mem[b + 5] & ~3u;
+                        unsigned stride = mem[b + 6];
+                        byte* m = (byte*)&mem[0];
+                        unsigned lim = (unsigned)mem.GetSize() * 4;   // an address past memory traps (3)
+                        for (; n != 0; n--)
+                        {
+                            unsigned t = src + ((frac >> 16) & 127);
+                            if (t >= lim || cmap + 255 >= lim || dest >= lim) { Ipt = 3; break; }
+                            m[dest] = m[cmap + m[t]];
+                            dest += stride; frac += step;
+                        }
+                        break;
+                    }
+                    case 0x11: // DOOM's span: pops the word address of {dest, n, xfrac,
+                    {          // yfrac, xstep, ystep, source, colormap}: n pixels, each
+                               //   spot = ((yfrac >> 16) & 63) * 64 + ((xfrac >> 16) & 63)
+                               //   byte[dest] = byte[(colormap & ~3) + byte[(source & ~3) + spot]]
+                               //   dest += 1; xfrac += xstep; yfrac += ystep
+                        int b = Pop();
+                        unsigned dest = mem[b], n = mem[b + 1];
+                        unsigned xf = mem[b + 2], yf = mem[b + 3], xs = mem[b + 4], ys = mem[b + 5];
+                        unsigned src = (unsigned)mem[b + 6] & ~3u, cmap = (unsigned)mem[b + 7] & ~3u;
+                        byte* m = (byte*)&mem[0];
+                        unsigned lim = (unsigned)mem.GetSize() * 4;
+                        for (; n != 0; n--)
+                        {
+                            unsigned spot = ((yf >> 16) & 63) * 64 + ((xf >> 16) & 63);
+                            if (src + 4095 >= lim || cmap + 255 >= lim || dest >= lim) { Ipt = 3; break; }
+                            m[dest] = m[cmap + m[src + spot]];
+                            dest += 1; xf += xs; yf += ys;
+                        }
+                        break;
+                    }
                     default:
                         PC--; Ipt = 7;
                 }

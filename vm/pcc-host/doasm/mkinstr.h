@@ -267,6 +267,7 @@
 # define   BBLT    0xEE
 
 # define   SWAP	   0xF0
+# define   SYS     0xFC    /* 2026-11-27: SYS n -- 10h DOOM's column, 11h its span (Kronos.mkas) */
 # define   LPA     0xF1
 # define   LPW     0xF2
 # define   SPW     0xF3

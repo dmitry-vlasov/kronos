@@ -314,6 +314,8 @@
 
 # define   SWAP    0xF0
 
+# define   SYS     0xFC    /* 2026-11-27: SYS n -- 10h DOOM's column, 11h its span (Kronos.mkas) */
+
 # define   DOT     0xFE
 # define   INVLD   0xFF
 

@@ -1373,6 +1373,10 @@ SYS:    [ alu=alu_y y_imm8 z=1 ]
         [ goto=sys1 ]
         [ x=1 alu=alu_sub y_const=2 flag=flag_z ]
         [ goto=sys2 ]
+        [ x=1 alu=alu_sub y_const=16 flag=flag_z ]
+        [ goto=dcol ]
+        [ x=1 alu=alu_sub y_const=17 flag=flag_z ]
+        [ goto=dspan ]
         [ x=rg_pc alu=alu_sub y_const=1 z=rg_pc ]
         [ goto=trap-7 ]
 sys0:   [ x_const=7 z=rg_stk return ]
@@ -1381,6 +1385,90 @@ DOT:    [ call=print_word ]
         [ sio_write y_const=0x0d ]
         [ sio_write y_const=0x0a return ]
 sys2:   [ x_const=0 z=rg_stk return ]
+
+// SYS 10h / 11h: DOOM's two pixel loops (2026-11-27, ROADMAP direction 6) -- 62 % of a
+// frame in C (27 and 37 instructions a pixel). The VM's FC 10h / 11h are the reference;
+// sim/dcol/run_dcol.sh checks these against it. Not interruptible (as MOVE): a column
+// is <= 200 pixels, a span <= 320.
+//
+// SYS 10h column: pops the word address of {dest, n, frac, step, source, colormap,
+// stride}; n pixels (n = 0: none), each
+//     byte[dest] := byte[(colormap & ~3) + byte[source + ((frac >> 16) & 127)]]
+//     dest += stride; frac += step
+// r1 dest (byte address), r2 n, r3 frac, r4 step, r5 source (byte address), r6 the
+// colormap's word address, r7 stride, r8 addresses, r0 the colour; the word being
+// changed rides on the E-stack (one slot).
+dcol:   [ x=rg_stk z=8 ]
+        [ mem_read=0 x=8 z=1 ]
+        [ mem_read=1 x=8 z=2 ]
+        [ mem_read=2 x=8 z=3 ]
+        [ mem_read=3 x=8 z=4 ]
+        [ mem_read=4 x=8 z=5 ]
+        [ mem_read=5 x=8 z=6 ]
+        [ mem_read=6 x=8 z=7 ]
+        [ x_const=0 alu=alu_add_xb y=6 z=6 ]          // colormap >> 2
+        [ x=2 alu=alu_sub y_const=0 flag=flag_z ]
+        [ goto=ret ]                                   // n = 0
+dcl:    [ x=3 alu=alu_ror_xy y_const=16 z=8 ]          // frac >> 16 ...
+        [ x=8 alu=alu_and y_const=127 z=8 ]            // ... & 127
+        [ x=8 alu=alu_add y=5 z=8 ]                    // + source
+        [ x_const=0 alu=alu_add_xb y=8 z=8 ]           // its word, byte index latched
+        [ mem_read=0 x=8 z=8 ]
+        [ x=8 alu=alu_lxb z=8 ]                        // the texel
+        [ x=6 alu=alu_add_xb y=8 z=8 ]                 // colormap word + texel / 4
+        [ mem_read=0 x=8 z=8 ]
+        [ x=8 alu=alu_lxb z=0 ]                        // r0 = the colour
+        [ x_const=0 alu=alu_add_xb y=1 z=8 ]           // dest's word, its byte latched
+        [ mem_read=0 x=8 z=rg_stk ]
+        [ x=rg_stk alu=alu_sxb y=0 z=rg_stk ]
+        [ mem_write=0 x=8 y=rg_stk ]
+        [ x=3 alu=alu_add y=4 z=3 ]                    // frac += step
+        [ x=2 alu=alu_sub y_const=1 z=2 flag=flag_not_z ]
+        [ x=1 alu=alu_add y=7 z=1 goto=dcl ]           // dest += stride; again if n # 0
+        [ return ]
+
+// SYS 11h span: pops the word address of {dest, n, xfrac, yfrac, xstep, ystep, source,
+// colormap}; n pixels (n = 0: none), each
+//     spot := ((yfrac >> 16) & 63) * 64 + ((xfrac >> 16) & 63)
+//     byte[dest] := byte[(colormap & ~3) + byte[(source & ~3) + spot]]
+//     dest += 1; xfrac += xstep; yfrac += ystep
+// r1 dest, r2 n, r3 xfrac, r4 yfrac, r5 xstep, r6 ystep, r7 the source's word address,
+// r0 the colormap's, r8 temporary; the E-stack holds one temporary at a time.
+dspan:  [ x=rg_stk z=8 ]
+        [ mem_read=0 x=8 z=1 ]
+        [ mem_read=1 x=8 z=2 ]
+        [ mem_read=2 x=8 z=3 ]
+        [ mem_read=3 x=8 z=4 ]
+        [ mem_read=4 x=8 z=5 ]
+        [ mem_read=5 x=8 z=6 ]
+        [ mem_read=6 x=8 z=7 ]
+        [ mem_read=7 x=8 z=0 ]
+        [ x_const=0 alu=alu_add_xb y=7 z=7 ]          // source >> 2
+        [ x_const=0 alu=alu_add_xb y=0 z=0 ]          // colormap >> 2
+        [ x=2 alu=alu_sub y_const=0 flag=flag_z ]
+        [ goto=ret ]                                   // n = 0
+dsl:    [ x=4 alu=alu_ror_xy y_const=16 z=8 ]          // yfrac >> 16 ...
+        [ x=8 alu=alu_and y_const=63 z=8 ]
+        [ x=8 alu=alu_rol_xy y_const=6 z=rg_stk ]      // ... & 63, * 64: pushed
+        [ x=3 alu=alu_ror_xy y_const=16 z=8 ]          // xfrac >> 16 ...
+        [ x=8 alu=alu_and y_const=63 z=8 ]             // ... & 63
+        [ x=rg_stk alu=alu_add y=8 z=8 ]               // spot
+        [ x=7 alu=alu_add_xb y=8 z=8 ]                 // source word + spot / 4
+        [ mem_read=0 x=8 z=8 ]
+        [ x=8 alu=alu_lxb z=8 ]                        // the texel
+        [ x=0 alu=alu_add_xb y=8 z=8 ]                 // colormap word + texel / 4
+        [ mem_read=0 x=8 z=8 ]
+        [ x=8 alu=alu_lxb z=rg_stk ]                   // the colour: pushed
+        [ x_const=0 alu=alu_add_xb y=1 z=8 ]           // dest's word, its byte latched
+        [ mem_read=0 x=8 z=8 ]
+        [ x=8 alu=alu_sxb y=rg_stk z=8 ]               // the colour in (popped)
+        [ x_const=0 alu=alu_add_xb y=1 z=rg_stk ]      // dest's word again (pushed)
+        [ mem_write=0 x=rg_stk y=8 ]
+        [ x=1 alu=alu_add y_const=1 z=1 ]              // dest += 1
+        [ x=3 alu=alu_add y=5 z=3 ]                    // xfrac += xstep
+        [ x=2 alu=alu_sub y_const=1 z=2 flag=flag_not_z ]
+        [ x=4 alu=alu_add y=6 z=4 goto=dsl ]           // yfrac += ystep; again if n # 0
+        [ return ]
 
 // ===================================================================
 // Kronos-3 VM instruction-set additions (OneChipBook): the xd0.dsk
