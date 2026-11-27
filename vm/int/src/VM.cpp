@@ -8,6 +8,7 @@
 #include "preCompiled.h"
 #include "Disks.h"
 #include "Memory.h"
+#include <climits>
 //#include "IGD480.h"
 #include "VM.h"
 
@@ -2144,6 +2145,30 @@ void VM::Run(bool init_bDebug)
                             m[dest] = m[cmap + m[src + spot]];
                             dest += 1; xf += xs; yf += ys;
                         }
+                        break;
+                    }
+                    case 0x12: // DOOM's FixedMul (2026-11-27; the microcode's SYS 12h,
+                    {          // sim/dcol/run_fixed.sh): pops b, a; pushes the low 32 bits
+                               // of floor(a * b / 2^16), as m_fixed.c's C.
+                        int b = Pop(), a = Pop();
+                        long long p = (long long)a * (long long)b;
+                        Push((int)(unsigned)(unsigned long long)(p >> 16));
+                        break;
+                    }
+                    case 0x13: // DOOM's FixedDiv: pops b, a; pushes m_fixed.c's FixedDiv(a, b)
+                    {          // -- saturated when (abs(a) >> 14) >= abs(b) (C's abs: MININT
+                               // stays negative), else FixedDiv2's (|a| << 16) / |b|, low 32
+                               // bits, |MININT| = MAXINT, sign restored; |b| = 0 traps 41h.
+                        int b = Pop(), a = Pop();
+                        int aa = a == INT_MIN ? INT_MIN : (a < 0 ? -a : a);
+                        int ab = b == INT_MIN ? INT_MIN : (b < 0 ? -b : b);
+                        bool neg = (a ^ b) < 0;
+                        if ((aa >> 14) >= ab) { Push(neg ? INT_MIN : INT_MAX); break; }
+                        unsigned ua = a == INT_MIN ? (unsigned)INT_MAX : (unsigned)aa;
+                        unsigned ub = (unsigned)ab;
+                        if (ub == 0) { Ipt = 0x41; break; }
+                        unsigned q = (unsigned)(((unsigned long long)ua << 16) / ub);
+                        Push((int)(neg ? 0u - q : q));
                         break;
                     }
                     default:

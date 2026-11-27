@@ -1367,16 +1367,20 @@ CM:     [ x=rg_s alu=alu_sub y_const=1 z=rg_s ]
         [ x=1 z=rg_g goto=cx2 ]
 
 SYS:    [ alu=alu_y y_imm8 z=1 ]
+        [ x=1 alu=alu_sub y_const=18 flag=flag_z ]     // the frequent ones first: each
+        [ goto=fmul ]                                  // test costs two cycles
+        [ x=1 alu=alu_sub y_const=19 flag=flag_z ]
+        [ goto=fdiv ]
+        [ x=1 alu=alu_sub y_const=16 flag=flag_z ]
+        [ goto=dcol ]
+        [ x=1 alu=alu_sub y_const=17 flag=flag_z ]
+        [ goto=dspan ]
         [ x=1 alu=alu_sub y_const=0 flag=flag_z ]
         [ goto=sys0 ]
         [ x=1 alu=alu_sub y_const=1 flag=flag_z ]
         [ goto=sys1 ]
         [ x=1 alu=alu_sub y_const=2 flag=flag_z ]
         [ goto=sys2 ]
-        [ x=1 alu=alu_sub y_const=16 flag=flag_z ]
-        [ goto=dcol ]
-        [ x=1 alu=alu_sub y_const=17 flag=flag_z ]
-        [ goto=dspan ]
         [ x=rg_pc alu=alu_sub y_const=1 z=rg_pc ]
         [ goto=trap-7 ]
 sys0:   [ x_const=7 z=rg_stk return ]
@@ -1469,6 +1473,102 @@ dsl:    [ x=4 alu=alu_ror_xy y_const=16 z=8 ]          // yfrac >> 16 ...
         [ x=2 alu=alu_sub y_const=1 z=2 flag=flag_not_z ]
         [ x=4 alu=alu_add y=6 z=4 goto=dsl ]           // yfrac += ystep; again if n # 0
         [ return ]
+
+// SYS 12h FixedMul (2026-11-27, ROADMAP direction 6): pops b, then a; pushes the low 32
+// bits of floor(a * b / 2^16) -- the 64-bit original, which m_fixed.c's C builds from
+// four 16 x 16 products. Here: |a| * |b| from alu_mul0's unsigned 16 x 16 -> 32 products,
+// its bits 47..16, and for a negative product -(those + (bits 15..0 # 0)): floor, not
+// truncation. |MININT| = 80000000h is right as an unsigned 2^31.
+// r1 |a|, r2 |b|, r3 AH then AH*BH, r4 BH then FFFFh, r5 AL*BL, r6 the sum, r7 the sign
+// (bit 31 of a xor b), r8 AL*BH then a temporary. ONE constant a line (x_const and
+// y_const share the field, and goto uses it too).
+fmul:   [ x=rg_stk z=2 ]                               // b
+        [ x=rg_stk z=1 flag=flag_p ]                   // a; a >= 0 ?
+        [ x=1 alu=alu_xor y=2 z=7 goto=fmu1 ]          // the sign, either way
+        [ x_const=0 alu=alu_sub y=1 z=1 ]              // |a|
+fmu1:   [ x=2 flag=flag_p ]
+        [ goto=fmu2 ]
+        [ x_const=0 alu=alu_sub y=2 z=2 ]              // |b|
+fmu2:   [ x=1 alu=alu_ror_xy y_const=16 z=3 ]          // AH in the low half
+        [ x=2 alu=alu_ror_xy y_const=16 z=4 ]          // BH in the low half
+        [ x=1 alu=alu_mul0 y=2 z=5 ]                   // AL * BL
+        [ x=3 alu=alu_mul0 y=2 z=6 ]                   // AH * BL
+        [ x=1 alu=alu_mul0 y=4 z=8 ]                   // AL * BH
+        [ x=3 alu=alu_mul0 y=4 z=3 ]                   // AH * BH
+        [ x=6 alu=alu_add y=8 z=6 ]                    // AH*BL + AL*BH
+        [ x_const=1 z=4 ]
+        [ x=4 alu=alu_ror_xy y_const=16 z=4 ]          // 10000h
+        [ x=4 alu=alu_sub y_const=1 z=4 ]              // FFFFh
+        [ x=3 alu=alu_ror_xy y_const=16 z=3 ]
+        [ x=3 alu=alu_bic y=4 z=3 ]                    // (AH*BH) << 16
+        [ x=6 alu=alu_add y=3 z=6 ]
+        [ x=5 alu=alu_ror_xy y_const=16 z=8 ]
+        [ x=8 alu=alu_and y=4 z=8 ]                    // (AL*BL) >> 16
+        [ x=6 alu=alu_add y=8 z=6 ]                    // bits 47..16 of |a| * |b|
+        [ x=7 flag=flag_p ]
+        [ goto=fmu3 ]                                  // not negative: as it is
+        [ x=5 alu=alu_and y=4 flag=flag_z ]            // bits 15..0 all zero?
+        [ goto=fmu4 ]
+        [ x=6 alu=alu_add y_const=1 z=6 ]              // no: one more, before the negation
+fmu4:   [ x_const=0 alu=alu_sub y=6 z=rg_stk return ]
+fmu3:   [ x=6 z=rg_stk return ]
+
+// SYS 13h FixedDiv: pops b, then a; pushes m_fixed.c's FixedDiv(a, b): MAXINT or MININT
+// (by the signs) when (abs(a) >> 14) >= abs(b), else FixedDiv2's (|a| << 16) / |b|
+// truncated (low 32 bits), |MININT| taken as MAXINT, the sign put back. abs() is C's:
+// abs(MININT) = MININT, so b = MININT always saturates and a = MININT never does. The
+// integer part comes from div (as DIV: r2 / r3 -> r5, remainder r2; traps 41h on 0), the
+// 16 fraction bits from a shift-subtract on the remainder: it stays below |b| < 2^31, so
+// doubling it cannot overflow and alu_sub's borrow (flag_c) is the unsigned compare.
+// r2 |a| then the remainder, r3 |b|, r4 a mask, r5 the quotient, r6 the count, r7 the
+// sign, r8 remainder - |b|. div takes r1-r5 and two E-stack slots.
+fdiv:   [ x=rg_stk z=3 ]                               // b
+        [ x=rg_stk z=2 ]                               // a
+        [ x=2 alu=alu_xor y=3 z=7 ]                    // the sign
+        [ x=3 flag=flag_p ]                            // b >= 0 ?
+        [ goto=fdv1 ]
+        [ x_const=0 alu=alu_sub y=3 z=3 flag=flag_p ]  // |b|; MININT stays negative
+        [ goto=fdv1 ]
+        [ goto=fdsat ]                                 // b = MININT: saturate
+fdv1:   [ x=2 flag=flag_p ]                            // a >= 0 ?
+        [ goto=fdv2 ]
+        [ x_const=0 alu=alu_sub y=2 z=2 flag=flag_p ]  // |a|
+        [ goto=fdv2 ]
+        [ x_const=1 alu=alu_ror_xy y_const=1 z=2 ]     // a = MININT: no saturation test,
+        [ x=2 alu=alu_sub y_const=1 z=2 ]              // and FixedDiv2 divides MAXINT
+        [ goto=fdv3 ]
+fdv2:   [ x_const=1 z=4 ]
+        [ x=4 alu=alu_ror_xy y_const=14 z=4 ]          // 40000h
+        [ x=4 alu=alu_sub y_const=1 z=4 ]              // 3FFFFh
+        [ x=2 alu=alu_ror_xy y_const=14 z=8 ]
+        [ x=8 alu=alu_and y=4 z=8 ]                    // |a| >> 14
+        [ x=8 alu=alu_sub y=3 flag=flag_c ]            // < |b| (a borrow): divide
+        [ goto=fdv3 ]
+fdsat:  [ x=7 flag=flag_p ]                            // signs agree: MAXINT, else MININT
+        [ goto=fdsp ]
+        [ x_const=1 alu=alu_ror_xy y_const=1 z=rg_stk return ]
+fdsp:   [ x_const=1 alu=alu_ror_xy y_const=1 z=1 ]
+        [ x=1 alu=alu_sub y_const=1 z=rg_stk return ]
+fdv3:   [ call=div ]                                   // r5 = |a| / |b|, r2 = |a| % |b|
+        [ x=1 flag=flag_not_z ]
+        [ goto=fdvz ]                                  // |b| = 0
+        [ x_const=16 z=6 ]
+        [ x=2 alu=alu_add y=2 z=2 ]                    // the remainder, doubled
+fdl:    [ x=2 alu=alu_sub y=3 z=8 flag=flag_c ]        // 2r - |b|; a borrow: the bit is 0
+        [ x=5 alu=alu_add y=5 z=5 goto=fdl0 ]          // q += q
+        [ x=5 alu=alu_add y_const=1 z=5 ]              // the bit is 1 ...
+        [ x=8 alu=alu_add y=8 z=2 ]                    // ... r := 2r - |b|, doubled
+        [ x=6 alu=alu_sub y_const=1 z=6 flag=flag_not_z ]
+        [ goto=fdl ]
+        [ goto=fdv4 ]
+fdl0:   [ x=2 alu=alu_add y=2 z=2 ]                    // the bit is 0: r doubled
+        [ x=6 alu=alu_sub y_const=1 z=6 flag=flag_not_z ]
+        [ goto=fdl ]
+fdv4:   [ x=7 flag=flag_p ]
+        [ goto=fdv5 ]
+        [ x_const=0 alu=alu_sub y=5 z=rg_stk return ]
+fdv5:   [ x=5 z=rg_stk return ]
+fdvz:   [ x=5 z=rg_stk goto=trap ]                     // as DIV: div left 41h in r1
 
 // ===================================================================
 // Kronos-3 VM instruction-set additions (OneChipBook): the xd0.dsk

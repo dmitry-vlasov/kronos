@@ -31,6 +31,10 @@ rcsid[] = "$Id: i_main.c,v 1.4 1997/02/03 22:45:10 b1 Exp $";
 #include "m_argv.h"
 #include "d_main.h"
 
+#ifdef kronos
+extern int	k_cdraw;	// k_draw.c: 1 = -cdraw, the C instead of SYS 10h-13h
+#endif
+
 int
 main
 ( int		argc,
@@ -38,6 +42,9 @@ main
 { 
     myargc = argc; 
     myargv = argv; 
+#ifdef kronos
+    k_cdraw = M_CheckParm ("-cdraw") != 0;
+#endif
  
     D_DoomMain (); 
 

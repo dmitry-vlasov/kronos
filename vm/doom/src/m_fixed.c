@@ -44,14 +44,34 @@ rcsid[] = "$Id: m_bbox.c,v 1.1 1997/02/03 22:45:10 b1 Exp $";
 // floors, exactly as the 64-bit shift did).  Every term wraps mod 2^32 like
 // the original's (fixed_t) cast.
 
+#ifdef kronos
+// Kronos (2026-11-27): FixedMul and FixedDiv are also instructions of the FPGA
+// microcode and the VM, SYS 12h and 13h, which pop b, then a, and push what the C
+// below returns (vm/vhdl/onechipbook_kronos/sim/dcol/run_fixed.sh checks them
+// against this C). a is local 5, b local 6. -cdraw (k_cdraw, set in main) keeps
+// the C, for a core whose microcode has no SYS 12h/13h.
+extern int	k_cdraw;
+#endif
+
 fixed_t
 FixedMul
 ( fixed_t	a,
   fixed_t	b )
 {
-    int		ah = a >> FRACBITS, bh = b >> FRACBITS;
-    unsigned	al = a & 0xffff, bl = b & 0xffff;
+    int		ah, bh;
+    unsigned	al, bl;
 
+#ifdef kronos
+    if (!k_cdraw)
+    {
+	asm (" llw 5");
+	asm (" llw 6");
+	asm (" sys 18");
+	asm (" rtn");
+    }
+#endif
+    ah = a >> FRACBITS; bh = b >> FRACBITS;
+    al = a & 0xffff; bl = b & 0xffff;
     return ((ah * bh) << FRACBITS) + ah * (int)bl + (int)al * bh
 	   + (int)((al * bl) >> FRACBITS);
 }
@@ -67,6 +87,15 @@ FixedDiv
 ( fixed_t	a,
   fixed_t	b )
 {
+#ifdef kronos
+    if (!k_cdraw)
+    {
+	asm (" llw 5");
+	asm (" llw 6");
+	asm (" sys 19");
+	asm (" rtn");
+    }
+#endif
     if ( (abs(a)>>14) >= abs(b))
 	return (a^b)<0 ? MININT : MAXINT;
     return FixedDiv2 (a,b);

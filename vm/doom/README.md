@@ -37,8 +37,9 @@ Options added by the port:
 - `-fsum N`: prints `S <frame> <sum>` (FNV-1a of the 64,000 pixels) every N
   frames; compare with `build-host/fsum.txt` (made by `build-host/doom` with
   the same option). Use it instead of `-dump` on the card and in the VM.
-- `-cdraw`: the C pixel loops instead of the SYS 10h/11h instructions (needed
-  on a core whose microcode predates them; they trap there).
+- `-cdraw`: the C code instead of the microcode instructions SYS 10h/11h
+  (the pixel loops) and 12h/13h (FixedMul, FixedDiv): needed on a core whose
+  microcode predates them, where they trap. Decided once, in `main`.
 - `-mb N`: zone size in MB (default 4; the VM has 7.5 MB in all).
 - `-gpu`: the frames go to the panel through the Tang Nano 20K's GPU (run
   ON the 20K only: on the host and in the VM these addresses are the OS's
@@ -107,6 +108,9 @@ VM log's `.err` file.
   cycles a pixel; vm/int implements the same. On the 20K: **10.60 fps
   headless** (16,590 realtics, every captured trace sample and frame sum
   identical to the host) and **9.97 fps on the panel with `-gpu`**.
+- **2026-11-27 (night): FixedMul and FixedDiv in microcode** (SYS 12h and
+  13h; `m_fixed.c`): **11.27 fps** on the 20K (15,610 realtics), all 143 trace
+  samples and 100 frame sums identical to the host.
 - **Next:**
   - more speed. The loops that remain are the 38 % outside the drawers
     (R_RenderSegLoop, the fixed-point functions, the plane setup, memset and

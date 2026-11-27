@@ -1942,7 +1942,7 @@ README, build_kronos.sh), `excelsior/src/sys/{os,net}/`, `doc/sys1..sys4.doc`,
 reference) runs on the Kronos with the GPU card at a playable frame rate —
 the user's bar is "not 1-3 FPS", i.e. 15+ fps at 320x200.
 
-**Where we are (2026-11-27).** DOOM RUNS ON THE 20K AND SHOWS ON THE PANEL in its own colours, ~10 fps at full detail (46 MHz clock + the pixel loops in microcode; status log); next: more speed, I_GetTime, input. Before that: every prerequisite built. The
+**Where we are (2026-11-27).** DOOM RUNS ON THE 20K AND SHOWS ON THE PANEL in its own colours, ~11 fps at full detail (46 MHz clock + the pixel loops, FixedMul and FixedDiv in microcode; status log); next: more speed, I_GetTime, input. Before that: every prerequisite built. The
 ANSI C toolchain self-hosts on the board and compiles Metamath; pcc is within
 1.15x of the native Modula compiler; the host has 31.75 MB (DOOM needs ~8);
 the July GPU design maps I_FinishUpdate to one WMV blit + FLIP and
@@ -2111,6 +2111,24 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   of data reads and 3.5 % of fetches, ~87 K SDRAM transactions per 1 M
   accesses — at an assumed ~8 cycles each, 20-25 ms of the frame; 2 ways
   (4096 data words) ~54 K, 4 ways ~41 K.
+- 2026-11-27 (night) — **FixedMul AND FixedDiv IN MICROCODE: demo1 at 11.27
+  fps on the 20K** (15610 realtics, from 16590: 5.6 ms less a frame), **all
+  143 trace samples and all 100 frame sums identical to the host model.**
+  SYS 12h = FixedMul: the low 32 bits of floor(a * b / 2^16) from four
+  alu_mul0 16 x 16 products of |a| and |b|, floored for a negative product.
+  SYS 13h = FixedDiv whole: C's saturation test (C's abs: b = MININT always
+  saturates, a = MININT never), the integer part from the microcode's `div`,
+  16 fraction bits by shift-subtract. 81 ROM words (511 left); the SYS
+  dispatch now tests 12h, 13h, 10h, 11h first. m_fixed.c's two functions
+  start with `llw 5; llw 6; sys 18 (19); rtn` unless `-cdraw`, which main
+  now decides once for all four instructions. Proof order as before: GHDL
+  `sim/dcol/run_fixed.sh` (811 FixedMul + 600 FixedDiv cases against a
+  transcription of m_fixed.c's C, ALL PASS; the previous ROM fails), the VM
+  (FC 12h/13h; demo1 100/100 + 143/143 identical, with and without
+  `-cdraw`), the 20K boot sim (the same console output; the timestamps
+  after "Loaded OK" move by < 1 us, because the booter prints with SYS 1,
+  now four tests further down), then the board. Bitstream
+  `kronos20k_fixed.fs`, in the 20K's SRAM only, NOT flashed.
 
 ---
 

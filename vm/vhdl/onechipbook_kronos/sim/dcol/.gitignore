@@ -3,3 +3,8 @@ dcol_expect.txt
 dcol_out.txt
 Microcode_d.vhdl
 work/
+fixed_mem.vhdl
+fixed_expect.txt
+fixed_out.txt
+Microcode_f.vhdl
+work_f/
