@@ -206,6 +206,10 @@ void D_Display (void)
     boolean			done;
     boolean			wipe;
     boolean			redrawsbar;
+    static int kdn;
+
+    if (kdn < 5 && M_CheckParm ("-kdebug"))
+	printf ("kdebug: D_Display %d gamestate %d wipe? %d\n", kdn++, gamestate, gamestate != wipegamestate);
 
     if (nodrawers)
 	return;                    // for comparative timing / profiling
@@ -335,6 +339,7 @@ void D_Display (void)
 	{
 	    nowtime = I_GetTime ();
 	    tics = nowtime - wipestart;
+	    if (M_CheckParm ("-kdebug") && tics) printf ("kdebug: wipe step %d\n", tics);
 	} while (!tics);
 	wipestart = nowtime;
 	done = wipe_ScreenWipe(wipe_Melt

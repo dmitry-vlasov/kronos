@@ -27,6 +27,7 @@ rcsid[] = "$Id: p_setup.c,v 1.5 1997/02/03 22:45:12 b1 Exp $";
 
 
 #include <math.h>
+#include "m_argv.h"	// -kdebug
 
 #include "z_zone.h"
 
@@ -632,21 +633,27 @@ P_SetupLevel
     leveltime = 0;
 	
     // note: most of this ordering is important	
+    if (M_CheckParm ("-kdebug")) printf ("kdebug: P_LoadBlockMap\n");
     P_LoadBlockMap (lumpnum+ML_BLOCKMAP);
     P_LoadVertexes (lumpnum+ML_VERTEXES);
+    if (M_CheckParm ("-kdebug")) printf ("kdebug: P_LoadSectors\n");
     P_LoadSectors (lumpnum+ML_SECTORS);
     P_LoadSideDefs (lumpnum+ML_SIDEDEFS);
 
+    if (M_CheckParm ("-kdebug")) printf ("kdebug: P_LoadLineDefs\n");
     P_LoadLineDefs (lumpnum+ML_LINEDEFS);
     P_LoadSubsectors (lumpnum+ML_SSECTORS);
     P_LoadNodes (lumpnum+ML_NODES);
+    if (M_CheckParm ("-kdebug")) printf ("kdebug: P_LoadSegs\n");
     P_LoadSegs (lumpnum+ML_SEGS);
 	
     rejectmatrix = W_CacheLumpNum (lumpnum+ML_REJECT,PU_LEVEL);
+    if (M_CheckParm ("-kdebug")) printf ("kdebug: P_GroupLines\n");
     P_GroupLines ();
 
     bodyqueslot = 0;
     deathmatch_p = deathmatchstarts;
+    if (M_CheckParm ("-kdebug")) printf ("kdebug: P_LoadThings\n");
     P_LoadThings (lumpnum+ML_THINGS);
     
     // if deathmatch, randomly spawn the active players
@@ -665,14 +672,17 @@ P_SetupLevel
     iquehead = iquetail = 0;		
 	
     // set up world state
+    if (M_CheckParm ("-kdebug")) printf ("kdebug: P_SpawnSpecials\n");
     P_SpawnSpecials ();
 	
     // build subsector connect matrix
     //	UNUSED P_ConnectSubsectors ();
 
     // preload graphics
+    if (M_CheckParm ("-kdebug")) printf ("kdebug: R_PrecacheLevel\n");
     if (precache)
 	R_PrecacheLevel ();
+    if (M_CheckParm ("-kdebug")) printf ("kdebug: level set up\n");
 
     //printf ("free memory: 0x%x\n", Z_FreeMemory());
 

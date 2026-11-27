@@ -1622,7 +1622,8 @@ void G_DeferedPlayDemo (char* name)
 } 
  
 void G_DoPlayDemo (void) 
-{ 
+{
+    if (M_CheckParm ("-kdebug")) printf ("kdebug: G_DoPlayDemo\n"); 
     skill_t skill; 
     int             i, episode, map; 
 	 

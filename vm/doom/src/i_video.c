@@ -48,6 +48,8 @@ static void dumpframe (void)
 void I_FinishUpdate (void)
 {
     frames++;
+    if (frames <= 5 && M_CheckParm ("-kdebug"))
+	printf ("kdebug: frame %d\n", frames);
     if (frames % 500 == 0)
 	printf ("frame %d gametic %d\n", frames, gametic);
     if (dumpat && (frames == dumpat
