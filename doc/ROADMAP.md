@@ -2013,6 +2013,13 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   instructions/pixel (pcc), the first optimisation target. Next: diff the
   traces, the board (real fps), I_GetTime from the OS timer, the 20K as the
   display, keyboard input.
+- 2026-11-27 — **DOOM RUNS ON SILICON: demo1 on the Tang Nano 20K's Kronos,
+  4.26 fps headless at full detail (5026 gametics in 1179 s), and its
+  `-trace 35` equals the host model on all 143 samples** — compiler, port and
+  the core's microcode agree end to end. The 20K (22.9K dhrystones, 6.75 MB
+  below the GPU area) runs it with a 3.9 MB heap and a 3 MB zone; files came
+  through its FAT partition. Matches the pre-port estimate (3.5-5 fps on the
+  20K). The OneChipBook host has not run it yet (its own card needs the files).
 
 ---
 

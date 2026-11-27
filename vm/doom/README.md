@@ -68,6 +68,15 @@ VM log's `.err` file.
   host model on all 143 samples (the one desync was `(signed char)`: pcc ignores
   `signed` and a byte through a pointer loads zero-extended). About 13 frames/s
   headless. The host model plays it in 3 s (5026 gametics, as woof-doom).
+- **2026-11-27: DOOM runs ON SILICON, on the Tang Nano 20K's Kronos** (its own
+  SD card; files via its FAT partition, `MSDOS &`, `mou /mnt /dev/xd3
+  fs=MSDOS`, `cp`, `unpack /mnt/doom.arc` into /usr1/doom). Built with
+  `HEAPKB=3900` (the loader reserves the whole heap: 14 MB was "HALT 80h no
+  memory"), run as `i_main -timedemo demo1 -mb 3`: **5026 gametics in 1179 s
+  = 4.26 fps** at full detail, headless. **`-trace 35` on the card is
+  identical to the host model on all 143 samples.** A run with `-dump 100`
+  went silent and needed a reset (writing the frame file from DOOM on the
+  card; unconfirmed, `unpack` writes files there fine).
 - **Next:**
   - run on the board;
   - a 35 Hz `I_GetTime` from the OS timer;
