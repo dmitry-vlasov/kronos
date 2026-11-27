@@ -2065,6 +2065,15 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   boot with CAPADJ=1; 270 ("1100") passed the full validation above. The
   20K's serial bridge died once more after the reloads (the known gotcha; the
   card fine over kterm, which carried the tests).
+  **FLASHED the same night** (the 270-degree image, `openFPGALoader -f
+  --verify`, read back 100 %; the module restarted from it: dry 34,722); the
+  second half of the sweep booted too (0..157.5 degrees: all 16 phases boot
+  with CAPADJ=1, so the login is no discriminating test). The tree's default
+  build is now that configuration (46.29 MHz, SDRAM_PSDA "1100", CAP_ADJ 1,
+  cpu_clk 21.605 ns; `CLK_MHZ=30` = the old clock): logic-identical to the
+  flashed image, not bit-identical (Gowin placed it differently), checked on
+  silicon (dry 34,722) and in GHDL (the bench pins the ideal model's pair,
+  180 degrees / CAP_ADJ 0).
 
 ---
 

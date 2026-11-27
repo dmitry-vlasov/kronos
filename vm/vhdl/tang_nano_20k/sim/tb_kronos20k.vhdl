@@ -22,8 +22,13 @@ entity tb_kronos20k is
              DSK_AT_MS : integer := 0;    -- > 0: send Ctrl-] then (disk_report)
              -- the CPU clock (2026-11-27): the top level's defaults, so a
              -- clock change can be booted here first (run_boot_sim.sh CLK=46)
-             CLK_HZ : integer := 30857142; PLL_IDIV : integer := 6;
-             PLL_FBDIV : integer := 7; PLL_ODIV : integer := 32);
+             CLK_HZ : integer := 46285714; PLL_IDIV : integer := 6;
+             PLL_FBDIV : integer := 11; PLL_ODIV : integer := 16;
+             -- NOT the silicon pair (270 degrees, CAP_ADJ 1): the SDRAM model has
+             -- no routing delay, so here the read is right where the 180-degree
+             -- analysis puts it (sdram20k's CLOCKING note) -- the board needs the
+             -- later capture because the SiP SDRAM's paths are 5-9 ns of fabric
+             SDRAM_PSDA : string := "1000"; SDRAM_CAP_ADJ : integer := 0);
 end tb_kronos20k;
 
 architecture tb of tb_kronos20k is
@@ -65,7 +70,8 @@ begin
     dut : entity work.TangNano20K
         generic map (BOOT_DELAY_S => 0, RAM_TOP_BLK => RAM_TOP_BLK,
                      CLK_HZ => CLK_HZ, PLL_IDIV => PLL_IDIV,
-                     PLL_FBDIV => PLL_FBDIV, PLL_ODIV => PLL_ODIV)
+                     PLL_FBDIV => PLL_FBDIV, PLL_ODIV => PLL_ODIV,
+                     SDRAM_PSDA => SDRAM_PSDA, SDRAM_CAP_ADJ => SDRAM_CAP_ADJ)
         port map (clk_27mhz => clk27,
                   vid_pclk => open, vid_hs => open, vid_vs => open, vid_vd => open, con_rx => '1', pa_en => open,
                   uart_txd => txd, uart_rxd => rxd,

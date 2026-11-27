@@ -8,7 +8,7 @@
 # The module is slot-powered on the OneChipBook's carrier and comes up before
 # the host, so only a bitstream whose every bus output is gated by kbus_alive
 # may go into its flash (ROADMAP direction 4, rule for every card bitstream).
-# This one is; it has been in the flash since 2026-10-25, since 2026-11-22
+# This one is (46.29 MHz since the 2026-11-27 flash: ROADMAP direction 6); it has been in the flash since 2026-10-25, since 2026-11-22
 # with the video return path's console inside (WITH_VIDEO, vm/vhdl/gpu/card),
 # and since 2026-11-23 with the framebuffer scanout (vid_scan, GPU.md 12 2d)
 # and the bus DMA path (gpu_dma, HW_CHANS channels 2/4, GPU.md 7), and since
@@ -67,32 +67,35 @@ rm -f "$FS"
 # pass (same q. 6). SRAM only (--sram); never put it in the flash.
 TCL=kronos20k.tcl
 if [ -n "${CLK_MHZ:-}" ] || [ -n "${MEMTEST:-}" ] || [ -n "${WRFAKE:-}" ] || [ -n "${SDRAM_IO:-}" ] || [ -n "${PSDA:-}" ] || [ -n "${CAPADJ:-}" ]; then
-    [ -z "${CLK_MHZ:-}" ] || [ "$CLK_MHZ" = 27 ] || [ "$CLK_MHZ" = 46 ] || { echo "CLK_MHZ: 27 or 46"; exit 2; }
+    [ -z "${CLK_MHZ:-}" ] || [ "$CLK_MHZ" = 27 ] || [ "$CLK_MHZ" = 30 ] || { echo "CLK_MHZ: 27 or 30 (46 is the default)"; exit 2; }
     mkdir -p impl/variant
     cp src/TangNano20K.vhdl impl/variant/TangNano20K.vhdl
-    if [ "${CLK_MHZ:-}" = 46 ]; then
-        # 27 x 12 / 7 = 46.29 MHz, VCO x 16 = 741 MHz (2026-11-27: the build met
-        # 53.3 MHz at 30.86; the DOOM speed-up, ROADMAP direction 6)
-        sed -i -e 's/CLK_HZ       : integer := 30857142;/CLK_HZ       : integer := 46285714;/' \
-               -e 's/PLL_FBDIV    : integer := 7;/PLL_FBDIV    : integer := 11;/' \
-               -e 's/PLL_ODIV     : integer := 32; /PLL_ODIV     : integer := 16; /' impl/variant/TangNano20K.vhdl
-        grep -q 'CLK_HZ       : integer := 46285714;' impl/variant/TangNano20K.vhdl &&
-        grep -q 'PLL_FBDIV    : integer := 11;' impl/variant/TangNano20K.vhdl &&
-        grep -q 'PLL_ODIV     : integer := 16; ' impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
+    if [ "${CLK_MHZ:-}" = 30 ]; then
+        # the old clock, 27 x 8 / 7 = 30.86 MHz (the default until 2026-11-27),
+        # with the SDRAM settings it was flashed with (CAP_ADJ 0, 180 degrees)
+        sed -i -e 's/CLK_HZ       : integer := 46285714;/CLK_HZ       : integer := 30857142;/' \
+               -e 's/PLL_FBDIV    : integer := 11;/PLL_FBDIV    : integer := 7;/' \
+               -e 's/PLL_ODIV     : integer := 16; /PLL_ODIV     : integer := 32; /' \
+               -e 's/SDRAM_PSDA    : string  := "1100";/SDRAM_PSDA    : string  := "1000";/' \
+               -e 's/SDRAM_CAP_ADJ : integer := 1;/SDRAM_CAP_ADJ : integer := 0;/' impl/variant/TangNano20K.vhdl
+        grep -q 'CLK_HZ       : integer := 30857142;' impl/variant/TangNano20K.vhdl &&
+        grep -q 'SDRAM_CAP_ADJ : integer := 0;' impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
     elif [ -n "${CLK_MHZ:-}" ]; then
-        sed -i -e 's/CLK_HZ       : integer := 30857142;/CLK_HZ       : integer := 27000000;/' \
-               -e 's/PLL_IDIV     : integer := 6; /PLL_IDIV     : integer := 7; /' impl/variant/TangNano20K.vhdl
+        sed -i -e 's/CLK_HZ       : integer := 46285714;/CLK_HZ       : integer := 27000000;/' \
+               -e 's/PLL_IDIV     : integer := 6; /PLL_IDIV     : integer := 7; /' \
+               -e 's/PLL_FBDIV    : integer := 11;/PLL_FBDIV    : integer := 7;/' \
+               -e 's/PLL_ODIV     : integer := 16; /PLL_ODIV     : integer := 32; /' impl/variant/TangNano20K.vhdl
         grep -q 'CLK_HZ       : integer := 27000000;' impl/variant/TangNano20K.vhdl &&
         grep -q 'PLL_IDIV     : integer := 7;' impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
     fi
     # PSDA=1100 (4 bits, x 22.5 degrees) and CAPADJ=1: the SDRAM clock phase and
     # the read capture's extra cycles (the top's SDRAM_PSDA / SDRAM_CAP_ADJ)
     if [ -n "${PSDA:-}" ]; then
-        sed -i "s/SDRAM_PSDA    : string  := \"1000\";/SDRAM_PSDA    : string  := \"$PSDA\";/" impl/variant/TangNano20K.vhdl
+        sed -i "s/SDRAM_PSDA    : string  := \"[01]*\";/SDRAM_PSDA    : string  := \"$PSDA\";/" impl/variant/TangNano20K.vhdl
         grep -q "SDRAM_PSDA    : string  := \"$PSDA\";" impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
     fi
     if [ -n "${CAPADJ:-}" ]; then
-        sed -i "s/SDRAM_CAP_ADJ : integer := 0;/SDRAM_CAP_ADJ : integer := $CAPADJ;/" impl/variant/TangNano20K.vhdl
+        sed -i "s/SDRAM_CAP_ADJ : integer := [0-9];/SDRAM_CAP_ADJ : integer := $CAPADJ;/" impl/variant/TangNano20K.vhdl
         grep -q "SDRAM_CAP_ADJ : integer := $CAPADJ;" impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
     fi
     if [ -n "${WRFAKE:-}" ]; then
@@ -108,11 +111,11 @@ if [ -n "${CLK_MHZ:-}" ] || [ -n "${MEMTEST:-}" ] || [ -n "${WRFAKE:-}" ] || [ -
         grep -q 'MEMTEST      : boolean := true' impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
     fi
     sed 's|add_file -type vhdl src/TangNano20K.vhdl|add_file -type vhdl impl/variant/TangNano20K.vhdl|' kronos20k.tcl > impl/variant/k.tcl
-    PER=32.407
-    if [ -n "${CLK_MHZ:-}" ] && [ "$CLK_MHZ" = 46 ]; then PER=21.605; fi
+    PER=21.605
+    if [ -n "${CLK_MHZ:-}" ] && [ "$CLK_MHZ" = 30 ]; then PER=32.407; fi
     if [ -n "${CLK_MHZ:-}" ] && [ "$CLK_MHZ" = 27 ]; then PER=37.037; fi
-    if [ "$PER" != 32.407 ] || [ -n "${SDRAM_IO:-}" ]; then   # constrain cpu_clk at the build's period
-        sed "s|-name cpu_clk -period 32.407|-name cpu_clk -period $PER|" kronos20k.sdc > impl/variant/k.sdc
+    if [ "$PER" != 21.605 ] || [ -n "${SDRAM_IO:-}" ]; then   # constrain cpu_clk at the build's period
+        sed "s|-name cpu_clk -period 21.605|-name cpu_clk -period $PER|" kronos20k.sdc > impl/variant/k.sdc
         grep -q "cpu_clk -period $PER" impl/variant/k.sdc || { echo "sdc edit failed"; exit 1; }
         if [ -n "${SDRAM_IO:-}" ]; then
             # SDRAM_IO=1 (2026-11-27): the SDRAM interface's own timing, which

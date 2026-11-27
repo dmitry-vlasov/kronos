@@ -49,12 +49,12 @@ entity TangNano20K is
         -- Every time-derived constant follows from this: the UART divisor,
         -- the OS's 50 Hz tick, the SD controller's watchdog and every SDRAM
         -- timing (sdram20k converts nanoseconds with it).
-        -- 27 MHz * 8 / 7 = 30.857 MHz -- the 9K's clock, as a starting point
-        -- on a faster part.
-        CLK_HZ       : integer := 30857142;
+        -- 27 MHz * 12 / 7 = 46.286 MHz since 2026-11-27 (flashed; was 27 * 8 / 7
+        -- = 30.857, the 9K's clock -- build.sh CLK_MHZ=30 builds it again).
+        CLK_HZ       : integer := 46285714;
         PLL_IDIV     : integer := 6;         -- CLK = 27 * (FBDIV+1) / (IDIV+1)
-        PLL_FBDIV    : integer := 7;
-        PLL_ODIV     : integer := 32;        -- VCO = CLK * ODIV = 987 MHz (500..1250)
+        PLL_FBDIV    : integer := 11;
+        PLL_ODIV     : integer := 16;        -- VCO = CLK * ODIV = 741 MHz (500..1250)
         -- The SDRAM interface's two timing knobs (2026-11-27, the 46 MHz work):
         -- the device clock's phase (CLKOUTP, PSDA_SEL x 22.5 degrees behind
         -- CLKOUT; "1000" = 180, see sdram20k's CLOCKING note) and the read
@@ -62,8 +62,10 @@ entity TangNano20K is
         -- no I/O registers, so the fabric routing (~5-9 ns, the timing report
         -- with build.sh SDRAM_IO=1) is part of the window; GHDL's ideal model
         -- cannot judge these two -- the board does.
-        SDRAM_PSDA    : string  := "1000";
-        SDRAM_CAP_ADJ : integer := 0;
+        -- 46 MHz needs CAP_ADJ 1 (0 fails on silicon); phase 270 degrees, the
+        -- one validated by DOOM's trace (every phase booted with CAP_ADJ 1).
+        SDRAM_PSDA    : string  := "1100";
+        SDRAM_CAP_ADJ : integer := 1;
         SD_CLK_DIV   : integer := 64;        -- SPI = clk/(2*DIV)
         BOOT_SECTORS : integer := 8;
         DISK_4KB     : integer := 197;

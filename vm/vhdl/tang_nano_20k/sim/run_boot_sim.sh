@@ -61,8 +61,9 @@ case $G in
     *)               $G -e $STD $W -o $WB/tb_kronos20k tb_kronos20k; RUN="$WB/tb_kronos20k --max-stack-alloc=0"; ulimit -s unlimited ;;
 esac
 echo "-- run $STOP, RAM_TOP_BLK=$BLK${CLK:+, CLK=$CLK MHz} --"
-# CLK=46 boots at the 46.29 MHz CPU clock (27 x 12 / 7; build.sh CLK_MHZ=46)
-CLKG=; [ "${CLK:-}" = 46 ] && CLKG="-gCLK_HZ=46285714 -gPLL_IDIV=6 -gPLL_FBDIV=11 -gPLL_ODIV=16"
-[ -n "${CLK:-}" ] && [ -z "$CLKG" ] && { echo "CLK: only 46 is wired up"; exit 2; }
+# The default is the top's 46.29 MHz (since 2026-11-27); CLK=30 boots the old
+# 30.86 MHz clock (27 x 8 / 7; build.sh CLK_MHZ=30)
+CLKG=; [ "${CLK:-}" = 30 ] && CLKG="-gCLK_HZ=30857142 -gPLL_IDIV=6 -gPLL_FBDIV=7 -gPLL_ODIV=32"
+[ -n "${CLK:-}" ] && [ -z "$CLKG" ] && { echo "CLK: only 30 is wired up"; exit 2; }
 $RUN -gRAM_TOP_BLK=$BLK $CLKG ${HOST:+-gWITH_HOST=true} ${DSK_AT:+-gDSK_AT_MS=$DSK_AT} $STOP 2>&1 \
     | grep --line-buffered -aE "CONSOLE|HB |PROTOCOL|DEADBUS|failure|error" | stdbuf -oL head -400
