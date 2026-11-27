@@ -1942,7 +1942,7 @@ README, build_kronos.sh), `excelsior/src/sys/{os,net}/`, `doc/sys1..sys4.doc`,
 reference) runs on the Kronos with the GPU card at a playable frame rate —
 the user's bar is "not 1-3 FPS", i.e. 15+ fps at 320x200.
 
-**Where we are (2026-11-27).** DOOM RUNS ON THE 20K AND SHOWS ON THE PANEL in its own colours, ~11.8 fps at full detail (46 MHz clock; the pixel loops, FixedMul and FixedDiv in microcode; word memset/memcpy; status log); next: more speed, I_GetTime, input. Before that: every prerequisite built. The
+**Where we are (2026-11-27).** DOOM RUNS ON THE 20K AND SHOWS ON THE PANEL in its own colours, ~12.3 fps at full detail (46 MHz clock; the pixel loops, FixedMul and FixedDiv in microcode; word memset/memcpy; a diffed status bar; status log); next: more speed, I_GetTime, input. Before that: every prerequisite built. The
 ANSI C toolchain self-hosts on the board and compiles Metamath; pcc is within
 1.15x of the native Modula compiler; the host has 31.75 MB (DOOM needs ~8);
 the July GPU design maps I_FinishUpdate to one WMV blit + FLIP and
@@ -2147,6 +2147,15 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   tail. VM: memset 61 K -> 3 K, memcpy 33 K -> 10 K instructions a frame; a
   frame is ~687 K instructions. prof.py `-p MODULE.PROC` lists one
   procedure's counts by PC (its entry count = its calls).
+- 2026-11-28 — **THE STATUS BAR REDRAWS ONLY WHAT CHANGED: demo1 at 12.29
+  fps on the 20K** (14315 realtics, from 14910), all 143 trace samples and
+  100 frame sums identical to the host model (which still redraws it all).
+  linuxdoom's STlib_updateNum erased and redrew every number every frame
+  (its icons were already drawn only on change); now a number is drawn when
+  its value changed or on refresh, and one that is off forgets its value.
+  ~48 K instructions a frame less (a frame is now ~638 K). Today's line:
+  4.26 -> 6.40 (46 MHz) -> 10.60 (pixel loops) -> 11.27 (FixedMul/FixedDiv)
+  -> 11.80 (memset/memcpy) -> 12.29 fps.
 
 ---
 

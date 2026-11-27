@@ -115,6 +115,9 @@ VM log's `.err` file.
   `k_memcpy` in `k_draw.c`, renamed in by `k_mem.h` in the four modules that
   fill and copy every frame): **11.80 fps** on the 20K (14,910 realtics),
   trace and frame sums identical to the host.
+- **2026-11-28: the status bar redraws a number only when it changed**
+  (`st_lib.c`): **12.29 fps** on the 20K (14,315 realtics), trace and frame
+  sums identical to the host.
 - **Next:**
   - more speed. The loops that remain are the 38 % outside the drawers
     (R_RenderSegLoop, the fixed-point functions, the plane setup, memset and
