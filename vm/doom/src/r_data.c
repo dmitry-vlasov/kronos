@@ -45,6 +45,7 @@ rcsid[] = "$Id: r_data.c,v 1.4 1997/02/03 16:47:55 b1 Exp $";
 
 
 #include "r_data.h"
+#include "k_mem.h"	// Kronos: word-at-a-time memset/memcpy
 
 //
 // Graphics.

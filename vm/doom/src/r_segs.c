@@ -38,6 +38,7 @@ rcsid[] = "$Id: r_segs.c,v 1.3 1997/01/29 20:10:19 b1 Exp $";
 
 #include "r_local.h"
 #include "r_sky.h"
+#include "k_mem.h"	// Kronos: word-at-a-time memset/memcpy
 
 
 // OPTIMIZE: closed two sided lines as single sided

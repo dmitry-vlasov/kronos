@@ -12,7 +12,8 @@ instruction counted by (F, PC)) and prints the instructions per procedure.
         = the functions in the order of the module's .a (.fun/.vfn/.sfn).
 
 -s N picks a section (default: all summed; SIGUSR1 starts a new one),
--f FRAMES prints instructions per frame too.
+-f FRAMES prints instructions per frame too; -p MODULE.PROC lists the count at every PC
+of one procedure (the entry's count = its calls).
 """
 import sys, os, glob, struct, re, collections, argparse
 
@@ -22,6 +23,7 @@ ap.add_argument('dirs', nargs='*')
 ap.add_argument('-s', type=int, default=None)
 ap.add_argument('-f', type=int, default=0)
 ap.add_argument('-n', type=int, default=40)
+ap.add_argument('-p', default=None, help='MODULE.PROC: the count at every PC of that procedure')
 a = ap.parse_args()
 here = os.path.dirname(os.path.abspath(__file__))
 dirs = a.dirs or [os.path.join(here, 'build'),
@@ -109,6 +111,12 @@ for f, m in mods.items():
         for pc, c in cnt.items():
             j = proc_at(pc)
             per['(body)' if j == 0 else (names[j - 1] if j is not None else '?')] += c
+        if a.p and a.p.split('.')[0] == mname and a.p.split('.')[1] in names:
+            j0 = names.index(a.p.split('.')[1]) + 1
+            print('-- %s: entry at PC %d' % (a.p, ent[j0]))
+            for pc in sorted(pc for pc in cnt if proc_at(pc) == j0):
+                print('  PC %5d (+%4d) %12d%s  %s' % (pc, pc - ent[j0], cnt[pc],
+                      (' %9.0f/frame' % (cnt[pc] / a.f)) if a.f else '', code[pc:pc + 4].hex()))
     else:
         per = collections.Counter({'(all)': sum(cnt.values())})
     for p, c in per.items():

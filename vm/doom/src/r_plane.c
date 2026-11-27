@@ -38,6 +38,7 @@ rcsid[] = "$Id: r_plane.c,v 1.4 1997/02/03 16:47:55 b1 Exp $";
 
 #include "r_local.h"
 #include "r_sky.h"
+#include "k_mem.h"	// Kronos: word-at-a-time memset/memcpy
 
 
 

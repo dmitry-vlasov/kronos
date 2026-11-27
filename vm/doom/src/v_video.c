@@ -38,6 +38,7 @@ rcsid[] = "$Id: v_video.c,v 1.5 1997/02/03 22:45:13 b1 Exp $";
 #include "m_swap.h"
 
 #include "v_video.h"
+#include "k_mem.h"	// Kronos: word-at-a-time memset/memcpy
 
 
 // Each screen is [SCREENWIDTH*SCREENHEIGHT]; 
