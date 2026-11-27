@@ -111,6 +111,10 @@ VM log's `.err` file.
 - **2026-11-27 (night): FixedMul and FixedDiv in microcode** (SYS 12h and
   13h; `m_fixed.c`): **11.27 fps** on the 20K (15,610 realtics), all 143 trace
   samples and 100 frame sums identical to the host; 10.83 fps with `-gpu`.
+- **2026-11-27 (night): word-at-a-time memset and memcpy** (`k_memset`,
+  `k_memcpy` in `k_draw.c`, renamed in by `k_mem.h` in the four modules that
+  fill and copy every frame): **11.80 fps** on the 20K (14,910 realtics),
+  trace and frame sums identical to the host.
 - **Next:**
   - more speed. The loops that remain are the 38 % outside the drawers
     (R_RenderSegLoop, the fixed-point functions, the plane setup, memset and

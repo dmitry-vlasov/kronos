@@ -1942,7 +1942,7 @@ README, build_kronos.sh), `excelsior/src/sys/{os,net}/`, `doc/sys1..sys4.doc`,
 reference) runs on the Kronos with the GPU card at a playable frame rate —
 the user's bar is "not 1-3 FPS", i.e. 15+ fps at 320x200.
 
-**Where we are (2026-11-27).** DOOM RUNS ON THE 20K AND SHOWS ON THE PANEL in its own colours, ~11 fps at full detail (46 MHz clock + the pixel loops, FixedMul and FixedDiv in microcode; status log); next: more speed, I_GetTime, input. Before that: every prerequisite built. The
+**Where we are (2026-11-27).** DOOM RUNS ON THE 20K AND SHOWS ON THE PANEL in its own colours, ~11.8 fps at full detail (46 MHz clock; the pixel loops, FixedMul and FixedDiv in microcode; word memset/memcpy; status log); next: more speed, I_GetTime, input. Before that: every prerequisite built. The
 ANSI C toolchain self-hosts on the board and compiles Metamath; pcc is within
 1.15x of the native Modula compiler; the host has 31.75 MB (DOOM needs ~8);
 the July GPU design maps I_FinishUpdate to one WMV blit + FLIP and
@@ -2129,7 +2129,24 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   `-cdraw`), the 20K boot sim (the same console output; the timestamps
   after "Loaded OK" move by < 1 us, because the booter prints with SYS 1,
   now four tests further down), then the board. Bitstream
-  `kronos20k_fixed.fs`, in the 20K's SRAM only, NOT flashed.
+  `kronos20k_fixed.fs`; **FLASHED the same night** (the user's order): erase
+  and write 100 % twice, but both verify read-backs died on USB (the hub
+  port dropped the 20K's BL616, "disabled by hub (EMI?)", and it did not
+  enumerate again until a host power cycle and a hub re-plug); the module
+  then booted from its flash (Gowin's CRC-checked load) and ran SYS 10h-13h
+  (DOOM without `-cdraw`), so the flash holds the new image.
+- 2026-11-27 (night) — **WORD-AT-A-TIME memset AND memcpy: demo1 at 11.80
+  fps on the 20K** (14910 realtics, from 15610), all 143 trace samples and
+  100 frame sums identical to the host. clib's memset is a byte loop (~4,700
+  bytes a frame: visplane tops, cachedheight) and its memcpy moves words only
+  when both pointers are aligned (the status bar's V_CopyRect rows are not).
+  k_memset/k_memcpy (k_draw.c, renamed in by k_mem.h in r_plane, r_segs,
+  r_data, v_video; clib untouched): a fill = one pattern word carried by a
+  MOVE from w to w + 1 (MOVE copies upwards a word at a time, each read after
+  the previous write, in the microcode and the VM); a copy = head bytes, MOVE,
+  tail. VM: memset 61 K -> 3 K, memcpy 33 K -> 10 K instructions a frame; a
+  frame is ~687 K instructions. prof.py `-p MODULE.PROC` lists one
+  procedure's counts by PC (its entry count = its calls).
 
 ---
 
