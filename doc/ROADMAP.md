@@ -1942,7 +1942,7 @@ README, build_kronos.sh), `excelsior/src/sys/{os,net}/`, `doc/sys1..sys4.doc`,
 reference) runs on the Kronos with the GPU card at a playable frame rate —
 the user's bar is "not 1-3 FPS", i.e. 15+ fps at 320x200.
 
-**Where we are (2026-11-27).** DOOM RUNS ON THE 20K AND SHOWS ON THE PANEL in its own colours, ~4.2 fps at full detail (status log); next: speed, I_GetTime, input. Before that: every prerequisite built. The
+**Where we are (2026-11-27).** DOOM RUNS ON THE 20K AND SHOWS ON THE PANEL in its own colours, ~10 fps at full detail (46 MHz clock + the pixel loops in microcode; status log); next: more speed, I_GetTime, input. Before that: every prerequisite built. The
 ANSI C toolchain self-hosts on the board and compiles Metamath; pcc is within
 1.15x of the native Modula compiler; the host has 31.75 MB (DOOM needs ~8);
 the July GPU design maps I_FinishUpdate to one WMV blit + FLIP and
@@ -2074,6 +2074,28 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   flashed image, not bit-identical (Gowin placed it differently), checked on
   silicon (dry 34,722) and in GHDL (the bench pins the ideal model's pair,
   180 degrees / CAP_ADJ 0).
+- 2026-11-27 (late night) — **DOOM'S PIXEL LOOPS IN MICROCODE: demo1 at
+  10.60 fps on the 20K** (5026 gametics in 16590 realtics; x1.66 over the
+  46 MHz 6.40, x2.49 over the morning's 4.26), and **9.97 fps on the panel
+  with `-gpu`** (17640 realtics: the display costs about 6 ms a frame). Every
+  captured `-trace 35` sample (140) and `-fsum 50` frame sum (98) is identical
+  to the host model; the few missing fell in a logger swap at the start. Two
+  new instructions (commit 0d3332d): SYS 10h = R_DrawColumn's loop, SYS 11h =
+  R_DrawSpan's, in the shared `Kronos.mkas` (16 + 21 microcode lines, about
+  24 and 27 cycles a pixel against ~87 and ~120 for the pcc loops). They pop
+  the address of a parameter block (`asm(" lw k_dcblk"); asm(" sys 16")`;
+  the blocks live in a new module, k_draw.c, so r_draw's exported variables
+  keep their offsets). The VM has the same sub-ops (FC 10h/11h,
+  bounds-checked) and pcc's assembler knows `sys n`. Order of proof: GHDL
+  (`onechipbook_kronos/sim/dcol`, 11 cases against the VM's semantics, ALL
+  PASS; the old ROM fails), then the VM (demo1: 100/100 frame sums and
+  143/143 trace samples identical, and with `-cdraw` = the C loops), then the
+  20K boot sim, then the board. The bitstream (`kronos20k_dcol.fs`, the
+  46 MHz default + the new ROM) is in the 20K's SRAM only, NOT flashed: the
+  flash still holds the plain 46 MHz image, which traps on SYS 10h, so DOOM
+  from this build needs `-cdraw` there. New option `-fsum N`: an FNV-1a sum
+  of every N-th frame (replaces `-dump`, whose file writes kill the run in
+  the VM and on the card).
 
 ---
 

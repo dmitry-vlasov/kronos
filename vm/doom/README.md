@@ -34,6 +34,11 @@ Options added by the port:
   `build-host/doom` to find a desync.
 - `-dump N [-dumpevery M]`: writes frame N (and every M-th frame after it) to
   `fNNNN.raw` (768-byte palette + 320x200 pixels).
+- `-fsum N`: prints `S <frame> <sum>` (FNV-1a of the 64,000 pixels) every N
+  frames; compare with `build-host/fsum.txt` (made by `build-host/doom` with
+  the same option). Use it instead of `-dump` on the card and in the VM.
+- `-cdraw`: the C pixel loops instead of the SYS 10h/11h instructions (needed
+  on a core whose microcode predates them; they trap there).
 - `-mb N`: zone size in MB (default 4; the VM has 7.5 MB in all).
 - `-gpu`: the frames go to the panel through the Tang Nano 20K's GPU (run
   ON the 20K only: on the host and in the VM these addresses are the OS's
@@ -93,8 +98,19 @@ VM log's `.err` file.
   R_RenderSegLoop 5.6 %, the fixed-point functions 5.9 %, the plane setup 5 %,
   memset + memcpy 4.2 %, V_DrawPatch 2.1 %, sprites 3.4 %, the game logic
   about 2.7 %.
+- **2026-11-27 (night): the 20K at 46.29 MHz**: 6.40 fps (27,475 realtics),
+  trace identical.
+- **2026-11-27 (late night): the pixel loops in microcode.** R_DrawColumn and
+  R_DrawSpan hand a parameter block (`k_dcblk`/`k_dsblk`, in `k_draw.c`) to
+  two new instructions, SYS 10h and 11h (`asm(" lw k_dcblk"); asm(" sys
+  16")`), which run DOOM's loops in the FPGA microcode at about 24 and 27
+  cycles a pixel; vm/int implements the same. On the 20K: **10.60 fps
+  headless** (16,590 realtics, every captured trace sample and frame sum
+  identical to the host) and **9.97 fps on the panel with `-gpu`**.
 - **Next:**
-  - speed. The column loop is about 27 Kronos instructions a pixel;
+  - more speed. The loops that remain are the 38 % outside the drawers
+    (R_RenderSegLoop, the fixed-point functions, the plane setup, memset and
+    memcpy, the sprites);
   - a 35 Hz `I_GetTime` from the OS timer (needed to play rather than
     timedemo);
   - keyboard input over the bus (`kterm` on the host already feeds the card);
