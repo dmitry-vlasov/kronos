@@ -154,7 +154,15 @@ STlib_updateNum
 ( st_number_t*		n,
   boolean		refresh )
 {
-    if (*n->on) STlib_drawNum(n, refresh);
+    // Kronos (2026-11-27): a number is erased and redrawn only when it changed
+    // (or on refresh), as the icons below already are; linuxdoom redrew every
+    // number every frame (V_CopyRect + V_DrawPatch, ~55 K instructions a frame
+    // on the Kronos). A number that is off forgets its value, so it is drawn
+    // again when it comes back on.
+    if (!*n->on)
+	n->oldnum = -0x7fffffff - 1;
+    else if (refresh || n->oldnum != *n->num)
+	STlib_drawNum(n, refresh);
 }
 
 
