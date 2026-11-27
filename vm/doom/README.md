@@ -37,7 +37,7 @@ Options added by the port:
 - `-fsum N`: prints `S <frame> <sum>` (FNV-1a of the 64,000 pixels) every N
   frames; compare with `build-host/fsum.txt` (made by `build-host/doom` with
   the same option). Use it instead of `-dump` on the card and in the VM.
-- `-cdraw`: the C code instead of the microcode instructions SYS 10h/11h
+- `-cdraw`: the C code instead of the microcode instructions SYS 10h/11h/14h
   (the pixel loops) and 12h/13h (FixedMul, FixedDiv): needed on a core whose
   microcode predates them, where they trap. Decided once, in `main`.
 - `-mb N`: zone size in MB (default 4; the VM has 7.5 MB in all).
@@ -118,6 +118,9 @@ VM log's `.err` file.
 - **2026-11-28: the status bar redraws a number only when it changed**
   (`st_lib.c`): **12.29 fps** on the 20K (14,315 realtics), trace and frame
   sums identical to the host.
+- **2026-11-28: R_DrawColumn pushes the column's values on the E-stack**
+  for a new SYS 14h (50 instructions a call, was 76): **12.44 fps** on the
+  20K (14,140 realtics), trace and frame sums identical to the host.
 - **Next:**
   - more speed. The loops that remain are the 38 % outside the drawers
     (R_RenderSegLoop, the fixed-point functions, the plane setup, memset and

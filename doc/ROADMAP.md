@@ -1942,7 +1942,7 @@ README, build_kronos.sh), `excelsior/src/sys/{os,net}/`, `doc/sys1..sys4.doc`,
 reference) runs on the Kronos with the GPU card at a playable frame rate —
 the user's bar is "not 1-3 FPS", i.e. 15+ fps at 320x200.
 
-**Where we are (2026-11-27).** DOOM RUNS ON THE 20K AND SHOWS ON THE PANEL in its own colours, ~12.3 fps at full detail (46 MHz clock; the pixel loops, FixedMul and FixedDiv in microcode; word memset/memcpy; a diffed status bar; status log); next: more speed, I_GetTime, input. Before that: every prerequisite built. The
+**Where we are (2026-11-27).** DOOM RUNS ON THE 20K AND SHOWS ON THE PANEL in its own colours, ~12.4 fps at full detail (46 MHz clock; the pixel loops, FixedMul and FixedDiv in microcode; word memset/memcpy; a diffed status bar; status log); next: more speed, I_GetTime, input. Before that: every prerequisite built. The
 ANSI C toolchain self-hosts on the board and compiles Metamath; pcc is within
 1.15x of the native Modula compiler; the host has 31.75 MB (DOOM needs ~8);
 the July GPU design maps I_FinishUpdate to one WMV blit + FLIP and
@@ -2156,6 +2156,17 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   ~48 K instructions a frame less (a frame is now ~638 K). Today's line:
   4.26 -> 6.40 (46 MHz) -> 10.60 (pixel loops) -> 11.27 (FixedMul/FixedDiv)
   -> 11.80 (memset/memcpy) -> 12.29 fps.
+- 2026-11-28 — **THE COLUMN'S ARGUMENTS ON THE E-STACK: demo1 at 12.44 fps**
+  (14140 realtics, from 14315), all 143 trace samples and 100 frame sums
+  identical to the host. SYS 14h = SYS 10h's loop with {dest, n, frac, step,
+  source, colormap, stride} popped from the E-stack (stride on top) instead
+  of read from a block that R_DrawColumn filled field by field; its fast path
+  is 20 asm lines pushing them straight from DOOM's globals (pcc's own
+  sequences for dest and frac): 50 instructions a call instead of 76, 765
+  calls a frame. Same proof order (sim/dcol 15 cases incl. 4 through 14h,
+  ALL PASS, previous ROM fails; VM 100/100 + 143/143; boot sim output
+  identical). Bitstream `kronos20k_c14.fs`, in the 20K's SRAM only: the card's
+  r_draw now needs it (on the flashed image DOOM wants `-cdraw`).
 
 ---
 
