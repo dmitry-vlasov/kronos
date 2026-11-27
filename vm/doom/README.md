@@ -110,7 +110,7 @@ VM log's `.err` file.
   identical to the host) and **9.97 fps on the panel with `-gpu`**.
 - **2026-11-27 (night): FixedMul and FixedDiv in microcode** (SYS 12h and
   13h; `m_fixed.c`): **11.27 fps** on the 20K (15,610 realtics), all 143 trace
-  samples and 100 frame sums identical to the host.
+  samples and 100 frame sums identical to the host; 10.83 fps with `-gpu`.
 - **Next:**
   - more speed. The loops that remain are the 38 % outside the drawers
     (R_RenderSegLoop, the fixed-point functions, the plane setup, memset and

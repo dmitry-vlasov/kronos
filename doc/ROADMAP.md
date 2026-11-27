@@ -2113,7 +2113,8 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   (4096 data words) ~54 K, 4 ways ~41 K.
 - 2026-11-27 (night) — **FixedMul AND FixedDiv IN MICROCODE: demo1 at 11.27
   fps on the 20K** (15610 realtics, from 16590: 5.6 ms less a frame), **all
-  143 trace samples and all 100 frame sums identical to the host model.**
+  143 trace samples and all 100 frame sums identical to the host model**;
+  10.83 fps on the panel with `-gpu` (16240 realtics, was 9.97).
   SYS 12h = FixedMul: the low 32 bits of floor(a * b / 2^16) from four
   alu_mul0 16 x 16 products of |a| and |b|, floored for a negative product.
   SYS 13h = FixedDiv whole: C's saturation test (C's abs: b = MININT always
