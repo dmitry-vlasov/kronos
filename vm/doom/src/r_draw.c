@@ -56,7 +56,7 @@ rcsid[] = "$Id: r_draw.c,v 1.4 1997/02/03 16:47:55 b1 Exp $";
 // and the other modules address those by offsets fixed at THEIR link.
 extern int	k_dcblk[7];	// dest, n, frac, step, source, colormap, stride
 extern int	k_dsblk[8];	// dest, n, xfrac, yfrac, xstep, ystep, source, colormap
-extern int	k_cdraw;	// -1 not looked at yet, 1 -cdraw
+extern int	k_cdraw;	// 1 = -cdraw (set in main; -1 before)
 #endif
 
 
@@ -139,6 +139,38 @@ void R_DrawColumn (void)
 	I_Error ("R_DrawColumn: %d to %d at %d", dc_yl, dc_yh, dc_x); 
 #endif 
 
+#ifdef kronos
+    // SYS 14h (2026-11-27): the column's {dest, n, frac, step, source, colormap,
+    // stride} on the E-stack, pushed straight from the globals with pcc's own
+    // sequences for the two expressions below (~20 instructions; filling
+    // k_dcblk for SYS 10h cost ~45). count is local 5. k_cdraw is set in main.
+    if (!k_cdraw)
+    {
+	asm (" lw dc_yl");
+	asm (" lw ylookup");
+	asm (" lxw");
+	asm (" lw dc_x");
+	asm (" lw columnofs");
+	asm (" lxw");
+	asm (" add");			// dest = ylookup[dc_yl] + columnofs[dc_x]
+	asm (" llw 5");
+	asm (" lsa 1");			// n = count + 1
+	asm (" lw dc_yl");
+	asm (" lw centery");
+	asm (" sub");
+	asm (" lw dc_iscale");
+	asm (" mul");
+	asm (" lw dc_texturemid");
+	asm (" add");			// frac = dc_texturemid + (dc_yl-centery)*dc_iscale
+	asm (" lw dc_iscale");		// step
+	asm (" lw dc_source");
+	asm (" lw dc_colormap");
+	asm (" li 320");		// stride = SCREENWIDTH
+	asm (" sys 20");
+	return;
+    }
+#endif
+
     // Framebuffer destination address.
     // Use ylookup LUT to avoid multiply with ScreenWidth.
     // Use columnofs LUT for subwindows? 
@@ -148,24 +180,6 @@ void R_DrawColumn (void)
     //  which is the only mapping to be done.
     fracstep = dc_iscale; 
     frac = dc_texturemid + (dc_yl-centery)*fracstep; 
-
-#ifdef kronos
-    if (k_cdraw < 0)
-	k_cdraw = M_CheckParm ("-cdraw") != 0;
-    if (!k_cdraw)
-    {
-	k_dcblk[0] = (int) dest;
-	k_dcblk[1] = count + 1;
-	k_dcblk[2] = frac;
-	k_dcblk[3] = fracstep;
-	k_dcblk[4] = (int) dc_source;
-	k_dcblk[5] = (int) dc_colormap;
-	k_dcblk[6] = SCREENWIDTH;
-	asm (" lw k_dcblk");	// a global array's word holds a POINTER to its storage
-	asm (" sys 16");
-	return;
-    }
-#endif
 
     // Inner loop that does the actual texture mapping,
     //  e.g. a DDA-lile scaling.
@@ -582,8 +596,6 @@ void R_DrawSpan (void)
     count = ds_x2 - ds_x1; 
 
 #ifdef kronos
-    if (k_cdraw < 0)
-	k_cdraw = M_CheckParm ("-cdraw") != 0;
     if (!k_cdraw)
     {
 	k_dsblk[0] = (int) dest;

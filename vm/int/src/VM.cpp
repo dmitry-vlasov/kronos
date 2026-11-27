@@ -2092,16 +2092,25 @@ void VM::Run(bool init_bDebug)
                     case 0x2: // microcode vers.
                               Push(2); break;
                     case 0x10: // DOOM's column (2026-11-27, ROADMAP direction 6; the
-                    {          // FPGA microcode's SYS 10h does the same, sim/dcol checks it).
-                               // Pops the word address of {dest, n, frac, step, source,
-                               // colormap, stride}: n pixels (n = 0: none), each
+                    case 0x14: // FPGA microcode's SYS 10h/14h do the same, sim/dcol checks them).
+                    {          // 10h pops the word address of {dest, n, frac, step, source,
+                               // colormap, stride}; 14h pops those seven values themselves
+                               // (pushed in that order: stride on top). n pixels (0: none), each
                                //   byte[dest] = byte[(colormap & ~3) + byte[source + ((frac >> 16) & 127)]]
                                //   dest += stride; frac += step
-                        int b = Pop();
-                        unsigned dest = mem[b], n = mem[b + 1];
-                        unsigned frac = mem[b + 2], step = mem[b + 3];   // unsigned: wraps, no UB
-                        unsigned src = mem[b + 4], cmap = (unsigned)mem[b + 5] & ~3u;
-                        unsigned stride = mem[b + 6];
+                        unsigned dest, n, frac, step, src, cmap, stride;   // unsigned: wraps, no UB
+                        if (code[PC - 1] == 0x10)
+                        {
+                            int b = Pop();
+                            dest = mem[b]; n = mem[b + 1]; frac = mem[b + 2]; step = mem[b + 3];
+                            src = mem[b + 4]; cmap = mem[b + 5]; stride = mem[b + 6];
+                        }
+                        else
+                        {
+                            stride = Pop(); cmap = Pop(); src = Pop(); step = Pop();
+                            frac = Pop(); n = Pop(); dest = Pop();
+                        }
+                        cmap &= ~3u;
                         byte* m = (byte*)&mem[0];
                         unsigned lim = (unsigned)mem.GetSize() * 4;   // an address past memory traps (3)
                         for (; n != 0; n--)

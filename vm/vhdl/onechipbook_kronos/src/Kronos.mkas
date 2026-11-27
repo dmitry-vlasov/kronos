@@ -1371,6 +1371,8 @@ SYS:    [ alu=alu_y y_imm8 z=1 ]
         [ goto=fmul ]                                  // test costs two cycles
         [ x=1 alu=alu_sub y_const=19 flag=flag_z ]
         [ goto=fdiv ]
+        [ x=1 alu=alu_sub y_const=20 flag=flag_z ]
+        [ goto=dcols ]
         [ x=1 alu=alu_sub y_const=16 flag=flag_z ]
         [ goto=dcol ]
         [ x=1 alu=alu_sub y_const=17 flag=flag_z ]
@@ -1410,7 +1412,18 @@ dcol:   [ x=rg_stk z=8 ]
         [ mem_read=4 x=8 z=5 ]
         [ mem_read=5 x=8 z=6 ]
         [ mem_read=6 x=8 z=7 ]
-        [ x_const=0 alu=alu_add_xb y=6 z=6 ]          // colormap >> 2
+        [ goto=dcgo ]
+// SYS 14h column (2026-11-27): the same, its seven values on the E-stack instead of in
+// a block (pushed in the block's order, so stride is on top) -- R_DrawColumn pushes
+// them straight from DOOM's globals.
+dcols:  [ x=rg_stk z=7 ]                               // stride
+        [ x=rg_stk z=6 ]                               // colormap
+        [ x=rg_stk z=5 ]                               // source
+        [ x=rg_stk z=4 ]                               // step
+        [ x=rg_stk z=3 ]                               // frac
+        [ x=rg_stk z=2 ]                               // n
+        [ x=rg_stk z=1 ]                               // dest
+dcgo:   [ x_const=0 alu=alu_add_xb y=6 z=6 ]          // colormap >> 2
         [ x=2 alu=alu_sub y_const=0 flag=flag_z ]
         [ goto=ret ]                                   // n = 0
 dcl:    [ x=3 alu=alu_ror_xy y_const=16 z=8 ]          // frac >> 16 ...

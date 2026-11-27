@@ -48,6 +48,9 @@ def region(nbytes, off):                    # a fresh destination area, `off` by
 def col(n, frac, step, soff, cmap, stride, off):
     CASES.append((0x10, [region((max(n, 1) - 1) * stride + 1, off), n, frac & M32, step & M32,
                          4 * TEX + soff, cmap, stride]))
+def col14(n, frac, step, soff, cmap, stride, off):   # SYS 14h: the same, on the E-stack
+    CASES.append((0x14, [region((max(n, 1) - 1) * stride + 1, off), n, frac & M32, step & M32,
+                         4 * TEX + soff, cmap, stride]))
 def span(n, xf, yf, xs, ys, src, cmap, off):
     CASES.append((0x11, [region(max(n, 1), off), n, xf & M32, yf & M32, xs & M32, ys & M32, src, cmap]))
 
@@ -57,6 +60,10 @@ col(37, (120 << 16) + 0x1234, (3 << 16) + 0x4321, 1, 4 * CMAP0 + 2, 64, 3)     #
 col(0, 0, 1 << 16, 0, 4 * CMAP0, 64, 2)                                         # n = 0: nothing
 col(150, 0x12345, 0x9000, 2, 4 * CMAP0, 64, 0)                                  # timing
 col(9, -0x7FFF0000, -0x2F000, 0, 4 * CMAP1, 320, 2)                             # negative step
+col14(1, 0, 1 << 16, 0, 4 * CMAP0, 320, 3)
+col14(23, (7 << 16) + 0x777, 0x18000, 2, 4 * CMAP1 + 1, 320, 2)                 # colormap & ~3
+col14(0, 0, 1 << 16, 0, 4 * CMAP0, 320, 1)                                      # n = 0: nothing
+col14(120, -0x31234, 0xA000, 1, 4 * CMAP0, 64, 0)                               # timing
 span(1, 0, 0, 1 << 16, 1 << 16, 4 * FLAT, 4 * CMAP0, 0)
 span(70, (10 << 16) + 0x8000, (60 << 16) + 0x1111, 0x14000, 0x9000, 4 * FLAT, 4 * CMAP1, 2)
 span(33, -(3 << 16), -(70 << 16) - 0x4444, -0x23456, -0x10001, 4 * FLAT + 1, 4 * CMAP0 + 3, 1)
@@ -64,13 +71,13 @@ span(0, 0, 0, 1 << 16, 1 << 16, 4 * FLAT, 4 * CMAP0, 3)                         
 span(320, rnd.getrandbits(32), rnd.getrandbits(32), rnd.getrandbits(20) - (1 << 19),
      rnd.getrandbits(20) - (1 << 19), 4 * FLAT, 4 * CMAP1, 3)                   # timing
 assert nxt[0] < 4 * DEND, 'destination area too small'
-assert len(CASES) <= 15
+assert len(CASES) <= 16
 
 for k, (op, f) in enumerate(CASES):         # the blocks, then the reference run
     for i, v in enumerate(f):
         wset(BLK + 8 * k + i, v)
 def run(op, f):
-    if op == 0x10:
+    if op in (0x10, 0x14):
         dest, n, frac, step, src, cmap, stride = f
         cmap &= ~3
         for _ in range(n):
@@ -93,7 +100,11 @@ def mark(k): liw(MARK); liw(k); code.append(0x70)                 # STW 0: mem[M
 for k, (op, f) in enumerate(CASES):
     mark(k)
     liw(0x5A5A0000 + k)                                            # the sentinel
-    liw(BLK + 8 * k); code.extend([0xFC, op])                      # SYS 10h / 11h
+    if op == 0x14:
+        for v in f: liw(v)                                         # SYS 14h: on the stack
+    else:
+        liw(BLK + 8 * k)                                           # SYS 10h / 11h: a block
+    code.extend([0xFC, op])
     liw(RES + k); code.extend([0xF0, 0x70])                        # SWAP; STW 0: RES+k := top
 mark(len(CASES))
 # The core's data cache is write-back, 2 ways x 256 one-word lines: dirty destination words
@@ -126,5 +137,5 @@ with open('dcol_expect.txt', 'w') as fh:
     for a in range(DEST, DEND):
         fh.write('D %d %d\n' % (a, wget(a)))
     for k, (op, f) in enumerate(CASES):
-        fh.write('C %d %s %d\n' % (k, 'col' if op == 0x10 else 'span', f[1]))
+        fh.write('C %d %s %d\n' % (k, {0x10: 'col', 0x14: 'c14', 0x11: 'span'}[op], f[1]))
 print(len(CASES), 'cases,', len(code), 'code bytes, destination bytes used', nxt[0] - 4 * DEST)
