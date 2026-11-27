@@ -49,6 +49,16 @@ MODULE kbusd; (* the interprocessor bus as two Excelsior devices -- 2026-10-25 *
            writes entries 0..15 of the palette RAM. -p turns the poll off (a
            card whose bitstream has no igd_regs). CONTROL 6 = sent, failed,
            received (3 words); `kbusd stat` prints them.
+           The 256-colour palette (2026-11-27, DOOM): a card program writes
+           the MAILBOX at PALBOX = 1B7F00h (the top of the spare GPU region,
+           uncached): +2..+193 the 768 bytes R,G,B of entries 0..255 (8 bits
+           each, byte 0 = bits 7..0 of a word, pcc's order), then +1 a new
+           sequence number, then +0 PALMAGIC. The card's kbusd reads +0/+1
+           every tick (the CPU reads that region only with GPU_WIN open --
+           the program opens it; closed, the box reads 0 = nothing) and on a
+           new sequence sends the 192 words as ONE packet; the host loads all
+           256 entries with the top 6 bits of each byte. The payload length
+           tells the two kinds apart (16 or 192 words).
 
    Two names because the file system holds a device's lock for the whole of a
    request: a reader waiting on kbi0 must not block a writer on kbo0.
@@ -132,6 +142,9 @@ CONST ID = 0E0h; STAT = 0E1h; CTL = 0E2h; ACK = 0E3h; CHMASK = 0E4h;
       PALCH  = 7;                              (* the palette: a card sends its 16 PALET words, the host loads them *)
       IGDPAL = 1F0010h;                        (* the card's igd_regs: the 16 PALET words ... *)
       IGDSTAT = 1F0021h;                       (* ... and PALSTAT: bit 0 = written since the last clear *)
+      PALBOX = 1B7F00h;                        (* the 256-colour mailbox: magic, sequence, 192 words of RGB bytes *)
+      PALMAGIC = 50414C38h;                    (* "PAL8" *)
+      PALW = 192;                              (* 256 x 3 bytes *)
       PALA = 40h; PALD = 41h; VSTATUS = 42h;   (* the host's video_in: PAL_ADDR, PAL_DATA (R 17..12, G 11..6, B 5..0), bit 16 of VSTATUS = present *)
       ptrans = ARRAY OF INTEGER                (* the IGD480 driver's nibble code: complemented and bit-reversed *)
                { 0Fh,07h,0Bh,03h,0Dh,05h,09h,01h,0Eh,06h,0Ah,02h,0Ch,04h,08h,00h };
@@ -159,7 +172,10 @@ VAR win  : ADDRESS;                            (* the data window, 7F4000h *)
     tsig : os.signal_rec;                      (* wakes timeproc *)
     tp   : os.process;
     tsynced: BOOLEAN;
-    pmsg : PAL;                                (* a PALCH payload: the 16 PALET words *)
+    pmsg : ARRAY [0..PALW-1] OF INTEGER;       (* a PALCH payload: 16 PALET words or 192 words of RGB bytes ... *)
+    plen : INTEGER;                            (* ... this many *)
+    pbuf : ARRAY [0..PALW-1] OF INTEGER;       (* palproc's copy (global: its stack is 512 words) *)
+    boxseq: INTEGER;                           (* the mailbox sequence last sent *)
     pgot : BOOLEAN;                            (* one arrived (the interrupt sets it, palproc takes it) *)
     psig : os.signal_rec;                      (* wakes palproc *)
     pp   : os.process;
@@ -278,7 +294,9 @@ BEGIN
         os.send(tsig)
       ELSIF field(h,8,8) = PALCH THEN                     (* the palette: handled here *)
         src := field(h,0,4); lastseq[src] := field(h,24,4);
-        IF n >= 16 THEN low.move(SYSTEM.ADR(pmsg), win, 16); pgot := TRUE END;
+        IF n = PALW THEN low.move(SYSTEM.ADR(pmsg), win, PALW); plen := PALW; pgot := TRUE
+        ELSIF n >= 16 THEN low.move(SYSTEM.ADR(pmsg), win, 16); plen := 16; pgot := TRUE
+        END;
         out(ACK, 2);
         os.send(psig)
       ELSIF count < NSLOT THEN
@@ -505,31 +523,56 @@ END timeproc;
 (* The palette: on a card, poll PALSTAT every tick and send the 16 words when
    one was written (clear the flag FIRST: a write after that re-arms it, so
    nothing is lost, at worst a palette is sent twice); on the host, take what
-   the interrupt stored and load the palette RAM, entries 0..15. *)
+   the interrupt stored and load the palette RAM, entries 0..15. The same for
+   the 256-colour mailbox: its sequence word plays PALSTAT's part (read it
+   before the bytes: a palette written meanwhile changes it again, so the
+   last one is always sent), and the host loads entries 0..255. *)
+PROCEDURE rgbbyte(k: INTEGER): INTEGER;                  (* byte k of pbuf, byte 0 = bits 7..0 *)
+BEGIN RETURN field(pbuf[k DIV 4], (k MOD 4) * 8, 8) END rgbbyte;
+
 PROCEDURE palproc;
-  VAR m: BITSET; got: BOOLEAN; i,c,r,g,b: INTEGER; a: ADDRESS; w: PAL;
+  VAR m: BITSET; got: BOOLEAN; i,c,r,g,b,n,s: INTEGER; a: ADDRESS;
 BEGIN
+  boxseq := 0;
   LOOP
     IF (me # 0) & NOT nopal THEN
       i := os.wait_del(1, psig);                         (* a tick *)
       a := SYSTEM.ADDRESS(IGDSTAT);
       IF INTEGER(a^) MOD 2 = 1 THEN
         a^ := 0;
-        low.move(SYSTEM.ADR(w), SYSTEM.ADDRESS(IGDPAL), 16);
-        IF sendw(0, PALCH, w, 16) THEN INC(palsent) ELSE INC(palfail) END
+        low.move(SYSTEM.ADR(pbuf), SYSTEM.ADDRESS(IGDPAL), 16);
+        IF sendw(0, PALCH, pbuf, 16) THEN INC(palsent) ELSE INC(palfail) END
+      END;
+      a := SYSTEM.ADDRESS(PALBOX);
+      IF INTEGER(a^) = PALMAGIC THEN
+        a := a + 1; s := INTEGER(a^);
+        IF s # boxseq THEN
+          boxseq := s;
+          low.move(SYSTEM.ADR(pbuf), SYSTEM.ADDRESS(PALBOX + 2), PALW);
+          IF sendw(0, PALCH, pbuf, PALW) THEN INC(palsent) ELSE INC(palfail) END
+        END
       END
     ELSE
       os.wait(psig)
     END;
-    m := di(); got := pgot; pgot := FALSE; IF got THEN w := pmsg END; ei(m);
+    m := di(); got := pgot; pgot := FALSE; n := plen;
+      IF got THEN low.move(SYSTEM.ADR(pbuf), SYSTEM.ADR(pmsg), n) END;
+    ei(m);
     IF got THEN
       INC(palgot);
       IF hasvid THEN
         out(PALA, 0);                                     (* PAL_DATA auto-increments *)
-        FOR i := 0 TO 15 DO
-          c := w[i];
-          r := ptrans[c MOD 16]; g := ptrans[(c DIV 16) MOD 16]; b := ptrans[(c DIV 256) MOD 16];
-          out(PALD, (r*4 + r DIV 4)*1000h + (g*4 + g DIV 4)*40h + (b*4 + b DIV 4))
+        IF n = PALW THEN
+          FOR i := 0 TO 255 DO
+            r := rgbbyte(3*i); g := rgbbyte(3*i + 1); b := rgbbyte(3*i + 2);
+            out(PALD, (r DIV 4)*1000h + (g DIV 4)*40h + b DIV 4)
+          END
+        ELSE
+          FOR i := 0 TO 15 DO
+            c := pbuf[i];
+            r := ptrans[c MOD 16]; g := ptrans[(c DIV 16) MOD 16]; b := ptrans[(c DIV 256) MOD 16];
+            out(PALD, (r*4 + r DIV 4)*1000h + (g*4 + g DIV 4)*40h + (b*4 + b DIV 4))
+          END
         END
       END
     END
