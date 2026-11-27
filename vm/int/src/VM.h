@@ -54,6 +54,7 @@ private:
     SIO *con;
 
     byte*GetCode(int f);
+    void KprofDump();               // KRONOS_PROF (VM.cpp)
 
     inline void Push(int w);
     inline int  Pop();

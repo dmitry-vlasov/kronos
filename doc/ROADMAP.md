@@ -1942,7 +1942,7 @@ README, build_kronos.sh), `excelsior/src/sys/{os,net}/`, `doc/sys1..sys4.doc`,
 reference) runs on the Kronos with the GPU card at a playable frame rate —
 the user's bar is "not 1-3 FPS", i.e. 15+ fps at 320x200.
 
-**Where we are (2026-11-26).** STARTED: demo1 plays in the VM (status log). Before that: every prerequisite built. The
+**Where we are (2026-11-27).** DOOM RUNS ON THE 20K AND SHOWS ON THE PANEL in its own colours, ~4.2 fps at full detail (status log); next: speed, I_GetTime, input. Before that: every prerequisite built. The
 ANSI C toolchain self-hosts on the board and compiles Metamath; pcc is within
 1.15x of the native Modula compiler; the host has 31.75 MB (DOOM needs ~8);
 the July GPU design maps I_FinishUpdate to one WMV blit + FLIP and
@@ -2020,6 +2020,35 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   below the GPU area) runs it with a 3.9 MB heap and a 3 MB zone; files came
   through its FAT partition. Matches the pre-port estimate (3.5-5 fps on the
   20K). The OneChipBook host has not run it yet (its own card needs the files).
+- 2026-11-27 (later) — **THE PICTURE ON THE PANEL, IN DOOM'S COLOURS** (the
+  user's eye): `i_main -timedemo demo1 -mb 3 -gpu` on the 20K copies each
+  frame into the GPU's DOOM buffers (1B8000h/1BC000h, uncached above
+  RAM_TOP; memcpy = one block move) and flips at vblank through the
+  memory-mapped I/O page; the palette goes to the host through a new kbusd
+  mailbox (word 1B7F00h: magic, sequence, 768 RGB bytes; one 192-word
+  channel-7 packet; the host loads all 256 entries) — 20 palettes received
+  in the first minutes of demo1, 153 over the whole demo, the flashes
+  included. The display costs ~3 %: 4.12 fps (5026 gametics in 42735
+  realtics) against 4.25 headless, ~8 ms a frame for the uncached copy. Trap: a
+  function added at the top of i_video.c renumbered its procedures, and the
+  unchanged modules on the card, which call by number, hit the wrong ones
+  (a false "Z_Malloc failed") — new functions go LAST. Next: the column/span
+  drawers (speed), a 35 Hz I_GetTime from the OS timer, keyboard input over
+  the bus (kterm already feeds the card).
+- 2026-11-27 (evening) — **THE PROFILE** (`KRONOS_PROF` in vm/int: every
+  instruction counted by module and PC; `vm/doom/prof.py` maps them to the
+  functions through the .cod procedure tables and the .a order). demo1, the
+  20K's binaries: **2.235 M instructions a frame** (the 20K's 7.25 M cycles a
+  frame = 3.24 cycles an instruction). **The two pixel loops are 62 %**:
+  R_DrawColumn 38.6 % (27 instructions x 30,660 pixels a frame), R_DrawSpan
+  25.3 % (37 x 15,152); then R_RenderSegLoop 5.6 %, FixedMul + FixedDiv2 +
+  FixedRecip32 5.9 %, R_DrawPlanes/MakeSpans/MapPlane 5 %, clib memset 2.7 %
+  + memcpy 1.5 %, V_DrawPatch 2.1 %, sprites 3.4 %; the game logic (p_*) only
+  ~2.7 % (~60 k instructions a tic: ~15 % of the CPU in real play at 35 tics
+  a second and 46 MHz). Plan (agreed with the user): 1. the 20K's CPU clock
+  30.86 -> 46.29 MHz (the build met 53.3 MHz; the 46 MHz build meets 55.0);
+  2. microcode column/span instructions; then the fixed-point math and the
+  setup code.
 
 ---
 

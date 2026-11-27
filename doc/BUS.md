@@ -615,7 +615,10 @@ palette** (inside kbusd, 2026-11-24, GPU.md 14: the card's kbusd polls its
 igd_regs' PALSTAT every tick and sends the 16 PALET words to node 0 when one
 was written; the host's kbusd decodes the nibbles through the driver's
 `ptrans` and loads entries 0..15 of its palette RAM — the colours live where
-the pixels are turned into light), 16.. = tests.
+the pixels are turned into light; since 2026-11-27 also the 256-colour
+mailbox at the card's word 1B7F00h — magic "PAL8", a sequence number, 768 RGB
+bytes — sent as one 192-word packet when its sequence changes, loaded by the
+host into all 256 entries: DOOM's palette), 16.. = tests.
 
 | channel | served by | |
 |---|---|---|

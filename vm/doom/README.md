@@ -15,6 +15,7 @@ marked `Kronos:` or `port:` in a comment.
 | `./hostbuild.sh` | The same sources built for Linux x86-64 into `build-host/doom`: the **golden model**. |
 | `python3 trimwad.py IN OUT` | Copies a WAD without the `DP*` lumps (see below). |
 | `python3 raw2png.py fNNNN.raw out.png [scale]` | Converts a dumped frame to PNG. |
+| `python3 prof.py DUMP -f FRAMES` | Instructions by module and function, from a `KRONOS_PROF=DUMP` run of the VM (vm/int counts every instruction by module and PC and writes the counts when it is stopped). |
 
 The IWAD lives in `wad/` (git-ignored):
 
@@ -34,6 +35,12 @@ Options added by the port:
 - `-dump N [-dumpevery M]`: writes frame N (and every M-th frame after it) to
   `fNNNN.raw` (768-byte palette + 320x200 pixels).
 - `-mb N`: zone size in MB (default 4; the VM has 7.5 MB in all).
+- `-gpu`: the frames go to the panel through the Tang Nano 20K's GPU (run
+  ON the 20K only: on the host and in the VM these addresses are the OS's
+  RAM or out of range). Each frame is copied into the GPU's DOOM buffers and
+  flipped at vblank. The palette goes to the host through kbusd's 256-colour
+  mailbox, so the card's and the host's kbusd must both be the 2026-11-27 one.
+  At exit the panel returns to text mode in the host's RGB332 colours.
 
 To run in the VM, stage `build/*.cod` and the WAD on a volume
 (`../pcc-host/tests/ansi/mkvol.py --clib ../pcc-host/crts/build3 --extra DIR`).
@@ -77,9 +84,24 @@ VM log's `.err` file.
   identical to the host model on all 143 samples.** A run with `-dump 100`
   went silent and needed a reset (writing the frame file from DOOM on the
   card; unconfirmed, `unpack` writes files there fine).
+- **2026-11-27 (later): the picture on the panel, in DOOM's colours**
+  (`i_main -timedemo demo1 -mb 3 -gpu` on the 20K, seen by the user): 4.12
+  fps against 4.25 headless, so the display costs about 8 ms a frame.
+- **2026-11-27, the profile** (`prof.py`, below): 2.235 M Kronos
+  instructions a frame. R_DrawColumn 38.6 % (27 instructions a pixel, 30,660
+  pixels a frame), R_DrawSpan 25.3 % (37 a pixel, 15,152 pixels), then
+  R_RenderSegLoop 5.6 %, the fixed-point functions 5.9 %, the plane setup 5 %,
+  memset + memcpy 4.2 %, V_DrawPatch 2.1 %, sprites 3.4 %, the game logic
+  about 2.7 %.
 - **Next:**
-  - run on the board;
-  - a 35 Hz `I_GetTime` from the OS timer;
-  - the 20K card as the display;
-  - keyboard input;
-  - speed. The column loop is about 27 Kronos instructions a pixel.
+  - speed. The column loop is about 27 Kronos instructions a pixel;
+  - a 35 Hz `I_GetTime` from the OS timer (needed to play rather than
+    timedemo);
+  - keyboard input over the bus (`kterm` on the host already feeds the card);
+  - run on the OneChipBook host.
+
+A trap met on the way: a Kronos module's procedures are numbered in the
+order they are defined, and the other modules call them by number, fixed
+when they were linked. A new function placed before the old ones renumbers
+them, and any module not relinked and copied with it calls the wrong
+procedure. Copy the whole build, or add new functions at the end of a file.

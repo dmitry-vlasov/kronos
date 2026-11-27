@@ -108,6 +108,28 @@ inline int VM::Next4()
     return *((int*)&((byte*)code)[pc]);
 }
 
+/* KRONOS_PROF=path (2026-11-27, the DOOM profile): count every executed
+   instruction by (F, PC) -- F = the running module's code base (word address),
+   PC = the byte offset of the instruction in it.  On SIGTERM (vmdrive's stop)
+   or SIGUSR1 the counts are written to path: per module "F <f> <bytes>", the
+   code bytes as hex (vm/doom/prof.py finds the module by matching them
+   against the .cod files and the procedure by the procedure table at the
+   start of the code), then "<pc> <count>" lines.  SIGUSR1 also clears them,
+   so a run can be cut into sections. */
+#include <unordered_map>
+#include <vector>
+#include <csignal>
+#include <unistd.h>
+namespace kprof {
+    bool on = false;
+    const char* path = 0;
+    std::unordered_map<int, std::vector<unsigned long long> > tab;
+    int lastF = -1;
+    std::vector<unsigned long long>* cur = 0;
+    volatile sig_atomic_t want = 0;     // 1 dump + clear, 2 dump + exit
+    int section = 0;
+}
+
 /* host-port debug: ring buffer of recent instructions, dumped on a 4Ch E-stack trap */
 #define RBSZ 512
 static int  _rbPC[RBSZ], _rbIR[RBSZ], _rbSP[RBSZ], _rbL[RBSZ], _rbS[RBSZ], _rbH[RBSZ], _rbG[RBSZ];
@@ -780,8 +802,49 @@ void VM::ReportBadCall(const char* what, int i, int target)
     fflush(stderr);
 }
 
+void VM::KprofDump()
+{
+    int w = kprof::want; kprof::want = 0;
+    FILE* f = fopen(kprof::path, "a");
+    if (f != 0)
+    {
+        fprintf(f, "S %d\n", kprof::section++);
+        for (auto& e : kprof::tab)
+        {
+            const std::vector<unsigned long long>& v = e.second;
+            size_t n = v.size();
+            while (n > 0 && v[n-1] == 0) n--;
+            if (n == 0) continue;
+            int fb = e.first;
+            size_t bytes = ((n + 3) / 4 + 64) * 4;            // the code up to the last PC, and a margin
+            if ((size_t)fb * 4 + bytes > (size_t)mem.GetSize() * 4) bytes = (size_t)(mem.GetSize() - fb) * 4;
+            fprintf(f, "F %d %zu\n", fb, bytes);
+            const unsigned char* c = (const unsigned char*)&mem[fb];
+            for (size_t i = 0; i < bytes; i++) fprintf(f, "%02x%s", c[i], (i % 64 == 63) ? "\n" : "");
+            if (bytes % 64) fprintf(f, "\n");
+            for (size_t i = 0; i < n; i++) if (v[i]) fprintf(f, "%zu %llu\n", i, v[i]);
+        }
+        fprintf(f, "E\n");
+        fclose(f);
+        fprintf(stderr, "[kprof] section %d -> %s\n", kprof::section - 1, kprof::path);
+    }
+    for (auto& e : kprof::tab) std::fill(e.second.begin(), e.second.end(), 0ULL);
+    if (w == 2) _exit(0);
+}
+
 void VM::Run(bool init_bDebug)
 {
+    if (const char* pp = ::getenv("KRONOS_PROF")) {
+        if (*pp) {
+            kprof::on = true; kprof::path = pp;
+            FILE* f = fopen(pp, "w"); if (f) fclose(f);
+            struct sigaction sa; memset(&sa, 0, sizeof sa);
+            sa.sa_handler = [](int sig) { kprof::want = (sig == SIGUSR1) ? 1 : 2; };
+            sigaction(SIGTERM, &sa, 0);
+            sigaction(SIGUSR1, &sa, 0);
+            fprintf(stderr, "[kprof] counting instructions by (F, PC) -> %s\n", pp);
+        }
+    }
     // let's don't eat 100% CPU:
     //::SetThreadPriority(::GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
 
@@ -925,6 +988,14 @@ void VM::Run(bool init_bDebug)
                 memtrace::last_fetch_word = w;
                 memtrace::put(w, memtrace::FETCH);
             }
+        }
+        if (kprof::on)
+        {
+            if (F != kprof::lastF) { kprof::cur = &kprof::tab[F]; kprof::lastF = F; }
+            std::vector<unsigned long long>& v = *kprof::cur;
+            if ((unsigned)PCs >= v.size()) v.resize(PCs + 4096, 0);
+            v[PCs]++;
+            if (kprof::want) KprofDump();
         }
         IR  = code[PC++];
         if (ophist::on)

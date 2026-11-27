@@ -134,6 +134,16 @@ pixels onto the fixed 1024x768 raster; a mode register selects the source.
   change is a write to the host's own registers — no bus round trip when the
   drawing program runs on the host (DOOM's full-screen flashes); over the bus
   to the host's driver when it runs elsewhere. Committed at vblank.
+  **As built (2026-11-27, DOOM on the 20K):** a program on the card writes
+  kbusd's 256-colour MAILBOX at word 1B7F00h (the top of the spare region,
+  uncached): +2..+193 the 768 bytes R,G,B (byte 0 = bits 7..0), then +1 a
+  new sequence number, then +0 `PAL8` (50414C38h); the card's kbusd polls it
+  every tick (the CPU reads it only with `GPU_WIN` open — the program opens
+  it) and sends the 192 words as one channel-7 packet; the host's kbusd
+  writes `PAL_ADDR` 0 and 256 `PAL_DATA` words (the top 6 bits of each
+  byte). Not committed at vblank: a palette change may tear for one frame.
+  DOOM's `-gpu` uses it (`vm/doom/src/i_video.c`), and restores the host's
+  power-on RGB332 palette when it exits.
 
 ## 5. The 20K's memory map
 
