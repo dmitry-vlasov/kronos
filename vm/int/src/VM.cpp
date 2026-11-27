@@ -982,7 +982,10 @@ void VM::Run(bool init_bDebug)
         // word boundary costs a memory access.
         if (memtrace::ring != nullptr)
         {
-            unsigned w = (unsigned)PC >> 2;
+            // The word address in MEMORY: the code base F plus the word of
+            // PC (2026-11-27: it was PC >> 2 alone, code-relative, so every
+            // module's fetches aliased onto words 0..N).
+            unsigned w = (unsigned)F + ((unsigned)PC >> 2);
             if (w != memtrace::last_fetch_word)
             {
                 memtrace::last_fetch_word = w;
@@ -2104,6 +2107,13 @@ void VM::Run(bool init_bDebug)
                         {
                             unsigned t = src + ((frac >> 16) & 127);
                             if (t >= lim || cmap + 255 >= lim || dest >= lim) { Ipt = 3; break; }
+                            if (memtrace::ring != nullptr)    // the microcode's accesses
+                            {
+                                memtrace::put(t >> 2, memtrace::RD);
+                                memtrace::put((cmap + m[t]) >> 2, memtrace::RD);
+                                memtrace::put(dest >> 2, memtrace::RD);
+                                memtrace::put(dest >> 2, memtrace::WR);
+                            }
                             m[dest] = m[cmap + m[t]];
                             dest += stride; frac += step;
                         }
@@ -2124,6 +2134,13 @@ void VM::Run(bool init_bDebug)
                         {
                             unsigned spot = ((yf >> 16) & 63) * 64 + ((xf >> 16) & 63);
                             if (src + 4095 >= lim || cmap + 255 >= lim || dest >= lim) { Ipt = 3; break; }
+                            if (memtrace::ring != nullptr)    // the microcode's accesses
+                            {
+                                memtrace::put((src + spot) >> 2, memtrace::RD);
+                                memtrace::put((cmap + m[src + spot]) >> 2, memtrace::RD);
+                                memtrace::put(dest >> 2, memtrace::RD);
+                                memtrace::put(dest >> 2, memtrace::WR);
+                            }
                             m[dest] = m[cmap + m[src + spot]];
                             dest += 1; xf += xs; yf += ys;
                         }

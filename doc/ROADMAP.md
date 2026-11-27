@@ -2077,7 +2077,8 @@ I_sound for the PLAY word, once directions 4/5 provide them.
 - 2026-11-27 (late night) — **DOOM'S PIXEL LOOPS IN MICROCODE: demo1 at
   10.60 fps on the 20K** (5026 gametics in 16590 realtics; x1.66 over the
   46 MHz 6.40, x2.49 over the morning's 4.26), and **9.97 fps on the panel
-  with `-gpu`** (17640 realtics: the display costs about 6 ms a frame). Every
+  with `-gpu`** (17640 realtics: the display costs about 6 ms a frame; the
+  picture right, by the user's eye). Every
   captured `-trace 35` sample (140) and `-fsum 50` frame sum (98) is identical
   to the host model; the few missing fell in a logger swap at the start. Two
   new instructions (commit 0d3332d): SYS 10h = R_DrawColumn's loop, SYS 11h =
@@ -2096,6 +2097,20 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   from this build needs `-cdraw` there. New option `-fsum N`: an FNV-1a sum
   of every N-th frame (replaces `-dump`, whose file writes kill the run in
   the VM and on the card).
+- 2026-11-27 (late night) — **WHERE THE 94 ms FRAME GOES NOW.** The VM
+  profile with the drawers in: 873 K instructions a frame (2,235 K before):
+  R_RenderSegLoop 126 K, FixedMul 68 K, R_DrawPlanes 62 K, memset 61 K (clib's
+  is a byte loop), R_DrawColumn's block setup 57 K, FixedDiv2 50 K,
+  V_DrawPatch 47 K, memcpy 33 K (byte loop unless both pointers are word
+  aligned), R_DrawMaskedColumn 32 K. By the GHDL cycle counts the drawers'
+  pixels are ~25 ms of the frame, so GPU drawers would buy at most ~14.5 fps;
+  the rest is the C code and the cache. The cache, modelled
+  (`vm/int/tools/cachemodel20k.c` on a 67 M-access KRONOS_MEMTRACE trace of
+  demo1; the trace's fetch tap is now absolute and SYS 10h/11h record their
+  accesses): the 20K's 2048 + 2048-word direct-mapped split cache misses 9.3 %
+  of data reads and 3.5 % of fetches, ~87 K SDRAM transactions per 1 M
+  accesses — at an assumed ~8 cycles each, 20-25 ms of the frame; 2 ways
+  (4096 data words) ~54 K, 4 ways ~41 K.
 
 ---
 
