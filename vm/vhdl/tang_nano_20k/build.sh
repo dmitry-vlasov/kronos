@@ -66,15 +66,34 @@ rm -f "$FS"
 # in reset and src/mem_bist.vhdl sweeps the SDRAM for ever, one console line per
 # pass (same q. 6). SRAM only (--sram); never put it in the flash.
 TCL=kronos20k.tcl
-if [ -n "${CLK_MHZ:-}" ] || [ -n "${MEMTEST:-}" ] || [ -n "${WRFAKE:-}" ]; then
-    [ -z "${CLK_MHZ:-}" ] || [ "$CLK_MHZ" = 27 ] || { echo "CLK_MHZ: only 27 is wired up"; exit 2; }
+if [ -n "${CLK_MHZ:-}" ] || [ -n "${MEMTEST:-}" ] || [ -n "${WRFAKE:-}" ] || [ -n "${SDRAM_IO:-}" ] || [ -n "${PSDA:-}" ] || [ -n "${CAPADJ:-}" ]; then
+    [ -z "${CLK_MHZ:-}" ] || [ "$CLK_MHZ" = 27 ] || [ "$CLK_MHZ" = 46 ] || { echo "CLK_MHZ: 27 or 46"; exit 2; }
     mkdir -p impl/variant
     cp src/TangNano20K.vhdl impl/variant/TangNano20K.vhdl
-    if [ -n "${CLK_MHZ:-}" ]; then
+    if [ "${CLK_MHZ:-}" = 46 ]; then
+        # 27 x 12 / 7 = 46.29 MHz, VCO x 16 = 741 MHz (2026-11-27: the build met
+        # 53.3 MHz at 30.86; the DOOM speed-up, ROADMAP direction 6)
+        sed -i -e 's/CLK_HZ       : integer := 30857142;/CLK_HZ       : integer := 46285714;/' \
+               -e 's/PLL_FBDIV    : integer := 7;/PLL_FBDIV    : integer := 11;/' \
+               -e 's/PLL_ODIV     : integer := 32; /PLL_ODIV     : integer := 16; /' impl/variant/TangNano20K.vhdl
+        grep -q 'CLK_HZ       : integer := 46285714;' impl/variant/TangNano20K.vhdl &&
+        grep -q 'PLL_FBDIV    : integer := 11;' impl/variant/TangNano20K.vhdl &&
+        grep -q 'PLL_ODIV     : integer := 16; ' impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
+    elif [ -n "${CLK_MHZ:-}" ]; then
         sed -i -e 's/CLK_HZ       : integer := 30857142;/CLK_HZ       : integer := 27000000;/' \
                -e 's/PLL_IDIV     : integer := 6; /PLL_IDIV     : integer := 7; /' impl/variant/TangNano20K.vhdl
         grep -q 'CLK_HZ       : integer := 27000000;' impl/variant/TangNano20K.vhdl &&
         grep -q 'PLL_IDIV     : integer := 7;' impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
+    fi
+    # PSDA=1100 (4 bits, x 22.5 degrees) and CAPADJ=1: the SDRAM clock phase and
+    # the read capture's extra cycles (the top's SDRAM_PSDA / SDRAM_CAP_ADJ)
+    if [ -n "${PSDA:-}" ]; then
+        sed -i "s/SDRAM_PSDA    : string  := \"1000\";/SDRAM_PSDA    : string  := \"$PSDA\";/" impl/variant/TangNano20K.vhdl
+        grep -q "SDRAM_PSDA    : string  := \"$PSDA\";" impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
+    fi
+    if [ -n "${CAPADJ:-}" ]; then
+        sed -i "s/SDRAM_CAP_ADJ : integer := 0;/SDRAM_CAP_ADJ : integer := $CAPADJ;/" impl/variant/TangNano20K.vhdl
+        grep -q "SDRAM_CAP_ADJ : integer := $CAPADJ;" impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
     fi
     if [ -n "${WRFAKE:-}" ]; then
         # WRFAKE=1: disk writes are consumed but never done (SRAM only, see
@@ -89,6 +108,32 @@ if [ -n "${CLK_MHZ:-}" ] || [ -n "${MEMTEST:-}" ] || [ -n "${WRFAKE:-}" ]; then
         grep -q 'MEMTEST      : boolean := true' impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
     fi
     sed 's|add_file -type vhdl src/TangNano20K.vhdl|add_file -type vhdl impl/variant/TangNano20K.vhdl|' kronos20k.tcl > impl/variant/k.tcl
+    PER=32.407
+    if [ -n "${CLK_MHZ:-}" ] && [ "$CLK_MHZ" = 46 ]; then PER=21.605; fi
+    if [ -n "${CLK_MHZ:-}" ] && [ "$CLK_MHZ" = 27 ]; then PER=37.037; fi
+    if [ "$PER" != 32.407 ] || [ -n "${SDRAM_IO:-}" ]; then   # constrain cpu_clk at the build's period
+        sed "s|-name cpu_clk -period 32.407|-name cpu_clk -period $PER|" kronos20k.sdc > impl/variant/k.sdc
+        grep -q "cpu_clk -period $PER" impl/variant/k.sdc || { echo "sdc edit failed"; exit 1; }
+        if [ -n "${SDRAM_IO:-}" ]; then
+            # SDRAM_IO=1 (2026-11-27): the SDRAM interface's own timing, which
+            # the plain .sdc leaves unanalysed -- the device's clock is CLKOUTP
+            # (the CPU clock at 180 degrees) at the O_sdram_clk pin; read data
+            # valid tAC 5.4 ns after a device edge and held tOH 2.5 ns after the
+            # next (the -6 grade, as sim/sdram20k_model.vhdl); the device
+            # samples commands, address and write data with tIS 1.5 / tIH 0.8 ns.
+            H=$(python3 -c "print(round($PER/2,3))")
+            OUTS="O_sdram_cke O_sdram_cs_n O_sdram_cas_n O_sdram_ras_n O_sdram_wen_n O_sdram_dqm[*] O_sdram_addr[*] O_sdram_ba[*] IO_sdram_dq[*]"
+            cat >> impl/variant/k.sdc <<SDC
+create_clock -name sdram_clk -period $PER -waveform {$H $PER} [get_pins {pll/CLKOUTP}]
+set_input_delay -clock sdram_clk -max 5.4 [get_ports {IO_sdram_dq[*]}]
+set_input_delay -clock sdram_clk -min 2.5 [get_ports {IO_sdram_dq[*]}]
+set_output_delay -clock sdram_clk -max 1.5 [get_ports {$OUTS}]
+set_output_delay -clock sdram_clk -min -0.8 [get_ports {$OUTS}]
+SDC
+        fi
+        sed -i 's|add_file -type sdc  kronos20k.sdc|add_file -type sdc  impl/variant/k.sdc|' impl/variant/k.tcl
+        grep -q 'impl/variant/k.sdc' impl/variant/k.tcl || { echo "tcl sdc edit failed"; exit 1; }
+    fi
     TCL=impl/variant/k.tcl
 fi
 LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libfreetype.so.6 "$GW" $TCL > build.log 2>&1 || true

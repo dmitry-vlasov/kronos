@@ -8,11 +8,12 @@ use ieee.numeric_std.all;
 -- that must make the BIST report wrong words.
 entity tb_mem_bist is
     generic (N_BITS : integer := 13; N_PASS : integer := 2; CAP_ADJ : integer := 0;
-             TIGHT : boolean := true);
+             TIGHT : boolean := true;
+             CLK_HZ : integer := 30857142);   -- 46285714: the 46 MHz build (2026-11-27)
 end tb_mem_bist;
 
 architecture tb of tb_mem_bist is
-    constant PERIOD : time := 32407 ps;
+    constant PERIOD : time := (1000000000 / (CLK_HZ / 1000)) * 1 ps;
     signal clk, dclk : std_logic := '0';
     signal reset : std_logic := '1';
     signal adr : std_logic_vector(20 downto 0);
@@ -31,7 +32,7 @@ begin
     dclk <= not clk;
 
     ctl : entity work.sdram20k
-        generic map (CLK_HZ => 30857142, CAP_ADJ => CAP_ADJ)
+        generic map (CLK_HZ => CLK_HZ, CAP_ADJ => CAP_ADJ)
         port map (clk => clk, reset => reset,
                   wb_adr => adr, wb_dat_i => di, wb_dat_o => do, wb_we => we,
                   wb_stb => stb, wb_cyc => stb, wb_ack => ack, ready => ready,

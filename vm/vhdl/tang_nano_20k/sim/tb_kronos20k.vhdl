@@ -19,7 +19,11 @@ use ieee.numeric_std.all;
 -- the node must keep every pin high-Z (checked at the end).
 entity tb_kronos20k is
     generic (RAM_TOP_BLK : integer := 2; WITH_HOST : boolean := false;
-             DSK_AT_MS : integer := 0);   -- > 0: send Ctrl-] then (disk_report)
+             DSK_AT_MS : integer := 0;    -- > 0: send Ctrl-] then (disk_report)
+             -- the CPU clock (2026-11-27): the top level's defaults, so a
+             -- clock change can be booted here first (run_boot_sim.sh CLK=46)
+             CLK_HZ : integer := 30857142; PLL_IDIV : integer := 6;
+             PLL_FBDIV : integer := 7; PLL_ODIV : integer := 32);
 end tb_kronos20k;
 
 architecture tb of tb_kronos20k is
@@ -59,7 +63,9 @@ begin
     end process;
 
     dut : entity work.TangNano20K
-        generic map (BOOT_DELAY_S => 0, RAM_TOP_BLK => RAM_TOP_BLK)
+        generic map (BOOT_DELAY_S => 0, RAM_TOP_BLK => RAM_TOP_BLK,
+                     CLK_HZ => CLK_HZ, PLL_IDIV => PLL_IDIV,
+                     PLL_FBDIV => PLL_FBDIV, PLL_ODIV => PLL_ODIV)
         port map (clk_27mhz => clk27,
                   vid_pclk => open, vid_hs => open, vid_vs => open, vid_vd => open, con_rx => '1', pa_en => open,
                   uart_txd => txd, uart_rxd => rxd,

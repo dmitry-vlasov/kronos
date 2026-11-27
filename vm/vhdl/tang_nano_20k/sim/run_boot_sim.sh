@@ -40,7 +40,7 @@ if [ -n "${PART:-}" ]; then
 fi
 
 G=${GHDL:-ghdl}; OPT=; [ "$G" = ghdl-llvm ] && OPT=-O2
-WB=work_boot_$BLK${PART:+p}${HOST:+h}${ICACHE_OFF:+_icoff}${GHDL:+_${GHDL#ghdl-}}; rm -rf $WB && mkdir $WB
+WB=work_boot_$BLK${PART:+p}${HOST:+h}${ICACHE_OFF:+_icoff}${CLK:+_c$CLK}${GHDL:+_${GHDL#ghdl-}}; rm -rf $WB && mkdir $WB
 W="--workdir=$WB"; STD="--std=93 -fsynopsys -fexplicit -frelaxed $OPT"
 STD0="--std=93 -fsynopsys -frelaxed $OPT"
 $G -a $STD  $W $S/BlockRam_sim.vhdl $SRC/DistrRam.vhdl
@@ -60,6 +60,9 @@ case $G in
     ghdl|ghdl-mcode) $G -e $STD $W tb_kronos20k; RUN="$G -r $STD $W tb_kronos20k" ;;
     *)               $G -e $STD $W -o $WB/tb_kronos20k tb_kronos20k; RUN="$WB/tb_kronos20k --max-stack-alloc=0"; ulimit -s unlimited ;;
 esac
-echo "-- run $STOP, RAM_TOP_BLK=$BLK --"
-$RUN -gRAM_TOP_BLK=$BLK ${HOST:+-gWITH_HOST=true} ${DSK_AT:+-gDSK_AT_MS=$DSK_AT} $STOP 2>&1 \
-    | grep --line-buffered -aE "CONSOLE|HB |PROTOCOL|DEADBUS|failure|error" | head -400
+echo "-- run $STOP, RAM_TOP_BLK=$BLK${CLK:+, CLK=$CLK MHz} --"
+# CLK=46 boots at the 46.29 MHz CPU clock (27 x 12 / 7; build.sh CLK_MHZ=46)
+CLKG=; [ "${CLK:-}" = 46 ] && CLKG="-gCLK_HZ=46285714 -gPLL_IDIV=6 -gPLL_FBDIV=11 -gPLL_ODIV=16"
+[ -n "${CLK:-}" ] && [ -z "$CLKG" ] && { echo "CLK: only 46 is wired up"; exit 2; }
+$RUN -gRAM_TOP_BLK=$BLK $CLKG ${HOST:+-gWITH_HOST=true} ${DSK_AT:+-gDSK_AT_MS=$DSK_AT} $STOP 2>&1 \
+    | grep --line-buffered -aE "CONSOLE|HB |PROTOCOL|DEADBUS|failure|error" | stdbuf -oL head -400

@@ -55,6 +55,15 @@ entity TangNano20K is
         PLL_IDIV     : integer := 6;         -- CLK = 27 * (FBDIV+1) / (IDIV+1)
         PLL_FBDIV    : integer := 7;
         PLL_ODIV     : integer := 32;        -- VCO = CLK * ODIV = 987 MHz (500..1250)
+        -- The SDRAM interface's two timing knobs (2026-11-27, the 46 MHz work):
+        -- the device clock's phase (CLKOUTP, PSDA_SEL x 22.5 degrees behind
+        -- CLKOUT; "1000" = 180, see sdram20k's CLOCKING note) and the read
+        -- capture's extra cycles (sdram20k CAP_ADJ). The SiP SDRAM's pins have
+        -- no I/O registers, so the fabric routing (~5-9 ns, the timing report
+        -- with build.sh SDRAM_IO=1) is part of the window; GHDL's ideal model
+        -- cannot judge these two -- the board does.
+        SDRAM_PSDA    : string  := "1000";
+        SDRAM_CAP_ADJ : integer := 0;
         SD_CLK_DIV   : integer := 64;        -- SPI = clk/(2*DIV)
         BOOT_SECTORS : integer := 8;
         DISK_4KB     : integer := 197;
@@ -316,7 +325,7 @@ begin
     pll : rPLL
         generic map (FCLKIN => "27", DEVICE => "GW2AR-18C",
                      IDIV_SEL => PLL_IDIV, FBDIV_SEL => PLL_FBDIV,
-                     ODIV_SEL => PLL_ODIV, PSDA_SEL => "1000",
+                     ODIV_SEL => PLL_ODIV, PSDA_SEL => SDRAM_PSDA,
                      DUTYDA_SEL => "1000")
         port map (CLKIN => clk_27mhz, CLKFB => '0',
                   IDSEL => "000000", FBDSEL => "000000", ODSEL => "000000",
@@ -586,7 +595,7 @@ begin
 
     mem : entity work.sdram20k
         generic map (CLK_HZ => CLK_HZ, ADDR_BITS => ADDR_BITS,
-                     T_INIT_US => SDRAM_INIT_US)
+                     T_INIT_US => SDRAM_INIT_US, CAP_ADJ => SDRAM_CAP_ADJ)
         port map (
             clk => clk, reset => reset,
             wb_adr => mem_adr, wb_dat_i => mem_dat_i, wb_dat_o => mem_dat_o,

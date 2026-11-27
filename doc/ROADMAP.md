@@ -2049,6 +2049,22 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   30.86 -> 46.29 MHz (the build met 53.3 MHz; the 46 MHz build meets 55.0);
   2. microcode column/span instructions; then the fixed-point math and the
   setup code.
+- 2026-11-27 (night) — **THE 20K AT 46.29 MHz ON SILICON: dry 34,722 (x1.51),
+  DOOM demo1 6.40 fps (5026 gametics in 27475 realtics, x1.51), -trace 35
+  identical to the host model** (142 samples captured, one lost at a capture
+  seam). The design follows CLK_HZ, so the clock is the PLL (27 x 12 / 7,
+  build.sh `CLK_MHZ=46`; Fmax 55.0 at 21.6 ns) — but the SDRAM needed its read
+  captured ONE CYCLE LATER (`CAPADJ=1`, the top's SDRAM_CAP_ADJ): with the old
+  capture every 46 MHz boot died at random. `build.sh SDRAM_IO=1` (the SDRAM's
+  clock and the -6 grade's tAC/tOH/tIS/tIH as SDC delays) shows why: the round
+  trip (DQM out 9.1 ns behind a gate, reads 5.3 ns, all fabric routing — the
+  SiP SDRAM's pins have no I/O registers) left 0.25 ns at 46 MHz, whatever the
+  phase. GHDL cannot judge it (its model has no routing delay; the 4 MB boot at
+  46 MHz matches 30.86 to the last transmitted bit edge), so the board swept
+  the SDRAM clock phase (`PSDA=`, the top's SDRAM_PSDA): 180..337.5 degrees all
+  boot with CAPADJ=1; 270 ("1100") passed the full validation above. The
+  20K's serial bridge died once more after the reloads (the known gotcha; the
+  card fine over kterm, which carried the tests).
 
 ---
 
