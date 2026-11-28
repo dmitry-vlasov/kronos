@@ -193,13 +193,19 @@ VM log's `.err` file.
   above) -- the quit prompt's `y` ended in an E-stack trap. A timedemo is
   unchanged frame for frame: its wipe is stepped as the whole-second clock
   stepped it (1 tic, then 35). demo1 measured by the new clock: 14.94 fps.
+- **2026-11-28: the sprites** (`r_things.c`, the fuzz loop in `r_draw.c`):
+  each post of a masked column goes straight to SYS 14h, R_DrawSprite fills
+  its clip arrays with MOVE, the loops keep their invariants in locals:
+  **15.33 fps** on the 20K (11,474 realtics), trace and frame sums
+  identical to the host.
 - **Next:**
   - play it at the OneChipBook through kterm with `-gpu` (the user's
     hands): the key release times, the mouse's sensitivity and sense;
-  - more speed. What remains outside the drawers: the sprites
-    (R_DrawMaskedColumn, R_DrawSprite, R_DrawVisSprite, the fuzz loop,
-    ~100 K instructions a frame), the wall loop's own ~200 instructions a
-    column, the plane loop's ~30 a column, the BSP walk and the game logic;
+  - more speed. What remains: the wall loop's own ~200 instructions a
+    column (146 K a frame), the plane loop (~40 K), the sprites (~85 K,
+    the fuzz pixels ~16 K of it -- a microcode drawer would take most of
+    that), the status bar's face (V_DrawPatch 15 K), the BSP walk, the
+    sight checks (P_DivlineSide 13 K) and the rest of the game logic;
   - true key presses and releases: the host's PS/2 receiver turns scan
     codes into characters in hardware (ps2_keyboard.vhdl), so the releases
     are lost before the OS; a register with the key states (or scan codes

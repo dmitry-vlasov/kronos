@@ -1942,7 +1942,7 @@ README, build_kronos.sh), `excelsior/src/sys/{os,net}/`, `doc/sys1..sys4.doc`,
 reference) runs on the Kronos with the GPU card at a playable frame rate —
 the user's bar is "not 1-3 FPS", i.e. 15+ fps at 320x200.
 
-**Where we are (2026-11-28).** DOOM RUNS ON THE 20K AND SHOWS ON THE PANEL in its own colours, ~15 fps at full detail and PLAYABLE (46 MHz clock; the pixel loops, FixedMul and FixedDiv in microcode; word memset/memcpy; a diffed status bar; lean wall and plane loops; the OS clock, keyboard and mouse; status log); next: playing it at the OneChipBook through kterm, more speed, sound. Before that: every prerequisite built. The
+**Where we are (2026-11-28).** DOOM RUNS ON THE 20K AND SHOWS ON THE PANEL in its own colours, ~15.3 fps at full detail and PLAYABLE (46 MHz clock; the pixel loops, FixedMul and FixedDiv in microcode; word memset/memcpy; a diffed status bar; lean wall, plane and sprite loops; the OS clock, keyboard and mouse; status log); next: playing it at the OneChipBook through kterm, more speed, sound. Before that: every prerequisite built. The
 ANSI C toolchain self-hosts on the board and compiles Metamath; pcc is within
 1.15x of the native Modula compiler; the host has 31.75 MB (DOOM needs ~8);
 the July GPU design maps I_FinishUpdate to one WMV blit + FLIP and
@@ -2222,6 +2222,19 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   second library (dbbc46b). demo1 by the new clock: 15.03 fps (the timedemo's
   wipe keeps the whole-second clock's steps, so every frame still equals the
   host model's). Next: play it at the OneChipBook through kterm with `-gpu`.
+- 2026-11-28 — **THE SPRITES: demo1 at 15.33 fps** (11474 realtics, from
+  11704), all 143 trace samples and 100 frame sums identical to the host.
+  R_DrawMaskedColumn's Kronos path (no `-cdraw`, colfunc = R_DrawColumn)
+  reads the column's two clip values once and sends each post straight to
+  SYS 14h (R_DrawColumn's calls 252 -> 16 a frame); R_DrawSprite fills its
+  clip arrays with two MOVEs instead of a loop and resolves them by
+  pointer; R_DrawVisSprite and the fuzz loop keep their invariants in
+  locals (the fuzz loop also lost a dead step). A frame 524 K -> 513 K
+  instructions. The card stopped once on the way (11:53, inside demo1's
+  start, before any sprite code ran): both its terminals silent, bus
+  packets refused, an SRAM reload no cure -- the USB-serial bridge's known
+  death; a OneChipBook power cycle revived it, and the same binaries then
+  ran clean.
 
 ---
 

@@ -41,6 +41,10 @@ rcsid[] = "$Id: r_things.c,v 1.5 1997/02/03 16:47:56 b1 Exp $";
 
 #include "doomstat.h"
 
+#ifdef kronos
+extern int	k_cdraw;	// k_draw.c: -cdraw, the C code instead of SYS 10h-14h
+#endif
+
 
 
 #define MINZ				(FRACUNIT*4)
@@ -352,11 +356,72 @@ fixed_t		sprtopscreen;
 
 void R_DrawMaskedColumn (column_t* column)
 {
-    int		topscreen;
-    int 	bottomscreen;
+    int		topscreen;	// column = local 5, then 6, 7, 8 ... (the asm below
+    int 	bottomscreen;	//   names them by slot: check build/r_things.a)
     fixed_t	basetexturemid;
+    int		yl, yh;		// 9, 10	Kronos: the fast path's
+    int		fc, cc;		// 11, 12
+    fixed_t	tm;		// 13
+    byte*	src;		// 14
 	
     basetexturemid = dc_texturemid;
+
+#ifdef kronos
+    // Kronos (2026-11-28), without -cdraw and with R_DrawColumn as colfunc
+    // (a shadow or translated sprite takes the C path below): the same
+    // posts, with the column's two clip values read once (nothing writes
+    // them during a column) and each post sent straight to SYS 14h instead
+    // of through the dc_* variables and R_DrawColumn (whose range check the
+    // clip values make redundant: yl > mceilingclip >= -1, yh <
+    // mfloorclip <= viewheight). dc_texturemid is left as it was, as the
+    // loop below leaves it.
+    if (!k_cdraw && colfunc == (void (*) (void)) R_DrawColumn)
+    {
+	fc = mfloorclip[dc_x];
+	cc = mceilingclip[dc_x];
+	for ( ; column[0] != 0xff ; )
+	{
+	    topscreen = sprtopscreen + spryscale*column[0];
+	    bottomscreen = topscreen + spryscale*column[1];
+	    yl = (topscreen+FRACUNIT-1)>>FRACBITS;
+	    yh = (bottomscreen-1)>>FRACBITS;
+	    if (yh >= fc)
+		yh = fc-1;
+	    if (yl <= cc)
+		yl = cc+1;
+	    if (yl <= yh)
+	    {
+		tm = basetexturemid - (column[0]<<FRACBITS);
+		src = (byte *)column + 3;
+		asm (" llw 9");		// dest = ylookup[yl] + columnofs[dc_x]
+		asm (" lw ylookup");
+		asm (" lxw");
+		asm (" lw dc_x");
+		asm (" lw columnofs");
+		asm (" lxw");
+		asm (" add");
+		asm (" llw 10");		// n = yh - yl + 1
+		asm (" llw 9");
+		asm (" sub");
+		asm (" lsa 1");
+		asm (" llw 9");		// frac = tm + (yl - centery) * dc_iscale
+		asm (" lw centery");
+		asm (" sub");
+		asm (" lw dc_iscale");
+		asm (" mul");
+		asm (" llw 13");
+		asm (" add");
+		asm (" lw dc_iscale");	// step
+		asm (" llw 14");		// source
+		asm (" lw dc_colormap");
+		asm (" li 320");
+		asm (" sys 20");
+	    }
+	    column = (column_t *)(  (byte *)column + column[1] + 4);
+	}
+	return;
+    }
+#endif
 	
     for ( ; column[0] != 0xff ; ) 
     {
@@ -405,6 +470,9 @@ R_DrawVisSprite
     int			texturecolumn;
     fixed_t		frac;
     patch_t*		patch;
+    fixed_t		xiscale;	// Kronos: the loop's invariants in locals
+    int			lastx;
+    int			width;
 	
 	
     patch = W_CachePatchNum (vis->patch+firstspritelump, PU_CACHE);
@@ -429,11 +497,14 @@ R_DrawVisSprite
     spryscale = vis->scale;
     sprtopscreen = centeryfrac - FixedMul(dc_texturemid,spryscale);
 	
-    for (dc_x=vis->x1 ; dc_x<=vis->x2 ; dc_x++, frac += vis->xiscale)
+    xiscale = vis->xiscale;
+    lastx = vis->x2;
+    width = SHORT(patch->width);
+    for (dc_x=vis->x1 ; dc_x<=lastx ; dc_x++, frac += xiscale)
     {
 	texturecolumn = frac>>FRACBITS;
 #ifdef RANGECHECK
-	if (texturecolumn < 0 || texturecolumn >= SHORT(patch->width))
+	if (texturecolumn < 0 || texturecolumn >= width)
 	    I_Error ("R_DrawSpriteRange: bad texturecolumn");
 #endif
 	column = (column_t *) ((byte *)patch +
@@ -852,9 +923,38 @@ void R_DrawSprite (vissprite_t* spr)
     fixed_t		scale;
     fixed_t		lowscale;
     int			silhouette;
+    int			kd, ks, kn;	// 15, 16, 17 (the asm below)	Kronos
+    short		*pb, *pt, *pe;
 		
+#ifdef kronos
+    // Kronos (2026-11-28): the -2 fill as two MOVEs (C0h: destination,
+    // source, count; it copies upwards a word at a time, each read after
+    // the previous write, so a MOVE from word w to w + 1 carries w along).
+    if (spr->x1 <= spr->x2)
+    {
+	x = spr->x1;
+	clipbot[x] = cliptop[x] = -2;
+	kn = spr->x2 - x;
+	if (kn > 0)
+	{
+	    kd = (int) &clipbot[x+1];
+	    ks = (int) &clipbot[x];
+	    asm (" llw 15");
+	    asm (" llw 16");
+	    asm (" llw 17");
+	    asm (" move");
+	    kd = (int) &cliptop[x+1];
+	    ks = (int) &cliptop[x];
+	    asm (" llw 15");
+	    asm (" llw 16");
+	    asm (" llw 17");
+	    asm (" move");
+	}
+    }
+#else
     for (x = spr->x1 ; x<=spr->x2 ; x++)
 	clipbot[x] = cliptop[x] = -2;
+#endif
     
     // Scan drawsegs from end to start for obscuring segs.
     // The first drawseg that has a greater scale
@@ -936,14 +1036,17 @@ void R_DrawSprite (vissprite_t* spr)
     
     // all clipping has been performed, so draw the sprite
 
-    // check for unclipped columns
-    for (x = spr->x1 ; x<=spr->x2 ; x++)
+    // check for unclipped columns (Kronos: by pointer, not by index)
+    pb = clipbot + spr->x1;
+    pt = cliptop + spr->x1;
+    pe = clipbot + spr->x2;
+    for ( ; pb <= pe ; pb++, pt++)
     {
-	if (clipbot[x] == -2)		
-	    clipbot[x] = viewheight;
+	if (*pb == -2)
+	    *pb = viewheight;
 
-	if (cliptop[x] == -2)
-	    cliptop[x] = -1;
+	if (*pt == -2)
+	    *pt = -1;
     }
 		
     mfloorclip = clipbot;

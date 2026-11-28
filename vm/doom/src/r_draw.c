@@ -337,6 +337,8 @@ void R_DrawFuzzColumn (void)
     byte*		dest; 
     fixed_t		frac;
     fixed_t		fracstep;	 
+    byte*		cm;		// Kronos: colormap 6, the table index in a local
+    int			fp;
 
     // Adjust borders. Low... 
     if (!dc_yl) 
@@ -398,22 +400,26 @@ void R_DrawFuzzColumn (void)
     // Looks like an attempt at dithering,
     //  using the colormap #6 (of 0-31, a bit
     //  brighter than average).
+    // Kronos (2026-11-28): colormap 6 and fuzzpos in locals (fuzzpos is
+    // written back after the loop; nothing else reads it meanwhile), and
+    // frac's step dropped -- the loop never read frac.
+    cm = colormaps + 6*256;
+    fp = fuzzpos;
     do 
     {
 	// Lookup framebuffer, and retrieve
 	//  a pixel that is either one column
 	//  left or right of the current one.
 	// Add index from colormap to index.
-	*dest = colormaps[6*256+dest[fuzzoffset[fuzzpos]]]; 
+	*dest = cm[dest[fuzzoffset[fp]]]; 
 
 	// Clamp table lookup index.
-	if (++fuzzpos == FUZZTABLE) 
-	    fuzzpos = 0;
+	if (++fp == FUZZTABLE) 
+	    fp = 0;
 	
 	dest += SCREENWIDTH;
-
-	frac += fracstep; 
     } while (count--); 
+    fuzzpos = fp;
 } 
  
   
