@@ -866,8 +866,14 @@ int flag, num, fl, c, val;
 
 }
 
+/* The opcodes that carry operand bytes: pass 2 walks a procedure's code by
+   these lengths.  2026-11-28: QUOT, PCOP, LPA, LPW, SPW and SYS (one byte
+   each) were missing, so pass 2 read the operand as the next opcode -- for
+   QUOT's 0..3 that is LI0..LI3, harmless, but SYS 18 (FC 12h) read as LIW
+   swallowed four bytes and lost step: a later external reference was
+   decoded from the wrong bytes (r_segs, a segfault in correct()). */
 static struct {
-  int code, flag, len; } tab [30] = {
+  int code, flag, len; } tab [] = {
 
  LEA, O_LEA|O_VAR,  2,
  LEW, O_LEW|O_VAR|O_MOD, 2,
@@ -898,7 +904,13 @@ static struct {
  SSW, 0,   1,
  FFCT, 0,   1,
  ENTR, /*O_OPTE*/ 0,  1,
- CL, 0,    1};
+ CL, 0,    1,
+ QUOT, 0,  1,
+ PCOP, 0,  1,
+ LPA, 0,   1,
+ LPW, 0,   1,
+ SPW, 0,   1,
+ SYS, 0,   1};
 
 static void inittable ()
 /*  ---------
@@ -906,7 +918,7 @@ static void inittable ()
 {
 int i, num;
 
- for (i = 0; i < 30; i ++) {
+ for (i = 0; i < (int)(sizeof tab / sizeof tab[0]); i ++) {
   num = tab[i].code;
   instr[num].len = tab[i].len;
   instr[num].flag = tab[i].flag;

@@ -791,8 +791,13 @@ static int  instr[256] = { 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
        0,0,0,0,0,0,1,1,3,3,2,0,2,0,1,1,
        0,0,2,0,1,0,0,0,0,1,0,0,EXR,1,0,1,
        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-       0,0,0,0,0,0,0,0,0,0,0,EXR,0,0,0,0,
-       0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
+       0,0,0,1,0,0,0,0,0,0,0,EXR,0,0,0,0,
+       0,1,1,1,0,0,0,0,0,0,0,0,1,0,0,0};
+/* 2026-11-28: QUOT (E3h), LPA, LPW, SPW (F1h-F3h) and SYS (FCh) carry one
+   operand byte; they were 0 here, so the walk read the operand as the next
+   opcode -- SYS 18 (FC 12h) as LIW swallowed four bytes and the next
+   external reference was relocated from the wrong bytes (asm2.c's table had
+   the same gap). */
 
 
 /*  ---------  GETCODE  -------- */
