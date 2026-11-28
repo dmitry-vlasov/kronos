@@ -1942,7 +1942,7 @@ README, build_kronos.sh), `excelsior/src/sys/{os,net}/`, `doc/sys1..sys4.doc`,
 reference) runs on the Kronos with the GPU card at a playable frame rate —
 the user's bar is "not 1-3 FPS", i.e. 15+ fps at 320x200.
 
-**Where we are (2026-11-28).** DOOM RUNS ON THE 20K AND SHOWS ON THE PANEL in its own colours, ~15.7 fps at full detail and PLAYABLE (46 MHz clock; the pixel loops, FixedMul and FixedDiv in microcode; word memset/memcpy; a diffed status bar; lean wall, plane and sprite loops; the OS clock, keyboard and mouse; status log); next: playing it at the OneChipBook through kterm, more speed, sound. Before that: every prerequisite built. The
+**Where we are (2026-11-28).** DOOM RUNS ON THE 20K AND SHOWS ON THE PANEL in its own colours, ~15.8 fps at full detail and PLAYABLE (46 MHz clock; the pixel loops, FixedMul and FixedDiv in microcode; word memset/memcpy; a diffed status bar; lean wall, plane and sprite loops; the OS clock, keyboard and mouse; status log); next: playing it at the OneChipBook through kterm, more speed, sound. Before that: every prerequisite built. The
 ANSI C toolchain self-hosts on the board and compiles Metamath; pcc is within
 1.15x of the native Modula compiler; the host has 31.75 MB (DOOM needs ~8);
 the July GPU design maps I_FinishUpdate to one WMV blit + FLIP and
@@ -2266,6 +2266,21 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   495 K -> 468 K instructions (the wall loop 146 K -> 119 K). Bitstream
   `kronos20k_wc.fs`, **flashed 2026-11-28 14:54** (verified read-back; demo1
   from the flash 15.65 fps, identical).
+- 2026-11-28 — **THE PLANE SCAN IN MICROCODE: SYS 17h, demo1 at 15.84 fps**
+  (11105 realtics), all 143 trace samples and 100 frame sums identical to
+  the host. R_DrawPlanes' column loop (~30 instructions for each of ~1180
+  columns a frame, to find the ~250 where a visplane's top or bottom
+  changes) is one instruction that returns the next differing column (~22
+  cycles a column); R_MakeSpans is called where it was. sim/dcol/
+  run_pscan.sh: 263 cases (DOOM's walk over run-built arrays at unaligned
+  addresses, a top-only/bottom-only change, x > stop, the end), ALL PASS;
+  the previous ROM 0 of 263; the other three benches pass; boot sim = the
+  wc run's. VM identical with and without `-cdraw`; a frame 468 K -> 441 K
+  instructions (R_DrawPlanes 40.6 K -> 13.5 K) -- but only ~1 % faster on
+  the card: a frame is now ~2.9 M cycles, of which the instructions are
+  ~1.3 M and the drawers' pixels (each column pixel a cache miss: one-word
+  lines, a byte a word, 320 bytes apart) most of the rest. Bitstream
+  `kronos20k_ps.fs` in the 20K's SRAM only (the card's r_plane needs it).
 
 ---
 

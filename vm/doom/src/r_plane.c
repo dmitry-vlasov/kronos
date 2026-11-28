@@ -551,6 +551,36 @@ void R_DrawPlanes (void)
 	pbot = pl->bottom;
 	t1 = ptop[pl->minx-1];
 	b1 = pbot[pl->minx-1];
+#ifdef kronos
+	// Kronos (2026-11-28), without -cdraw: SYS 17h finds the next column
+	// that differs from (t1, b1) -- the loop below's equal columns, which
+	// do nothing, in microcode. The asm names the locals by slot: x 7, stop
+	// 8, ptop 10, pbot 11, t1 12, b1 13 (check build/r_plane.a).
+	if (!k_cdraw)
+	{
+	    x = pl->minx;
+	    for (;;)
+	    {
+		asm (" llw 10");
+		asm (" llw 11");
+		asm (" llw 7");
+		asm (" llw 8");
+		asm (" llw 12");
+		asm (" llw 13");
+		asm (" sys 23");
+		asm (" slw 7");
+		if (x > stop)
+		    break;
+		t2 = ptop[x];
+		b2 = pbot[x];
+		R_MakeSpans(x,t1,b1,t2,b2);
+		t1 = t2;
+		b1 = b2;
+		x++;
+	    }
+	}
+	else
+#endif
 	for (x=pl->minx ; x<= stop ; x++)
 	{
 	    t2 = ptop[x];

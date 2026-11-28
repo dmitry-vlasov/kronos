@@ -13,3 +13,8 @@ wcol_expect.txt
 wcol_out.txt
 Microcode_w.vhdl
 work_w/
+pscan_mem.vhdl
+pscan_expect.txt
+pscan_out.txt
+Microcode_p.vhdl
+work_p/

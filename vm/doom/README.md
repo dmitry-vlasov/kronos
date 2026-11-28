@@ -38,8 +38,8 @@ Options added by the port:
   frames; compare with `build-host/fsum.txt` (made by `build-host/doom` with
   the same option). Use it instead of `-dump` on the card and in the VM.
 - `-cdraw`: the C code instead of the microcode instructions SYS 10h/11h/14h/15h
-  (the pixel loops, 15h the shadow), 12h/13h (FixedMul, FixedDiv) and 16h (the
-  wall column's texture column, light and reciprocal): needed on a core whose
+  (the pixel loops, 15h the shadow), 12h/13h (FixedMul, FixedDiv), 16h (the
+  wall column's texture column, light and reciprocal) and 17h (the plane scan): needed on a core whose
   microcode predates them, where they trap. Decided once, in `main`.
 - `-mb N`: zone size in MB (default 4; the VM has 7.5 MB in all).
 - `-kfirst N`, `-krep N`: the key release times in tics (default 20 and
@@ -206,6 +206,10 @@ VM log's `.err` file.
   reciprocal; 66 instructions and a division a textured column):
   **15.74 fps** on the 20K (11,175 realtics), trace and frame sums identical
   to the host.
+- **2026-11-28: the plane scan as SYS 17h** (R_DrawPlanes' search for the
+  next column that differs): **15.84 fps** on the 20K (11,105 realtics),
+  trace and frame sums identical to the host -- a frame 441 K instructions,
+  and now the drawers' pixels (cache misses) are most of its time.
 - **Next:**
   - play it at the OneChipBook through kterm with `-gpu` (the user's
     hands): the key release times, the mouse's sensitivity and sense;

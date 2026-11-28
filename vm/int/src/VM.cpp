@@ -2156,6 +2156,29 @@ void VM::Run(bool init_bDebug)
                         }
                         break;
                     }
+                    case 0x17: // DOOM's plane scan (2026-11-28; the microcode's SYS 17h,
+                    {          // sim/dcol/run_pscan.sh): pops b1, t1, stop, x, pbot, ptop
+                               // (byte addresses); pushes the first x' in x..stop with
+                               // top[x'] # t1 or bottom[x'] # b1, else where it ended.
+                        int b1 = Pop(), t1 = Pop(), stop = Pop(), x = Pop();
+                        unsigned pb = (unsigned)Pop(), pt = (unsigned)Pop();
+                        byte* m = (byte*)&mem[0];
+                        unsigned lim = (unsigned)mem.GetSize() * 4;
+                        bool bad = false;
+                        for (; stop - x >= 0; x++)
+                        {
+                            unsigned at = pt + (unsigned)x, ab = pb + (unsigned)x;
+                            if (at >= lim || ab >= lim) { Ipt = 3; bad = true; break; }
+                            if (memtrace::ring != nullptr)
+                            {
+                                memtrace::put(at >> 2, memtrace::RD);
+                                memtrace::put(ab >> 2, memtrace::RD);
+                            }
+                            if (m[at] != t1 || m[ab] != b1) break;
+                        }
+                        if (!bad) Push(x);
+                        break;
+                    }
                     case 0x16: // DOOM's wall column (2026-11-28; the microcode's SYS 16h,
                     {          // sim/dcol/run_wcol.sh): pops rw_distance, sum (rw_centerangle
                                // + xtoviewangle[rw_x]), finetangent (word address), rw_scale,

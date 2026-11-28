@@ -1375,6 +1375,8 @@ SYS:    [ alu=alu_y y_imm8 z=1 ]
         [ goto=dcols ]
         [ x=1 alu=alu_sub y_const=22 flag=flag_z ]
         [ goto=wcol ]
+        [ x=1 alu=alu_sub y_const=23 flag=flag_z ]
+        [ goto=pscan ]
         [ x=1 alu=alu_sub y_const=16 flag=flag_z ]
         [ goto=dcol ]
         [ x=1 alu=alu_sub y_const=17 flag=flag_z ]
@@ -1447,6 +1449,37 @@ dcl:    [ x=3 alu=alu_ror_xy y_const=16 z=8 ]          // frac >> 16 ...
         [ x=2 alu=alu_sub y_const=1 z=2 flag=flag_not_z ]
         [ x=1 alu=alu_add y=7 z=1 goto=dcl ]           // dest += stride; again if n # 0
         [ return ]
+
+// SYS 17h plane scan (2026-11-28): R_DrawPlanes' column loop. Pops b1, t1, stop, x, pbot,
+// ptop (pushed in the reverse order; ptop/pbot = the byte addresses of a visplane's top[]
+// and bottom[]) and pushes the first x' in x..stop with top[x'] # t1 or bottom[x'] # b1,
+// or the x past stop where the scan ended (stop + 1, or x itself if x > stop).
+// r1 b1, r2 t1, r3 stop, r4 x, r5 pbot, r6 ptop, r7 = 1 (the loop's last line has a goto,
+// which shares the constant field), r8 addresses and bytes.
+pscan:  [ x=rg_stk z=1 ]                               // b1
+        [ x=rg_stk z=2 ]                               // t1
+        [ x=rg_stk z=3 ]                               // stop
+        [ x=rg_stk z=4 ]                               // x
+        [ x=rg_stk z=5 ]                               // pbot
+        [ x=rg_stk z=6 ]                               // ptop
+        [ x_const=1 z=7 ]
+psl:    [ x=3 alu=alu_sub y=4 flag=flag_p ]            // x <= stop ?
+        [ goto=psb ]
+        [ x=4 z=rg_stk return ]                        // no: x
+psb:    [ x=6 alu=alu_add y=4 z=8 ]                    // ptop + x
+        [ x_const=0 alu=alu_add_xb y=8 z=8 ]           // its word, byte index latched
+        [ mem_read=0 x=8 z=8 ]
+        [ x=8 alu=alu_lxb z=8 ]                        // top[x]
+        [ x=8 alu=alu_sub y=2 flag=flag_not_z ]        // # t1 ?
+        [ goto=psd ]
+        [ x=5 alu=alu_add y=4 z=8 ]                    // pbot + x
+        [ x_const=0 alu=alu_add_xb y=8 z=8 ]
+        [ mem_read=0 x=8 z=8 ]
+        [ x=8 alu=alu_lxb z=8 ]                        // bottom[x]
+        [ x=8 alu=alu_sub y=1 flag=flag_not_z ]        // # b1 ?
+        [ goto=psd ]
+        [ x=4 alu=alu_add y=7 z=4 goto=psl ]           // the same: the next column
+psd:    [ x=4 z=rg_stk return ]                        // x' = x
 
 // SYS 16h wall column (2026-11-28): R_RenderSegLoop's texture column and light, as
 // r_segs.c's C. Pops rw_distance, sum (= rw_centerangle + xtoviewangle[rw_x]), finetangent
