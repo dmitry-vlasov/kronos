@@ -325,8 +325,11 @@ char * s;
 int fd, i, num, hd[3];
 
  /* check if this library listed already */
+ /* 2026-11-28: a library takes num slots and names only the first; the
+    others are NULL, so a second library (or any file after a library)
+    made strcmp crash here and in addfile -- skip the unnamed slots */
  for (i = 0; i < filenr; i ++)
-  if (!strcmp(s, files[i].name))
+  if (files[i].name && !strcmp(s, files[i].name))
    return(0);
  
  if ((fd = open (s, O_RDONLY)) == -1)
@@ -364,7 +367,7 @@ int i;
   }
  /* check if file listed already */
  for (i = 0; i < filenr; i ++)
-  if (!strcmp(s, files[i].name))
+  if (files[i].name && !strcmp(s, files[i].name))
    return (i + 1);
  if (++ filenr == MAXFILE)
   error ("Too many files: %s\n", s);
