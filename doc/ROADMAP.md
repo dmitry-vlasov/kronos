@@ -1942,7 +1942,7 @@ README, build_kronos.sh), `excelsior/src/sys/{os,net}/`, `doc/sys1..sys4.doc`,
 reference) runs on the Kronos with the GPU card at a playable frame rate —
 the user's bar is "not 1-3 FPS", i.e. 15+ fps at 320x200.
 
-**Where we are (2026-11-27).** DOOM RUNS ON THE 20K AND SHOWS ON THE PANEL in its own colours, ~13.8 fps at full detail (46 MHz clock; the pixel loops, FixedMul and FixedDiv in microcode; word memset/memcpy; a diffed status bar; a lean wall loop; status log); next: more speed, I_GetTime, input. Before that: every prerequisite built. The
+**Where we are (2026-11-27).** DOOM RUNS ON THE 20K AND SHOWS ON THE PANEL in its own colours, ~15.1 fps at full detail (46 MHz clock; the pixel loops, FixedMul and FixedDiv in microcode; word memset/memcpy; a diffed status bar; lean wall and plane loops; status log); next: more speed, I_GetTime, input. Before that: every prerequisite built. The
 ANSI C toolchain self-hosts on the board and compiles Metamath; pcc is within
 1.15x of the native Modula compiler; the host has 31.75 MB (DOOM needs ~8);
 the July GPU design maps I_FinishUpdate to one WMV blit + FLIP and
@@ -2191,6 +2191,18 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   model had not built since the memset change (k_draw's asm; now Kronos
   only). Line: 4.26 -> 6.40 -> 10.60 -> 11.27 -> 11.80 -> 12.29 -> 12.44 ->
   13.81 fps.
+- 2026-11-28 — **THE PLANE SETUP: demo1 at 15.09 fps** (11655 realtics, from
+  12740), all 143 trace samples and 100 frame sums identical to the host.
+  R_DrawPlanes called R_MakeSpans for every column of every visplane (1178
+  calls a frame) with top/bottom of this column and the one before; only
+  ~250 columns differ from their neighbour, and for an equal one R_MakeSpans
+  does nothing. Now the previous column's values are carried in locals and
+  R_MakeSpans is called only on a change (about 30 instructions a column,
+  was ~76). R_MapPlane (142 spans a frame) on the Kronos: FixedMul as SYS
+  12h in place and SYS 11h's block filled there instead of calling R_DrawSpan
+  (whose range check R_MapPlane's own, stricter one implies). A frame 582 K
+  -> 528 K instructions. Proof as for the wall loop: the host model from the
+  same C, the VM with and without `-cdraw`, the card.
 
 ---
 

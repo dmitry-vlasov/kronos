@@ -40,6 +40,13 @@ rcsid[] = "$Id: r_plane.c,v 1.4 1997/02/03 16:47:55 b1 Exp $";
 #include "r_sky.h"
 #include "k_mem.h"	// Kronos: word-at-a-time memset/memcpy
 
+#ifdef kronos
+extern int	k_cdraw;	// k_draw.c: -cdraw, the C code instead of SYS 10h-14h
+extern int	k_dsblk[8];	// SYS 11h's block: dest, n, xfrac, yfrac, xstep, ystep, source, colormap
+extern byte*	ylookup[832];	// r_draw.c
+extern int	columnofs[1120];
+#endif
+
 
 
 planefunction_t		floorfunc;
@@ -138,6 +145,97 @@ R_MapPlane
 	I_Error ("R_MapPlane: %d, %d at %d",x1,x2,y);
     }
 #endif
+#ifdef kronos
+    // Kronos (2026-11-28), without -cdraw and with R_DrawSpan as spanfunc:
+    // the same values with FixedMul as SYS 12h in place, and R_DrawSpan's
+    // block filled here for SYS 11h (R_DrawSpan's range check is implied by
+    // the one above: viewwidth <= SCREENWIDTH, viewheight <= SCREENHEIGHT).
+    // The asm names the locals by slot: y, x1, x2 = 5, 6, 7, angle 8,
+    // distance 9, length 10; check build/r_plane.a after any change.
+    if (!k_cdraw && spanfunc == (void (*) (void)) R_DrawSpan)
+    {
+	if (planeheight != cachedheight[y])
+	{
+	    cachedheight[y] = planeheight;
+	    asm (" lw planeheight");	// distance = FixedMul (planeheight, yslope[y])
+	    asm (" llw 5");
+	    asm (" lw yslope");
+	    asm (" lxw");
+	    asm (" sys 18");
+	    asm (" slw 9");
+	    cacheddistance[y] = distance;
+	    asm (" llw 9");		// ds_xstep = FixedMul (distance, basexscale)
+	    asm (" lw basexscale");
+	    asm (" sys 18");
+	    asm (" sw ds_xstep");
+	    cachedxstep[y] = ds_xstep;
+	    asm (" llw 9");		// ds_ystep = FixedMul (distance, baseyscale)
+	    asm (" lw baseyscale");
+	    asm (" sys 18");
+	    asm (" sw ds_ystep");
+	    cachedystep[y] = ds_ystep;
+	}
+	else
+	{
+	    distance = cacheddistance[y];
+	    ds_xstep = cachedxstep[y];
+	    ds_ystep = cachedystep[y];
+	}
+
+	asm (" llw 9");			// length = FixedMul (distance, distscale[x1])
+	asm (" llw 6");
+	asm (" lw distscale");
+	asm (" lxw");
+	asm (" sys 18");
+	asm (" slw 10");
+	angle = (viewangle + xtoviewangle[x1])>>ANGLETOFINESHIFT;
+	asm (" lw viewx");		// ds_xfrac = viewx + FixedMul (finecosine[angle], length)
+	asm (" llw 8");
+	asm (" lw finecosine");
+	asm (" lxw");
+	asm (" llw 10");
+	asm (" sys 18");
+	asm (" add");
+	asm (" sw ds_xfrac");
+	asm (" lw viewy");		// ds_yfrac = -viewy - FixedMul (finesine[angle], length)
+	asm (" neg");
+	asm (" llw 8");
+	asm (" lw finesine");
+	asm (" lxw");
+	asm (" llw 10");
+	asm (" sys 18");
+	asm (" sub");
+	asm (" sw ds_yfrac");
+
+	if (fixedcolormap)
+	    ds_colormap = fixedcolormap;
+	else
+	{
+	    index = distance >> LIGHTZSHIFT;
+
+	    if (index >= MAXLIGHTZ )
+		index = MAXLIGHTZ-1;
+
+	    ds_colormap = planezlight[index];
+	}
+
+	ds_y = y;
+	ds_x1 = x1;
+	ds_x2 = x2;
+
+	k_dsblk[0] = (int) (ylookup[y] + columnofs[x1]);
+	k_dsblk[1] = x2 - x1 + 1;
+	k_dsblk[2] = ds_xfrac;
+	k_dsblk[3] = ds_yfrac;
+	k_dsblk[4] = ds_xstep;
+	k_dsblk[5] = ds_ystep;
+	k_dsblk[6] = (int) ds_source;
+	k_dsblk[7] = (int) ds_colormap;
+	asm (" lw k_dsblk");
+	asm (" sys 17");
+	return;
+    }
+#endif
 
     if (planeheight != cachedheight[y])
     {
@@ -177,6 +275,7 @@ R_MapPlane
     // high or low detail
     spanfunc ();	
 }
+
 
 
 //
@@ -372,6 +471,9 @@ void R_DrawPlanes (void)
     int			x;
     int			stop;
     int			angle;
+    byte*		ptop;		// Kronos: the column loop (see below)
+    byte*		pbot;
+    int			t1, b1, t2, b2;
 				
 #ifdef RANGECHECK
     if (ds_p - drawsegs > MAXDRAWSEGS)
@@ -441,12 +543,22 @@ void R_DrawPlanes (void)
 		
 	stop = pl->maxx + 1;
 
+	// Kronos (2026-11-28): top[x-1] and bottom[x-1] are carried over from
+	// the previous column, and R_MakeSpans is called only where a column
+	// differs from the one before -- for an equal one none of its four
+	// loops runs, and it writes neither array.
+	ptop = pl->top;
+	pbot = pl->bottom;
+	t1 = ptop[pl->minx-1];
+	b1 = pbot[pl->minx-1];
 	for (x=pl->minx ; x<= stop ; x++)
 	{
-	    R_MakeSpans(x,pl->top[x-1],
-			pl->bottom[x-1],
-			pl->top[x],
-			pl->bottom[x]);
+	    t2 = ptop[x];
+	    b2 = pbot[x];
+	    if (t1 != t2 || b1 != b2)
+		R_MakeSpans(x,t1,b1,t2,b2);
+	    t1 = t2;
+	    b1 = b2;
 	}
 	
 	Z_ChangeTag (ds_source, PU_CACHE);

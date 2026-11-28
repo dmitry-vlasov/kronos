@@ -127,11 +127,16 @@ VM log's `.err` file.
   as SYS 12h and the column as SYS 14h in place: **13.81 fps** on the 20K
   (12,740 realtics), trace and frame sums identical to the host (and the
   host model, built from the same C, identical to its old self).
+- **2026-11-28: the plane setup** (`r_plane.c`): R_DrawPlanes calls
+  R_MakeSpans only where a column differs from the one before (250 calls a
+  frame instead of 1178), and R_MapPlane does FixedMul as SYS 12h and fills
+  SYS 11h's block itself: **15.09 fps** on the 20K (11,655 realtics), trace
+  and frame sums identical to the host.
 - **Next:**
-  - more speed. What remains outside the drawers: the plane setup
-    (R_DrawPlanes, R_MakeSpans, R_MapPlane ~110 K instructions a frame),
-    the sprites (R_DrawMaskedColumn, R_DrawSprite, the fuzz loop), and the
-    wall loop's own ~200 instructions a column;
+  - more speed. What remains outside the drawers: the sprites
+    (R_DrawMaskedColumn, R_DrawSprite, R_DrawVisSprite, the fuzz loop,
+    ~100 K instructions a frame), the wall loop's own ~200 instructions a
+    column, the plane loop's ~30 a column, the BSP walk and the game logic;
   - a 35 Hz `I_GetTime` from the OS timer (needed to play rather than
     timedemo);
   - keyboard input over the bus (`kterm` on the host already feeds the card);
