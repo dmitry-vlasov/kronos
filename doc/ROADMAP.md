@@ -2240,9 +2240,9 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   stride on the E-stack, the new fuzzpos pushed back). sim/dcol: 20 cases,
   ALL PASS (5 fuzz: n = 0/1, the wrap, DOOM's stride), the previous ROM
   FAILS; boot sim output = c14's; VM 100/100 + 143/143 with and without
-  `-cdraw`; a frame 513 K -> 495 K instructions. Bitstream `kronos20k_fz.fs`
-  in the 20K's SRAM only (the card's r_draw now needs it: on the flashed c14
-  image DOOM wants `-cdraw`). On the card: 143/143 + 100/100 identical,
+  `-cdraw`; a frame 513 K -> 495 K instructions. Bitstream `kronos20k_fz.fs`,
+  **flashed 2026-11-28 14:05** (verified read-back; demo1 from the flash
+  15.41 fps, identical). On the card: 143/143 + 100/100 identical,
   **15.35 fps** -- no gain beyond noise (15.33): the loop is bound by its
   memory accesses (three framebuffer rows 320 bytes apart and the colormap
   a pixel, mostly misses with one-word lines), which the microcode makes
