@@ -121,10 +121,17 @@ VM log's `.err` file.
 - **2026-11-28: R_DrawColumn pushes the column's values on the E-stack**
   for a new SYS 14h (50 instructions a call, was 76): **12.44 fps** on the
   20K (14,140 realtics), trace and frame sums identical to the host.
+- **2026-11-28: the wall loop** (`R_RenderSegLoop`, `r_segs.c`) without its
+  five calls a column: clip values read once, the reciprocal inline, the
+  texture column inline with the last patch remembered per tier, FixedMul
+  as SYS 12h and the column as SYS 14h in place: **13.81 fps** on the 20K
+  (12,740 realtics), trace and frame sums identical to the host (and the
+  host model, built from the same C, identical to its old self).
 - **Next:**
-  - more speed. The loops that remain are the 38 % outside the drawers
-    (R_RenderSegLoop, the fixed-point functions, the plane setup, memset and
-    memcpy, the sprites);
+  - more speed. What remains outside the drawers: the plane setup
+    (R_DrawPlanes, R_MakeSpans, R_MapPlane ~110 K instructions a frame),
+    the sprites (R_DrawMaskedColumn, R_DrawSprite, the fuzz loop), and the
+    wall loop's own ~200 instructions a column;
   - a 35 Hz `I_GetTime` from the OS timer (needed to play rather than
     timedemo);
   - keyboard input over the bus (`kterm` on the host already feeds the card);

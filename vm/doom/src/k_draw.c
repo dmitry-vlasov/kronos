@@ -12,6 +12,9 @@ int	k_cdraw = -1;	// -1: -cdraw not looked at yet; 0 the instructions, 1 C
 // -- so a MOVE from word w to w + 1 carries a pattern word along a fill. The
 // asm reads the locals by slot (pcc: the parameters are 5, 6, 7, the locals
 // follow in the order declared); check build/k_draw.a after any change here.
+// Kronos only (k_mem.h maps memset/memcpy to them there): gcc cannot assemble
+// the asm, and the host model keeps the C library's.
+#ifdef kronos
 void *
 k_memset (void *d, int c, int n)
 {
@@ -82,3 +85,4 @@ k_memcpy (void *d, const void *s, int n)
     }
     return d;
 }
+#endif

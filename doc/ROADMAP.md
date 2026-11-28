@@ -1942,7 +1942,7 @@ README, build_kronos.sh), `excelsior/src/sys/{os,net}/`, `doc/sys1..sys4.doc`,
 reference) runs on the Kronos with the GPU card at a playable frame rate —
 the user's bar is "not 1-3 FPS", i.e. 15+ fps at 320x200.
 
-**Where we are (2026-11-27).** DOOM RUNS ON THE 20K AND SHOWS ON THE PANEL in its own colours, ~12.4 fps at full detail (46 MHz clock; the pixel loops, FixedMul and FixedDiv in microcode; word memset/memcpy; a diffed status bar; status log); next: more speed, I_GetTime, input. Before that: every prerequisite built. The
+**Where we are (2026-11-27).** DOOM RUNS ON THE 20K AND SHOWS ON THE PANEL in its own colours, ~13.8 fps at full detail (46 MHz clock; the pixel loops, FixedMul and FixedDiv in microcode; word memset/memcpy; a diffed status bar; a lean wall loop; status log); next: more speed, I_GetTime, input. Before that: every prerequisite built. The
 ANSI C toolchain self-hosts on the board and compiles Metamath; pcc is within
 1.15x of the native Modula compiler; the host has 31.75 MB (DOOM needs ~8);
 the July GPU design maps I_FinishUpdate to one WMV blit + FLIP and
@@ -2165,8 +2165,32 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   sequences for dest and frac): 50 instructions a call instead of 76, 765
   calls a frame. Same proof order (sim/dcol 15 cases incl. 4 through 14h,
   ALL PASS, previous ROM fails; VM 100/100 + 143/143; boot sim output
-  identical). Bitstream `kronos20k_c14.fs`, in the 20K's SRAM only: the card's
-  r_draw now needs it (on the flashed image DOOM wants `-cdraw`).
+  identical). Bitstream `kronos20k_c14.fs`; **flashed 2026-11-28** (verified
+  read-back), and demo1 from the flash ran at 12.50 fps, identical.
+- 2026-11-28 — **THE WALL LOOP: demo1 at 13.81 fps** (12740 realtics, from
+  14070), all 143 trace samples and 100 frame sums identical to the host.
+  R_RenderSegLoop (r_segs.c) did its column's work through five calls:
+  FixedMul, FixedRecip32 (two divisions), R_GetColumn, W_CachePatchNum (with
+  Z_ChangeTag) and R_DrawColumn -- ~340 instructions a column, 717 columns a
+  frame. Now: ceilingclip[x] / floorclip[x] read once a column, the planes'
+  and the tiers' tables fetched once a call, the reciprocal inline with one
+  division (r = MAXINT - q * b), R_GetColumn inline for patches and for
+  composites that exist, the patch remembered per tier (W_CachePatchNum
+  again only for another lump or when lumpcache lost the block: the skipped
+  calls would have re-set PU_CACHE and returned the same block), and on the
+  Kronos FixedMul = SYS 12h in place and the column straight to SYS 14h (the
+  clip arrays keep yl..yh in the view, so R_DrawColumn's range check has
+  nothing to catch here). W_CachePatchNum 269 -> 47 calls a frame,
+  R_GetColumn 529 -> 16, a frame 639 K -> 582 K instructions. Proof: the
+  host model built from the same C (frame sums + trace identical), the VM
+  with and without `-cdraw` (both identical), the card. On the way: the
+  cross assembler's pass 2 and clink walked code by opcode-length tables
+  that lacked SYS (and QUOT, LPA/LPW/SPW, PCOP): `sys 18` read as LIW and
+  the next external reference was decoded from the wrong bytes (segfaults);
+  fixed in 4613738, every other module rebuilt byte-identical. And the host
+  model had not built since the memset change (k_draw's asm; now Kronos
+  only). Line: 4.26 -> 6.40 -> 10.60 -> 11.27 -> 11.80 -> 12.29 -> 12.44 ->
+  13.81 fps.
 
 ---
 

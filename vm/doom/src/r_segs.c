@@ -38,7 +38,17 @@ rcsid[] = "$Id: r_segs.c,v 1.3 1997/01/29 20:10:19 b1 Exp $";
 
 #include "r_local.h"
 #include "r_sky.h"
+#include "w_wad.h"	// Kronos: lumpcache, W_CachePatchNum (R_RenderSegLoop)
+#include "z_zone.h"
 #include "k_mem.h"	// Kronos: word-at-a-time memset/memcpy
+
+#ifdef kronos
+extern int k_cdraw;	// k_draw.c: -cdraw, the C code instead of SYS 10h-14h
+#endif
+extern int*		texturewidthmask;	// r_data.c (R_RenderSegLoop)
+extern short**		texturecolumnlump;
+extern unsigned short**	texturecolumnofs;
+extern byte**		texturecomposite;
 
 
 // OPTIMIZE: closed two sided lines as single sided
@@ -204,66 +214,151 @@ R_RenderMaskedSegRange
 #define HEIGHTBITS		12
 #define HEIGHTUNIT		(1<<HEIGHTBITS)
 
+// Kronos (2026-11-28): the same loop with its repeated work taken out.
+// ceilingclip[rw_x] and floorclip[rw_x] are read once a column (cc, fc: cc
+// follows the top tier's store, which the bottom tier reads); the planes'
+// top/bottom arrays and each tier's texture tables are fetched once a call;
+// FixedRecip32 is inline with one division instead of two (r = MAXINT -
+// q * b is MAXINT % b); R_GetColumn's patch case is inline and remembers its
+// last patch per tier: W_CachePatchNum is called again only for another lump
+// or when lumpcache no longer holds the block (purged) -- the calls it skips
+// would have set the tag to PU_CACHE again and returned the same block.  A
+// composite texture's column is inline too once the composite exists (it
+// is made, by R_GetColumn, on the first use).  On the Kronos (without
+// -cdraw, with R_DrawColumn as colfunc) FixedMul is SYS 12h in place and the
+// column goes straight to SYS 14h, without R_DrawColumn's call and checks
+// (the clip arrays keep yl..yh inside the view).  The results are those of
+// the original loop, column for column.
 void R_RenderSegLoop (void)
 {
-    angle_t		angle;
-    unsigned		index;
-    int			yl;
-    int			yh;
-    int			mid;
-    fixed_t		texturecolumn;
-    int			top;
-    int			bottom;
+    // The asm below names locals by slot (pcc: locals from 5 in the order
+    // declared): add new ones at the end and check build/r_segs.a.
+    angle_t		angle;		// local 5
+    unsigned		index;		// 6
+    int			yl;		// 7
+    int			yh;		// 8
+    int			mid;		// 9
+    fixed_t		texturecolumn;	// 10
+    int			top;		// 11
+    int			bottom;		// 12
+    int			cc, fc;		// 13, 14
+    int			q, r;		// 15, 16
+    byte		*src;		// 17
+    byte		*ctop, *cbot;	// 18, 19
+    byte		*ftop, *fbot;	// 20, 21
+    int			fast;		// 22
+    int			col, lump;	// 23, 24
+    int			mmask, tmask, bmask;
+    short		*mlumps, *tlumps, *blumps;
+    unsigned short	*mofs, *tofs, *bofs;
+    int			mlump, tlump, blump;
+    byte		*mptr, *tptr, *bptr;
 
-    //texturecolumn = 0;				// shut up compiler warning
-	
+    fast = 0;
+#ifdef kronos
+    fast = !k_cdraw && colfunc == (void (*) (void)) R_DrawColumn;
+#endif
+    ctop = cbot = ftop = fbot = 0;
+    if (markceiling)
+    {
+	ctop = ceilingplane->top;
+	cbot = ceilingplane->bottom;
+    }
+    if (markfloor)
+    {
+	ftop = floorplane->top;
+	fbot = floorplane->bottom;
+    }
+    mmask = tmask = bmask = 0;
+    mlumps = tlumps = blumps = 0;
+    mofs = tofs = bofs = 0;
+    mlump = tlump = blump = 0;		// lump 0 is never a patch column's
+    mptr = tptr = bptr = 0;
+    if (midtexture)
+    {
+	mmask = texturewidthmask[midtexture];
+	mlumps = texturecolumnlump[midtexture];
+	mofs = texturecolumnofs[midtexture];
+    }
+    if (toptexture)
+    {
+	tmask = texturewidthmask[toptexture];
+	tlumps = texturecolumnlump[toptexture];
+	tofs = texturecolumnofs[toptexture];
+    }
+    if (bottomtexture)
+    {
+	bmask = texturewidthmask[bottomtexture];
+	blumps = texturecolumnlump[bottomtexture];
+	bofs = texturecolumnofs[bottomtexture];
+    }
+    texturecolumn = 0;
+    src = 0;
+
     for ( ; rw_x < rw_stopx ; rw_x++)
     {
+	cc = ceilingclip[rw_x];
+	fc = floorclip[rw_x];
+
 	// mark floor / ceiling areas
 	yl = (topfrac+HEIGHTUNIT-1)>>HEIGHTBITS;
 
 	// no space above wall?
-	if (yl < ceilingclip[rw_x]+1)
-	    yl = ceilingclip[rw_x]+1;
-	
+	if (yl < cc+1)
+	    yl = cc+1;
+
 	if (markceiling)
 	{
-	    top = ceilingclip[rw_x]+1;
+	    top = cc+1;
 	    bottom = yl-1;
 
-	    if (bottom >= floorclip[rw_x])
-		bottom = floorclip[rw_x]-1;
+	    if (bottom >= fc)
+		bottom = fc-1;
 
 	    if (top <= bottom)
 	    {
-		ceilingplane->top[rw_x] = top;
-		ceilingplane->bottom[rw_x] = bottom;
+		ctop[rw_x] = top;
+		cbot[rw_x] = bottom;
 	    }
 	}
-		
+
 	yh = bottomfrac>>HEIGHTBITS;
 
-	if (yh >= floorclip[rw_x])
-	    yh = floorclip[rw_x]-1;
+	if (yh >= fc)
+	    yh = fc-1;
 
 	if (markfloor)
 	{
 	    top = yh+1;
-	    bottom = floorclip[rw_x]-1;
-	    if (top <= ceilingclip[rw_x])
-		top = ceilingclip[rw_x]+1;
+	    bottom = fc-1;
+	    if (top <= cc)
+		top = cc+1;
 	    if (top <= bottom)
 	    {
-		floorplane->top[rw_x] = top;
-		floorplane->bottom[rw_x] = bottom;
+		ftop[rw_x] = top;
+		fbot[rw_x] = bottom;
 	    }
 	}
-	
+
 	// texturecolumn and lighting are independent of wall tiers
 	if (segtextured)
 	{
 	    // calculate texture offset
 	    angle = (rw_centerangle + xtoviewangle[rw_x])>>ANGLETOFINESHIFT;
+#ifdef kronos
+	    if (fast)
+	    {
+		asm (" lw rw_offset");
+		asm (" llw 5");
+		asm (" lw finetangent");
+		asm (" lxw");
+		asm (" lw rw_distance");
+		asm (" sys 18");		// FixedMul (finetangent[angle], rw_distance)
+		asm (" sub");
+		asm (" slw 10");
+	    }
+	    else
+#endif
 	    texturecolumn = rw_offset-FixedMul(finetangent[angle],rw_distance);
 	    texturecolumn >>= FRACBITS;
 	    // calculate lighting
@@ -274,18 +369,69 @@ void R_RenderSegLoop (void)
 
 	    dc_colormap = walllights[index];
 	    dc_x = rw_x;
-	    dc_iscale = FixedRecip32 (rw_scale);
+	    q = MAXINT / rw_scale;		// FixedRecip32 (rw_scale)
+	    r = MAXINT - q * rw_scale;
+	    dc_iscale = (unsigned)(q + q) + (r >= rw_scale - r - 1);
 	}
-	
+
 	// draw the wall tiers
 	if (midtexture)
 	{
 	    // single sided line
-	    dc_yl = yl;
-	    dc_yh = yh;
-	    dc_texturemid = rw_midtexturemid;
-	    dc_source = R_GetColumn(midtexture,texturecolumn);
-	    colfunc ();
+	    col = texturecolumn & mmask;
+	    lump = mlumps[col];
+	    if (lump > 0)
+	    {
+		if (lump != mlump || (byte *)lumpcache[lump] != mptr)
+		{
+		    mptr = (byte *)W_CachePatchNum (lump, PU_CACHE);
+		    mlump = lump;
+		}
+		src = mptr + mofs[col];
+	    }
+	    else if (texturecomposite[midtexture])	// R_GetColumn's composite case
+		src = texturecomposite[midtexture] + mofs[col];
+	    else
+		src = R_GetColumn (midtexture, texturecolumn);
+#ifdef kronos
+	    if (fast)
+	    {
+		if (yl <= yh)
+		{
+		    asm (" llw 7");		// dest = ylookup[yl] + columnofs[rw_x]
+		    asm (" lw ylookup");
+		    asm (" lxw");
+		    asm (" lw rw_x");
+		    asm (" lw columnofs");
+		    asm (" lxw");
+		    asm (" add");
+		    asm (" llw 8");		// n = yh - yl + 1
+		    asm (" llw 7");
+		    asm (" sub");
+		    asm (" lsa 1");
+		    asm (" llw 7");		// frac
+		    asm (" lw centery");
+		    asm (" sub");
+		    asm (" lw dc_iscale");
+		    asm (" mul");
+		    asm (" lw rw_midtexturemid");
+		    asm (" add");
+		    asm (" lw dc_iscale");	// step
+		    asm (" llw 17");		// source
+		    asm (" lw dc_colormap");
+		    asm (" li 320");
+		    asm (" sys 20");
+		}
+	    }
+	    else
+#endif
+	    {
+		dc_yl = yl;
+		dc_yh = yh;
+		dc_texturemid = rw_midtexturemid;
+		dc_source = src;
+		colfunc ();
+	    }
 	    ceilingclip[rw_x] = viewheight;
 	    floorclip[rw_x] = -1;
 	}
@@ -298,28 +444,74 @@ void R_RenderSegLoop (void)
 		mid = pixhigh>>HEIGHTBITS;
 		pixhigh += pixhighstep;
 
-		if (mid >= floorclip[rw_x])
-		    mid = floorclip[rw_x]-1;
+		if (mid >= fc)
+		    mid = fc-1;
 
 		if (mid >= yl)
 		{
-		    dc_yl = yl;
-		    dc_yh = mid;
-		    dc_texturemid = rw_toptexturemid;
-		    dc_source = R_GetColumn(toptexture,texturecolumn);
-		    colfunc ();
-		    ceilingclip[rw_x] = mid;
+		    col = texturecolumn & tmask;
+		    lump = tlumps[col];
+		    if (lump > 0)
+		    {
+			if (lump != tlump || (byte *)lumpcache[lump] != tptr)
+			{
+			    tptr = (byte *)W_CachePatchNum (lump, PU_CACHE);
+			    tlump = lump;
+			}
+			src = tptr + tofs[col];
+		    }
+		    else if (texturecomposite[toptexture])	// R_GetColumn's composite case
+			src = texturecomposite[toptexture] + tofs[col];
+		    else
+			src = R_GetColumn (toptexture, texturecolumn);
+#ifdef kronos
+		    if (fast)
+		    {
+			asm (" llw 7");		// dest = ylookup[yl] + columnofs[rw_x]
+			asm (" lw ylookup");
+			asm (" lxw");
+			asm (" lw rw_x");
+			asm (" lw columnofs");
+			asm (" lxw");
+			asm (" add");
+			asm (" llw 9");		// n = mid - yl + 1
+			asm (" llw 7");
+			asm (" sub");
+			asm (" lsa 1");
+			asm (" llw 7");		// frac
+			asm (" lw centery");
+			asm (" sub");
+			asm (" lw dc_iscale");
+			asm (" mul");
+			asm (" lw rw_toptexturemid");
+			asm (" add");
+			asm (" lw dc_iscale");	// step
+			asm (" llw 17");	// source
+			asm (" lw dc_colormap");
+			asm (" li 320");
+			asm (" sys 20");
+		    }
+		    else
+#endif
+		    {
+			dc_yl = yl;
+			dc_yh = mid;
+			dc_texturemid = rw_toptexturemid;
+			dc_source = src;
+			colfunc ();
+		    }
+		    ceilingclip[rw_x] = cc = mid;
 		}
 		else
-		    ceilingclip[rw_x] = yl-1;
+		    ceilingclip[rw_x] = cc = yl-1;
 	    }
 	    else
 	    {
 		// no top wall
 		if (markceiling)
-		    ceilingclip[rw_x] = yl-1;
+		    ceilingclip[rw_x] = cc = yl-1;
 	    }
-			
+
 	    if (bottomtexture)
 	    {
 		// bottom wall
@@ -327,17 +519,62 @@ void R_RenderSegLoop (void)
 		pixlow += pixlowstep;
 
 		// no space above wall?
-		if (mid <= ceilingclip[rw_x])
-		    mid = ceilingclip[rw_x]+1;
-		
+		if (mid <= cc)
+		    mid = cc+1;
+
 		if (mid <= yh)
 		{
-		    dc_yl = mid;
-		    dc_yh = yh;
-		    dc_texturemid = rw_bottomtexturemid;
-		    dc_source = R_GetColumn(bottomtexture,
-					    texturecolumn);
-		    colfunc ();
+		    col = texturecolumn & bmask;
+		    lump = blumps[col];
+		    if (lump > 0)
+		    {
+			if (lump != blump || (byte *)lumpcache[lump] != bptr)
+			{
+			    bptr = (byte *)W_CachePatchNum (lump, PU_CACHE);
+			    blump = lump;
+			}
+			src = bptr + bofs[col];
+		    }
+		    else if (texturecomposite[bottomtexture])	// R_GetColumn's composite case
+			src = texturecomposite[bottomtexture] + bofs[col];
+		    else
+			src = R_GetColumn (bottomtexture, texturecolumn);
+#ifdef kronos
+		    if (fast)
+		    {
+			asm (" llw 9");		// dest = ylookup[mid] + columnofs[rw_x]
+			asm (" lw ylookup");
+			asm (" lxw");
+			asm (" lw rw_x");
+			asm (" lw columnofs");
+			asm (" lxw");
+			asm (" add");
+			asm (" llw 8");		// n = yh - mid + 1
+			asm (" llw 9");
+			asm (" sub");
+			asm (" lsa 1");
+			asm (" llw 9");		// frac
+			asm (" lw centery");
+			asm (" sub");
+			asm (" lw dc_iscale");
+			asm (" mul");
+			asm (" lw rw_bottomtexturemid");
+			asm (" add");
+			asm (" lw dc_iscale");	// step
+			asm (" llw 17");	// source
+			asm (" lw dc_colormap");
+			asm (" li 320");
+			asm (" sys 20");
+		    }
+		    else
+#endif
+		    {
+			dc_yl = mid;
+			dc_yh = yh;
+			dc_texturemid = rw_bottomtexturemid;
+			dc_source = src;
+			colfunc ();
+		    }
 		    floorclip[rw_x] = mid;
 		}
 		else
@@ -349,7 +586,7 @@ void R_RenderSegLoop (void)
 		if (markfloor)
 		    floorclip[rw_x] = yh+1;
 	    }
-			
+
 	    if (maskedtexture)
 	    {
 		// save texturecol
@@ -357,7 +594,7 @@ void R_RenderSegLoop (void)
 		maskedtexturecol[rw_x] = texturecolumn;
 	    }
 	}
-		
+
 	rw_scale += rw_scalestep;
 	topfrac += topstep;
 	bottomfrac += bottomstep;
