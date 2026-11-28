@@ -1942,7 +1942,7 @@ README, build_kronos.sh), `excelsior/src/sys/{os,net}/`, `doc/sys1..sys4.doc`,
 reference) runs on the Kronos with the GPU card at a playable frame rate —
 the user's bar is "not 1-3 FPS", i.e. 15+ fps at 320x200.
 
-**Where we are (2026-11-27).** DOOM RUNS ON THE 20K AND SHOWS ON THE PANEL in its own colours, ~15.1 fps at full detail (46 MHz clock; the pixel loops, FixedMul and FixedDiv in microcode; word memset/memcpy; a diffed status bar; lean wall and plane loops; status log); next: more speed, I_GetTime, input. Before that: every prerequisite built. The
+**Where we are (2026-11-28).** DOOM RUNS ON THE 20K AND SHOWS ON THE PANEL in its own colours, ~15 fps at full detail and PLAYABLE (46 MHz clock; the pixel loops, FixedMul and FixedDiv in microcode; word memset/memcpy; a diffed status bar; lean wall and plane loops; the OS clock, keyboard and mouse; status log); next: playing it at the OneChipBook through kterm, more speed, sound. Before that: every prerequisite built. The
 ANSI C toolchain self-hosts on the board and compiles Metamath; pcc is within
 1.15x of the native Modula compiler; the host has 31.75 MB (DOOM needs ~8);
 the July GPU design maps I_FinishUpdate to one WMV blit + FLIP and
@@ -2203,6 +2203,25 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   (whose range check R_MapPlane's own, stricter one implies). A frame 582 K
   -> 528 K instructions. Proof as for the wall loop: the host model from the
   same C, the VM with and without `-cdraw`, the card.
+- 2026-11-28 — **DOOM PLAYS: the game clock and the input.** I_GetTime is the
+  OS's millisecond clock (Time.sys_time, the 50 Hz tick) and I_StartTic reads
+  the task's keyboard (Keyboard) and pointing device (CPD = busmouse, fed by
+  kterm with the host's USB mouse) -- the three system modules called
+  straight from C through link stubs (vm/doom/kstub/: the procedures in the
+  .d's order, pcc's `modula` protocol, clink's -1 import key; the stubs go
+  in as a library, so none becomes a .cod). A terminal gives characters:
+  each is a key press, the release is made up when they stop (570 ms before
+  a first repeat, 170 ms after the last); the mouse's moves are summed per
+  tic and a short click lasts a tic. Proven on the card from its serial
+  console with keys sent from the PC: 35 tics a second, "up" held walks,
+  "right" held turns, `x` fires, F10 `y` quits and saves `doomrc`. Found on
+  the way: every menu prompt with a response called garbage --
+  M_StartMessage took its routine as a `void *`, and a procedure value made a
+  byte pointer goes x4 and back /4, losing its top bits (the quit's `y` gave
+  an E-stack trap on the card, a hang in the VM); and clink crashed on a
+  second library (dbbc46b). demo1 by the new clock: 15.03 fps (the timedemo's
+  wipe keeps the whole-second clock's steps, so every frame still equals the
+  host model's). Next: play it at the OneChipBook through kterm with `-gpu`.
 
 ---
 

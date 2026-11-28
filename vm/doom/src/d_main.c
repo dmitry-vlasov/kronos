@@ -202,6 +202,7 @@ void D_Display (void)
     int				nowtime;
     int				tics;
     int				wipestart;
+    int				wstep;		// Kronos: the timedemo's wipe steps
     int				y;
     boolean			done;
     boolean			wipe;
@@ -332,15 +333,23 @@ void D_Display (void)
     wipe_EndScreen(0, 0, SCREENWIDTH, SCREENHEIGHT);
 
     wipestart = I_GetTime () - 1;
+    wstep = 0;
 
     do
     {
+	// Kronos (2026-11-28): a timedemo's melt goes as the whole-second clock
+	// stepped it (1 tic, then 35 a step), so that its frames do not depend
+	// on the clock: -fsum compares them with the host model frame by frame.
+	if (singletics)
+	    nowtime = wipestart + (wstep++ ? TICRATE : 1);
+	else
 	do
 	{
 	    nowtime = I_GetTime ();
 	    tics = nowtime - wipestart;
 	    if (M_CheckParm ("-kdebug") && tics) printf ("kdebug: wipe step %d\n", tics);
 	} while (!tics);
+	tics = nowtime - wipestart;
 	wipestart = nowtime;
 	done = wipe_ScreenWipe(wipe_Melt
 			       , 0, 0, SCREENWIDTH, SCREENHEIGHT, tics);

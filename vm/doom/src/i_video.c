@@ -77,7 +77,12 @@ void I_ShutdownGraphics (void)
 
 void I_StartFrame (void) {}
 
+#ifdef kronos
+void K_StartTic (void);		// k_input.c: the OS's keyboard and mouse
+void I_StartTic (void) { K_StartTic (); }
+#else
 void I_StartTic (void) {}
+#endif
 
 void I_UpdateNoBlit (void) {}
 

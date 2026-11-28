@@ -11,7 +11,7 @@ marked `Kronos:` or `port:` in a comment.
 
 | command | what |
 |---|---|
-| `./build.sh` | Kronos build into `build/*.cod` (64 modules). Fails on unresolved symbols and on any module of 64 KB or more. |
+| `./build.sh` | Kronos build into `build/*.cod` (66 modules). Fails on unresolved symbols and on any module of 64 KB or more. Links against `kstub/` (the OS's Time, Keyboard and CPD, as a library: no stub becomes a `.cod`). |
 | `./hostbuild.sh` | The same sources built for Linux x86-64 into `build-host/doom`: the **golden model**. |
 | `python3 trimwad.py IN OUT` | Copies a WAD without the `DP*` lumps (see below). |
 | `python3 raw2png.py fNNNN.raw out.png [scale]` | Converts a dumped frame to PNG. |
@@ -41,12 +41,55 @@ Options added by the port:
   (the pixel loops) and 12h/13h (FixedMul, FixedDiv): needed on a core whose
   microcode predates them, where they trap. Decided once, in `main`.
 - `-mb N`: zone size in MB (default 4; the VM has 7.5 MB in all).
+- `-kfirst N`, `-krep N`: the key release times in tics (default 20 and
+  6, see "Playing" below); `-kquit N`: quit at tic N, as the quit prompt's
+  `y` does (a test of the exit path without a keyboard).
 - `-gpu`: the frames go to the panel through the Tang Nano 20K's GPU (run
   ON the 20K only: on the host and in the VM these addresses are the OS's
   RAM or out of range). Each frame is copied into the GPU's DOOM buffers and
   flipped at vblank. The palette goes to the host through kbusd's 256-colour
   mailbox, so the card's and the host's kbusd must both be the 2026-11-27 one.
   At exit the panel returns to text mode in the host's RGB332 colours.
+
+### Playing on the 20K
+
+The game clock is the OS's millisecond clock (`Time.sys_time`, the 50 Hz
+tick), the keys come from the task's keyboard (Excelsior's `Keyboard`) and
+the mouse from its pointing device (`CPD`: the card's profile sets
+`CPD=/dev/mou0`, which kterm feeds with the host's USB mouse). DOOM calls the
+three system modules directly through link stubs (`kstub/`, see its README),
+as clib calls its Modula bridge. At the OneChipBook: `kterm`, log in on the
+card, then
+
+```
+cd /usr1/doom
+i_main -mb 3 -gpu
+```
+
+(`-warp 1 1` skips the title, `-skill N` sets the skill). The picture is on
+the panel; the keys and the mouse go over the bus.
+
+| key | does |
+|---|---|
+| arrows | move and turn |
+| mouse | turn (left/right) and move (forward/back); left button fires, right strafes, middle moves forward |
+| `x` | fire (a terminal cannot send Ctrl alone) |
+| space | use (doors, switches) |
+| `,` `.` | strafe |
+| `1`..`7` | weapons |
+| Tab | the map |
+| `` ` `` or Esc Esc | the menu (a lone Esc waits in the terminal driver for an escape sequence) |
+| Enter, `y`, `n` | the menu's choices |
+| F1-F12 | as in DOOM, but F5 is the kterm terminal's own mouse mode |
+
+A terminal sends characters, not presses and releases: every character is
+a key press (as the keyboard's repeats were under DOS) and the release is
+made up when the characters stop -- 20 tics (~570 ms) after a key that has
+not repeated yet, so that a held key is not let go during the keyboard's
+autorepeat delay (a tap lasts that long), and 6 tics after its last repeat.
+The keyboard repeats only the last key pressed, so two keys cannot be held
+together: turn with the mouse, move with the keys. Quit with F10 `y` (or
+the menu); DOOM saves its settings to `doomrc` in the current directory.
 
 To run in the VM, stage `build/*.cod` and the WAD on a volume
 (`../pcc-host/tests/ansi/mkvol.py --clib ../pcc-host/crts/build3 --extra DIR`).
@@ -70,7 +113,16 @@ VM log's `.err` file.
   arrays with code (about 10 bytes an element). That is why `finesine` is
   split over `tables_s.c` and `tables_s2.c`.
 - **Pointers.** `(void *)2` stored into a `void **` becomes 0 (z_zone's
-  marker).
+  marker). A function passed as a `void *` is shifted left by 2 (a
+  procedure value made a byte pointer) and back right by 2 when it is
+  stored into a function pointer, which loses its top two bits:
+  M_StartMessage's `void *routine` made every menu prompt call garbage
+  (now `void (*routine)(int)`). Keep procedure values in function-pointer
+  types.
+- **The OS.** The bridge's console read is end-of-file and its clock counts
+  seconds; DOOM calls the OS's Time, Keyboard and CPD modules itself
+  (`kstub/`). Procedures are numbered by the module's `.d` order; clink
+  imports with the key -1, which the loader does not check.
 - **The C library.** clib's printf has no `%i`, and the bridge's `access()`
   always fails (`I_Access` replaces it). The library lacks `strcasecmp` and
   `alloca`, and its clock counts whole seconds.
@@ -132,14 +184,27 @@ VM log's `.err` file.
   frame instead of 1178), and R_MapPlane does FixedMul as SYS 12h and fills
   SYS 11h's block itself: **15.09 fps** on the 20K (11,655 realtics), trace
   and frame sums identical to the host.
+- **2026-11-28: DOOM PLAYS.** A real clock (the OS's millisecond clock),
+  the keyboard and the mouse from the OS (`k_input.c`, `kstub/`); proven on
+  the card from its serial console by keys sent from the PC: the game runs
+  35 tics a second, "up" held walks, "right" held turns, `x` fires, F10 `y`
+  quits and saves `doomrc`. On the way: the menu's yes/no prompts called
+  garbage (M_StartMessage took its routine as a `void *`, see the traps
+  above) -- the quit prompt's `y` ended in an E-stack trap. A timedemo is
+  unchanged frame for frame: its wipe is stepped as the whole-second clock
+  stepped it (1 tic, then 35). demo1 measured by the new clock: 14.94 fps.
 - **Next:**
+  - play it at the OneChipBook through kterm with `-gpu` (the user's
+    hands): the key release times, the mouse's sensitivity and sense;
   - more speed. What remains outside the drawers: the sprites
     (R_DrawMaskedColumn, R_DrawSprite, R_DrawVisSprite, the fuzz loop,
     ~100 K instructions a frame), the wall loop's own ~200 instructions a
     column, the plane loop's ~30 a column, the BSP walk and the game logic;
-  - a 35 Hz `I_GetTime` from the OS timer (needed to play rather than
-    timedemo);
-  - keyboard input over the bus (`kterm` on the host already feeds the card);
+  - true key presses and releases: the host's PS/2 receiver turns scan
+    codes into characters in hardware (ps2_keyboard.vhdl), so the releases
+    are lost before the OS; a register with the key states (or scan codes
+    through kterm) would remove the made-up releases;
+  - sound (GPU.md step 2e);
   - run on the OneChipBook host.
 
 A trap met on the way: a Kronos module's procedures are numbered in the

@@ -34,8 +34,20 @@ for n in $MODS; do
 done
 [ $fail != 0 ] && { echo "$fail modules failed"; exit 1; }
 [ -n "${ONLY:-}" ] && exit 0
+# kstub/: link stubs for the OS's Time, Keyboard and CPD modules (kstub/README.md),
+# as a library -- a library member becomes no .cod, so no stub is ever shipped
+K=$OUT/kstub; mkdir -p $K; rm -f $K/kos.lib
+for f in kstub/*.c; do
+  n=$(basename $f .c)
+  $B/cpp -Dkronos -I$INC $f > $K/$n.i 2> $K/$n.cpperr || true
+  $B/pcc -q $K/$n.i > $K/$n.a 2> $K/$n.pccerr || true
+  if grep -qiE "error" $K/$n.cpperr $K/$n.pccerr; then echo "ERROR in kstub/$n:"; grep -ihE "error" $K/$n.cpperr $K/$n.pccerr | head -3; exit 1; fi
+  rm -f $K/$n.o; ( cd $K && $B/asm $n.a -o $n.o 2> $n.asmerr ) || true
+  [ -f $K/$n.o ] || { echo "ASM ERROR in kstub/$n"; head -3 $K/$n.asmerr; exit 1; }
+done
+( cd $K && $B/libr $(cd $K && ls *.o | tr '\n' ' ') -o kos > libr.log 2>&1 ) || { cat $K/libr.log; exit 1; }
 # i_main (main) first, then the rest: clink resolves across modules
-( cd $OUT && rm -f *.cod && $B/clink i_main.o $(cd $OUT && ls *.o | grep -v '^i_main.o$' | tr '\n' ' ') > clink.log 2>&1 ) || true
+( cd $OUT && rm -f *.cod && $B/clink i_main.o $(cd $OUT && ls *.o | grep -v '^i_main.o$' | tr '\n' ' ') kstub/kos.lib > clink.log 2>&1 ) || true
 if grep -iqE 'error|unres|not found' $OUT/clink.log; then echo "LINK ERRORS:"; grep -iE 'error|unres|not found' $OUT/clink.log | sort | uniq -c; exit 1; fi
 # a Kronos module's code must stay below 64 KB: the saved return PC has 16
 # bits, so a call made past 64 KB returns 64 KB too early (tables.c, 2026-11-26)

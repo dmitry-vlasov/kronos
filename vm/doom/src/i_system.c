@@ -44,16 +44,31 @@ byte* I_ZoneBase (int* size)
     return p;
 }
 
-// I_GetTime: tics of 1/35 s.  For now the clock is clib's time() in whole
-// seconds (CLOCKS_PER_SEC is 1); a timedemo does not depend on it.
+// I_GetTime: tics of 1/35 s.  Kronos (2026-11-28): the OS's millisecond
+// clock, Time.sys_time (milisec) -- the 50 Hz tick -- called through the
+// link stub kstub/Time.c; elsewhere clib's time() in whole seconds
+// (CLOCKS_PER_SEC is 1).  A timedemo does not depend on it (its wipe is
+// stepped as the whole-second clock stepped it, d_main.c).
+#ifdef kronos
+modula int k_systime ();	// Time.sys_time (unit): 2 = milliseconds since boot
+#endif
 int I_GetTime (void)
 {
     static long basetime = 0;
+#ifdef kronos
+    long t = k_systime (2);
+
+    if (!basetime)
+	basetime = t;
+    t -= basetime;			// ms since the first call: 24 days before it wraps
+    return (int)(t / 1000 * TICRATE + t % 1000 * TICRATE / 1000);
+#else
     long t = time ((long *)0);
 
     if (!basetime)
 	basetime = t;
     return (int)(t - basetime) * TICRATE;
+#endif
 }
 
 void I_Init (void)

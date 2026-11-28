@@ -226,7 +226,7 @@ void M_WriteText(int x, int y, char *string);
 int  M_StringWidth(char *string);
 int  M_StringHeight(char *string);
 void M_StartControlPanel(void);
-void M_StartMessage(char *string,void *routine,boolean input);
+void M_StartMessage(char *string,void (*routine)(int),boolean input);	// Kronos: was void *routine (below)
 void M_StopMessage(void);
 void M_ClearMenus (void);
 
@@ -1227,9 +1227,10 @@ M_DrawSelCell
 void
 M_StartMessage
 ( char*		string,
-  void*		routine,
-  boolean	input )
-{
+  void		(*routine)(int),	// Kronos (2026-11-28): was void*.  A procedure
+  boolean	input )			// value through a byte pointer went x4 and /4
+{					// (shl2/shr2) and lost its top bits: the quit
+					// prompt's y called garbage (an E-stack trap)
     messageLastMenuActive = menuactive;
     messageToPrint = 1;
     messageString = string;
