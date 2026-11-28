@@ -27,8 +27,9 @@ BLK=${BLK:-2}
 # the data side's ways, as build.sh builds them (DWAYS=1: direct-mapped)
 export DWAYS=${DWAYS:-2}
 [ "$DWAYS" = 2 ] && export FASTST=${FASTST:-1}
+export NOTLB=${NOTLB:-1}
 # write-then-rename: parallel runs regenerate the same file
-CF=DataCacheFM_split_sim_$BLK${ICACHE_OFF:+_icoff}${DWAYS:+_w$DWAYS}${FASTST:+_f}.vhdl
+CF=DataCacheFM_split_sim_$BLK${ICACHE_OFF:+_icoff}${DWAYS:+_w$DWAYS}${FASTST:+_f}${NOTLB:+_nt}.vhdl
 python3 ../src/mk_datacache_split.py $BLK $CF.$$ >/dev/null
 mv $CF.$$ $CF
 READER=$S/sd_reader_turbo.vhdl; [ "${TURBO:-1}" = 0 ] && READER=$SRC/sd_reader.vhdl
@@ -43,7 +44,7 @@ if [ -n "${PART:-}" ]; then
 fi
 
 G=${GHDL:-ghdl}; OPT=; [ "$G" = ghdl-llvm ] && OPT=-O2
-WB=work_boot_$BLK${PART:+p}${HOST:+h}${ICACHE_OFF:+_icoff}${CLK:+_c$CLK}${DWAYS:+_w$DWAYS}${FASTST:+_f}${GOWINRAM:+_gr}${GHDL:+_${GHDL#ghdl-}}; rm -rf $WB && mkdir $WB
+WB=work_boot_$BLK${PART:+p}${HOST:+h}${ICACHE_OFF:+_icoff}${CLK:+_c$CLK}${DWAYS:+_w$DWAYS}${FASTST:+_f}${NOTLB:+_nt}${GOWINRAM:+_gr}${GHDL:+_${GHDL#ghdl-}}; rm -rf $WB && mkdir $WB
 W="--workdir=$WB"; STD="--std=93 -fsynopsys -fexplicit -frelaxed $OPT"
 STD0="--std=93 -fsynopsys -frelaxed $OPT"
 # GOWINRAM=1: the cache's block RAMs as Gowin BSRAM behaves (sim/BlockRam_gowin_sim.vhdl:

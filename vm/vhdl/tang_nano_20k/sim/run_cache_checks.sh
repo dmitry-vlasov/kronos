@@ -88,5 +88,15 @@ mutf "NEG FASTST: port 1 follows the data side only for stores" "s/p1_d     <= '
 mutf "NEG FASTST: dsnoop not gated by ds_ok"      "s/dsnoop_hit  <= (ds_hit_w(0) or ds_hit_w(1)) and ds_ok;/dsnoop_hit  <= (ds_hit_w(0) or ds_hit_w(1));/" || st=1
 mutf "NEG FASTST: an instruction miss does not wait for dsnoop" "s/elsif rd or wr or collision = '1' or ds_ok = '0' then/elsif rd or wr or collision = '1' then/" || st=1
 mutf "NEG FASTST: a snooped store taken the fast way" "s/(store_ok0 and not snoop_hit and not snoop_pend));/(store_ok0 and not snoop_pend));/" || st=1
+# timing headroom (2026-11-29): the read data takes the MRU bit alone, the
+# correction cycle reads do0_rg_data, latched in the mispredicted cycle
+mutf "NEG fast read data: the correction cycle reads the predicted way" "s/d0_out <= do0_data_fast when rd0_state = CACHE and ovr = '0' else do0_rg_data;/d0_out <= do0_data_fast when rd0_state = CACHE else do0_rg_data;/" || st=1
+mutf "NEG fast read data: the mispredicted cycle does not latch the word" "s/^                    do0_rg_data <= do0_data;$/                    null;/" || st=1
+# ---- NO TLB (NOTLB=1, timing headroom 2026-11-29): the cache is tlb_off by
+# construction; the directed test's second half turns the TLB ON, which this
+# cache ignores -- its checks must still hold, the pages being cacheable anyway
+gen DWAYS=2 FASTST=1 NOTLB=1 ; run "NOTLB: the directed test (2 ways; the TLB-on half ignored)" 0 tb_datacache_split -gWAYS=2 || st=1
+gen DWAYS=2 FASTST=1 NOTLB=1 ; run "NOTLB: random ops + bursts"                  0 tb_datacache_rand || st=1
+BRAM=gowin gen DWAYS=2 FASTST=1 NOTLB=1; BRAM=gowin run "NOTLB, Gowin RAM: random ops + bursts" 0 tb_datacache_rand || st=1
 rm -f DataCacheFM_split_ut.vhdl
 exit $st

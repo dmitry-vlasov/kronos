@@ -48,4 +48,9 @@ set_option -output_base_name kronos20k
 set_option -vhdl_std vhd2008
 set_option -use_sspi_as_gpio 1
 
+# place-and-route effort (2026-11-29, timing headroom): the 2-way data cache
+# left the read-data path (RAM -> z_bus -> the S check / next address -> stall)
+# at ~0 ns of slack at 46.29 MHz with the default options
+set_option -place_option 1
+set_option -route_option 2
 run all

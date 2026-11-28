@@ -2392,8 +2392,25 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   does (the next request in the cycle the previous completes -- the one-at-a-
   time procedure never did); 26 cache checks with 7 new negative controls.
   Timing 46.300 MHz -- 0.007 ns of slack on the way-prediction path (place
-  and route moved it): no headroom left at this clock. SRAM image
-  `kronos20k_f1w.fs`, not flashed.
+  and route moved it): no headroom left at this clock. Image
+  `kronos20k_f1w.fs`, **flashed 2026-11-29 00:35** (verified; demo1 from the
+  flash 17.23 fps, identical). The long boot sims of the two-writer build
+  that did not boot (1.5 s, both RAM models) print what the reference prints
+  -- its failure is not a logic error the simulation can show.
+- 2026-11-29 — **TIMING HEADROOM: Fmax 46.3 -> 52.1 MHz (2.4 ns of slack at
+  46.29)**, demo1 unchanged on silicon (17.20 fps, identical). Three steps:
+  (1) the read data takes the MRU bit alone -- the cycle after a misprediction
+  reads do0_rg_data, latched in the mispredicted cycle from the way that hit
+  (the ovr mux was a LUT level in front of every read-data path); (2) **NOTLB:
+  the cache without its TLB**, which this OS never turns on (rg_base stays 0):
+  the TLB RAM's address was the fetch-address adder's bits 20..12, and
+  synthesis had broken the adder's carry chain there into ~10 ns of LUTs on the
+  jump-target path (a loaded word -> PC -> f + pc/4 -> a1_bus1), with the TLB
+  outputs in front of the tag compares; (3) place_option 1, route_option 2 in
+  kronos20k.tcl (alone: 46.3 -> 47.6). NOTLB=1 is the default of build.sh and
+  the boot sim (NOTLB=0 = the TLB back). 31 cache checks (3 for NOTLB, 2 new
+  controls for the read data); boot sims on both RAM models = the reference.
+  SRAM image `kronos20k_nt.fs`, not flashed.
 
 ---
 

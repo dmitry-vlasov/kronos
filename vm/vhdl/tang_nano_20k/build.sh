@@ -42,6 +42,11 @@ export DWAYS=${DWAYS:-2}
 # proven on silicon (demo1 16.56 -> 17.05 fps, dhrystone 34.7 K -> 39.2 K, trace
 # identical); FASTST=0 = every store stalls a cycle, as before
 [ "$DWAYS" = 2 ] && export FASTST=${FASTST:-1}
+# NOTLB: the cache without the TLB this OS never turns on (since 2026-11-29: the
+# TLB index bits broke the fetch-address adder's carry chain on the critical
+# path; without them Fmax 46.3 -> 52.1 MHz, demo1 unchanged on silicon);
+# NOTLB=0 = the cache with its TLB, as before
+export NOTLB=${NOTLB:-1}
 # CACHE=unified builds the 9K's shipped UNIFIED direct-mapped cache instead of the
 # split I/D one (same entity, same file name, so the tcl is unchanged) -- a
 # bisection knob for the 20K's hang after rx3 transfers (ROADMAP dir 4 q. 6).
