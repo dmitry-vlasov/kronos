@@ -38,6 +38,10 @@ FS=impl/pnr/kronos20k.fs
 # sim/run_cache_checks.sh on both RAM models); DWAYS=1 = the direct-mapped data
 # side of before. The fetch side stays direct-mapped either way.
 export DWAYS=${DWAYS:-2}
+# FASTST: one-cycle stores (on the 2-way data side only), since 2026-11-28 --
+# proven on silicon (demo1 16.56 -> 17.05 fps, dhrystone 34.7 K -> 39.2 K, trace
+# identical); FASTST=0 = every store stalls a cycle, as before
+[ "$DWAYS" = 2 ] && export FASTST=${FASTST:-1}
 # CACHE=unified builds the 9K's shipped UNIFIED direct-mapped cache instead of the
 # split I/D one (same entity, same file name, so the tcl is unchanged) -- a
 # bisection knob for the 20K's hang after rx3 transfers (ROADMAP dir 4 q. 6).

@@ -21,10 +21,15 @@ use ieee.std_logic_unsigned.all;
 -- a write-back to the wrong address, with the wrong data, or never, fails it.
 -- sim/run_cache_checks.sh runs it on both geometries and against mutated
 -- caches (the negative controls).
+-- BURSTS (2026-11-28, for the one-cycle stores): one op in ten is a burst of
+-- 2..8 back-to-back loads and stores issued as the CPU issues them -- the next
+-- request goes out in the very cycle the previous one completes (stall low),
+-- each load's data checked in its completion cycle -- which the one-op-at-a-
+-- time procedure never produces: it waits a cycle after every completion.
 -- ===========================================================================
 
 entity tb_datacache_rand is
-    generic (N_OPS : integer := 4000; SEED : integer := 20261128);
+    generic (N_OPS : integer := 4000; SEED : integer := 20261128; BURSTS : boolean := true);
 end tb_datacache_rand;
 
 architecture test of tb_datacache_rand is
@@ -156,7 +161,7 @@ begin
         type sh_t is array (0 to 4 * NTAG - 1) of std_logic_vector(31 downto 0);
         variable shadow : sh_t;
         variable seedv  : std_logic_vector(31 downto 0) := conv_std_logic_vector(SEED, 32);
-        variable r, k, fk, op, nerr, nfetch, nload, nstore, nio : integer := 0;
+        variable r, k, fk, op, nerr, nfetch, nload, nstore, nio, nburst : integer := 0;
         variable v, v1, wv : std_logic_vector(31 downto 0);
         variable w0 : integer;
 
@@ -187,6 +192,49 @@ begin
             while stall = '1' loop tick; end loop;
             rdat := d0_out;
             tick;
+        end procedure;
+
+        -- a burst of n back-to-back port-0 ops, the fetch port on pool(fk) meanwhile
+        procedure burst(n : integer; fk : integer) is
+            variable left : integer := n;
+            variable infl, infl_load : boolean := false;
+            variable infl_k, kk, r2, guard : integer := 0;
+            variable want, bv : std_logic_vector(31 downto 0);
+        begin
+            loop
+                if stall = '0' then
+                    if infl then                    -- completes at the coming edge
+                        if infl_load and d0_out /= want then
+                            fail("burst load " & hexs(pool(infl_k)) & " got " & hexs(d0_out) & " want " & hexs(want));
+                        end if;
+                        infl := false;
+                    end if;
+                    if left > 0 then                -- the next one goes out now
+                        r2 := rnd;
+                        kk := r2 mod (4 * NTAG);
+                        if kk = fk then kk := (kk + 1) mod (4 * NTAG); end if;
+                        a0_bus <= pool(kk);
+                        if (r2 / 64) mod 2 = 0 then
+                            a0_read <= '1'; a0_write <= '0';
+                            infl_load := true; want := shadow(kk);
+                            nload := nload + 1;
+                        else
+                            bv := conv_std_logic_vector(rnd mod 65536, 16) & conv_std_logic_vector(rnd mod 65536, 16);
+                            d0_in <= bv; a0_write <= '1'; a0_read <= '0';
+                            shadow(kk) := bv; infl_load := false;
+                            nstore := nstore + 1;
+                        end if;
+                        infl := true; infl_k := kk; left := left - 1;
+                    else
+                        a0_read <= '0'; a0_write <= '0';
+                        exit when not infl;
+                    end if;
+                end if;
+                tick;
+                guard := guard + 1;
+                if guard > 4000 then fail("burst hung"); exit; end if;
+            end loop;
+            a0_read <= '0'; a0_write <= '0';
         end procedure;
 
         -- the fetch port's word, re-fetched after the port-0 access is over
@@ -225,8 +273,11 @@ begin
                 access0(pool(k), true, wv, v);
                 shadow(k) := wv;
                 nstore := nstore + 1;
-            elsif op < 90 then                                      -- fetch only
-                null;
+            elsif op < 90 then                                      -- fetch only, or a burst
+                if BURSTS then
+                    burst(2 + rnd mod 7, fk);
+                    nburst := nburst + 1;
+                end if;
             elsif op < 95 then                                      -- I/O store: through, at once
                 w0 := bus_writes;
                 wv := conv_std_logic_vector(rnd mod 65536, 32);
@@ -274,7 +325,7 @@ begin
 
         report "RANDOM: " & integer'image(N_OPS) & " ops (" & integer'image(nload) & " loads, "
              & integer'image(nstore) & " stores, " & integer'image(nfetch) & " fetches, "
-             & integer'image(nio) & " I/O), bus " & integer'image(bus_reads) & " reads "
+             & integer'image(nio) & " I/O, " & integer'image(nburst) & " bursts), bus " & integer'image(bus_reads) & " reads "
              & integer'image(bus_writes) & " writes: " & integer'image(nerr) & " errors";
         if nerr = 0 then report "PASS: random ops against the memory model";
         else report "FAIL: " & integer'image(nerr) & " errors in the random test" severity error; end if;

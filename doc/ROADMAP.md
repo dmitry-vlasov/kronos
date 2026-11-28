@@ -2371,6 +2371,29 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   benches are the OneChipBook's too). The cache-local alternative: one-cycle
   stores through the data arrays' idle second port (~108 K stores a frame,
   ~-3.9 %).
+- 2026-11-29 — **ONE-CYCLE STORES: demo1 17.05 fps** (10316 realtics, was
+  16.56), trace and frames identical; **dhrystone 34.7 K -> 39.2 K (+13 %)**.
+  `mk_datacache_split.py` FASTST=1 (now the default with DWAYS=2): a store that
+  hits the PREDICTED way, cacheable and not snooped (the snoop compare beside
+  the hit compare) is ready in CACHE like a load; every other store keeps the
+  stalled path. The data arrays' PORT 0 NOW ONLY READS and PORT 1 TAKES EVERY
+  DATA-SIDE WRITE (all are at a0_bus1): port 1 follows a0_bus1 whenever the
+  data side is not IDLE, and the instruction refill's look into the data
+  cache (dsnoop, also on port 1) counts only when port 1 read a1_bus1 last
+  cycle and it has not moved (ds_ok) -- an instruction miss waits a cycle or
+  two. A same-cycle load of a just-stored word gets it through the RAM
+  wrapper's mixed-port forwarding. **The first build wrote the fast stores
+  through port 1 and the rest through port 0 -- two writers a RAM: it passed
+  every simulation (both RAM models) and DID NOT BOOT on the board**; the
+  same build without the fast completion booted, so the port-1 address and
+  the dsnoop gating were fine and the true-dual-port write template was the
+  suspect (it also took 3 more BSRAMs); one writer a RAM boots, BSRAM back to
+  41. Tests: the random test now issues BURSTS of back-to-back ops as the CPU
+  does (the next request in the cycle the previous completes -- the one-at-a-
+  time procedure never did); 26 cache checks with 7 new negative controls.
+  Timing 46.300 MHz -- 0.007 ns of slack on the way-prediction path (place
+  and route moved it): no headroom left at this clock. SRAM image
+  `kronos20k_f1w.fs`, not flashed.
 
 ---
 

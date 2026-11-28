@@ -232,6 +232,14 @@ architecture Variant1 of DataCache is
     signal way0    : std_logic;          -- the way port 0 writes
     signal vic0    : std_logic := '0';   -- sel0 latched at the CACHE edge
     signal rr      : std_logic := '0';   -- round-robin
+    -- one-cycle stores (FASTST=1)
+    signal p1_store : std_logic;          -- a store is in CACHE: port 1 is the store's
+    signal p1_adr   : std_logic_vector(va_cache_hash);
+    signal fast0    : std_logic;          -- this store completes in CACHE, through port 1
+    signal st1_we   : std_logic_vector(1 downto 0);
+    signal wk1, wd1 : std_logic_vector(1 downto 0);   -- port 1's write enables (every write)
+    signal p1_d     : std_logic;          -- the data side is busy: port 1 is at a0_bus1
+    signal ds_ok    : std_logic := '0';   -- dsnoop: port 1 read a1_bus1, unchanged since
     -- way prediction
     signal mru_do, mru_di : std_logic_vector(0 downto 0);
     signal mru_we  : std_logic;
@@ -278,12 +286,12 @@ begin
 	    clock => clock,
 	    en0   => '1',
 	    en1   => '1',
-	    we0   => we0key_w(0),
-	    we1   => '0',
+	    we0   => '0',
+	    we1   => wk1(0),
 	    a0    => cache_hash0,
-	    a1    => cache_hash1,
+	    a1    => p1_adr,
             di0   => di0_keys,
-            di1   => di1_keys,
+            di1   => di0_keys,
             do0   => do0_keys_w0,
             do1   => ds_keys_w0);
     keys_d1 : entity work.BlockRam
@@ -292,12 +300,12 @@ begin
 	    clock => clock,
 	    en0   => '1',
 	    en1   => '1',
-	    we0   => we0key_w(1),
-	    we1   => '0',
+	    we0   => '0',
+	    we1   => wk1(1),
 	    a0    => cache_hash0,
-	    a1    => cache_hash1,
+	    a1    => p1_adr,
             di0   => di0_keys,
-            di1   => di1_keys,
+            di1   => di0_keys,
             do0   => do0_keys_w1,
             do1   => ds_keys_w1);
 
@@ -326,12 +334,12 @@ begin
 	    clock => clock,
 	    en0   => '1',
 	    en1   => '1',
-	    we0   => we0dat_w(0),
-	    we1   => '0',
+	    we0   => '0',
+	    we1   => wd1(0),
 	    a0    => cache_hash0,
-	    a1    => cache_hash1,
+	    a1    => p1_adr,
 	    di0   => di0_data,
-	    di1   => di1_data,
+	    di1   => di0_data,
 	    do0   => do0_data_w0,
 	    do1   => ds_data_w0);
     data_d1 : entity work.BlockRam
@@ -340,12 +348,12 @@ begin
 	    clock => clock,
 	    en0   => '1',
 	    en1   => '1',
-	    we0   => we0dat_w(1),
-	    we1   => '0',
+	    we0   => '0',
+	    we1   => wd1(1),
 	    a0    => cache_hash0,
-	    a1    => cache_hash1,
+	    a1    => p1_adr,
 	    di0   => di0_data,
-	    di1   => di1_data,
+	    di1   => di0_data,
 	    do0   => do0_data_w1,
 	    do1   => ds_data_w1);
 
@@ -405,7 +413,7 @@ begin
                             and ds_keys_w0(cache_key) = di1_keys(cache_key) else '0';
     ds_hit_w(1) <= '1' when ds_keys_w1(cache_valid) = '1' and ds_keys_w1(cache_dirty) = '1'
                             and ds_keys_w1(cache_key) = di1_keys(cache_key) else '0';
-    dsnoop_hit  <= ds_hit_w(0) or ds_hit_w(1);
+    dsnoop_hit  <= (ds_hit_w(0) or ds_hit_w(1)) and ds_ok;   -- FASTST: only a valid look
     dsnoop_data <= ds_data_w1 when ds_hit_w(1) = '1' else ds_data_w0;
     dsnoop_keys <= (others => '0');      -- unused with two ways
 
@@ -468,7 +476,22 @@ begin
     -- the line is written, and costs one cycle only for repeated stores to an
     -- already-dirty line. This is what the OneChipBook cache does --
     -- `cache_ready0 <= cache_hit0 and not a0_write1` -- and for this reason.
-    cache_ready0 <= hit_sel0 and not a0_write1;   -- DWAYS=2: a hit in the PREDICTED way
+    -- DWAYS=2: a hit in the PREDICTED way; FASTST: a store too, if it can be
+    -- absorbed through port 1 now (cacheable, not snooped)
+    cache_ready0 <= hit_sel0 and (not a0_write1 or
+                                  (store_ok0 and not snoop_hit and not snoop_pend));
+    p1_store <= '1' when rd0_state = CACHE and a0_write1 = '1' else '0';
+    -- every data-side write is at a0_bus1 and happens outside IDLE: port 1
+    -- follows a0_bus1 whenever the data side is busy, a1_bus1 (dsnoop) else
+    p1_d     <= '1' when rd0_state /= IDLE else '0';
+    p1_adr   <= a0_bus1(va_cache_hash) when p1_d = '1' else a1_bus1(va_cache_hash);
+    fast0    <= '1' when rd0_state = CACHE and a0_write1 = '1' and cache_ready0 = '1' else '0';
+    st1_we(0) <= fast0 and not dsel;      -- the predicted way is the way that hit
+    st1_we(1) <= fast0 and dsel;
+    wk1(0) <= we0key_w(0) or st1_we(0);
+    wk1(1) <= we0key_w(1) or st1_we(1);
+    wd1(0) <= we0dat_w(0) or st1_we(0);
+    wd1(1) <= we0dat_w(1) or st1_we(1);
     cache_ready1 <= cache_hit1;
 
     cache_hash0 <= a0_bus(va_cache_hash) when d0_ready_i = '1' else a0_bus1(va_cache_hash);
@@ -579,7 +602,7 @@ begin
                          or (rd0_state = FLUSH and ack_any = '1'))
                else '0';
 
-    we0dat <= we0 or absorb0;
+    we0dat <= we0 or (absorb0 and not fast0);    -- FASTST: a fast store writes port 1
     -- (DWAYS=2: not in a mispredicted cycle -- that would invalidate the line)
     we0key <= (not d0_ready_i and not mispred0) when rd0_state = CACHE else we0;
 
@@ -680,6 +703,15 @@ begin
                    and do0_keys_w1(cache_valid) = '1' then
                     rr <= not rr;
                 end if;
+            end if;
+            -- FASTST: port 1 read a1_bus1 in this cycle and a1_bus1 stays: next
+            -- cycle's dsnoop is about the instruction side's word
+            if reset = '1' then
+                ds_ok <= '0';
+            elsif p1_d = '0' and not (stall = '0' and a1_read = '1') then
+                ds_ok <= '1';
+            else
+                ds_ok <= '0';
             end if;
             -- way prediction: the cycle after a misprediction uses the way
             -- that hit
@@ -817,7 +849,8 @@ begin
                 elsif tlb_hit1 = '0' then
                     do1_rg_error <= '1';
                     rd1_state <= IDLE;
-                elsif rd or wr or collision = '1' then
+                elsif rd or wr or collision = '1' or ds_ok = '0' then
+                    -- (FASTST: an instruction miss waits for a valid dsnoop)
                     null;
                 elsif dsnoop_hit = '1' and cache_en1 = '1'
                        and do1_keys(cache_dirty) = '0' then

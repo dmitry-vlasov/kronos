@@ -387,6 +387,8 @@ if os.environ.get('WRITETHROUGH'):
 # invalidate the line). Every allocation and store makes its way the MRU.
 # sim/run_cache_checks.sh runs sim/tb_datacache_rand.vhdl on both geometries
 # with negative controls for each of these points.
+assert not (os.environ.get('FASTST', '0') == '1' and os.environ.get('DWAYS', '1') != '2'), \
+    'FASTST=1 (one-cycle stores) is built on the 2-way data side: DWAYS=2'
 if os.environ.get('DWAYS', '1') == '2':
     sub("""    signal dsnoop_hit  : std_logic;""",
         """    signal dsnoop_hit  : std_logic;
@@ -425,6 +427,13 @@ if os.environ.get('DWAYS', '1') == '2':
             di1   => di1_keys,
             do0   => do0_keys,
             do1   => dsnoop_keys);"""
+    FAST = os.environ.get('FASTST', '0') == '1'
+    # FASTST: the data arrays' port 0 only READS (cache_hash0) and port 1 takes
+    # EVERY data-side write (all of them are at a0_bus1) -- one writer a RAM
+    P1 = (lambda w: ("wk1(%d)" % w, "wd1(%d)" % w, "p1_adr", "di0_keys", "di0_data")) if FAST else \
+         (lambda w: ("'0'", "'0'", "cache_hash1", "di1_keys", "di1_data"))
+    P0K = (lambda w: "'0'") if FAST else (lambda w: "we0key_w(%d)" % w)
+    P0D = (lambda w: "'0'") if FAST else (lambda w: "we0dat_w(%d)" % w)
     new_keys = ''
     for w in (0, 1):
         new_keys += """    keys_d%d : entity work.BlockRam
@@ -433,15 +442,15 @@ if os.environ.get('DWAYS', '1') == '2':
 \t    clock => clock,
 \t    en0   => '1',
 \t    en1   => '1',
-\t    we0   => we0key_w(%d),
-\t    we1   => '0',
+\t    we0   => %s,
+\t    we1   => %s,
 \t    a0    => cache_hash0,
-\t    a1    => cache_hash1,
+\t    a1    => %s,
             di0   => di0_keys,
-            di1   => di1_keys,
+            di1   => %s,
             do0   => do0_keys_w%d,
             do1   => ds_keys_w%d);
-""" % (w, w, w, w)
+""" % (w, P0K(w), P1(w)[0], P1(w)[2], P1(w)[3], w, w)
     sub(old_keys, "    -- DATA tags, one array per way (DWAYS=2).\n" + new_keys.rstrip('\n'))
     old_data = """    data_d : entity work.BlockRam
         generic map (ADDR_W => cache_hash_bits, DATA_W => 32)
@@ -465,15 +474,15 @@ if os.environ.get('DWAYS', '1') == '2':
 \t    clock => clock,
 \t    en0   => '1',
 \t    en1   => '1',
-\t    we0   => we0dat_w(%d),
-\t    we1   => '0',
+\t    we0   => %s,
+\t    we1   => %s,
 \t    a0    => cache_hash0,
-\t    a1    => cache_hash1,
+\t    a1    => %s,
 \t    di0   => di0_data,
-\t    di1   => di1_data,
+\t    di1   => %s,
 \t    do0   => do0_data_w%d,
 \t    do1   => ds_data_w%d);
-""" % (w, w, w, w)
+""" % (w, P0D(w), P1(w)[1], P1(w)[2], P1(w)[4], w, w)
     new_data += """
     -- the way prediction: one bit a set, read with the data (DWAYS=2)
     mru_d : entity work.BlockRam
@@ -590,6 +599,90 @@ if os.environ.get('DWAYS', '1') == '2':
                 report "two-way data cache: a line in BOTH ways" severity failure;
             assert not (ovr = '1' and rd0_state = CACHE and hit_sel0 /= '1')
                 report "way prediction: the corrected way did not hit" severity failure;""")
+    if FAST:
+        # ONE-CYCLE STORES (FASTST=1, 2026-11-28). A store used to stall one
+        # cycle in CACHE in every case ("A STORE IS NEVER READY IN THE CACHE
+        # CYCLE", above): the absorbing write used port 0 at a0_bus1, so the
+        # index could not move on to the next access. Now a store that HITS
+        # THE PREDICTED WAY -- cacheable, not snooped (the snoop compare runs
+        # beside the hit compare) -- is ready in CACHE like a load, and its tag
+        # and data are written through the data arrays' PORT 1 at a0_bus1
+        # while port 0 already serves the next access; a next access to the
+        # same word gets the write through the RAM wrapper's mixed-port
+        # forwarding. Every other store keeps the stalled path (other way,
+        # miss, snooped, uncached). Port 1 used to read the instruction side's
+        # index for dsnoop (an instruction refill looking in the data cache)
+        # at cache_hash1 -- combinational, from the fetch unit; now its address
+        # is the store's a0_bus1 or the instruction side's a1_bus1, both
+        # registered, and dsnoop counts only when port 1 read a1_bus1 last
+        # cycle and a1_bus1 has not moved (ds_ok): an instruction MISS waits
+        # one cycle for it (~6 K a frame), and never decides on a stale look.
+        # ONE WRITER A RAM: the first build wrote the fast stores through port 1
+        # and everything else through port 0; it passed every simulation and did
+        # not boot on the board, while the same build without the fast
+        # completion booted -- so now port 0 only reads and port 1 takes EVERY
+        # data-side write (all at a0_bus1): no true-dual-port write template,
+        # whose synthesis is the suspect. Port 1 follows a0_bus1 whenever the
+        # data side is not IDLE (p1_d); an instruction miss stalls the CPU, so
+        # the data side reaches IDLE within a cycle or two and dsnoop follows.
+        sub("""    signal rr      : std_logic := '0';   -- round-robin""",
+            """    signal rr      : std_logic := '0';   -- round-robin
+    -- one-cycle stores (FASTST=1)
+    signal p1_store : std_logic;          -- a store is in CACHE: port 1 is the store's
+    signal p1_adr   : std_logic_vector(va_cache_hash);
+    signal fast0    : std_logic;          -- this store completes in CACHE, through port 1
+    signal st1_we   : std_logic_vector(1 downto 0);
+    signal wk1, wd1 : std_logic_vector(1 downto 0);   -- port 1's write enables (every write)
+    signal p1_d     : std_logic;          -- the data side is busy: port 1 is at a0_bus1
+    signal ds_ok    : std_logic := '0';   -- dsnoop: port 1 read a1_bus1, unchanged since""")
+        sub("""    cache_ready0 <= hit_sel0 and not a0_write1;   -- DWAYS=2: a hit in the PREDICTED way""",
+            """    -- DWAYS=2: a hit in the PREDICTED way; FASTST: a store too, if it can be
+    -- absorbed through port 1 now (cacheable, not snooped)
+    cache_ready0 <= hit_sel0 and (not a0_write1 or
+                                  (store_ok0 and not snoop_hit and not snoop_pend));
+    p1_store <= '1' when rd0_state = CACHE and a0_write1 = '1' else '0';
+    -- every data-side write is at a0_bus1 and happens outside IDLE: port 1
+    -- follows a0_bus1 whenever the data side is busy, a1_bus1 (dsnoop) else
+    p1_d     <= '1' when rd0_state /= IDLE else '0';
+    p1_adr   <= a0_bus1(va_cache_hash) when p1_d = '1' else a1_bus1(va_cache_hash);
+    fast0    <= '1' when rd0_state = CACHE and a0_write1 = '1' and cache_ready0 = '1' else '0';
+    st1_we(0) <= fast0 and not dsel;      -- the predicted way is the way that hit
+    st1_we(1) <= fast0 and dsel;
+    wk1(0) <= we0key_w(0) or st1_we(0);
+    wk1(1) <= we0key_w(1) or st1_we(1);
+    wd1(0) <= we0dat_w(0) or st1_we(0);
+    wd1(1) <= we0dat_w(1) or st1_we(1);""")
+        sub("""    we0dat <= we0 or absorb0;""",
+            """    we0dat <= we0 or (absorb0 and not fast0);    -- FASTST: a fast store writes port 1""")
+        sub("""    dsnoop_hit  <= ds_hit_w(0) or ds_hit_w(1);""",
+            """    dsnoop_hit  <= (ds_hit_w(0) or ds_hit_w(1)) and ds_ok;   -- FASTST: only a valid look""")
+        sub("""                elsif rd or wr or collision = '1' then
+                    null;""",
+            """                elsif rd or wr or collision = '1' or ds_ok = '0' then
+                    -- (FASTST: an instruction miss waits for a valid dsnoop)
+                    null;""")
+        sub("""            -- way prediction: the cycle after a misprediction uses the way
+            -- that hit""",
+            """            -- FASTST: port 1 read a1_bus1 in this cycle and a1_bus1 stays: next
+            -- cycle's dsnoop is about the instruction side's word
+            if reset = '1' then
+                ds_ok <= '0';
+            elsif p1_d = '0' and not (stall = '0' and a1_read = '1') then
+                ds_ok <= '1';
+            else
+                ds_ok <= '0';
+            end if;
+            -- way prediction: the cycle after a misprediction uses the way
+            -- that hit""")
+        s = s.replace('-- SPLIT INSTRUCTION/DATA CACHE, DATA SIDE 2-WAY (DWAYS=2)',
+                      '-- SPLIT INSTRUCTION/DATA CACHE, DATA SIDE 2-WAY (DWAYS=2), ONE-CYCLE STORES (FASTST=1)', 1)
+        # FASTST_BISECT=nofast (a silicon bisection build, never shipped): every
+        # FASTST change but the fast completion itself -- stores stall as before,
+        # port 1 still follows p1_adr, dsnoop still waits for ds_ok
+        if os.environ.get('FASTST_BISECT') == 'nofast':
+            sub("""    cache_ready0 <= hit_sel0 and (not a0_write1 or
+                                  (store_ok0 and not snoop_hit and not snoop_pend));""",
+                """    cache_ready0 <= hit_sel0 and not a0_write1;   -- FASTST_BISECT=nofast""")
     s = s.replace('-- SPLIT INSTRUCTION/DATA CACHE -- generated by src/mk_datacache_split.py',
                   '-- SPLIT INSTRUCTION/DATA CACHE, DATA SIDE 2-WAY (DWAYS=2) -- generated by src/mk_datacache_split.py', 1)
 

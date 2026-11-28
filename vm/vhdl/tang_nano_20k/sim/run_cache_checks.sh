@@ -71,5 +71,22 @@ mut "NEG way prediction: no correction (a mispredicted load goes to memory)" "s/
 BRAM=gowin gen           ; BRAM=gowin run "Gowin RAM: random ops, direct-mapped data side" 0 tb_datacache_rand || st=1
 BRAM=gowin gen DWAYS=2   ; BRAM=gowin run "Gowin RAM: 2-WAY data side, random ops"        0 tb_datacache_rand || st=1
 BRAM=gowin mut "NEG Gowin RAM, way prediction: ovr ignored (the held MRU output mispredicts again)" "s/dsel <= ovr_way when ovr = '1' else mru_do(0);/dsel <= mru_do(0);/" || st=1
+# ---- ONE-CYCLE STORES (FASTST=1, on the 2-way data side) ----
+gen DWAYS=2 FASTST=1     ; run "FASTST: the directed test (2 ways)"                   0 tb_datacache_split -gWAYS=2 || st=1
+gen DWAYS=2 FASTST=1     ; run "FASTST: random ops + back-to-back bursts"             0 tb_datacache_rand || st=1
+BRAM=gowin gen DWAYS=2 FASTST=1; BRAM=gowin run "FASTST, Gowin RAM: random ops + bursts" 0 tb_datacache_rand || st=1
+mutf() {   # as mut, on the FASTST cache, on the Gowin-faithful RAM
+    gen DWAYS=2 FASTST=1; grep -q "$(echo "$2" | sed 's|^s/\(.*\)/.*/$|\1|;s/\\//g')" DataCacheFM_split_ut.vhdl || { echo "WRONG $1: pattern not in the cache"; return 1; }
+    sed -i "$2" DataCacheFM_split_ut.vhdl; BRAM=gowin run "$1" some tb_datacache_rand
+}
+# (since port 1 takes every write, "the fast store also through port 0" is the
+# same write twice -- not a control any more)
+mutf "NEG FASTST: a fast store's data write dropped (way 0)" "s/wd1(0) <= we0dat_w(0) or st1_we(0);/wd1(0) <= we0dat_w(0);/" || st=1
+mutf "NEG FASTST: port 1 writes the wrong way"     "s/st1_we(0) <= fast0 and not dsel;/st1_we(0) <= fast0 and dsel;/" || st=1
+mutf "NEG FASTST: port 1 always at the fetch side's index" "s/p1_adr   <= a0_bus1(va_cache_hash) when p1_d = '1' else a1_bus1(va_cache_hash);/p1_adr   <= a1_bus1(va_cache_hash);/" || st=1
+mutf "NEG FASTST: port 1 follows the data side only for stores" "s/p1_d     <= '1' when rd0_state \/= IDLE else '0';/p1_d     <= p1_store;/" || st=1
+mutf "NEG FASTST: dsnoop not gated by ds_ok"      "s/dsnoop_hit  <= (ds_hit_w(0) or ds_hit_w(1)) and ds_ok;/dsnoop_hit  <= (ds_hit_w(0) or ds_hit_w(1));/" || st=1
+mutf "NEG FASTST: an instruction miss does not wait for dsnoop" "s/elsif rd or wr or collision = '1' or ds_ok = '0' then/elsif rd or wr or collision = '1' then/" || st=1
+mutf "NEG FASTST: a snooped store taken the fast way" "s/(store_ok0 and not snoop_hit and not snoop_pend));/(store_ok0 and not snoop_pend));/" || st=1
 rm -f DataCacheFM_split_ut.vhdl
 exit $st
