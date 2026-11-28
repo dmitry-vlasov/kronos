@@ -2359,8 +2359,18 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   looking in way 0, hit data from way 0, way-1 hits unseen, the mispredicted
   cycle's tag write, no correction, ovr ignored); a run that dies on an
   assertion now counts as failed. Boot sims on both RAM models: console text
-  identical. SRAM image `kronos20k_2wp.fs`, not flashed. The day's memory
-  path: 15.83 -> 16.17 -> 16.56 fps (+4.6 %).
+  identical. Image `kronos20k_2wp.fs`, **flashed 2026-11-28 23:20**
+  (verified read-back; demo1 from the flash 16.58 fps, identical). The day's
+  memory path: 15.83 -> 16.17 -> 16.56 fps (+4.6 %).
+- 2026-11-28 — **byte micro-ops assessed, not built.** A byte READ op is
+  impossible at 46 MHz: the critical path is now the way-predicted read data
+  -> z_bus (bits 6 and 7) -> the next access's address, at 0.24 ns slack, and
+  a byte select sits on exactly those bits. A byte WRITE op is feasible but
+  saves 2 of a pixel's 17 cycles (~3 %; C code's LXB/SXB are 5.6 K/2.3 K a
+  frame) and crosses machines (the microcode ROM, DataStorage and the dcol
+  benches are the OneChipBook's too). The cache-local alternative: one-cycle
+  stores through the data arrays' idle second port (~108 K stores a frame,
+  ~-3.9 %).
 
 ---
 
