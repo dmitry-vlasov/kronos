@@ -2264,8 +2264,8 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   the column/span/fuzz and FixedMul/FixedDiv benches still pass; boot sim
   output = the fz run's. VM identical with and without `-cdraw`; a frame
   495 K -> 468 K instructions (the wall loop 146 K -> 119 K). Bitstream
-  `kronos20k_wc.fs`, in the 20K's SRAM only (the card's r_segs needs it: on
-  the flashed fz image DOOM wants `-cdraw`).
+  `kronos20k_wc.fs`, **flashed 2026-11-28 14:54** (verified read-back; demo1
+  from the flash 15.65 fps, identical).
 
 ---
 
