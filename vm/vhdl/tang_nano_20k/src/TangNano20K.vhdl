@@ -259,6 +259,10 @@ architecture Behaviour of TangNano20K is
     -- the soft clock (src/soft_clock.vhdl): the CPU sets the disk controller's
     -- time of day, which XD.m plants as the OS clock on every disk access
     signal sel_sclk, sclk_stb, sclk_valid : std_logic;
+    -- the memory path's performance counters (src/perf_ctr.vhdl, I/O 050h-057h)
+    signal sel_perf, perf_stb : std_logic;
+    signal perf_rdata : std_logic_vector(31 downto 0);
+    signal sd_st_req, sd_st_hit, ev_cpu_rd, ev_cpu_wr, ev_rowmiss : std_logic;
     signal sclk_rdata : std_logic_vector(31 downto 0);
     signal sclk_year  : integer range 0 to 4095;
     signal sclk_month : integer range 0 to 15;
@@ -502,6 +506,7 @@ begin
     sel_disk   <= '1' when sel_iopage = '1' and cpu_adr(11 downto 3) = "000000010" else '0';
     sel_dl11   <= '1' when sel_iopage = '1' and cpu_adr(11 downto 2) = "1111101110" else '0';
     sel_sclk   <= '1' when sel_iopage = '1' and cpu_adr(11 downto 3) = "000000110" else '0';   -- 030h-037h
+    sel_perf   <= '1' when sel_iopage = '1' and cpu_adr(11 downto 3) = "000001010" else '0';   -- 050h-057h
     sel_legacy <= '1' when sel_iopage = '1' and cpu_adr(11 downto 0) = X"000" else '0';
 
     -- Out of range (>= RAM_TOP, not I/O): reads 0, writes dropped, one-cycle
@@ -551,6 +556,7 @@ begin
 
     io_rdata <= dsk_rdata   when sel_disk = '1'   else
                 sclk_rdata  when sel_sclk = '1'   else
+                perf_rdata  when sel_perf = '1'   else
                 dl11_rdata  when sel_dl11 = '1'   else
                 gpu_rdata   when sel_gpu = '1'    else
                 X"00000001" when sel_legacy = '1' else
@@ -603,7 +609,7 @@ begin
             wb_adr => mem_adr, wb_dat_i => mem_dat_i, wb_dat_o => mem_dat_o,
             wb_we => mem_we, wb_stb => mem_stb, wb_cyc => mem_cyc,
             wb_ack => mem_ack, ready => mem_ready,
-            stat_req => open, stat_hit => open,
+            stat_req => sd_st_req, stat_hit => sd_st_hit,
             ln_req => ln_req, ln_adr => ln_adr, ln_len => ln_len, ln_ack => ln_ack,
             ln_dat => ln_dat, ln_vld => ln_vld, ln_done => ln_done,
             wr_req => wr_req, wr_adr => wr_adr, wr_len => wr_len, wr_dat => wr_dat, wr_vld => wr_vld,
@@ -618,6 +624,18 @@ begin
     disk_reset <= '1' when MEMTEST else reset or (not mem_ready);
     disk_stb   <= sel_disk and cpu_cyc and cpu_stb and not io_ack;
     sclk_stb   <= sel_sclk and cpu_cyc and cpu_stb and not io_ack;
+    perf_stb   <= sel_perf and cpu_cyc and cpu_stb and not io_ack;
+
+    -- the memory path's counters: what a DOOM frame spends waiting for the SDRAM
+    ev_cpu_rd <= mem_ack and not granted_dma and not cpu_we;
+    ev_cpu_wr <= mem_ack and not granted_dma and cpu_we;
+    ev_rowmiss <= sd_st_req and not sd_st_hit;
+    perf : entity work.perf_ctr
+        port map (clk => clk, reset => reset, stb => perf_stb, we => cpu_we,
+                  adr => cpu_adr(2 downto 0), dat_i => cpu_dat_o, dat_o => perf_rdata,
+                  ev_rd => ev_cpu_rd, ev_wr => ev_cpu_wr, ev_busy => cpu_stb_mem,
+                  ev_rowmiss => ev_rowmiss, ev_idle => cpu_idle,
+                  ev_access => sd_st_req);
 
     sclk : entity work.soft_clock
         port map (clk => clk, reset => reset, stb => sclk_stb, we => cpu_we,

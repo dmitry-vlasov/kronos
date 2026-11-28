@@ -2279,11 +2279,37 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   instructions (R_DrawPlanes 40.6 K -> 13.5 K) -- but only ~1 % faster on
   the card: a frame is now ~2.9 M cycles, of which the instructions are
   ~1.3 M and the drawers' pixels (each column pixel a cache miss: one-word
-  lines, a byte a word, 320 bytes apart) most of the rest. Bitstream
+  lines, a byte a word, 320 bytes apart) most of the rest. (A GUESS, and
+  wrong about the misses: measured in the next entry, the SDRAM is 16 %.) Bitstream
   `kronos20k_ps.fs`, **flashed 2026-11-28 20:12** (verified read-back;
   demo1 from the flash 15.65 fps = 11239 realtics, identical; the SYS 16h
   image from the flash gave 11240, so the gain is inside the run-to-run
   spread, which is itself the direct-mapped cache's layout lottery).
+- 2026-11-28 — **THE MEMORY PATH MEASURED ON SILICON: the SDRAM is 16 % of a
+  DOOM frame, not most of it.** New: the 20K's memory-path counters
+  (`src/perf_ctr.vhdl`, I/O words 050h-057h: cycles, CPU SDRAM reads, writes,
+  busy clocks, row misses, idle, accesses; `sim/run_perf_checks.sh` with a
+  negative control; boot sim = the ps run's) and DOOM's `-perf N` (the counters
+  every N frames, the printing not counted). demo1 on the card (SRAM image
+  `kronos20k_pf.fs`, 15.83 fps, trace and frames identical), 5000 frames: a
+  frame is **2.91 M cycles**; the CPU waits for the SDRAM **478 K (16.4 %,
+  steady 15.6-17.2 % over the demo)**; 55.9 K reads + 24.4 K writes a frame at
+  **5.95 cycles** each; **74 % of them find their row closed** (a dirty victim
+  and its refill share the low 11 address bits, so the bank -- bits 9..8 --
+  and never the row); idle 0. The cache model on a fresh VM trace
+  (`vm/int/tools/cachemodel20k_v2.c`: lines, ways, round-robin, the open-row
+  SDRAM; 109.5 frames ~1990-2100) predicts 77 % and 5.86 -- calibrated. The
+  rest of the frame: 43.7 K pixels (75 % column pixels, the stride-80-word
+  walk) at ~17 cycles in the microcode loops (16 lines, 7 of them byte
+  handling; a store stalls one cycle) = ~0.74 M; 424 K instructions (VM
+  opcode histogram, frames 1000-2000) at ~3.8 cycles = ~1.6 M. What the
+  model gives the memory side, of the frame: close every row after its
+  access (auto-precharge) -2.3 %, or XOR the bank with row bits -1.5 %; data
+  cache 2 ways x 2048 (round-robin, as the OneChipBook's) -3.3 %; 2 ways x
+  1024 two-word lines with a burst fill -7 % (no burst: -4 %); 2-way
+  instruction cache -1 %. One-cycle stores ~-3.6 %. Byte reads/writes as
+  memory micro-ops (the drawers' loop 17 -> ~10 cycles) ~-10 % -- the largest
+  single lever found, a CPU datapath change.
 
 ---
 

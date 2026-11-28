@@ -55,7 +55,7 @@ $G -a $STD  $W $K/kbus_pkg.vhdl $K/kbus_arbiter.vhdl $K/kbus_engine.vhdl $K/kbus
                  $K/kbus_exerciser.vhdl $K/kbus_bench_report.vhdl $K/kbus_bench_top.vhdl
 GPU=../../gpu/card
 $G -a $STD  $W $GPU/font_rom.vhdl $GPU/vga_console.vhdl $GPU/con_rx.vhdl $GPU/vid_console.vhdl $GPU/vid_scan.vhdl $GPU/igd_regs.vhdl $GPU/gpu_dma.vhdl $GPU/gpu_blt.vhdl $GPU/gpu_arb.vhdl
-$G -a $STD  $W ../src/disk_report.vhdl ../src/mem_bist.vhdl ../src/soft_clock.vhdl ../src/TangNano20K.vhdl tb_kronos20k.vhdl
+$G -a $STD  $W ../src/disk_report.vhdl ../src/mem_bist.vhdl ../src/soft_clock.vhdl ../src/perf_ctr.vhdl ../src/TangNano20K.vhdl tb_kronos20k.vhdl
 case $G in
     ghdl|ghdl-mcode) $G -e $STD $W tb_kronos20k; RUN="$G -r $STD $W tb_kronos20k" ;;
     *)               $G -e $STD $W -o $WB/tb_kronos20k tb_kronos20k; RUN="$WB/tb_kronos20k --max-stack-alloc=0"; ulimit -s unlimited ;;

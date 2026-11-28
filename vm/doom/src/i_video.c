@@ -46,9 +46,14 @@ static unsigned	framesum (byte *p, int n);	// defined last (see gpu_palette)
 #define FB1		0x1BC000
 #define PALBOX		((volatile int *) 0x1B7F00)	// kbusd's palette mailbox
 #define PALMAGIC	0x50414C38
+// the 20K's memory-path counters (vm/vhdl/tang_nano_20k/src/perf_ctr.vhdl):
+// 0 CTL (bit 0 run, bit 1 clear), 1 cycles, 2 SDRAM reads, 3 writes, 4 busy
+// clocks, 5 row misses, 6 idle clocks, 7 accesses -- I/O words 050h-057h
+#define PERF		((volatile int *) 0xFFFFF050)
 
 static int	gpu;		// -gpu: the frames go to the 20K's GPU
 static int	back;		// the frame buffer drawn next
+static int	perfevery;	// -perf N: the counters, every N frames (the 20K only)
 
 // Defined LAST: a Kronos module's procedures are numbered in the order they
 // are defined, and the other modules call them by number, fixed when THEY
@@ -111,6 +116,18 @@ void I_FinishUpdate (void)
 	printf ("kdebug: frame %d\n", frames);
     if (frames % 500 == 0)
 	printf ("frame %d gametic %d\n", frames, gametic);
+    // -perf N: run the 20K's counters from the first frame; every N frames
+    // stop them, print them and start them again cleared, so the printing
+    // is not counted
+    if (perfevery && frames == 1)
+	PERF[0] = 3;
+    if (perfevery && frames % perfevery == 0)
+    {
+	PERF[0] = 0;
+	printf ("P %d %u %u %u %u %u %u %u\n", frames, PERF[1], PERF[2], PERF[3],
+		PERF[4], PERF[5], PERF[6], PERF[7]);
+	PERF[0] = 3;
+    }
     // -fsum N: compare the frames of two builds without writing files (the
     // Kronos -dump runs died in the OS's file writes, 2026-11-27)
     if (fsumevery && frames % fsumevery == 0)
@@ -155,6 +172,9 @@ void I_InitGraphics (void)
     i = M_CheckParm ("-dumpevery");
     if (i && i < myargc-1)
 	dumpevery = atoi (myargv[i+1]);
+    i = M_CheckParm ("-perf");
+    if (i && i < myargc-1)
+	perfevery = atoi (myargv[i+1]);
     if (M_CheckParm ("-gpu"))
     {
 	GPU[G_WIN] = 1;		// the mailbox's sequence word is read back
