@@ -1377,6 +1377,8 @@ SYS:    [ alu=alu_y y_imm8 z=1 ]
         [ goto=dcol ]
         [ x=1 alu=alu_sub y_const=17 flag=flag_z ]
         [ goto=dspan ]
+        [ x=1 alu=alu_sub y_const=21 flag=flag_z ]
+        [ goto=dfuzz ]
         [ x=1 alu=alu_sub y_const=0 flag=flag_z ]
         [ goto=sys0 ]
         [ x=1 alu=alu_sub y_const=1 flag=flag_z ]
@@ -1443,6 +1445,46 @@ dcl:    [ x=3 alu=alu_ror_xy y_const=16 z=8 ]          // frac >> 16 ...
         [ x=2 alu=alu_sub y_const=1 z=2 flag=flag_not_z ]
         [ x=1 alu=alu_add y=7 z=1 goto=dcl ]           // dest += stride; again if n # 0
         [ return ]
+
+// SYS 15h fuzz column (2026-11-28): DOOM's shadow (R_DrawFuzzColumn). Pops stride, size,
+// pos, table, colormap, n, dest (pushed in that order: stride on top); n pixels (n = 0:
+// none), each
+//     byte[dest] := byte[(colormap & ~3) + byte[dest + table[pos]]]
+//     pos := pos + 1, 0 when it reaches size; dest += stride
+// then pushes pos. table = the word address of DOOM's fuzzoffset (+-320, a row up or
+// down; the row above was written by the step before, as in the C).
+// r1 dest, r2 n, r3 the colormap's word address, r4 table, r5 pos, r6 size, r7 stride,
+// r8 addresses, r0 the colour; the word being changed rides on the E-stack.
+dfuzz:  [ x=rg_stk z=7 ]                               // stride
+        [ x=rg_stk z=6 ]                               // size
+        [ x=rg_stk z=5 ]                               // pos
+        [ x=rg_stk z=4 ]                               // table
+        [ x=rg_stk z=3 ]                               // colormap
+        [ x=rg_stk z=2 ]                               // n
+        [ x=rg_stk z=1 ]                               // dest
+        [ x_const=0 alu=alu_add_xb y=3 z=3 ]          // colormap >> 2
+        [ x=2 alu=alu_sub y_const=0 flag=flag_z ]
+        [ goto=dfzx ]                                  // n = 0
+dfzl:   [ x=4 alu=alu_add y=5 z=8 ]                    // table + pos
+        [ mem_read=0 x=8 z=8 ]                         // the offset
+        [ x=1 alu=alu_add y=8 z=8 ]                    // dest + offset
+        [ x_const=0 alu=alu_add_xb y=8 z=8 ]           // its word, byte index latched
+        [ mem_read=0 x=8 z=8 ]
+        [ x=8 alu=alu_lxb z=8 ]                        // the pixel a row away
+        [ x=3 alu=alu_add_xb y=8 z=8 ]                 // colormap word + pixel / 4
+        [ mem_read=0 x=8 z=8 ]
+        [ x=8 alu=alu_lxb z=0 ]                        // r0 = the colour
+        [ x_const=0 alu=alu_add_xb y=1 z=8 ]           // dest's word, its byte latched
+        [ mem_read=0 x=8 z=rg_stk ]
+        [ x=rg_stk alu=alu_sxb y=0 z=rg_stk ]
+        [ mem_write=0 x=8 y=rg_stk ]
+        [ x=5 alu=alu_add y_const=1 z=5 ]              // pos + 1 ...
+        [ x=5 alu=alu_sub y=6 flag=flag_not_z ]
+        [ goto=dfz1 ]
+        [ x_const=0 z=5 ]                              // ... 0 at size
+dfz1:   [ x=2 alu=alu_sub y_const=1 z=2 flag=flag_not_z ]
+        [ x=1 alu=alu_add y=7 z=1 goto=dfzl ]          // dest += stride; again if n # 0
+dfzx:   [ x=5 z=rg_stk return ]                        // pos
 
 // SYS 11h span: pops the word address of {dest, n, xfrac, yfrac, xstep, ystep, source,
 // colormap}; n pixels (n = 0: none), each

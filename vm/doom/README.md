@@ -37,8 +37,8 @@ Options added by the port:
 - `-fsum N`: prints `S <frame> <sum>` (FNV-1a of the 64,000 pixels) every N
   frames; compare with `build-host/fsum.txt` (made by `build-host/doom` with
   the same option). Use it instead of `-dump` on the card and in the VM.
-- `-cdraw`: the C code instead of the microcode instructions SYS 10h/11h/14h
-  (the pixel loops) and 12h/13h (FixedMul, FixedDiv): needed on a core whose
+- `-cdraw`: the C code instead of the microcode instructions SYS 10h/11h/14h/15h
+  (the pixel loops, 15h the shadow) and 12h/13h (FixedMul, FixedDiv): needed on a core whose
   microcode predates them, where they trap. Decided once, in `main`.
 - `-mb N`: zone size in MB (default 4; the VM has 7.5 MB in all).
 - `-kfirst N`, `-krep N`: the key release times in tics (default 20 and
@@ -198,13 +198,15 @@ VM log's `.err` file.
   its clip arrays with MOVE, the loops keep their invariants in locals:
   **15.33 fps** on the 20K (11,474 realtics), trace and frame sums
   identical to the host.
+- **2026-11-28: the shadow (fuzz) column as SYS 15h**: proven in GHDL, the
+  VM and on the card (identical), but no faster on demo1 (15.35 fps): the
+  loop waits on its memory accesses, not on instructions.
 - **Next:**
   - play it at the OneChipBook through kterm with `-gpu` (the user's
     hands): the key release times, the mouse's sensitivity and sense;
   - more speed. What remains: the wall loop's own ~200 instructions a
-    column (146 K a frame), the plane loop (~40 K), the sprites (~85 K,
-    the fuzz pixels ~16 K of it -- a microcode drawer would take most of
-    that), the status bar's face (V_DrawPatch 15 K), the BSP walk, the
+    column (146 K a frame), the plane loop (~40 K), the sprites (~65 K),
+    the status bar's face (V_DrawPatch 15 K), the BSP walk, the
     sight checks (P_DivlineSide 13 K) and the rest of the game logic;
   - true key presses and releases: the host's PS/2 receiver turns scan
     codes into characters in hardware (ps2_keyboard.vhdl), so the releases

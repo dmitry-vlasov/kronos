@@ -393,6 +393,29 @@ void R_DrawFuzzColumn (void)
     // Does not work with blocky mode.
     dest = ylookup[dc_yl] + columnofs[dc_x];
 
+#ifdef kronos
+    // Kronos (2026-11-28), without -cdraw: the loop below as SYS 15h -- dest,
+    // n = count + 1, colormap 6, fuzzoffset (its word address), fuzzpos,
+    // FUZZTABLE, SCREENWIDTH on the E-stack; it pushes the new fuzzpos.
+    // count = local 5, dest = local 6 (check build/r_draw.a after a change).
+    if (!k_cdraw)
+    {
+	asm (" llw 6");
+	asm (" llw 5");
+	asm (" lsa 1");
+	asm (" lw colormaps");
+	asm (" li 1536");
+	asm (" add");
+	asm (" lw fuzzoffset");
+	asm (" lw fuzzpos");
+	asm (" li 50");
+	asm (" li 320");
+	asm (" sys 21");
+	asm (" sw fuzzpos");
+	return;
+    }
+#endif
+
     // Looks familiar.
     fracstep = dc_iscale; 
     frac = dc_texturemid + (dc_yl-centery)*fracstep; 

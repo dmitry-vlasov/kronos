@@ -2156,6 +2156,38 @@ void VM::Run(bool init_bDebug)
                         }
                         break;
                     }
+                    case 0x15: // DOOM's fuzz column (2026-11-28; the microcode's SYS 15h,
+                    {          // sim/dcol): pops stride, size, pos, table, colormap, n, dest
+                               // (pushed in that order: stride on top); n pixels (0: none),
+                               //   byte[dest] = byte[(colormap & ~3) + byte[dest + mem[table + pos]]]
+                               //   pos += 1, 0 at size; dest += stride
+                               // then pushes pos.
+                        unsigned stride = Pop(), size = Pop(), pos = Pop(), table = Pop();
+                        unsigned cmap = Pop(), n = Pop(), dest = Pop();
+                        cmap &= ~3u;
+                        byte* m = (byte*)&mem[0];
+                        unsigned nw = (unsigned)mem.GetSize(), lim = nw * 4;
+                        bool bad = false;
+                        for (; n != 0; n--)
+                        {
+                            if (table + pos >= nw) { Ipt = 3; bad = true; break; }
+                            unsigned t = dest + (unsigned)mem[table + pos];
+                            if (t >= lim || cmap + 255 >= lim || dest >= lim) { Ipt = 3; bad = true; break; }
+                            if (memtrace::ring != nullptr)    // the microcode's accesses
+                            {
+                                memtrace::put(table + pos, memtrace::RD);
+                                memtrace::put(t >> 2, memtrace::RD);
+                                memtrace::put((cmap + m[t]) >> 2, memtrace::RD);
+                                memtrace::put(dest >> 2, memtrace::RD);
+                                memtrace::put(dest >> 2, memtrace::WR);
+                            }
+                            m[dest] = m[cmap + m[t]];
+                            if (++pos == size) pos = 0;
+                            dest += stride;
+                        }
+                        if (!bad) Push((int)pos);
+                        break;
+                    }
                     case 0x12: // DOOM's FixedMul (2026-11-27; the microcode's SYS 12h,
                     {          // sim/dcol/run_fixed.sh): pops b, a; pushes the low 32 bits
                                // of floor(a * b / 2^16), as m_fixed.c's C.
