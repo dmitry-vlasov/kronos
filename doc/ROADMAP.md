@@ -1942,7 +1942,7 @@ README, build_kronos.sh), `excelsior/src/sys/{os,net}/`, `doc/sys1..sys4.doc`,
 reference) runs on the Kronos with the GPU card at a playable frame rate —
 the user's bar is "not 1-3 FPS", i.e. 15+ fps at 320x200.
 
-**Where we are (2026-11-28).** DOOM RUNS ON THE 20K AND SHOWS ON THE PANEL in its own colours, ~15.3 fps at full detail and PLAYABLE (46 MHz clock; the pixel loops, FixedMul and FixedDiv in microcode; word memset/memcpy; a diffed status bar; lean wall, plane and sprite loops; the OS clock, keyboard and mouse; status log); next: playing it at the OneChipBook through kterm, more speed, sound. Before that: every prerequisite built. The
+**Where we are (2026-11-28).** DOOM RUNS ON THE 20K AND SHOWS ON THE PANEL in its own colours, ~15.7 fps at full detail and PLAYABLE (46 MHz clock; the pixel loops, FixedMul and FixedDiv in microcode; word memset/memcpy; a diffed status bar; lean wall, plane and sprite loops; the OS clock, keyboard and mouse; status log); next: playing it at the OneChipBook through kterm, more speed, sound. Before that: every prerequisite built. The
 ANSI C toolchain self-hosts on the board and compiles Metamath; pcc is within
 1.15x of the native Modula compiler; the host has 31.75 MB (DOOM needs ~8);
 the July GPU design maps I_FinishUpdate to one WMV blit + FLIP and
@@ -2250,6 +2250,22 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   twice (the card ran on); the push and the run then went over the bus --
   the host console into kterm into the card's tty1 (pushcod's steps
   without its ^C reset).
+- 2026-11-28 — **THE WALL COLUMN'S SETUP IN MICROCODE: SYS 16h, demo1 at 15.74
+  fps** (11175 realtics, from 11412), all 143 trace samples and 100 frame
+  sums identical to the host. R_RenderSegLoop's texture column, light and
+  reciprocal (66 instructions and a division for each of ~540 textured
+  columns a frame) are one instruction: it pops rw_distance, the angle sum,
+  finetangent, rw_scale, walllights and rw_offset, calls fmul and div, and
+  pushes texturecolumn, the colormap and iscale -- the C's arithmetic exactly
+  (the logical >> 19, the arithmetic >> 16 and >> 12, the unsigned clamp at
+  47, the signed compare of the reciprocal's correction; 41h on 0 as QUOT).
+  sim/dcol/run_wcol.sh: 124 cases (DOOM's ranges, the clamp's edges,
+  negatives, anything), 372 results, ALL PASS; the previous ROM 0 of 372;
+  the column/span/fuzz and FixedMul/FixedDiv benches still pass; boot sim
+  output = the fz run's. VM identical with and without `-cdraw`; a frame
+  495 K -> 468 K instructions (the wall loop 146 K -> 119 K). Bitstream
+  `kronos20k_wc.fs`, in the 20K's SRAM only (the card's r_segs needs it: on
+  the flashed fz image DOOM wants `-cdraw`).
 
 ---
 

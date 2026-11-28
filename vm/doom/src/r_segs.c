@@ -225,8 +225,9 @@ R_RenderMaskedSegRange
 // would have set the tag to PU_CACHE again and returned the same block.  A
 // composite texture's column is inline too once the composite exists (it
 // is made, by R_GetColumn, on the first use).  On the Kronos (without
-// -cdraw, with R_DrawColumn as colfunc) FixedMul is SYS 12h in place and the
-// column goes straight to SYS 14h, without R_DrawColumn's call and checks
+// -cdraw, with R_DrawColumn as colfunc) the texture column, the light and the
+// reciprocal are SYS 16h, and the column goes straight to SYS 14h, without
+// R_DrawColumn's call and checks
 // (the clip arrays keep yl..yh inside the view).  The results are those of
 // the original loop, column for column.
 void R_RenderSegLoop (void)
@@ -343,35 +344,48 @@ void R_RenderSegLoop (void)
 	// texturecolumn and lighting are independent of wall tiers
 	if (segtextured)
 	{
-	    // calculate texture offset
-	    angle = (rw_centerangle + xtoviewangle[rw_x])>>ANGLETOFINESHIFT;
 #ifdef kronos
 	    if (fast)
 	    {
+		// SYS 16h (2026-11-28): the C below in one instruction --
+		// pops rw_distance, the angle sum, finetangent, rw_scale,
+		// walllights, rw_offset; pushes texturecolumn, the colormap
+		// and iscale (dc_x is R_DrawColumn's: the column goes to SYS
+		// 14h with rw_x below).
 		asm (" lw rw_offset");
-		asm (" llw 5");
+		asm (" lw walllights");
+		asm (" lw rw_scale");
 		asm (" lw finetangent");
+		asm (" lw rw_x");		// rw_centerangle + xtoviewangle[rw_x]
+		asm (" lw xtoviewangle");
 		asm (" lxw");
+		asm (" lw rw_centerangle");
+		asm (" add");
 		asm (" lw rw_distance");
-		asm (" sys 18");		// FixedMul (finetangent[angle], rw_distance)
-		asm (" sub");
-		asm (" slw 10");
+		asm (" sys 22");
+		asm (" sw dc_iscale");
+		asm (" sw dc_colormap");
+		asm (" slw 10");		// texturecolumn
 	    }
 	    else
 #endif
-	    texturecolumn = rw_offset-FixedMul(finetangent[angle],rw_distance);
-	    texturecolumn >>= FRACBITS;
-	    // calculate lighting
-	    index = rw_scale>>LIGHTSCALESHIFT;
+	    {
+		// calculate texture offset
+		angle = (rw_centerangle + xtoviewangle[rw_x])>>ANGLETOFINESHIFT;
+		texturecolumn = rw_offset-FixedMul(finetangent[angle],rw_distance);
+		texturecolumn >>= FRACBITS;
+		// calculate lighting
+		index = rw_scale>>LIGHTSCALESHIFT;
 
-	    if (index >=  MAXLIGHTSCALE )
-		index = MAXLIGHTSCALE-1;
+		if (index >=  MAXLIGHTSCALE )
+		    index = MAXLIGHTSCALE-1;
 
-	    dc_colormap = walllights[index];
-	    dc_x = rw_x;
-	    q = MAXINT / rw_scale;		// FixedRecip32 (rw_scale)
-	    r = MAXINT - q * rw_scale;
-	    dc_iscale = (unsigned)(q + q) + (r >= rw_scale - r - 1);
+		dc_colormap = walllights[index];
+		dc_x = rw_x;
+		q = MAXINT / rw_scale;		// FixedRecip32 (rw_scale)
+		r = MAXINT - q * rw_scale;
+		dc_iscale = (unsigned)(q + q) + (r >= rw_scale - r - 1);
+	    }
 	}
 
 	// draw the wall tiers

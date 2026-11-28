@@ -8,3 +8,8 @@ fixed_expect.txt
 fixed_out.txt
 Microcode_f.vhdl
 work_f/
+wcol_mem.vhdl
+wcol_expect.txt
+wcol_out.txt
+Microcode_w.vhdl
+work_w/

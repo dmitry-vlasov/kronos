@@ -1373,6 +1373,8 @@ SYS:    [ alu=alu_y y_imm8 z=1 ]
         [ goto=fdiv ]
         [ x=1 alu=alu_sub y_const=20 flag=flag_z ]
         [ goto=dcols ]
+        [ x=1 alu=alu_sub y_const=22 flag=flag_z ]
+        [ goto=wcol ]
         [ x=1 alu=alu_sub y_const=16 flag=flag_z ]
         [ goto=dcol ]
         [ x=1 alu=alu_sub y_const=17 flag=flag_z ]
@@ -1445,6 +1447,76 @@ dcl:    [ x=3 alu=alu_ror_xy y_const=16 z=8 ]          // frac >> 16 ...
         [ x=2 alu=alu_sub y_const=1 z=2 flag=flag_not_z ]
         [ x=1 alu=alu_add y=7 z=1 goto=dcl ]           // dest += stride; again if n # 0
         [ return ]
+
+// SYS 16h wall column (2026-11-28): R_RenderSegLoop's texture column and light, as
+// r_segs.c's C. Pops rw_distance, sum (= rw_centerangle + xtoviewangle[rw_x]), finetangent
+// (its word address), rw_scale, walllights (its word address), rw_offset (pushed in the
+// reverse order: rw_distance on top) and pushes
+//   texturecolumn = (rw_offset - FixedMul(finetangent[sum >> 19], rw_distance)) >> 16
+//   colormap      = walllights[rw_scale >> 12, as unsigned at most 47]
+//   iscale        = 2q + (r >= rw_scale - r - 1), q and r = MAXINT / and % rw_scale
+// (iscale on top). >> 19 logical (angle_t), >> 16 and >> 12 arithmetic; the compare is
+// signed (both sign bits flipped, then the borrow); FixedMul is fmul, called; the
+// division is div, truncating, 41h on 0 (as QUOT). fmul takes r1-r8, div r1-r5 and two
+// E-stack slots, so what is needed after a call waits on the E-stack.
+wcol:   [ x=rg_stk z=1 ]                               // rw_distance
+        [ x=rg_stk z=2 ]                               // sum
+        [ x=rg_stk z=3 ]                               // finetangent
+        [ x=2 alu=alu_ror_xy y_const=19 z=2 ]          // sum ror 19 ...
+        [ x_const=1 z=4 ]
+        [ x=4 alu=alu_ror_xy y_const=19 z=4 ]          // 2000h
+        [ x=4 alu=alu_sub y_const=1 z=4 ]              // 1FFFh
+        [ x=2 alu=alu_and y=4 z=2 ]                    // ... & 1FFFh: sum >> 19
+        [ x=3 alu=alu_add y=2 z=3 ]
+        [ mem_read=0 x=3 z=rg_stk ]                    // a = finetangent[angle]
+        [ x=1 z=rg_stk ]                               // b = rw_distance
+        [ call=fmul ]                                  // FixedMul (a, b) on top
+        [ x=rg_stk z=6 ]                               // fm
+        [ x=rg_stk z=3 ]                               // rw_scale (div's Y)
+        [ x=rg_stk z=7 ]                               // walllights
+        [ x=rg_stk z=8 ]                               // rw_offset
+        [ x_const=1 z=4 ]
+        [ x=4 alu=alu_ror_xy y_const=16 z=4 ]          // 10000h
+        [ x=4 alu=alu_sub y_const=1 z=4 ]              // FFFFh
+        [ x=8 alu=alu_sub y=6 z=8 flag=flag_p ]        // d = rw_offset - fm; d >= 0 ?
+        [ goto=wco1 ]
+        [ x=8 alu=alu_not_x z=8 ]                      // d < 0: ~(~d >>> 16) = d >> 16
+        [ x=8 alu=alu_ror_xy y_const=16 z=8 ]
+        [ x=8 alu=alu_and y=4 z=8 ]
+        [ x=8 alu=alu_not_x z=rg_stk ]                 // texturecolumn: pushed
+        [ goto=wco2 ]
+wco1:   [ x=8 alu=alu_ror_xy y_const=16 z=8 ]          // d >= 0: d >>> 16
+        [ x=8 alu=alu_and y=4 z=rg_stk ]               // texturecolumn: pushed
+wco2:   [ x=3 flag=flag_p ]                            // rw_scale >= 0 ?
+        [ goto=wco3 ]
+        [ x_const=47 z=5 ]                             // < 0: the index is negative, so
+        [ goto=wco4 ]                                  //   above 47 as unsigned: 47
+wco3:   [ x_const=3 z=5 ]
+        [ x=5 alu=alu_ror_xy y_const=16 z=5 ]          // 30000h = 48 << 12
+        [ x=3 alu=alu_sub y=5 flag=flag_c ]            // rw_scale < 30000h ?
+        [ goto=wco5 ]
+        [ x_const=47 z=5 ]                             // no: 47
+        [ goto=wco4 ]
+wco5:   [ x=3 alu=alu_ror_xy y_const=12 z=5 ]
+        [ x=5 alu=alu_and y_const=63 z=5 ]             // rw_scale >> 12 (< 48)
+wco4:   [ x=7 alu=alu_add y=5 z=5 ]
+        [ mem_read=0 x=5 z=rg_stk ]                    // colormap = walllights[index]: pushed
+        [ x_const=1 alu=alu_ror_xy y_const=1 z=2 ]     // 80000000h (one constant field: both 1)
+        [ x=2 alu=alu_sub y_const=1 z=2 ]              // MAXINT
+        [ call=div ]                                   // r5 = q, r2 = r, r3 = rw_scale
+        [ x=1 flag=flag_not_z ]
+        [ goto=wcoz ]                                  // rw_scale = 0
+        [ x=3 alu=alu_sub y=2 z=4 ]                    // rw_scale - r ...
+        [ x=4 alu=alu_sub y_const=1 z=4 ]              // ... - 1
+        [ x_const=1 alu=alu_ror_xy y_const=1 z=6 ]     // 80000000h
+        [ x=2 alu=alu_xor y=6 z=2 ]                    // r, sign flipped
+        [ x=4 alu=alu_xor y=6 z=4 ]                    // rw_scale - r - 1, sign flipped
+        [ x=5 alu=alu_add y=5 z=5 ]                    // 2q
+        [ x=2 alu=alu_sub y=4 flag=flag_c ]            // r < rw_scale - r - 1 (signed) ?
+        [ goto=wco6 ]
+        [ x=5 alu=alu_add y_const=1 z=5 ]              // no: + 1
+wco6:   [ x=5 z=rg_stk return ]                        // iscale: pushed
+wcoz:   [ x=5 z=rg_stk goto=trap ]                     // as QUOT: div left 41h in r1
 
 // SYS 15h fuzz column (2026-11-28): DOOM's shadow (R_DrawFuzzColumn). Pops stride, size,
 // pos, table, colormap, n, dest (pushed in that order: stride on top); n pixels (n = 0:

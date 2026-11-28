@@ -38,7 +38,8 @@ Options added by the port:
   frames; compare with `build-host/fsum.txt` (made by `build-host/doom` with
   the same option). Use it instead of `-dump` on the card and in the VM.
 - `-cdraw`: the C code instead of the microcode instructions SYS 10h/11h/14h/15h
-  (the pixel loops, 15h the shadow) and 12h/13h (FixedMul, FixedDiv): needed on a core whose
+  (the pixel loops, 15h the shadow), 12h/13h (FixedMul, FixedDiv) and 16h (the
+  wall column's texture column, light and reciprocal): needed on a core whose
   microcode predates them, where they trap. Decided once, in `main`.
 - `-mb N`: zone size in MB (default 4; the VM has 7.5 MB in all).
 - `-kfirst N`, `-krep N`: the key release times in tics (default 20 and
@@ -201,11 +202,15 @@ VM log's `.err` file.
 - **2026-11-28: the shadow (fuzz) column as SYS 15h**: proven in GHDL, the
   VM and on the card (identical), but no faster on demo1 (15.35 fps): the
   loop waits on its memory accesses, not on instructions.
+- **2026-11-28: the wall column's setup as SYS 16h** (texture column, light,
+  reciprocal; 66 instructions and a division a textured column):
+  **15.74 fps** on the 20K (11,175 realtics), trace and frame sums identical
+  to the host.
 - **Next:**
   - play it at the OneChipBook through kterm with `-gpu` (the user's
     hands): the key release times, the mouse's sensitivity and sense;
-  - more speed. What remains: the wall loop's own ~200 instructions a
-    column (146 K a frame), the plane loop (~40 K), the sprites (~65 K),
+  - more speed. What remains: the wall loop's own ~165 instructions a
+    column (119 K a frame), the plane loop (~40 K), the sprites (~65 K),
     the status bar's face (V_DrawPatch 15 K), the BSP walk, the
     sight checks (P_DivlineSide 13 K) and the rest of the game logic;
   - true key presses and releases: the host's PS/2 receiver turns scan

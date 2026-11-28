@@ -2156,6 +2156,37 @@ void VM::Run(bool init_bDebug)
                         }
                         break;
                     }
+                    case 0x16: // DOOM's wall column (2026-11-28; the microcode's SYS 16h,
+                    {          // sim/dcol/run_wcol.sh): pops rw_distance, sum (rw_centerangle
+                               // + xtoviewangle[rw_x]), finetangent (word address), rw_scale,
+                               // walllights (word address), rw_offset; pushes texturecolumn,
+                               // colormap, iscale -- r_segs.c's C: FixedMul as 12h, the
+                               // reciprocal from MAXINT / and % rw_scale (41h on 0).
+                        int dist = Pop(); unsigned sum = (unsigned)Pop(); unsigned ft = (unsigned)Pop();
+                        int scale = Pop(); unsigned wl = (unsigned)Pop(); int off = Pop();
+                        unsigned nw = (unsigned)mem.GetSize();
+                        unsigned ang = sum >> 19;
+                        if (ft + ang >= nw) { Ipt = 3; break; }
+                        long long p = (long long)(int)mem[ft + ang] * (long long)dist;
+                        int fm = (int)(unsigned)(unsigned long long)(p >> 16);
+                        int tc = (int)((unsigned)off - (unsigned)fm) >> 16;
+                        unsigned index = (unsigned)(scale >> 12);
+                        if (index >= 48) index = 47;
+                        if (wl + index >= nw) { Ipt = 3; break; }
+                        int cmap = mem[wl + index];
+                        if (scale == 0) { Ipt = 0x41; break; }
+                        int q = INT_MAX / scale;
+                        int r = (int)(0x7FFFFFFFu - (unsigned)q * (unsigned)scale);
+                        int b = (int)((unsigned)scale - (unsigned)r - 1u);
+                        unsigned isc = (unsigned)q * 2u + (r >= b ? 1u : 0u);
+                        if (memtrace::ring != nullptr)
+                        {
+                            memtrace::put(ft + ang, memtrace::RD);
+                            memtrace::put(wl + index, memtrace::RD);
+                        }
+                        Push(tc); Push(cmap); Push((int)isc);
+                        break;
+                    }
                     case 0x15: // DOOM's fuzz column (2026-11-28; the microcode's SYS 15h,
                     {          // sim/dcol): pops stride, size, pos, table, colormap, n, dest
                                // (pushed in that order: stride on top); n pixels (0: none),
