@@ -57,6 +57,11 @@ use ieee.std_logic_unsigned.all;
 -- ===========================================================================
 
 entity tb_datacache_split is
+    -- WAYS = 2 (the DWAYS=2 cache, 2026-11-28): the nine checks that need a
+    -- collision to EVICT are skipped -- with two ways the colliding line goes
+    -- beside the other one; sim/tb_datacache_rand.vhdl covers that geometry's
+    -- evictions and write-backs
+    generic (WAYS : integer := 1);
 end tb_datacache_split;
 
 architecture test of tb_datacache_split is
@@ -300,6 +305,15 @@ begin
             end if;
         end procedure;
 
+        -- a check that needs a direct-mapped eviction
+        procedure check_ev (
+            constant ok  : in boolean;
+            constant msg : in string) is
+        begin
+            if WAYS = 1 then check(ok, msg);
+            else report "SKIP (" & integer'image(WAYS) & " ways, no eviction): " & msg; end if;
+        end procedure;
+
         variable v      : std_logic_vector(31 downto 0);
         variable w0     : integer;
     begin
@@ -336,10 +350,10 @@ begin
               "TLB off: a store hit is ABSORBED (memory still holds the old value)");
         w0 := bus_writes;
         store0(DST2, x"12345671");
-        check(bus_writes > w0, "TLB off: the dirty victim is written back");
-        check(idx(last_wr_adr) = idx(SRC2), "TLB off: write-back went to SRC2's address");
-        check(last_wr_dat = x"5555AAA1", "TLB off: write-back carried SRC2's data");
-        check(mem(idx(SRC2)) = x"5555AAA1", "TLB off: SRC2 in memory holds what was stored");
+        check_ev(bus_writes > w0, "TLB off: the dirty victim is written back");
+        check_ev(idx(last_wr_adr) = idx(SRC2), "TLB off: write-back went to SRC2's address");
+        check_ev(last_wr_dat = x"5555AAA1", "TLB off: write-back carried SRC2's data");
+        check_ev(mem(idx(SRC2)) = x"5555AAA1", "TLB off: SRC2 in memory holds what was stored");
         load0(DST2, v);
         check(v = x"12345671", "TLB off: the store absorbed after a FLUSH is readable");
         -- ===============================================================
@@ -374,7 +388,7 @@ begin
         report "OBSERVED after the snooped store over a dirty victim: mem(CODE3A)="
              & hexs(mem(idx(CODE3A))) & " mem(CODE3)=" & hexs(mem(idx(CODE3)))
              & " bus writes +" & integer'image(bus_writes - w0);
-        check(mem(idx(CODE3A)) = x"A11A5A5A", "snoop/dirty: the dirty victim CODE3A was written back");
+        check_ev(mem(idx(CODE3A)) = x"A11A5A5A", "snoop/dirty: the dirty victim CODE3A was written back");
         check(mem(idx(CODE3)) = x"C0DE0003", "snoop/dirty: THE SNOOPED STORE REACHED MEMORY (not lost)");
         tick; tick; tick;
         a1_bus  <= CODE3;
@@ -438,12 +452,12 @@ begin
         report "OBSERVED after colliding store to DST: last_wr adr=" & hexs(last_wr_adr)
              & " dat=" & hexs(last_wr_dat)
              & " mem(SRC)=" & hexs(mem(idx(SRC))) & " mem(DST)=" & hexs(mem(idx(DST)));
-        check(bus_writes > w0, "dirty victim is written back");
-        check(idx(last_wr_adr) = idx(SRC),
+        check_ev(bus_writes > w0, "dirty victim is written back");
+        check_ev(idx(last_wr_adr) = idx(SRC),
               "write-back went to SRC's address");
-        check(last_wr_dat = x"5555AAAA",
+        check_ev(last_wr_dat = x"5555AAAA",
               "WRITE-BACK CARRIED SRC's DATA, not the colliding store's");
-        check(mem(idx(SRC)) = x"5555AAAA",
+        check_ev(mem(idx(SRC)) = x"5555AAAA",
               "SRC in memory holds what was stored to SRC");
 
         -- 6. And the value is still readable afterwards.

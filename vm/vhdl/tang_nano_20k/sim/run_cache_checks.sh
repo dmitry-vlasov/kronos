@@ -4,6 +4,10 @@
 # Then the negative controls -- a cache WITHOUT the FLUSH/snoop fix and the
 # write-through variant -- each of which must fail exactly the checks it is
 # expected to fail. A check that has never fired has not been tested.
+# Since 2026-11-28 also the 2-WAY DATA SIDE (DWAYS=2): the directed test with
+# its nine eviction checks skipped, the random test (sim/tb_datacache_rand.vhdl)
+# on both geometries, and five mutations of the 2-way logic that the random
+# test must catch.
 #   sim/run_cache_checks.sh
 set -e
 cd "$(dirname "$0")"
@@ -14,12 +18,26 @@ STD="--std=93 -fsynopsys -fexplicit -frelaxed"
 gen() {   # <env...> -> DataCacheFM_split_ut.vhdl
     env "$@" python3 ../src/mk_datacache_split.py 31 DataCacheFM_split_ut.vhdl >/dev/null
 }
-run() {   # <label> <expected failing checks>
-    local label=$1 expect=$2
-    ghdl -a $STD --workdir=$W $OCB/sim/BlockRam_sim.vhdl $CPU/uCmdBits.vhdl $CPU/KronosTypes.vhdl \
-         DataCacheFM_split_ut.vhdl tb_datacache_split.vhdl
-    ghdl -e $STD --workdir=$W tb_datacache_split
-    local out; out=$(ghdl -r $STD --workdir=$W tb_datacache_split 2>&1 | grep -aE 'PASS|FAIL|errors' || true)
+# The RAM model: BRAM=gowin uses sim/BlockRam_gowin_sim.vhdl -- the behaviour
+# src/BlockRam.vhdl synthesizes to, whose SAME-PORT read during a write HOLDS
+# the old output (Gowin WRITE_MODE 2'b00) -- instead of the Cyclone-faithful
+# BlockRam_sim (new data). (src/BlockRam.vhdl itself cannot be simulated: its
+# two port processes are two drivers of one signal array.) The way
+# prediction's override is needed only on the former.
+run() {   # <label> <expected failing checks> [tb] [generics...]
+    local label=$1 expect=$2 tb=${3:-tb_datacache_split}; shift 2; [ $# -gt 0 ] && shift
+    local ram=$OCB/sim/BlockRam_sim.vhdl; [ "${BRAM:-}" = gowin ] && ram=BlockRam_gowin_sim.vhdl
+    ghdl -a $STD --workdir=$W $ram $CPU/uCmdBits.vhdl $CPU/KronosTypes.vhdl \
+         DataCacheFM_split_ut.vhdl $tb.vhdl
+    ghdl -e $STD --workdir=$W $tb
+    # a run that stops on an assertion, or never reaches its summary, FAILED --
+    # it must not read as "no failing checks"
+    local raw; raw=$(timeout 300 ghdl -r $STD --workdir=$W $tb --stop-time=20ms "$@" 2>&1 || true)
+    local out; out=$(echo "$raw" | grep -aE 'PASS|FAIL|errors|RANDOM|BOTH|assertion failure' | grep -av 'tb_datacache_split FAILED' || true)
+    if ! echo "$raw" | grep -qa 'RANDOM: \|=== errors' ; then out="$out
+FAIL: (the run never reached its summary)"; fi
+    out=$(echo "$out" | sed 's/(assertion failure)/FAIL: (assertion)/')
+    [ "$expect" = some ] && { if echo "$out" | grep -q 'FAIL\|BOTH'; then echo "ok    $label (caught)"; echo "$out" | grep -a 'FAIL: \|BOTH' | head -2 | sed 's/^/        /'; return 0; else echo "WRONG $label: NOT caught"; echo "$out" | sed 's/^/        /'; return 1; fi; }
     local nfail; nfail=$(echo "$out" | grep -c 'FAIL: ' || true)
     if [ "$nfail" = "$expect" ]; then echo "ok    $label ($nfail failing checks, as expected)"
     else echo "WRONG $label: $nfail failing checks, expected $expect"; echo "$out" | sed 's/^/        /'; return 1; fi
@@ -31,5 +49,27 @@ gen WRITETHROUGH=1       ; run "write-through (CACHE=wt): its four absorb checks
 gen                      ; sed -i "s/                elsif a0_write1 = '1' and snoop_pend = '1' then/                elsif false then/" DataCacheFM_split_ut.vhdl
                            sed -i "s/absorb0 <= '0' when snoop_hit = '1' or snoop_pend = '1' else/absorb0 <= '0' when snoop_hit = '1' else/" DataCacheFM_split_ut.vhdl
                            run "NEG: without the FLUSH\/snoop fix: the snooped store is lost" 2 || st=1
+gen                      ; run "random ops, direct-mapped data side"                 0 tb_datacache_rand || st=1
+gen DWAYS=2              ; run "2-WAY data side: the directed test (9 eviction checks skipped)" 0 tb_datacache_split -gWAYS=2 || st=1
+gen DWAYS=2              ; run "2-WAY data side: random ops"                          0 tb_datacache_rand || st=1
+mut() {   # <label> <sed expression>: a mutated 2-way cache the random test must catch
+    gen DWAYS=2; grep -q "$(echo "$2" | sed 's|^s/\(.*\)/.*/$|\1|;s/\\//g')" DataCacheFM_split_ut.vhdl || { echo "WRONG $1: pattern not in the cache"; return 1; }
+    sed -i "$2" DataCacheFM_split_ut.vhdl; run "$1" some tb_datacache_rand
+}
+mut "NEG 2-way: writes steered to the wrong way"  "s/we0dat_w(0) <= we0dat and not way0;/we0dat_w(0) <= we0dat and way0;/" || st=1
+mut "NEG 2-way: the dirty test and flush address from way 0 only" "s/do0_keys <= do0_keys_w1 when sel0 = '1' else do0_keys_w0;/do0_keys <= do0_keys_w0;/" || st=1
+# (NOT a control: way0 <= sel0 without the latch passes -- the CACHE-edge tag
+# write leaves the same way selected; see mk_datacache_split.py)
+mut "NEG 2-way: the refill looks in way 0 only"   "s/dsnoop_hit  <= ds_hit_w(0) or ds_hit_w(1);/dsnoop_hit  <= ds_hit_w(0);/" || st=1
+mut "NEG 2-way: hit data always from way 0"      "s/do0_data <= do0_data_w1 when sel0 = '1' else do0_data_w0;/do0_data <= do0_data_w0;/" || st=1
+mut "NEG 2-way: a hit in way 1 not seen"         "s/hit0_w(1) <= cache_en0 and/hit0_w(1) <= '0' and cache_en0 and/" || st=1
+mut "NEG way prediction: the mispredicted cycle writes the tag" "s/we0key <= (not d0_ready_i and not mispred0) when/we0key <= (not d0_ready_i) when/" || st=1
+mut "NEG way prediction: no correction (a mispredicted load goes to memory)" "s/mispred0 <= '1' when rd0_state = CACHE/mispred0 <= '0' when rd0_state = CACHE/" || st=1
+# (ovr ignored passes on the Cyclone-faithful RAM -- its same-port read shows
+# the new MRU bit -- so it is a control only on the Gowin wrapper, below)
+# ---- the same on the Gowin-faithful RAM (same-port read during a write: held) ----
+BRAM=gowin gen           ; BRAM=gowin run "Gowin RAM: random ops, direct-mapped data side" 0 tb_datacache_rand || st=1
+BRAM=gowin gen DWAYS=2   ; BRAM=gowin run "Gowin RAM: 2-WAY data side, random ops"        0 tb_datacache_rand || st=1
+BRAM=gowin mut "NEG Gowin RAM, way prediction: ovr ignored (the held MRU output mispredicts again)" "s/dsel <= ovr_way when ovr = '1' else mru_do(0);/dsel <= mru_do(0);/" || st=1
 rm -f DataCacheFM_split_ut.vhdl
 exit $st

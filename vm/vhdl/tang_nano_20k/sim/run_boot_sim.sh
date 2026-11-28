@@ -24,8 +24,10 @@ STOP=${1:---stop-time=400ms}
 BLK=${BLK:-2}
 [ -f $S/xd0.dec ] || (cd $S && python3 gen_xd0_dec.py)
 [ -L xd0.dec ] || ln -s $S/xd0.dec xd0.dec
+# the data side's ways, as build.sh builds them (DWAYS=1: direct-mapped)
+export DWAYS=${DWAYS:-2}
 # write-then-rename: parallel runs regenerate the same file
-CF=DataCacheFM_split_sim_$BLK${ICACHE_OFF:+_icoff}.vhdl
+CF=DataCacheFM_split_sim_$BLK${ICACHE_OFF:+_icoff}${DWAYS:+_w$DWAYS}.vhdl
 python3 ../src/mk_datacache_split.py $BLK $CF.$$ >/dev/null
 mv $CF.$$ $CF
 READER=$S/sd_reader_turbo.vhdl; [ "${TURBO:-1}" = 0 ] && READER=$SRC/sd_reader.vhdl
@@ -40,10 +42,13 @@ if [ -n "${PART:-}" ]; then
 fi
 
 G=${GHDL:-ghdl}; OPT=; [ "$G" = ghdl-llvm ] && OPT=-O2
-WB=work_boot_$BLK${PART:+p}${HOST:+h}${ICACHE_OFF:+_icoff}${CLK:+_c$CLK}${GHDL:+_${GHDL#ghdl-}}; rm -rf $WB && mkdir $WB
+WB=work_boot_$BLK${PART:+p}${HOST:+h}${ICACHE_OFF:+_icoff}${CLK:+_c$CLK}${DWAYS:+_w$DWAYS}${GOWINRAM:+_gr}${GHDL:+_${GHDL#ghdl-}}; rm -rf $WB && mkdir $WB
 W="--workdir=$WB"; STD="--std=93 -fsynopsys -fexplicit -frelaxed $OPT"
 STD0="--std=93 -fsynopsys -frelaxed $OPT"
-$G -a $STD  $W $S/BlockRam_sim.vhdl $SRC/DistrRam.vhdl
+# GOWINRAM=1: the cache's block RAMs as Gowin BSRAM behaves (sim/BlockRam_gowin_sim.vhdl:
+# a same-port read during a write HOLDS the output) instead of the Cyclone-faithful model
+RAMSIM=$S/BlockRam_sim.vhdl; [ -n "${GOWINRAM:-}" ] && RAMSIM=BlockRam_gowin_sim.vhdl
+$G -a $STD  $W $RAMSIM $SRC/DistrRam.vhdl
 $G -a $STD0 $W $CPU/uCmdBits.vhdl $CPU/KronosTypes.vhdl $SRC/Microcode.vhdl
 $G -a $STD  $W $CPU/ALU.vhdl $S/Decode_sim.vhdl $S/InstructionCache_sim.vhdl \
                  $CF $S/DataStorage_ocb_sim.vhdl $S/Kronos_sim.vhdl

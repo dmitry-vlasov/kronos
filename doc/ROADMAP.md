@@ -2330,6 +2330,37 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   busy 478 K -> 417 K a frame (14.6 %), 5.95 -> 5.22 cycles a transaction
   (the model said 5.14); dhrystone unchanged (34.7 K). SRAM image
   `kronos20k_ap.fs`, not flashed. Next: the data cache's second way.
+- 2026-11-28 — **THE DATA CACHE HAS TWO WAYS: demo1 16.56 fps** (10621
+  realtics, was 16.17), trace and frames identical; per frame 47.2 K SDRAM
+  reads + 19.8 K writes (was 55.6 + 24.2), the SDRAM 12.6 % of the frame (was
+  14.6), dhrystone unchanged. `src/mk_datacache_split.py` DWAYS=2 (now the
+  default of build.sh and the boot sim; DWAYS=1 = the old direct-mapped data
+  side, its output byte-identical to before): a second 2048-word data way,
+  one tag and one data RAM per way, an invalid way first else one global
+  round-robin bit (the OneChipBook's choices); the state machine is the
+  direct-mapped one -- in CACHE the "selected way" is the hit way or the
+  victim, latched for FLUSH and READ; the instruction refill's look into the
+  data cache checks both ways. **WAY PREDICTION was needed for timing**: the
+  first 2-way build failed at 39.2 MHz, because the CPU uses a loaded word in
+  the same cycle (a jump target into the PC and fetch adders) and the way
+  select put the tag compare in front of it (+8 ns). Now an MRU bit a set
+  (its own block RAM) picks the read data's way; "ready" = a hit in the
+  predicted way; a load that hit the other way gets one more CACHE cycle with
+  the way that hit taken from a register (ovr) and its tag write suppressed.
+  46.81 MHz (1 % margin), BSRAM 41/46. Tests: the directed test with its 9
+  eviction checks gated on WAYS; NEW sim/tb_datacache_rand.vhdl (random
+  loads/stores/I-O on port 0 while port 1 fetches, 6 tags x 4 sets, random
+  memory latency, every load and fetch against a shadow, the final memory
+  compared word by word) on both geometries and on BOTH RAM models --
+  Cyclone-faithful and sim/BlockRam_gowin_sim.vhdl, where a same-port read
+  during a write HOLDS the old output, as the board's BSRAM does: there and
+  only there the prediction without ovr mispredicts for ever (caught); 9
+  negative controls (wrong way written, flush/dirty from way 0, the refill
+  looking in way 0, hit data from way 0, way-1 hits unseen, the mispredicted
+  cycle's tag write, no correction, ovr ignored); a run that dies on an
+  assertion now counts as failed. Boot sims on both RAM models: console text
+  identical. SRAM image `kronos20k_2wp.fs`, not flashed. The day's memory
+  path: 15.83 -> 16.17 -> 16.56 fps (+4.6 %).
 
 ---
 

@@ -1,0 +1,284 @@
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.std_logic_arith.all;
+use ieee.std_logic_unsigned.all;
+
+-- ===========================================================================
+-- tb_datacache_rand -- the split cache against a flat memory model, with the
+-- TLB off (the machine's mode), for ANY data-side geometry (2026-11-28, written
+-- for the second data way, DWAYS=2 in src/mk_datacache_split.py).
+--
+-- tb_datacache_split.vhdl's directed checks are built on collisions that
+-- evict, so with two ways some of them legitimately cannot happen. This test
+-- does not care WHICH line is replaced: random loads, stores, I/O loads and
+-- stores on port 0 over a pool of 6 tags x 4 sets (so both the 2-way data side
+-- and the direct-mapped instruction side evict all the time), while port 1
+-- keeps fetching another pool word, as the CPU's fetch unit does; the memory
+-- answers after a random 0..4 cycles. Every load and every fetch must return
+-- the last value stored to its word (coherence included: code is stored as
+-- data and then fetched); an I/O store must reach the bus at once; and at the
+-- end every pool line is forced out and memory must hold every stored value --
+-- a write-back to the wrong address, with the wrong data, or never, fails it.
+-- sim/run_cache_checks.sh runs it on both geometries and against mutated
+-- caches (the negative controls).
+-- ===========================================================================
+
+entity tb_datacache_rand is
+    generic (N_OPS : integer := 4000; SEED : integer := 20261128);
+end tb_datacache_rand;
+
+architecture test of tb_datacache_rand is
+    constant PERIOD : time := 20 ns;
+    signal clk   : std_logic := '0';
+    signal reset : std_logic := '1';
+    signal stall : std_logic;
+    signal done  : boolean := false;
+
+    signal adr_o : std_logic_vector(31 downto 0);
+    signal dat_i : std_logic_vector(31 downto 0) := (others => '0');
+    signal dat_o : std_logic_vector(31 downto 0);
+    signal we_o, cyc_o, stb_o, lock_o : std_logic;
+    signal ack_i : std_logic := '0';
+    signal err_i : std_logic := '0';
+
+    signal a0_bus  : std_logic_vector(31 downto 0) := (others => '0');
+    signal a0_read, a0_write, a0_wtlb, a0_wbase : std_logic := '0';
+    signal d0_in   : std_logic_vector(31 downto 0) := (others => '0');
+    signal d0_out  : std_logic_vector(31 downto 0);
+    signal d0_error, d0_ready : std_logic;
+    signal a1_bus  : std_logic_vector(31 downto 0) := (others => '0');
+    signal a1_read : std_logic := '0';
+    signal d1_out  : std_logic_vector(31 downto 0);
+    signal d1_error, d1_ready : std_logic;
+
+    signal bus_reads, bus_writes : integer := 0;
+    signal last_wr_adr, last_wr_dat : std_logic_vector(31 downto 0) := (others => '0');
+
+    -- memory folded to 8192 words: the low 9 bits (each pool set is distinct
+    -- there) and bits 19..16 (the tags)
+    constant MEM_WORDS : integer := 8192;
+    type mem_t is array (0 to MEM_WORDS - 1) of std_logic_vector(31 downto 0);
+    function idx(a : std_logic_vector(31 downto 0)) return integer is
+    begin
+        return conv_integer(unsigned(a(8 downto 0))) + 512 * conv_integer(unsigned(a(19 downto 16)));
+    end function;
+    function initv(k : integer) return std_logic_vector is
+    begin
+        return conv_std_logic_vector(k, 16) & conv_std_logic_vector((k * 40503 + 977) mod 65536, 16);
+    end function;
+    function init_mem return mem_t is
+        variable m : mem_t;
+    begin
+        for k in 0 to MEM_WORDS - 1 loop m(k) := initv(k); end loop;
+        return m;
+    end function;
+    signal mem : mem_t := init_mem;
+
+    type sets_t is array (0 to 3) of integer;
+    constant SETS : sets_t := (16#1BB#, 16#2C4#, 16#0C7#, 16#3E1#);
+    constant NTAG : integer := 6;
+    constant IOREG : std_logic_vector(31 downto 0) := x"FFFFF017";
+
+    function pool(k : integer) return std_logic_vector is     -- k in 0 .. 4*NTAG-1
+    begin
+        return conv_std_logic_vector(SETS(k mod 4) + (k / 4) * 65536, 32);
+    end function;
+
+    function hexs(v : std_logic_vector) return string is
+        constant D : string(1 to 16) := "0123456789ABCDEF";
+        variable r : string(1 to v'length / 4);
+        variable n : integer;
+        variable b : std_logic_vector(v'length - 1 downto 0) := v;
+    begin
+        for i in r'range loop
+            n := 0;
+            for j in 0 to 3 loop
+                n := n * 2;
+                if b(v'length - 1 - (i - 1) * 4 - j) = '1' then n := n + 1; end if;
+            end loop;
+            r(i) := D(n + 1);
+        end loop;
+        return r;
+    end function;
+begin
+    clk <= not clk after PERIOD / 2 when not done else '0';
+    stall <= (not d0_ready) or (not d1_ready);           -- as Kronos.vhdl
+
+    uut : entity work.DataCache
+        generic map (address_size => 32)
+        port map (
+            adr_o => adr_o, dat_i => dat_i, dat_o => dat_o,
+            we_o => we_o, cyc_o => cyc_o, stb_o => stb_o, lock_o => lock_o,
+            ack_i => ack_i, err_i => err_i,
+            a0_bus => a0_bus, a0_read => a0_read, a0_write => a0_write,
+            a0_wtlb => a0_wtlb, a0_wbase => a0_wbase,
+            d0_in => d0_in, d0_out => d0_out, d0_error => d0_error, d0_ready => d0_ready,
+            a1_bus => a1_bus, a1_read => a1_read,
+            d1_out => d1_out, d1_error => d1_error, d1_ready => d1_ready,
+            stall => stall, clock => clk, reset => reset);
+
+    -- the memory: answers after 0..4 extra cycles, then one idle cycle (as the
+    -- SDRAM controller's S_GAP)
+    memory : process (clk)
+        variable a : integer;
+        variable busy : boolean := false;
+        variable wait_n : integer := 0;
+        variable lf : std_logic_vector(15 downto 0) := x"ACE1";
+    begin
+        if rising_edge(clk) then
+            ack_i <= '0';
+            if cyc_o = '1' and stb_o = '1' and ack_i = '0' then
+                if not busy then
+                    busy := true;
+                    lf := lf(14 downto 0) & (lf(15) xor lf(13) xor lf(12) xor lf(10));
+                    wait_n := conv_integer(unsigned(lf(2 downto 0))) mod 5;
+                end if;
+                if wait_n > 0 then
+                    wait_n := wait_n - 1;
+                else
+                    a := idx(adr_o);
+                    if we_o = '1' then
+                        mem(a) <= dat_o;
+                        last_wr_adr <= adr_o; last_wr_dat <= dat_o;
+                        bus_writes <= bus_writes + 1;
+                    else
+                        dat_i <= mem(a);
+                        bus_reads <= bus_reads + 1;
+                    end if;
+                    ack_i <= '1';
+                    busy := false;
+                end if;
+            end if;
+        end if;
+    end process;
+
+    stimulus : process
+        type sh_t is array (0 to 4 * NTAG - 1) of std_logic_vector(31 downto 0);
+        variable shadow : sh_t;
+        variable seedv  : std_logic_vector(31 downto 0) := conv_std_logic_vector(SEED, 32);
+        variable r, k, fk, op, nerr, nfetch, nload, nstore, nio : integer := 0;
+        variable v, v1, wv : std_logic_vector(31 downto 0);
+        variable w0 : integer;
+
+        impure function rnd return integer is            -- an LFSR, 16 steps a draw: 24 bits
+        begin
+            for i in 1 to 16 loop
+                seedv := seedv(30 downto 0) & (seedv(31) xor seedv(21) xor seedv(1) xor seedv(0));
+            end loop;
+            return conv_integer(unsigned(seedv(23 downto 0)));
+        end function;
+
+        procedure tick is begin wait until falling_edge(clk); end procedure;
+
+        procedure fail(msg : string) is
+        begin
+            nerr := nerr + 1;
+            if nerr <= 12 then report "FAIL: " & msg severity error; end if;
+        end procedure;
+
+        -- one port-0 access (the fetch port as it is set by the caller)
+        procedure access0(addr : std_logic_vector(31 downto 0); wr : boolean;
+                          wdat : std_logic_vector(31 downto 0); rdat : out std_logic_vector(31 downto 0)) is
+        begin
+            a0_bus <= addr; d0_in <= wdat;
+            if wr then a0_write <= '1'; a0_read <= '0'; else a0_read <= '1'; a0_write <= '0'; end if;
+            tick;
+            a0_read <= '0'; a0_write <= '0';
+            while stall = '1' loop tick; end loop;
+            rdat := d0_out;
+            tick;
+        end procedure;
+
+        -- the fetch port's word, re-fetched after the port-0 access is over
+        procedure fetch_result(rdat : out std_logic_vector(31 downto 0)) is
+        begin
+            tick;
+            while stall = '1' loop tick; end loop;
+            tick;
+            while stall = '1' loop tick; end loop;
+            rdat := d1_out;
+        end procedure;
+    begin
+        for i in 0 to 4 * NTAG - 1 loop shadow(i) := initv(idx(pool(i))); end loop;
+        reset <= '1'; tick; tick; tick; reset <= '0'; tick; tick;
+
+        for n in 1 to N_OPS loop
+            r := rnd;
+            op := r mod 100;
+            k := (r / 100) mod (4 * NTAG);
+            fk := (r / 3000) mod (4 * NTAG);
+            if op < 90 then
+                -- the fetch port works on another pool word meanwhile
+                if op < 80 and fk = k then fk := (fk + 1) mod (4 * NTAG); end if;
+                a1_bus <= pool(fk); a1_read <= '1';
+            else
+                a1_read <= '0';                 -- I/O: the bus counts must be its own
+            end if;
+            if op < 40 then                                         -- load
+                access0(pool(k), false, x"00000000", v);
+                nload := nload + 1;
+                if v /= shadow(k) then
+                    fail("op " & integer'image(n) & " load " & hexs(pool(k)) & " got " & hexs(v) & " want " & hexs(shadow(k)));
+                end if;
+            elsif op < 80 then                                      -- store
+                wv := conv_std_logic_vector(rnd mod 65536, 16) & conv_std_logic_vector(rnd mod 65536, 16);
+                access0(pool(k), true, wv, v);
+                shadow(k) := wv;
+                nstore := nstore + 1;
+            elsif op < 90 then                                      -- fetch only
+                null;
+            elsif op < 95 then                                      -- I/O store: through, at once
+                w0 := bus_writes;
+                wv := conv_std_logic_vector(rnd mod 65536, 32);
+                access0(IOREG, true, wv, v);
+                tick;
+                if bus_writes /= w0 + 1 or last_wr_adr /= IOREG or last_wr_dat /= wv then
+                    fail("op " & integer'image(n) & " I/O store not written through once");
+                end if;
+                nio := nio + 1;
+            else                                                    -- I/O load: from the bus
+                w0 := bus_reads;
+                access0(IOREG, false, x"00000000", v);
+                if bus_reads /= w0 + 1 then
+                    fail("op " & integer'image(n) & " I/O load not from the bus");
+                end if;
+                nio := nio + 1;
+            end if;
+            if op < 90 then
+                fetch_result(v1);
+                a1_read <= '0';
+                nfetch := nfetch + 1;
+                if v1 /= shadow(fk) then
+                    fail("op " & integer'image(n) & " fetch " & hexs(pool(fk)) & " got " & hexs(v1) & " want " & hexs(shadow(fk)));
+                end if;
+                tick;
+            end if;
+        end loop;
+
+        -- force every pool line out -- four new tags per set: an invalid way
+        -- takes the first, and two misses with both ways valid replace both
+        -- (round-robin) -- then memory must hold the last value stored to
+        -- every word
+        a1_read <= '0';
+        for s in 0 to 3 loop
+            for t in NTAG to NTAG + 3 loop
+                access0(conv_std_logic_vector(SETS(s) + t * 65536, 32), false, x"00000000", v);
+            end loop;
+        end loop;
+        tick; tick;
+        for i in 0 to 4 * NTAG - 1 loop
+            if mem(idx(pool(i))) /= shadow(i) then
+                fail("memory at " & hexs(pool(i)) & " holds " & hexs(mem(idx(pool(i)))) & " want " & hexs(shadow(i)));
+            end if;
+        end loop;
+
+        report "RANDOM: " & integer'image(N_OPS) & " ops (" & integer'image(nload) & " loads, "
+             & integer'image(nstore) & " stores, " & integer'image(nfetch) & " fetches, "
+             & integer'image(nio) & " I/O), bus " & integer'image(bus_reads) & " reads "
+             & integer'image(bus_writes) & " writes: " & integer'image(nerr) & " errors";
+        if nerr = 0 then report "PASS: random ops against the memory model";
+        else report "FAIL: " & integer'image(nerr) & " errors in the random test" severity error; end if;
+        done <= true;
+        wait;
+    end process;
+end architecture test;

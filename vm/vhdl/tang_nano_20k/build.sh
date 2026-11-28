@@ -33,6 +33,11 @@ cd "$(dirname "$0")"
 GW=${GW_SH:-$HOME/Downloads/Gowin_V1.9.9.03_Education_linux/IDE/bin/gw_sh}
 FS=impl/pnr/kronos20k.fs
 
+# DWAYS: the data side's ways (src/mk_datacache_split.py). 2 since 2026-11-28 --
+# way-predicted, proven on silicon (demo1 16.17 -> 16.56 fps, trace identical;
+# sim/run_cache_checks.sh on both RAM models); DWAYS=1 = the direct-mapped data
+# side of before. The fetch side stays direct-mapped either way.
+export DWAYS=${DWAYS:-2}
 # CACHE=unified builds the 9K's shipped UNIFIED direct-mapped cache instead of the
 # split I/D one (same entity, same file name, so the tcl is unchanged) -- a
 # bisection knob for the 20K's hang after rx3 transfers (ROADMAP dir 4 q. 6).

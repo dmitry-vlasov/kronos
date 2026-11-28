@@ -351,5 +351,247 @@ if os.environ.get('WRITETHROUGH'):
     sub("""                             tlb_hit0 and cache_en0 and a0_write1;""",
         """                             tlb_hit0 and cache_en0 and a0_write1 and not tlb_off;""")
 
+
+# ------------------------------------------------------------ DWAYS=2
+# THE DATA SIDE'S SECOND WAY (2026-11-28, ROADMAP direction 6). Measured on the
+# board (src/perf_ctr.vhdl) a DOOM frame waits 15 % of its cycles for the SDRAM;
+# vm/int/tools/cachemodel20k_v2.c, calibrated against those counters, gives a
+# second 2048-word data way -9 K misses a frame (-2.9 % of the frame). One tag
+# RAM and one data RAM PER WAY, as in the OneChipBook's silicon-proven 2-way
+# cache: an allocation writes only its own way's arrays, with no read-modify-
+# write of the other's tag. Replacement is the OneChipBook's too: an invalid way
+# first, else one global round-robin bit -- not LRU, which would write a tag on
+# every hit. The state machine is the direct-mapped one, untouched: in CACHE the
+# "selected way" is the HIT way on a hit and the VICTIM on a miss, and every use
+# of do0_keys / do0_data (the dirty test, the flush address and data, the read
+# data) is a use of that way -- on a hit it reads the hit line, on a miss it
+# flushes the victim. The way is LATCHED at the CACHE edge for the FLUSH and
+# READ that follow, so that the choice cannot depend on what a block RAM shows
+# in the cycle after its own write (old or new data: a vendor's read-during-
+# write mode). With this state machine the rewritten victim tag would point to
+# the same way anyway (invalid on a read miss, the store's own tag on a store
+# miss) -- the random test's mutation without the latch passes, which is how
+# that was found; the latch stays as the cheap independence from the RAM
+# primitive's timing. The instruction refill's look into the data
+# cache (dsnoop) checks both ways. The instruction side stays direct-mapped.
+# WAY PREDICTION. The first 2-way build failed timing (39.2 MHz against 46.3):
+# the read data went to the CPU through the tag compare and the way select,
+# and the CPU uses a loaded word in the same cycle (a jump target, into the PC
+# and fetch-address adders) -- 8 ns more on that path. So the read data now
+# takes the way a per-set MRU bit names (its own block RAM, read with the
+# data: one LUT level after the RAM, as in the direct-mapped cache), and
+# cache_ready0 is "hit in the PREDICTED way". A load that hits the other way
+# (mispred0) gets one more CACHE cycle -- the RAMs re-read at the same address,
+# the data taken from the way that hit (ovr), the MRU bit corrected, and the
+# tag write that CACHE does whenever it is not ready SUPPRESSED (it would
+# invalidate the line). Every allocation and store makes its way the MRU.
+# sim/run_cache_checks.sh runs sim/tb_datacache_rand.vhdl on both geometries
+# with negative controls for each of these points.
+if os.environ.get('DWAYS', '1') == '2':
+    sub("""    signal dsnoop_hit  : std_logic;""",
+        """    signal dsnoop_hit  : std_logic;
+
+    -- ---- THE DATA SIDE'S SECOND WAY (DWAYS=2, see mk_datacache_split.py) ---
+    signal do0_keys_w0, do0_keys_w1 : std_logic_vector(31 downto 0);
+    signal do0_data_w0, do0_data_w1 : std_logic_vector(31 downto 0);
+    signal ds_keys_w0, ds_keys_w1   : std_logic_vector(31 downto 0);
+    signal ds_data_w0, ds_data_w1   : std_logic_vector(31 downto 0);
+    signal hit0_w, ds_hit_w         : std_logic_vector(1 downto 0);
+    signal we0key_w, we0dat_w       : std_logic_vector(1 downto 0);
+    signal vic_c   : std_logic;          -- the victim a miss would take now
+    signal sel0    : std_logic;          -- in CACHE: the hit way, else the victim
+    signal way0    : std_logic;          -- the way port 0 writes
+    signal vic0    : std_logic := '0';   -- sel0 latched at the CACHE edge
+    signal rr      : std_logic := '0';   -- round-robin
+    -- way prediction
+    signal mru_do, mru_di : std_logic_vector(0 downto 0);
+    signal mru_we  : std_logic;
+    signal dsel    : std_logic;          -- the way the read data comes from
+    signal ovr     : std_logic := '0';   -- the cycle after a misprediction...
+    signal ovr_way : std_logic := '0';   -- ...takes the way that hit
+    signal hit_sel0, mispred0 : std_logic;
+    signal do0_data_fast : std_logic_vector(31 downto 0);""")
+    old_keys = """    keys_d : entity work.BlockRam
+        generic map (ADDR_W => cache_hash_bits, DATA_W => 32)
+\tport map (
+\t    clock => clock,
+\t    en0   => '1',
+\t    en1   => '1',
+\t    we0   => we0key,
+\t    we1   => '0',
+\t    a0    => cache_hash0,
+\t    a1    => cache_hash1,
+            di0   => di0_keys,
+            di1   => di1_keys,
+            do0   => do0_keys,
+            do1   => dsnoop_keys);"""
+    new_keys = ''
+    for w in (0, 1):
+        new_keys += """    keys_d%d : entity work.BlockRam
+        generic map (ADDR_W => cache_hash_bits, DATA_W => 32)
+\tport map (
+\t    clock => clock,
+\t    en0   => '1',
+\t    en1   => '1',
+\t    we0   => we0key_w(%d),
+\t    we1   => '0',
+\t    a0    => cache_hash0,
+\t    a1    => cache_hash1,
+            di0   => di0_keys,
+            di1   => di1_keys,
+            do0   => do0_keys_w%d,
+            do1   => ds_keys_w%d);
+""" % (w, w, w, w)
+    sub(old_keys, "    -- DATA tags, one array per way (DWAYS=2).\n" + new_keys.rstrip('\n'))
+    old_data = """    data_d : entity work.BlockRam
+        generic map (ADDR_W => cache_hash_bits, DATA_W => 32)
+\tport map (
+\t    clock => clock,
+\t    en0   => '1',
+\t    en1   => '1',
+\t    we0   => we0dat,
+\t    we1   => '0',
+\t    a0    => cache_hash0,
+\t    a1    => cache_hash1,
+\t    di0   => di0_data,
+\t    di1   => di1_data,
+\t    do0   => do0_data,
+\t    do1   => dsnoop_data);"""
+    new_data = ''
+    for w in (0, 1):
+        new_data += """    data_d%d : entity work.BlockRam
+        generic map (ADDR_W => cache_hash_bits, DATA_W => 32)
+\tport map (
+\t    clock => clock,
+\t    en0   => '1',
+\t    en1   => '1',
+\t    we0   => we0dat_w(%d),
+\t    we1   => '0',
+\t    a0    => cache_hash0,
+\t    a1    => cache_hash1,
+\t    di0   => di0_data,
+\t    di1   => di1_data,
+\t    do0   => do0_data_w%d,
+\t    do1   => ds_data_w%d);
+""" % (w, w, w, w)
+    new_data += """
+    -- the way prediction: one bit a set, read with the data (DWAYS=2)
+    mru_d : entity work.BlockRam
+        generic map (ADDR_W => cache_hash_bits, DATA_W => 1)
+\tport map (
+\t    clock => clock,
+\t    en0   => '1',
+\t    en1   => '0',
+\t    we0   => mru_we,
+\t    we1   => '0',
+\t    a0    => cache_hash0,
+\t    a1    => cache_hash1,
+\t    di0   => mru_di,
+\t    di1   => mru_di,
+\t    do0   => mru_do,
+\t    do1   => open);
+"""
+    sub(old_data, new_data.rstrip('\n'))
+    sub("""    dsnoop_hit <= '1' when dsnoop_keys(cache_valid) = '1'
+                           and dsnoop_keys(cache_dirty) = '1'
+                           and dsnoop_keys(cache_key) = di1_keys(cache_key)
+                  else '0';""",
+        """    -- (two ways: the refill takes the word from whichever way holds it dirty)
+    ds_hit_w(0) <= '1' when ds_keys_w0(cache_valid) = '1' and ds_keys_w0(cache_dirty) = '1'
+                            and ds_keys_w0(cache_key) = di1_keys(cache_key) else '0';
+    ds_hit_w(1) <= '1' when ds_keys_w1(cache_valid) = '1' and ds_keys_w1(cache_dirty) = '1'
+                            and ds_keys_w1(cache_key) = di1_keys(cache_key) else '0';
+    dsnoop_hit  <= ds_hit_w(0) or ds_hit_w(1);
+    dsnoop_data <= ds_data_w1 when ds_hit_w(1) = '1' else ds_data_w0;
+    dsnoop_keys <= (others => '0');      -- unused with two ways""")
+    sub("""    cache_hit0 <= cache_en0 and do0_keys(cache_valid) when do0_keys(cache_key) = di0_keys(cache_key) else '0';""",
+        """    -- two ways: hit in either; the selected way is the hit one, or the victim
+    -- (an invalid way first, else the round-robin bit) -- and do0_keys /
+    -- do0_data, which the state machine reads, are that way's
+    hit0_w(0) <= cache_en0 and do0_keys_w0(cache_valid) when do0_keys_w0(cache_key) = di0_keys(cache_key) else '0';
+    hit0_w(1) <= cache_en0 and do0_keys_w1(cache_valid) when do0_keys_w1(cache_key) = di0_keys(cache_key) else '0';
+    cache_hit0 <= hit0_w(0) or hit0_w(1);
+    vic_c <= '0' when do0_keys_w0(cache_valid) /= '1' else
+             '1' when do0_keys_w1(cache_valid) /= '1' else rr;
+    sel0  <= '1' when hit0_w(1) = '1' else '0' when hit0_w(0) = '1' else vic_c;
+    do0_keys <= do0_keys_w1 when sel0 = '1' else do0_keys_w0;
+    do0_data <= do0_data_w1 when sel0 = '1' else do0_data_w0;
+    -- every write goes to exactly one way: the selected one in CACHE, the
+    -- latched one after it
+    way0 <= sel0 when rd0_state = CACHE else vic0;
+    we0key_w(0) <= we0key and not way0;
+    we0key_w(1) <= we0key and way0;
+    we0dat_w(0) <= we0dat and not way0;
+    we0dat_w(1) <= we0dat and way0;
+    -- WAY PREDICTION: the CPU's read data and "ready" use the predicted way
+    -- (see the generator); a load that hit the other way is mispred0
+    dsel <= ovr_way when ovr = '1' else mru_do(0);
+    do0_data_fast <= do0_data_w1 when dsel = '1' else do0_data_w0;
+    hit_sel0 <= hit0_w(1) when dsel = '1' else hit0_w(0);
+    mispred0 <= '1' when rd0_state = CACHE and a0_write1 = '0' and cache_hit0 = '1'
+                         and hit_sel0 /= '1' else '0';
+    mru_we <= '1' when mispred0 = '1' or (we0key = '1' and di0_keys(cache_valid) = '1') else '0';
+    mru_di(0) <= way0;""")
+    sub("""    cache_ready0 <= cache_hit0 and not a0_write1;""",
+        """    cache_ready0 <= hit_sel0 and not a0_write1;   -- DWAYS=2: a hit in the PREDICTED way""")
+    sub("""    we0key <= not d0_ready_i when rd0_state = CACHE else we0;""",
+        """    -- (DWAYS=2: not in a mispredicted cycle -- that would invalidate the line)
+    we0key <= (not d0_ready_i and not mispred0) when rd0_state = CACHE else we0;""")
+    sub("""    d0_out <= do0_data when rd0_state = CACHE else do0_rg_data;""",
+        """    d0_out <= do0_data_fast when rd0_state = CACHE else do0_rg_data;""")
+    sub("""                if cache_ready0 = '1' then
+                    do0_rg_data <= do0_data;""",
+        """                if cache_ready0 = '1' then
+                    do0_rg_data <= do0_data_fast;""")
+    sub("""                elsif tlb_hit0 = '0' then
+                    do0_rg_error <= '1';
+                    rd0_state <= IDLE;""",
+        """                elsif tlb_hit0 = '0' then
+                    do0_rg_error <= '1';
+                    rd0_state <= IDLE;
+                elsif mispred0 = '1' then
+                    -- DWAYS=2: a load that hit the way NOT predicted. One more
+                    -- CACHE cycle: the RAMs are re-read at the same address
+                    -- (cache_hash0 holds a0_bus1 while not ready), the data
+                    -- comes from the way that hit (ovr), the MRU bit is fixed
+                    null;""")
+    sub("""            d0_ready1 <= d0_ready_i;
+""",
+        """            d0_ready1 <= d0_ready_i;
+
+            -- THE SECOND WAY: the way a miss decided on is held for the FLUSH
+            -- and READ that follow (independent of what the RAM shows in the
+            -- cycle after its own CACHE-edge write -- see the generator), and
+            -- the round-robin bit moves on every miss that chose between two
+            -- valid lines
+            if reset = '1' then
+                vic0 <= '0'; rr <= '0';
+            elsif rd0_state = CACHE then
+                vic0 <= sel0;
+                if cache_hit0 = '0' and do0_keys_w0(cache_valid) = '1'
+                   and do0_keys_w1(cache_valid) = '1' then
+                    rr <= not rr;
+                end if;
+            end if;
+            -- way prediction: the cycle after a misprediction uses the way
+            -- that hit
+            if reset = '1' then
+                ovr <= '0'; ovr_way <= '0';
+            elsif mispred0 = '1' then
+                ovr <= '1'; ovr_way <= sel0;
+            else
+                ovr <= '0';
+            end if;
+""")
+    # synthesis-off: a line is never in both ways
+    sub("""            assert not (rd and wr) severity failure;""",
+        """            assert not (rd and wr) severity failure;
+            assert not (rd0_state = CACHE and hit0_w = "11")
+                report "two-way data cache: a line in BOTH ways" severity failure;
+            assert not (ovr = '1' and rd0_state = CACHE and hit_sel0 /= '1')
+                report "way prediction: the corrected way did not hit" severity failure;""")
+    s = s.replace('-- SPLIT INSTRUCTION/DATA CACHE -- generated by src/mk_datacache_split.py',
+                  '-- SPLIT INSTRUCTION/DATA CACHE, DATA SIDE 2-WAY (DWAYS=2) -- generated by src/mk_datacache_split.py', 1)
+
 open(OUT, 'w').write(s)
 print('wrote %s (%d lines)' % (OUT, len(s.split('\n'))))
