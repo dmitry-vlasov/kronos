@@ -2280,7 +2280,10 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   the card: a frame is now ~2.9 M cycles, of which the instructions are
   ~1.3 M and the drawers' pixels (each column pixel a cache miss: one-word
   lines, a byte a word, 320 bytes apart) most of the rest. Bitstream
-  `kronos20k_ps.fs` in the 20K's SRAM only (the card's r_plane needs it).
+  `kronos20k_ps.fs`, **flashed 2026-11-28 20:12** (verified read-back;
+  demo1 from the flash 15.65 fps = 11239 realtics, identical; the SYS 16h
+  image from the flash gave 11240, so the gain is inside the run-to-run
+  spread, which is itself the direct-mapped cache's layout lottery).
 
 ---
 
