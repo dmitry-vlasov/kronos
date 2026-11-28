@@ -40,6 +40,24 @@ use ieee.numeric_std.all;
 -- (the same invariant the 9K top keeps for BAUD_DIV and TICK_DIV). Values are
 -- the -6 grade of the EM638325 class with margin.
 --
+-- AUTO-PRECHARGE AND THE BANK HASH (2026-11-28, ROADMAP direction 6). Measured
+-- on the board under DOOM (src/perf_ctr.vhdl): 74 % of the CPU's accesses found
+-- their bank holding ANOTHER row, because a dirty victim and the line that
+-- replaces it share the cache index -- word bits 10..0 -- so the same bank and
+-- never the same row. So the CPU/disk port (wb) now closes its row with every
+-- access (READ/WRITE with A10 = auto-precharge: a closed bank costs ACTIVE +
+-- column, never PRECHARGE + ACTIVE + column), and the bank is word bits 9..8
+-- XOR 11..10 XOR 13..12 (BANK_XOR) in EVERY port alike -- a bijection per row,
+-- so no word moves as far as a user can tell -- which puts a victim and its
+-- refill in different banks three times in four: the refill's ACTIVE need not
+-- wait for the victim's auto-precharge. The line and write ports keep the
+-- open-row policy (they stream within a row). A bank that is auto-precharging
+-- is idle only after the precharge's start (READ + 1 clock, WRITE + 1 clock +
+-- T_WRA_NS -- the write recovery many SDR parts specify for auto-precharge --
+-- never before tRAS from its ACTIVE) plus tRP: ap_wait holds every ACTIVE and
+-- REFRESH until then. The model (sim/sdram20k_model.vhdl) checks the same rules
+-- in nanoseconds. AUTO_PRE = false and BANK_XOR = false give the old controller.
+--
 -- BUS SIDE: the Wishbone-style slave the OneChipBook and 9K controllers
 -- present. ack is ONE cycle, and the edge that ends it takes no new request
 -- (S_GAP): the data cache keeps stb HIGH across back-to-back requests
@@ -64,6 +82,13 @@ entity sdram20k is
         T_WR_NS   : integer := 15;          -- write datum -> PRECHARGE
         T_RFC_NS  : integer := 66;          -- REFRESH -> next command
         T_MRD_CYC : integer := 2;           -- LOAD MODE -> next command
+        T_RC_NS   : integer := 60;          -- ACTIVE -> ACTIVE, one bank
+        T_WRA_NS  : integer := 8;           -- auto-precharge write recovery: 1 clock + this
+        AUTO_PRE  : boolean := true;        -- the wb port closes its row with each access
+        BANK_XOR  : boolean := true;        -- bank = word bits 9..8 ^ 11..10 ^ 13..12
+        -- TEST HOOK ONLY: added to the auto-precharge guard; the negative
+        -- control sets -1 and the strict model must catch the early ACTIVE
+        AP_ADJ    : integer := 0;
         -- TEST HOOK ONLY: added to the capture cycle. The negative control in
         -- sim/run_sdram_checks.sh sets it to +1/-1 and must see the strict
         -- model's 'X' come back as a data mismatch.
@@ -151,6 +176,28 @@ architecture rtl of sdram20k is
     constant C_WR   : integer := cyc(T_WR_NS);
     constant C_RFC  : integer := cyc(T_RFC_NS);
     constant C_CAP  : integer := CAS_LAT + CAP_ADJ;  -- see CLOCKING above
+    -- the clock period in whole ns, rounded up and down (each bound used where
+    -- it is the safe one)
+    constant TCK_UP : integer := (1000000000 + CLK_HZ - 1) / CLK_HZ;
+    constant TCK_DN : integer := 1000000000 / CLK_HZ;
+    function imax(a, b : integer) return integer is
+    begin
+        if a > b then return a; else return b; end if;
+    end function;
+    -- ACTIVE -> column for an auto-precharged access: tRCD, and late enough
+    -- that the precharge (a READ's starts one clock after it) cannot begin
+    -- before tRAS -- no reliance on a device's "tRAS lockout"
+    constant C_COL  : integer := imax(C_RCD, cyc(imax(T_RAS_NS - TCK_DN, 1)));
+    -- column (issued C_COL after its ACTIVE) -> the bank may be ACTIVATED
+    -- again: precharge start + tRP, and tRC from the ACTIVE
+    constant C_APR  : integer := imax(cyc(imax(TCK_UP, T_RAS_NS - C_COL * TCK_DN) + T_RP_NS),
+                                      cyc(imax(T_RC_NS - C_COL * TCK_DN, 1)));
+    constant C_APW  : integer := imax(cyc(imax(TCK_UP + T_WRA_NS, T_RAS_NS - C_COL * TCK_DN) + T_RP_NS),
+                                      cyc(imax(T_RC_NS - C_COL * TCK_DN, 1)));
+    -- the same for a column into a row some other port opened at an unknown
+    -- time (tRAS and tRC counted in full from the column command)
+    constant C_APR_H : integer := imax(cyc(imax(TCK_UP, T_RAS_NS) + T_RP_NS), cyc(T_RC_NS));
+    constant C_APW_H : integer := imax(cyc(imax(TCK_UP + T_WRA_NS, T_RAS_NS) + T_RP_NS), cyc(T_RC_NS));
     constant C_MAX  : integer := C_INIT;             -- largest delay loaded
 
     -- command = (cs_n, ras_n, cas_n, we_n)
@@ -187,6 +234,23 @@ architecture rtl of sdram20k is
     -- the guard after a WRITE: tWR, but never shorter than the tRAS still
     -- running from an ACTIVE just before it
     signal after_write : integer range 0 to 15;
+
+    -- per bank: clocks until an ACTIVE (or a REFRESH) is legal again after its
+    -- auto-precharge -- legal on the edge where it reads 0
+    type apw_t is array (0 to 3) of integer range 0 to 31;
+    signal ap_wait : apw_t := (others => 0);
+
+    -- the bank of a word: bits 9..8, hashed with 11..10 and 13..12 (BANK_XOR)
+    function bank_of(w : std_logic_vector) return integer is
+        variable v : std_logic_vector(w'length - 1 downto 0) := w;
+        variable b : std_logic_vector(1 downto 0);
+    begin
+        b := v(9 downto 8);
+        if BANK_XOR then
+            b := b xor v(11 downto 10) xor v(13 downto 12);
+        end if;
+        return to_integer(unsigned(b));
+    end function;
 
     type rows_t is array (0 to 3) of std_logic_vector(10 downto 0);
     signal open_row : rows_t := (others => (others => '0'));
@@ -251,8 +315,12 @@ begin
     wr_done  <= wr_done_r;
     wr_rdy   <= '1' when state = S_WR_RUN else '0';
     after_write <= C_WR + 1 when pre_wait <= C_WR + 1 else pre_wait;
-    cap_mark  <= ln_issue when C_CAP = 1 else rp(C_CAP - 2);
-    last_mark <= ln_lastw when C_CAP = 1 else lp(C_CAP - 2);
+    -- (the index is clamped: with C_CAP = 1 -- the capture-early negative
+    -- control -- the else branch is never taken, but it must still elaborate;
+    -- it did not from the line port's arrival until 2026-11-28, so that
+    -- control "failed" on an elaboration error instead of on wrong data)
+    cap_mark  <= ln_issue when C_CAP = 1 else rp(imax(C_CAP - 2, 0));
+    last_mark <= ln_lastw when C_CAP = 1 else lp(imax(C_CAP - 2, 0));
 
     process (clk)
         variable row  : std_logic_vector(10 downto 0);
@@ -262,7 +330,14 @@ begin
         -- issue the column command for the latched request
         procedure column(we : std_logic) is
         begin
-            a_r  <= "000" & r_col;          -- A10 = 0: keep the row open
+            if AUTO_PRE then
+                a_r <= "100" & r_col;       -- A10 = 1: auto-precharge
+                row_open(r_bank) <= '0';
+                if we = '1' then ap_wait(r_bank) <= C_APW - 1 + AP_ADJ;
+                else             ap_wait(r_bank) <= C_APR - 1 + AP_ADJ; end if;
+            else
+                a_r <= "000" & r_col;       -- A10 = 0: keep the row open
+            end if;
             ba_r <= std_logic_vector(to_unsigned(r_bank, 2));
             if we = '1' then
                 cmd <= CMD_WRITE; dq_out <= r_dat; dq_oe <= '1';
@@ -280,6 +355,9 @@ begin
             dqm_w  <= (others => '0');
             st_req <= '0';
             if pre_wait > 0 then pre_wait <= pre_wait - 1; end if;
+            for i in 0 to 3 loop
+                if ap_wait(i) > 0 then ap_wait(i) <= ap_wait(i) - 1; end if;
+            end loop;
 
             -- the line port's CAS pipeline runs whatever the state is
             ln_ack_r <= '0'; ln_vld_r <= '0'; ln_done_r <= '0';
@@ -352,7 +430,7 @@ begin
                     -- ---- service ----------------------------------------
                     when S_IDLE =>
                         row  := wb_adr(20 downto 10);
-                        bank := to_integer(unsigned(wb_adr(9 downto 8)));
+                        bank := bank_of(wb_adr);
                         col  := wb_adr(7 downto 0);
                         if ref_due = '1' then
                             state <= S_REF_PRE;
@@ -364,16 +442,26 @@ begin
                             wr_cur <= unsigned(wr_adr); wr_left <= unsigned(wr_len);
                             wr_ack_r <= '1'; delay <= 0; wr_stall <= 0; wr_turn <= '1';
                             state <= S_WR_ACT;
-                        elsif wb_cyc = '1' and wb_stb = '1' then
+                        elsif wb_cyc = '1' and wb_stb = '1'
+                              and not (row_open(bank) = '0' and ap_wait(bank) /= 0) then
+                            -- (a bank still auto-precharging holds the request in IDLE)
                             wr_turn <= '0';
                             r_we <= wb_we; r_dat <= wb_dat_i;
                             r_row <= row; r_bank <= bank; r_col <= col;
                             st_req <= '1';
                             if row_open(bank) = '1' and open_row(bank) = row then
-                                -- row hit: the column command goes out NOW
+                                -- row hit (a row the line or write port left open):
+                                -- the column command goes out NOW
                                 st_hit <= '1';
-                                a_r  <= "000" & col;
-                                ba_r <= wb_adr(9 downto 8);
+                                if AUTO_PRE then
+                                    a_r <= "100" & col;
+                                    row_open(bank) <= '0';
+                                    if wb_we = '1' then ap_wait(bank) <= C_APW_H - 1 + AP_ADJ;
+                                    else                ap_wait(bank) <= C_APR_H - 1 + AP_ADJ; end if;
+                                else
+                                    a_r <= "000" & col;
+                                end if;
+                                ba_r <= std_logic_vector(to_unsigned(bank, 2));
                                 if wb_we = '1' then
                                     cmd <= CMD_WRITE; dq_out <= wb_dat_i;
                                     dq_oe <= '1'; pre_wait <= after_write;
@@ -387,9 +475,10 @@ begin
                                 state <= S_PRE;      -- row miss: close it first
                             else
                                 st_hit <= '0';
-                                cmd <= CMD_ACTIVE; a_r <= row; ba_r <= wb_adr(9 downto 8);
+                                cmd <= CMD_ACTIVE; a_r <= row; ba_r <= std_logic_vector(to_unsigned(bank, 2));
                                 row_open(bank) <= '1'; open_row(bank) <= row;
-                                pre_wait <= C_RAS; delay <= C_RCD - 1;
+                                pre_wait <= C_RAS;
+                                if AUTO_PRE then delay <= C_COL - 1; else delay <= C_RCD - 1; end if;
                                 state <= S_ACT;
                             end if;
                         end if;
@@ -407,10 +496,13 @@ begin
                         if delay > 0 then
                             delay <= delay - 1;
                         elsif row_open(r_bank) = '0' then
-                            cmd <= CMD_ACTIVE; a_r <= r_row;
-                            ba_r <= std_logic_vector(to_unsigned(r_bank, 2));
-                            row_open(r_bank) <= '1'; open_row(r_bank) <= r_row;
-                            pre_wait <= C_RAS; delay <= C_RCD - 1;
+                            if ap_wait(r_bank) = 0 then
+                                cmd <= CMD_ACTIVE; a_r <= r_row;
+                                ba_r <= std_logic_vector(to_unsigned(r_bank, 2));
+                                row_open(r_bank) <= '1'; open_row(r_bank) <= r_row;
+                                pre_wait <= C_RAS;
+                                if AUTO_PRE then delay <= C_COL - 1; else delay <= C_RCD - 1; end if;
+                            end if;
                         else
                             column(r_we);
                         end if;
@@ -433,7 +525,7 @@ begin
                     -- the bank holds another row), then stream
                     when S_LN_ACT =>
                         row  := std_logic_vector(ln_cur(20 downto 10));
-                        bank := to_integer(ln_cur(9 downto 8));
+                        bank := bank_of(std_logic_vector(ln_cur));
                         if delay > 0 then
                             delay <= delay - 1;
                         elsif row_open(bank) = '1' and open_row(bank) = row then
@@ -444,7 +536,7 @@ begin
                                 ba_r <= std_logic_vector(to_unsigned(bank, 2));
                                 row_open(bank) <= '0'; delay <= C_RP - 1;
                             end if;
-                        else
+                        elsif ap_wait(bank) = 0 then
                             cmd <= CMD_ACTIVE; a_r <= row;
                             ba_r <= std_logic_vector(to_unsigned(bank, 2));
                             row_open(bank) <= '1'; open_row(bank) <= row;
@@ -457,7 +549,7 @@ begin
                     when S_LN_RUN =>
                         cmd  <= CMD_READ;
                         a_r  <= "000" & std_logic_vector(ln_cur(7 downto 0));
-                        ba_r <= std_logic_vector(ln_cur(9 downto 8));
+                        ba_r <= std_logic_vector(to_unsigned(bank_of(std_logic_vector(ln_cur)), 2));
                         ln_issue <= '1';
                         ln_cur <= ln_cur + 1;
                         ln_left <= ln_left - 1;
@@ -476,7 +568,7 @@ begin
                     -- one WRITE per clock with the producer's word
                     when S_WR_ACT =>
                         row  := std_logic_vector(wr_cur(20 downto 10));
-                        bank := to_integer(wr_cur(9 downto 8));
+                        bank := bank_of(std_logic_vector(wr_cur));
                         if delay > 0 then
                             delay <= delay - 1;
                         elsif row_open(bank) = '1' and open_row(bank) = row then
@@ -487,7 +579,7 @@ begin
                                 ba_r <= std_logic_vector(to_unsigned(bank, 2));
                                 row_open(bank) <= '0'; delay <= C_RP - 1;
                             end if;
-                        else
+                        elsif ap_wait(bank) = 0 then
                             cmd <= CMD_ACTIVE; a_r <= row;
                             ba_r <= std_logic_vector(to_unsigned(bank, 2));
                             row_open(bank) <= '1'; open_row(bank) <= row;
@@ -498,7 +590,7 @@ begin
                         if wr_vld = '1' then
                             cmd  <= CMD_WRITE;
                             a_r  <= "000" & std_logic_vector(wr_cur(7 downto 0));
-                            ba_r <= std_logic_vector(wr_cur(9 downto 8));
+                            ba_r <= std_logic_vector(to_unsigned(bank_of(std_logic_vector(wr_cur)), 2));
                             dq_out <= wr_dat; dq_oe <= '1'; dqm_w <= not wr_msk;
                             pre_wait <= after_write;
                             wr_stall <= 0;
@@ -517,7 +609,8 @@ begin
 
                     -- ---- auto-refresh: close every bank, then REFRESH ---
                     when S_REF_PRE =>
-                        if pre_wait = 0 then
+                        if pre_wait = 0 and ap_wait(0) = 0 and ap_wait(1) = 0
+                           and ap_wait(2) = 0 and ap_wait(3) = 0 then
                             if row_open /= "0000" then
                                 cmd <= CMD_PRE; a_r <= (10 => '1', others => '0');
                                 row_open <= "0000"; delay <= C_RP - 1;

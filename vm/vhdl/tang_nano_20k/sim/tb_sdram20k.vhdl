@@ -10,17 +10,27 @@ use ieee.numeric_std.all;
 --   * the same row again (row hit), another row in the same bank (PRE+ACT),
 --     another bank (ACT with the first row left open)
 --   * idle stretches long enough for refreshes to land between requests
--- Generics let run_sdram_checks.sh run the negative controls.
+--   * (2026-11-28) the WRITE PORT: runs of 1..128 words from arbitrary
+--     offsets, some across a 256-word block, random byte masks, producer
+--     pauses, wb accesses in between -- then the region read back through wb:
+--     with BANK_XOR every port must map a word to the same place
+-- Generics let run_sdram_checks.sh run the negative controls, both clocks and
+-- the controller's old policy (AUTO_PRE / BANK_XOR false).
 entity tb_sdram20k is
     generic (
         CLK_HZ_CTRL : integer := 30857142;  -- what the controller is TOLD
+        CLK_PS      : integer := 32407;     -- the real clock (30.857 MHz; 46.286 = 21605)
         CAP_ADJ     : integer := 0;
+        AUTO_PRE    : boolean := true;
+        BANK_XOR    : boolean := true;
+        AP_ADJ      : integer := 0;
+        WRA_CTRL    : integer := 8;         -- the controller's T_WRA_NS (the model: 7.5 ns)
         N_OPS       : integer := 20000
     );
 end tb_sdram20k;
 
 architecture tb of tb_sdram20k is
-    constant PERIOD : time := 32407 ps;      -- 30.857 MHz, the real clock
+    constant PERIOD : time := CLK_PS * 1 ps;
     signal clk, dclk : std_logic := '0';
     signal reset : std_logic := '1';
     signal adr : std_logic_vector(20 downto 0) := (others => '0');
@@ -35,6 +45,12 @@ architecture tb of tb_sdram20k is
     signal ln_count, ln_errors : natural := 0;        -- words received / wrong, by the collector
     signal ln_expect_base : natural := 0;             -- slot of the first expected word
     signal ln_collect : boolean := false;
+    -- the write port
+    signal wr_req, wr_vld, wr_ack, wr_rdy, wr_done : std_logic := '0';
+    signal wr_adr : std_logic_vector(20 downto 0) := (others => '0');
+    signal wr_len : std_logic_vector(7 downto 0) := (others => '0');
+    signal wr_dat : std_logic_vector(31 downto 0) := (others => '0');
+    signal wr_msk : std_logic_vector(3 downto 0) := "1111";
     signal cke, csn, rasn, casn, wen : std_logic;
     signal dqm : std_logic_vector(3 downto 0);
     signal a : std_logic_vector(10 downto 0);
@@ -47,13 +63,18 @@ begin
     dclk <= not clk;                         -- CLKOUTP, 180 degrees
 
     ctl : entity work.sdram20k
-        generic map (CLK_HZ => CLK_HZ_CTRL, CAP_ADJ => CAP_ADJ)
+        generic map (CLK_HZ => CLK_HZ_CTRL, CAP_ADJ => CAP_ADJ,
+                     AUTO_PRE => AUTO_PRE, BANK_XOR => BANK_XOR, AP_ADJ => AP_ADJ,
+                     T_WRA_NS => WRA_CTRL)
         port map (clk => clk, reset => reset,
                   wb_adr => adr, wb_dat_i => di, wb_dat_o => do, wb_we => we,
                   wb_stb => stb, wb_cyc => stb, wb_ack => ack, ready => ready,
                   stat_req => sreq, stat_hit => shit,
             ln_req => ln_req, ln_adr => ln_adr, ln_len => ln_len, ln_ack => ln_ack,
             ln_dat => ln_dat, ln_vld => ln_vld, ln_done => ln_done,
+                  wr_req => wr_req, wr_adr => wr_adr, wr_len => wr_len, wr_dat => wr_dat,
+                  wr_vld => wr_vld, wr_msk => wr_msk, wr_ack => wr_ack, wr_rdy => wr_rdy,
+                  wr_done => wr_done,
                   sd_cke => cke, sd_cs_n => csn, sd_ras_n => rasn,
                   sd_cas_n => casn, sd_we_n => wen, sd_dqm => dqm,
                   sd_a => a, sd_ba => ba, sd_dq => dq);
@@ -106,6 +127,15 @@ begin
         variable t0, t1 : time;
         constant LN_BASE : integer := 1024 * 13 * 200 + 512;    -- a region the slots never touch
         variable ln_start, ln_n, ln_total, ln_cycles, ln_errors_seen : natural := 0;
+        -- the write port's region: rows 600-601, which neither the slots
+        -- (multiples of 13) nor the line port's region use
+        constant WP_BASE : integer := 600 * 1024 + 100;
+        constant WP_N    : integer := 1024;
+        type wp_t is array (0 to WP_N - 1) of std_logic_vector(31 downto 0);
+        variable wps     : wp_t;
+        variable wp_start, wp_len, wp_total, wp_words_err : natural := 0;
+        variable wv      : std_logic_vector(31 downto 0);
+        variable wm      : std_logic_vector(3 downto 0);
 
         impure function rnd return integer is
         begin
@@ -223,6 +253,87 @@ begin
         end loop;
         report "LINE PORT: " & integer'image(ln_total) & " words in 60 runs, " & integer'image(ln_errors)
              & " wrong words; the wb word after a run came back within " & integer'image(ln_cycles / 60) & " cycles on average";
+
+        -- ---- the write port: fill the region through wb, overwrite runs of it
+        -- through the port (byte masks, pauses, wb traffic between runs), then
+        -- read all of it back through wb
+        for k in 0 to WP_N - 1 loop
+            wps(k) := std_logic_vector(to_unsigned(k, 16) & to_unsigned((k * 25173 + 13849) mod 65536, 16));
+            adr <= std_logic_vector(to_unsigned(WP_BASE + k, 21)); di <= wps(k);
+            we <= '1'; stb <= '1';
+            wait until rising_edge(clk) and ack = '1';
+        end loop;
+        stb <= '0'; we <= '0';
+        for n in 1 to 40 loop
+            r := rnd;
+            wp_start := r mod 900;
+            wp_len := 1 + ((r / 1024) mod 128);
+            if wp_start + wp_len > WP_N then wp_len := WP_N - wp_start; end if;
+            -- a wb write and a read elsewhere first: banks auto-precharging, rows wrong
+            slot := (r / 4) mod SH;
+            shadow(slot) := std_logic_vector(to_unsigned(rnd, 16) & to_unsigned(rnd, 16));
+            adr <= std_logic_vector(slot_adr(slot)); di <= shadow(slot); we <= '1'; stb <= '1';
+            wait until rising_edge(clk) and ack = '1';
+            adr <= std_logic_vector(slot_adr((slot + 9) mod SH)); we <= '0';
+            wait until rising_edge(clk) and ack = '1';
+            if do /= shadow((slot + 9) mod SH) then
+                errors := errors + 1;
+                report "MISMATCH wb before a write-port run" severity error;
+            end if;
+            stb <= '0';
+            wr_adr <= std_logic_vector(to_unsigned(WP_BASE + wp_start, 21));
+            wr_len <= std_logic_vector(to_unsigned(wp_len - 1, 8));
+            wr_req <= '1';
+            wait until rising_edge(clk) and wr_ack = '1';
+            wr_req <= '0';
+            for k in 0 to wp_len - 1 loop
+                wv := std_logic_vector(to_unsigned(rnd, 16) & to_unsigned(rnd, 16));
+                if rnd mod 4 = 0 then
+                    wm := std_logic_vector(to_unsigned(rnd mod 16, 4));
+                else
+                    wm := "1111";
+                end if;
+                for i in 0 to 3 loop
+                    if wm(i) = '1' then wps(wp_start + k)(8*i+7 downto 8*i) := wv(8*i+7 downto 8*i); end if;
+                end loop;
+                if rnd mod 8 = 0 then                       -- the producer pauses
+                    wr_vld <= '0';
+                    for i in 1 to 1 + rnd mod 5 loop wait until rising_edge(clk); end loop;
+                end if;
+                wr_dat <= wv; wr_msk <= wm; wr_vld <= '1';
+                wait until rising_edge(clk) and wr_rdy = '1';
+            end loop;
+            wr_vld <= '0'; wr_msk <= "1111";
+            if wr_done /= '1' then
+                wait until rising_edge(clk) and wr_done = '1' for 400 * PERIOD;
+            end if;
+            wp_total := wp_total + wp_len;
+        end loop;
+        for k in 0 to WP_N - 1 loop
+            adr <= std_logic_vector(to_unsigned(WP_BASE + k, 21)); we <= '0'; stb <= '1';
+            wait until rising_edge(clk) and ack = '1';
+            if do /= wps(k) then
+                wp_words_err := wp_words_err + 1;
+                if wp_words_err <= 8 then
+                    report "WRITE PORT word " & integer'image(k) & ": read " & to_hstring(do)
+                         & " expected " & to_hstring(wps(k)) severity error;
+                end if;
+            end if;
+        end loop;
+        stb <= '0';
+        errors := errors + wp_words_err;
+        -- and the slots are still right after all of it
+        for k in 0 to SH - 1 loop
+            adr <= std_logic_vector(slot_adr(k)); we <= '0'; stb <= '1';
+            wait until rising_edge(clk) and ack = '1';
+            if do /= shadow(k) then
+                errors := errors + 1;
+                if errors <= 10 then report "MISMATCH final slot " & integer'image(k) severity error; end if;
+            end if;
+        end loop;
+        stb <= '0';
+        report "WRITE PORT: " & integer'image(wp_total) & " words in 40 runs, " & integer'image(wp_words_err)
+             & " wrong words in the region read back";
 
         report "SDRAM20K: " & integer'image(N_OPS) & " ops, " & integer'image(errors)
              & " mismatches, row hits " & integer'image(n_hit) & "/" & integer'image(n_req)

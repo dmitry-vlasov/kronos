@@ -20,6 +20,12 @@ use ieee.numeric_std.all;
 --     tRCD, tRP, tRAS, tRC, tWR, tRFC, tMRD, refresh interval, the 200 us
 --     power-up wait, ACTIVE on an active bank, READ/WRITE on a closed bank,
 --     REFRESH with a bank open, and any command before the mode is set.
+--   * AUTO-PRECHARGE (READ/WRITE with A10, since 2026-11-28): the bank closes
+--     at once for every later command, and its precharge is taken to START
+--     one clock after a READ and one clock + T_WRA after a WRITE (the write
+--     recovery many SDR parts specify for it) -- the start must already be
+--     tRAS after the bank's ACTIVE (no reliance on a "tRAS lockout"), and
+--     tRP runs from it for the next ACTIVE or REFRESH.
 --   * The array is a process VARIABLE (signals cost GHDL ~1 GB per million
 --     elements -- see the OneChipBook model) and covers the whole 8 MB, so
 --     nothing aliases.
@@ -34,6 +40,7 @@ entity sdram20k_model is
         T_RAS    : time := 42 ns;
         T_RC     : time := 60 ns;
         T_WR     : time := 12 ns;
+        T_WRA    : time := 7.5 ns;   -- auto-precharge after a WRITE: 1 clock + this
         T_RFC    : time := 60 ns;
         T_REFMAX : time := 15.6 us;  -- 4096 refreshes in 64 ms
         T_POWER  : time := 200 us;   -- NOP time before the first PRECHARGE
@@ -96,6 +103,9 @@ begin
         variable launch   : integer;
         variable driving  : boolean := false;
         variable fail     : boolean;
+        variable t_edge   : time := 0 ns;      -- the previous device edge: tck = now - t_edge
+        variable tck      : time := 0 ns;
+        variable ap_start : time;
 
         -- Callers test the condition first and call chk only on a failure, so
         -- the message is built only then: building it on every edge made
@@ -110,6 +120,7 @@ begin
         end procedure;
     begin
         wait until rising_edge(clk);
+        tck := now - t_edge; t_edge := now;
 
         -- ---- read data -------------------------------------------------------
         -- The READ sampled CL-1 edges ago launches its word on THIS edge: the
@@ -153,7 +164,11 @@ begin
                     b := to_integer(unsigned(ba));
                     if not (active(b) = '1') then chk(false, "READ/WRITE on bank " & integer'image(b) & " with no row open"); end if;
                     if not (now - t_act(b) >= T_RCD) then chk(false, "tRCD: column command " & time'image(now - t_act(b)) & " after ACTIVE, bank " & integer'image(b)); end if;
-                    if not (a(10) = '0') then chk(false, "auto-precharge used (the controller never asks for it)"); end if;
+                    if a(10) = '1' then
+                        if cmd = "0101" then ap_start := now + tck;
+                        else                 ap_start := now + tck + T_WRA; end if;
+                        if not (ap_start - t_act(b) >= T_RAS) then chk(false, "tRAS: auto-precharge would start " & time'image(ap_start - t_act(b)) & " after ACTIVE, bank " & integer'image(b)); end if;
+                    end if;
                     adr := row(b) * 1024 + b * 256 + to_integer(unsigned(a(7 downto 0)));
                     if cmd = "0101" then
                         pipe_adr(0) := adr;
@@ -179,6 +194,11 @@ begin
                         last_wr(b) := now;
                         writes <= writes + 1;
                     end if;
+                    if a(10) = '1' then
+                        active(b) := '0';
+                        t_pre(b)  := ap_start;
+                        pres <= pres + 1;
+                    end if;
                     if VERBOSE then
                         report "SDRAM " & img(cmd) & " adr=" & integer'image(adr);
                     end if;
@@ -192,7 +212,8 @@ begin
                                 if not (now - last_wr(i) >= T_WR) then chk(false, "tWR: PRECHARGE " & time'image(now - last_wr(i)) & " after WRITE, bank " & integer'image(i)); end if;
                             end if;
                             active(i) := '0';
-                            t_pre(i)  := now;
+                            -- never EARLIER than an auto-precharge still to start
+                            if t_pre(i) < now then t_pre(i) := now; end if;
                         end if;
                     end loop;
                     pres <= pres + 1;

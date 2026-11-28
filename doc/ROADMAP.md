@@ -2310,6 +2310,26 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   instruction cache -1 %. One-cycle stores ~-3.6 %. Byte reads/writes as
   memory micro-ops (the drawers' loop 17 -> ~10 cycles) ~-10 % -- the largest
   single lever found, a CPU datapath change.
+- 2026-11-28 — **THE SDRAM CONTROLLER CLOSES ITS ROWS: demo1 16.17 fps**
+  (10876 realtics, was 15.83), trace and frames identical. `sdram20k`'s
+  CPU/disk port now auto-precharges every access (READ/WRITE with A10), and
+  the bank is word bits 9..8 ^ 11..10 ^ 13..12 in all three ports (a
+  bijection per row: no word moves for any user), so a dirty victim and its
+  refill -- which share bits 10..0 -- land in different banks three times in
+  four. Per-bank guards hold every ACTIVE and REFRESH until an
+  auto-precharge has started (READ + 1 clock, WRITE + 1 clock + 8 ns -- the
+  write recovery many SDR parts specify for it; never before tRAS) and tRP
+  has passed. The line and write ports keep open rows. The strict model now
+  understands auto-precharge (in nanoseconds, no reliance on tRAS lockout);
+  the testbench drives the write port (byte masks, pauses, runs across
+  blocks, read back through wb) and runs at both clocks;
+  `sim/run_sdram_checks.sh` 11/11 with two new negative controls (the guard
+  a cycle short, no write recovery). Found on the way: the "capture one cycle
+  early" control of both SDRAM scripts had not elaborated since the line
+  port (rp(-1)) -- it "failed" for the wrong reason; fixed. Counters: SDRAM
+  busy 478 K -> 417 K a frame (14.6 %), 5.95 -> 5.22 cycles a transaction
+  (the model said 5.14); dhrystone unchanged (34.7 K). SRAM image
+  `kronos20k_ap.fs`, not flashed. Next: the data cache's second way.
 
 ---
 

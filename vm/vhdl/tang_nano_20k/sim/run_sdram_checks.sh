@@ -1,7 +1,7 @@
 #!/bin/bash
-# The SDRAM controller against the strict model: one positive run and the
-# negative controls that prove the model can fail it. A check that has never
-# fired has not been tested.
+# The SDRAM controller against the strict model: positive runs at both clocks
+# and with each policy, and the negative controls that prove the model can
+# fail it. A check that has never fired has not been tested.
 set -e
 cd "$(dirname "$0")"
 rm -rf work_sdram && mkdir work_sdram
@@ -10,16 +10,23 @@ ghdl -a $STD $W ../src/sdram20k.vhdl sdram20k_model.vhdl tb_sdram20k.vhdl
 ghdl -e $STD $W tb_sdram20k
 run() {   # <label> <expect pass|fail> [generics...]
     local label=$1 expect=$2; shift 2
-    local out; out=$(ghdl -r $STD $W tb_sdram20k "$@" 2>&1 | grep -aE "SDRAM20K|MISMATCH|LINE" | head -5)
+    local out; out=$(ghdl -r $STD $W tb_sdram20k "$@" 2>&1 | grep -aE "SDRAM20K|MISMATCH|LINE|WRITE PORT" | head -6)
     local got=fail; echo "$out" | grep -q "SDRAM20K PASS" && got=pass
     if [ $got = $expect ]; then echo "ok    $label"; else echo "WRONG $label (expected $expect)"; fi
     echo "$out" | sed 's/^/        /'
     [ $got = $expect ]
 }
+F46="-gCLK_PS=21605 -gCLK_HZ_CTRL=46285714"
 st=0
-run "controller vs strict model"                  pass || st=1
+run "controller vs strict model, 30.857 MHz"                 pass || st=1
+run "controller vs strict model, 46.286 MHz (the board)"     pass $F46 || st=1
+run "old policy (open rows, plain banks), 46.286 MHz"        pass $F46 -gAUTO_PRE=false -gBANK_XOR=false || st=1
+run "auto-precharge, plain banks, 46.286 MHz"                pass $F46 -gBANK_XOR=false || st=1
+run "open rows, hashed banks, 46.286 MHz"                    pass $F46 -gAUTO_PRE=false || st=1
 run "NEG: capture one cycle late"                 fail -gCAP_ADJ=1 -gN_OPS=2000 || st=1
 run "NEG: capture one cycle early"                fail -gCAP_ADJ=-1 -gN_OPS=2000 || st=1
 run "NEG: controller told 10 MHz (init too short)" fail -gCLK_HZ_CTRL=10000000 -gN_OPS=2000 || st=1
 run "NEG: controller told 100 MHz (refresh too rare)" fail -gCLK_HZ_CTRL=100000000 -gN_OPS=20000 || st=1
+run "NEG: auto-precharge guard one cycle short, 46.286 MHz" fail $F46 -gAP_ADJ=-1 -gN_OPS=2000 || st=1
+run "NEG: no write recovery before auto-precharge, 46.286 MHz" fail $F46 -gWRA_CTRL=0 -gN_OPS=2000 || st=1
 exit $st

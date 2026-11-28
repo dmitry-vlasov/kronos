@@ -28,7 +28,8 @@ static int noburst;
 static int rrobin, rrbit;   /* RR=1: the OneChipBook's replacement -- one global round-robin bit, not LRU */   /* NOBURST=1: a line's further words are separate row-hit transactions (read 5, write 2) */
 static int sdmap, sdclosed;   /* SDMAP: 0 row|bank(9..8)|col (as built), 1 bank ^= bits 11..10, 2 bank = bits 20..19,
                                  3 bank ^= bits 13..12 ^ 11..10; SDCLOSED=1: every access closes its row (auto-precharge) */
-static long sd_n, sd_hit, sd_closed, sd_rowmiss, sd_since;
+static long sd_n, sd_hit, sd_closed, sd_rowmiss, sd_since, sd_apwait;
+static int last_wr_bank = -1;   /* SDCLOSED=3: auto-precharge; a WRITE's bank needs 1 CLK + 7.5 ns + tRP: the next access to it waits 1 */
 static void sd(unsigned a, int wr, int words) {
     int bank = (a >> 8) & 3; unsigned row = (a >> 10) & 0x7FF; int c;
     if (sdmap == 1) bank ^= (a >> 10) & 3;
@@ -36,11 +37,13 @@ static void sd(unsigned a, int wr, int words) {
     else if (sdmap == 3) bank ^= ((a >> 10) ^ (a >> 12)) & 3;
     if (++sd_since >= 10) { sd_since = 0; memset(oopen, 0, sizeof oopen); }   /* a refresh closes every bank ~ every 10 txns */
     sd_n++;
+    if (sdclosed == 3 && bank == last_wr_bank) { sd_cyc++; sd_apwait++; }
+    last_wr_bank = (sdclosed == 3 && wr) ? bank : -1;
     if (oopen[bank] && orow[bank] == row) { c = wr ? 2 : 5; sd_hit++; }
     else if (!oopen[bank]) { c = wr ? 3 : 6; sd_closed++; }
     else { c = wr ? 5 : 8; sd_rowmiss++; }
     if (sdclosed == 2) memset(oopen, 0, sizeof oopen);   /* SDCLOSED=2: only the bank just used stays open */
-    oopen[bank] = sdclosed != 1; orow[bank] = row;
+    oopen[bank] = sdclosed != 1 && sdclosed != 3; orow[bank] = row;
     sd_cyc += c + (words - 1) * (noburst ? (wr ? 2 : 5) : 1);
 }
 static long nfill, nwb, nwbw;
@@ -78,8 +81,8 @@ int main(int argc, char **argv) {
     unsigned *t = malloc(n * 4); if (fread(t, 4, n, f) != (size_t)n) return 1;
     unsigned top = argc > 3 ? strtoul(argv[3], 0, 0) : 0x1B0000;
     noburst = getenv("NOBURST") != 0; rrobin = getenv("RR") != 0;
-    sdmap = getenv("SDMAP") ? atoi(getenv("SDMAP")) : 0; sdclosed = getenv("SDCLOSED") != 0;
-    struct { const char *name; int ib, iw, il, db, dw, dl; } g[] = {
+    sdmap = getenv("SDMAP") ? atoi(getenv("SDMAP")) : 0; sdclosed = getenv("SDCLOSED") ? atoi(getenv("SDCLOSED")) : 0;
+    struct { const char *name; int ib, iw, il, db, dw, dl; int unified; } g[] = {
         { "as built: I 2048x1, D 2048x1    ", 11, 1, 1, 11, 1, 1 },
         { "D 1024 sets x 2 ways (2048 words)", 11, 1, 1, 10, 2, 1 },
         { "D 2048 x 2 ways (4096 words)     ", 11, 1, 1, 11, 2, 1 },
@@ -92,6 +95,9 @@ int main(int argc, char **argv) {
         { "D 1024x2 ways x 4-word (8192 w)  ", 11, 1, 1, 10, 2, 4 },
         { "I 2048x2 + D 2048x2              ", 11, 2, 1, 11, 2, 1 },
         { "I 1024x2-word + D 2048x2         ", 10, 1, 2, 11, 2, 1 },
+        { "UNIFIED 2048 x 2 ways (4096 w)   ",  0, 0, 0, 11, 2, 1, 1 },
+        { "UNIFIED 2048 x 1 (2048 w, the 9K)",  0, 0, 0, 11, 1, 1, 1 },
+        { "UNIFIED 1024 x 4 ways (4096 w)   ",  0, 0, 0, 10, 4, 1, 1 },
     };
     int ng = sizeof g / sizeof g[0];
     if (getenv("ONLY0")) ng = 1;
@@ -101,21 +107,21 @@ int main(int argc, char **argv) {
            n, frames, nf / frames / 1e3, nr / frames / 1e3, nw / frames / 1e3, nunc / frames);
     printf("%-34s %9s %9s %9s %9s %10s %8s\n", "per frame", "I fills", "D fills", "wbacks", "txns", "SDRAM cyc", "+2/txn");
     for (int k = 0; k < ng; k++) {
-        C d, i; cinit(&d, g[k].db, g[k].dw, g[k].dl); cinit(&i, g[k].ib, g[k].iw, g[k].il);
+        C d, i; cinit(&d, g[k].db, g[k].dw, g[k].dl); cinit(&i, g[k].unified ? 1 : g[k].ib, g[k].unified ? 1 : g[k].iw, g[k].unified ? 1 : g[k].il);
         memset(oopen, 0, sizeof oopen); sd_cyc = 0; nfill = nwb = nwbw = 0; sd_n = sd_hit = sd_closed = sd_rowmiss = 0;
         if (k == 0) memset(rmiss_reg, 0, sizeof rmiss_reg);
         long ifill = 0;
         for (long j = 0; j < n; j++) {
             unsigned a = t[j] & 0x3FFFFFFF, kind = t[j] >> 30;
-            if (kind == 2) { long f0 = nfill; acc(&i, a, 0, 0); ifill += nfill - f0; continue; }
+            if (kind == 2) { long f0 = nfill; acc(g[k].unified ? &d : &i, a, 0, 0); ifill += nfill - f0; continue; }
             if (a >= top) continue;
             acc(&d, a, kind == 1, k == 0);
         }
         long dfill = nfill - ifill, txn = nfill + nwb;
         printf("%-34s %9.0f %9.0f %9.0f %9.0f %10.0f %8.0f\n", g[k].name, ifill / frames, dfill / frames,
                nwb / frames, txn / frames, sd_cyc / frames, (sd_cyc + 2.0 * txn) / frames);
-        if (getenv("ONLY0")) printf("   SDRAM: row open %.1f%%, bank closed %.1f%%, other row open %.1f%%, %.2f cyc/txn\n",
-               100.0 * sd_hit / sd_n, 100.0 * sd_closed / sd_n, 100.0 * sd_rowmiss / sd_n, (double)sd_cyc / sd_n);
+        if (getenv("ONLY0")) printf("   SDRAM: row open %.1f%%, bank closed %.1f%%, other row open %.1f%%, %.2f cyc/txn, AP waits %.1f%%\n",
+               100.0 * sd_hit / sd_n, 100.0 * sd_closed / sd_n, 100.0 * sd_rowmiss / sd_n, (double)sd_cyc / sd_n, 100.0 * sd_apwait / sd_n);
         free(d.tag); free(d.dirty); free(d.age); free(i.tag); free(i.dirty); free(i.age);
     }
     /* where the as-built data misses fall */
