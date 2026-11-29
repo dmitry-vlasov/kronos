@@ -939,5 +939,24 @@ if os.environ.get('NOTLB', '0') == '1':
     tlb_data0(%d downto %d) <= (others => '0');
     tlb_data1(%d downto %d) <= (others => '0');""" % (k, hi, lo, hi, lo))
     s = s.replace('-- SPLIT INSTRUCTION/DATA CACHE', '-- SPLIT INSTRUCTION/DATA CACHE, NO TLB (NOTLB=1)', 1)
+
+# ---------------------------------------------------------------- debug
+# DEBUG (2026-11-29, the 54 MHz hang): the two ports' states as an OUTPUT --
+# left open by every instantiation that does not look (the core's hang report
+# on the 20K reads it). Changes no logic.
+sub("\treset   : in std_logic);\nend DataCache;",
+    "\treset   : in std_logic;\n"
+    "        dbg_st  : out std_logic_vector(7 downto 0));   -- snoop_pend, 0, port 1's state, port 0's\n"
+    "end DataCache;")
+sub("    signal rd1_state   : STATE_TYPE;",
+    "    signal rd1_state   : STATE_TYPE;\n"
+    "    signal dbg_s0, dbg_s1 : std_logic_vector(2 downto 0);")
+sub("    d1_ready_i <= '1' when rd1_state = IDLE",
+    "    with rd0_state select dbg_s0 <= \"000\" when IDLE, \"001\" when CACHE, \"010\" when FLUSH,\n"
+    "                                  \"011\" when WRITE, \"100\" when others;\n"
+    "    with rd1_state select dbg_s1 <= \"000\" when IDLE, \"001\" when CACHE, \"010\" when FLUSH,\n"
+    "                                  \"011\" when WRITE, \"100\" when others;\n"
+    "    dbg_st <= snoop_pend & '0' & dbg_s1 & dbg_s0;\n"
+    "    d1_ready_i <= '1' when rd1_state = IDLE")
 open(OUT, 'w').write(s)
 print('wrote %s (%d lines)' % (OUT, len(s.split('\n'))))

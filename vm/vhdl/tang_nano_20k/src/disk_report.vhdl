@@ -39,7 +39,8 @@ entity disk_report is
         tx_ack   : in  std_logic;
         cpu_busy : in  std_logic;
         tx_byte  : out std_logic_vector(7 downto 0);
-        tx_stb   : out std_logic);
+        tx_stb   : out std_logic;
+        printing : out std_logic);                     -- (hang_report waits for it)
 end disk_report;
 
 architecture rtl of disk_report is
@@ -73,6 +74,8 @@ architecture rtl of disk_report is
         return std_logic_vector(to_unsigned(character'pos(c), 8));
     end function;
 begin
+    printing <= '1' when idx <= LAST else '0';
+
     -- ---------------------------------------------------------------- sniffer
     process (clk)
     begin

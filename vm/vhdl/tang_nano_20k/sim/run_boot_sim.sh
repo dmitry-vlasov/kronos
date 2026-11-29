@@ -69,7 +69,7 @@ $G -a $STD  $W $K/kbus_pkg.vhdl $K/kbus_arbiter.vhdl $K/kbus_engine.vhdl $K/kbus
                  $K/kbus_exerciser.vhdl $K/kbus_bench_report.vhdl $K/kbus_bench_top.vhdl
 GPU=../../gpu/card
 $G -a $STD  $W $GPU/font_rom.vhdl $GPU/vga_console.vhdl $GPU/con_rx.vhdl $GPU/vid_console.vhdl $GPU/vid_scan.vhdl $GPU/igd_regs.vhdl $GPU/gpu_dma.vhdl $GPU/gpu_blt.vhdl $GPU/gpu_arb.vhdl
-$G -a $STD  $W ../src/disk_report.vhdl ../src/mem_bist.vhdl ../src/soft_clock.vhdl ../src/perf_ctr.vhdl ../src/TangNano20K.vhdl tb_kronos20k.vhdl
+$G -a $STD  $W ../src/disk_report.vhdl ../src/hang_report.vhdl ../src/mem_bist.vhdl ../src/soft_clock.vhdl ../src/perf_ctr.vhdl ../src/TangNano20K.vhdl tb_kronos20k.vhdl
 case $G in
     ghdl|ghdl-mcode) $G -e $STD $W tb_kronos20k; RUN="$G -r $STD $W tb_kronos20k" ;;
     *)               $G -e $STD $W -o $WB/tb_kronos20k tb_kronos20k; RUN="$WB/tb_kronos20k --max-stack-alloc=0"; ulimit -s unlimited ;;
@@ -86,5 +86,6 @@ CLKG=; [ "${CLK:-}" = 30 ] && CLKG="-gCLK_HZ=30857142 -gPLL_IDIV=6 -gPLL_FBDIV=7
 [ "${CLK:-}" = 54 ] && CLKG="-gCLK_HZ=54000000 -gPLL_IDIV=6 -gPLL_FBDIV=13 -gPLL_ODIV=16"   # 27 x 14 / 7
 [ "${CLK:-}" = 58 ] && CLKG="-gCLK_HZ=57857142 -gPLL_IDIV=6 -gPLL_FBDIV=14 -gPLL_ODIV=16"   # 27 x 15 / 7
 [ -n "${CLK:-}" ] && [ -z "$CLKG" ] && { echo "CLK: only 30, 46, 50, 54 and 58 are wired up (51 is the default)"; exit 2; }
-$RUN -gRAM_TOP_BLK=$BLK $CLKG ${HOST:+-gWITH_HOST=true} ${DSK_AT:+-gDSK_AT_MS=$DSK_AT} $STOP 2>&1 \
+# HR=1: the hang report in (Ctrl-] with DSK_AT prints its HNG line after the DSK one)
+$RUN -gRAM_TOP_BLK=$BLK $CLKG ${HR:+-gHANG_REPORT=true} ${HOST:+-gWITH_HOST=true} ${DSK_AT:+-gDSK_AT_MS=$DSK_AT} $STOP 2>&1 \
     | grep --line-buffered -aE "CONSOLE|HB |PROTOCOL|DEADBUS|failure|error" | stdbuf -oL head -400

@@ -38,6 +38,7 @@ foreach f {font_rom vga_console con_rx vid_console vid_scan igd_regs gpu_dma gpu
 
 add_file -type vhdl src/sdram20k.vhdl
 add_file -type vhdl src/disk_report.vhdl
+add_file -type vhdl src/hang_report.vhdl
 add_file -type vhdl src/mem_bist.vhdl
 add_file -type vhdl src/TangNano20K.vhdl
 

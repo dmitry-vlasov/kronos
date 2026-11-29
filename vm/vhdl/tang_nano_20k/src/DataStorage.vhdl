@@ -80,7 +80,10 @@ entity DataStorage is
         stall   : in std_logic;
         trap    : in std_logic;
 	clock	: in std_logic;
-	reset	: in std_logic);
+	reset	: in std_logic;
+        -- DEBUG (2026-11-29, the 54 MHz hang): outputs only
+        dbg_pc  : out std_logic_vector(23 downto 0);            -- the fetch PC
+        dbg_dc  : out std_logic_vector(7 downto 0));            -- the cache's two port states
 
 end DataStorage;
 
@@ -201,7 +204,10 @@ begin
             d1_ready => d1_ready,
             stall    => stall,
 	    clock    => clock,
-	    reset    => reset);
+	    reset    => reset,
+            dbg_st   => dbg_dc);
+
+    dbg_pc <= pc_out;
 
     i_cache : entity work.InstructionFetch
         port map (

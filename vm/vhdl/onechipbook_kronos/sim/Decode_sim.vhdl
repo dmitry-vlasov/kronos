@@ -34,7 +34,10 @@ entity Decode is
 	clock   : in std_logic;
         stall   : in std_logic;
         trap    : in std_logic;
-	reset   : in std_logic);
+	reset   : in std_logic;
+        -- DEBUG (2026-11-29, the 54 MHz hang): outputs only, left open where nobody looks
+        dbg_uadr: out std_logic_vector(10 downto 0);   -- the microcode address
+        dbg_int : out std_logic_vector(4 downto 0));   -- int_act, int_vec(2..0), idle1
 end Decode;
 
 architecture Behavioral of Decode is
@@ -154,6 +157,8 @@ begin
     en_rom <= not stall or fall_back;
     ready <= not fall_back and (not idle1 or int_act);
     idle <= idle1;
+    dbg_uadr <= u_adr;
+    dbg_int  <= int_act & int_vec & idle1;
     fall_back <= (speculation and not flag) or (trap and not trapped);
     i_read <= i_read_i;
     u_cmd <= u_cmd_i(ucmd_bits0);

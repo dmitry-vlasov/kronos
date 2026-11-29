@@ -52,7 +52,11 @@ entity Kronos is
             cyc_o    : out std_logic;
             ack_i    : in std_logic;
             err_i    : in std_logic;
-            lock_o   : out std_logic);
+            lock_o   : out std_logic;
+            -- DEBUG (2026-11-29, the 54 MHz hang): outputs only, open where unused
+            dbg_cpu  : out std_logic_vector(31 downto 0);   -- uadr int_act int_vec idle1 stall ready_d ready_s trap int_en ireq i_read cmd_end trap_mem trap_sh
+            dbg_pc   : out std_logic_vector(31 downto 0);   -- the fetch PC (24) and the opcode byte
+            dbg_dc   : out std_logic_vector(7 downto 0));   -- the cache's port states
 
 end Kronos;
 
@@ -113,6 +117,9 @@ architecture Behaviour of Kronos is
     signal xb_lane  : std_logic_vector(1 downto 0);   -- BYTE STORE
     signal bw_ok    : std_logic;                      -- BYTE STORE
     constant rg_mwb : std_logic_vector(4 downto 0) := "11110";   -- BYTE STORE: 30
+    signal dbg_uadr : std_logic_vector(10 downto 0);  -- DEBUG
+    signal dbg_int  : std_logic_vector(4 downto 0);   -- DEBUG
+    signal dbg_pc24 : std_logic_vector(23 downto 0);  -- DEBUG
 
 begin
 
@@ -208,7 +215,9 @@ begin
             stall   => stall,
             trap    => trap,
 	    clock   => clock,
-	    reset   => reset);
+	    reset   => reset,
+            dbg_pc  => dbg_pc24,
+            dbg_dc  => dbg_dc);
 
     command_decoder : entity work.Decode generic map (NINT => NINT)
     	port map (
@@ -235,7 +244,14 @@ begin
 	    clock   => clock,
             stall   => stall,
             trap    => trap,
-	    reset   => reset);
+	    reset   => reset,
+            dbg_uadr=> dbg_uadr,
+            dbg_int => dbg_int);
+
+    -- DEBUG: what the hang report shows of the core
+    dbg_cpu <= dbg_uadr & dbg_int & stall & ready_d & ready_s & trap & int_en(3 downto 0) & ireq(3 downto 0)
+               & i_read & cmd_end & trap_mem & trap_sh;
+    dbg_pc  <= dbg_pc24 & i_bus;
 
     alu_comp : entity work.KronosALU
         port map (

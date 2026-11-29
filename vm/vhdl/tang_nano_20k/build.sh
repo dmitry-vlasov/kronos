@@ -89,7 +89,7 @@ rm -f "$FS"
 # in reset and src/mem_bist.vhdl sweeps the SDRAM for ever, one console line per
 # pass (same q. 6). SRAM only (--sram); never put it in the flash.
 TCL=kronos20k.tcl
-if [ -n "${CLK_MHZ:-}" ] || [ -n "${MEMTEST:-}" ] || [ -n "${WRFAKE:-}" ] || [ -n "${SDRAM_IO:-}" ] || [ -n "${PSDA:-}" ] || [ -n "${CAPADJ:-}" ]; then
+if [ -n "${CLK_MHZ:-}" ] || [ -n "${MEMTEST:-}" ] || [ -n "${WRFAKE:-}" ] || [ -n "${SDRAM_IO:-}" ] || [ -n "${PSDA:-}" ] || [ -n "${CAPADJ:-}" ] || [ -n "${HANG_REPORT:-}" ]; then
     # CLK_MHZ = another CPU clock, from a copy of the top level. Every variant
     # sets all four PLL numbers and CLK_HZ through patterns that match ANY
     # value, so the next change of the default cannot break them (2026-11-29).
@@ -152,6 +152,13 @@ if [ -n "${CLK_MHZ:-}" ] || [ -n "${MEMTEST:-}" ] || [ -n "${WRFAKE:-}" ] || [ -
         [ "${1:-}" = --flash ] && { echo "WRFAKE: SRAM only"; exit 2; }
         sed -i 's/WRITE_FAKE   : boolean := false/WRITE_FAKE   : boolean := true/' impl/variant/TangNano20K.vhdl
         grep -q 'WRITE_FAKE   : boolean := true' impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
+    fi
+    if [ -n "${HANG_REPORT:-}" ]; then
+        # HANG_REPORT=1 (2026-11-29): Ctrl-] also prints the CPU's state, live and
+        # frozen at the first long stall (src/hang_report.vhdl). SRAM only.
+        [ "${1:-}" = --flash ] && { echo "HANG_REPORT: SRAM only"; exit 2; }
+        sed -i 's/HANG_REPORT  : boolean := false/HANG_REPORT  : boolean := true/' impl/variant/TangNano20K.vhdl
+        grep -q 'HANG_REPORT  : boolean := true' impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
     fi
     if [ -n "${MEMTEST:-}" ]; then
         [ "${1:-}" = --flash ] && { echo "MEMTEST: SRAM only"; exit 2; }

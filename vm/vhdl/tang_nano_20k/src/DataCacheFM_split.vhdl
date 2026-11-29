@@ -123,7 +123,8 @@ entity DataCache is
         -- Clock
         stall   : in std_logic;
 	clock   : in std_logic;
-	reset   : in std_logic);
+	reset   : in std_logic;
+        dbg_st  : out std_logic_vector(7 downto 0));   -- snoop_pend, 0, port 1's state, port 0's
 end DataCache;
 
 architecture Variant1 of DataCache is
@@ -170,6 +171,7 @@ architecture Variant1 of DataCache is
 
     signal rd0_state   : STATE_TYPE;
     signal rd1_state   : STATE_TYPE;
+    signal dbg_s0, dbg_s1 : std_logic_vector(2 downto 0);
     signal a0_write1   : std_logic;
     signal a0_stb      : std_logic;
     signal a1_stb      : std_logic;
@@ -533,6 +535,11 @@ begin
     ack_any <= ack_i or err_i;
 
     d0_ready_i <= '1' when rd0_state = IDLE else cache_ready0 when rd0_state = CACHE else '0';
+    with rd0_state select dbg_s0 <= "000" when IDLE, "001" when CACHE, "010" when FLUSH,
+                                  "011" when WRITE, "100" when others;
+    with rd1_state select dbg_s1 <= "000" when IDLE, "001" when CACHE, "010" when FLUSH,
+                                  "011" when WRITE, "100" when others;
+    dbg_st <= snoop_pend & '0' & dbg_s1 & dbg_s0;
     d1_ready_i <= '1' when rd1_state = IDLE else cache_ready1 when rd1_state = CACHE else '0';
     d0_ready <= d0_ready_i;
     d1_ready <= d1_ready_i;

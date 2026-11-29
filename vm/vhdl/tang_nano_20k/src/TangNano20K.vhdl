@@ -99,6 +99,10 @@ entity TangNano20K is
         -- src/mem_bist.vhdl tests the SDRAM for ever, printing a line per pass
         -- on the console (build.sh MEMTEST=1; ROADMAP direction 4 q. 6)
         MEMTEST      : boolean := false;
+        -- the hang report (src/hang_report.vhdl, 2026-11-29): Ctrl-] prints the
+        -- CPU's state after disk_report's line. Debug only (build.sh HANG_REPORT=1):
+        -- off, the debug ports drive nothing and the image is the shipped one
+        HANG_REPORT  : boolean := false;
         -- bisection knob (build.sh WRFAKE=1): disk writes are consumed, not done
         WRITE_FAKE   : boolean := false;
         -- The video return path (doc/GPU.md, step 2c): the OneChipBook's text
@@ -267,6 +271,17 @@ architecture Behaviour of TangNano20K is
     signal rep_stb : std_logic;
     signal dr_byte, mt_byte : std_logic_vector(7 downto 0);
     signal dr_stb, mt_stb : std_logic;
+    -- the hang report (2026-11-29, the 54 MHz hang: src/hang_report.vhdl)
+    constant HR_NW : integer := 8;
+    signal dbg_cpu, dbg_pc : std_logic_vector(31 downto 0);
+    signal dbg_dc, sd_dbg  : std_logic_vector(7 downto 0);
+    signal hr_byte : std_logic_vector(7 downto 0);
+    signal hr_stb, hr_busy, dr_printing : std_logic;
+    signal hr_cyc, hr_stall, hr_iage : std_logic_vector(31 downto 0) := (others => '0');
+    signal hr_intn  : std_logic_vector(20 downto 0) := (others => '0');
+    signal hr_iuadr : std_logic_vector(10 downto 0) := (others => '0');
+    signal hr_inent, hr_frozen : std_logic := '0';
+    signal hr_live, hr_frz : std_logic_vector(HR_NW * 32 - 1 downto 0) := (others => '0');
     signal mt_adr : std_logic_vector(20 downto 0);
     signal mt_dat : std_logic_vector(31 downto 0);
     signal mt_we, mt_stbm : std_logic;
@@ -494,7 +509,8 @@ begin
             ireq => cpu_ireq, clk_i => clk, rst_i => cpu_reset,
             adr_o => cpu_adr, dat_i => cpu_dat_i, dat_o => cpu_dat_o,
             we_o => cpu_we, stb_o => cpu_stb, cyc_o => cpu_cyc,
-            ack_i => cpu_ack, err_i => cpu_err, lock_o => cpu_lock);
+            ack_i => cpu_ack, err_i => cpu_err, lock_o => cpu_lock,
+            dbg_cpu => dbg_cpu, dbg_pc => dbg_pc, dbg_dc => dbg_dc);
 
     -- ------------------------------------------------ interrupts
     -- Line 0 = console receive (level, clears on RBUF read) -> trap 0Ch;
@@ -635,7 +651,8 @@ begin
             sd_cke => O_sdram_cke, sd_cs_n => O_sdram_cs_n,
             sd_ras_n => O_sdram_ras_n, sd_cas_n => O_sdram_cas_n,
             sd_we_n => O_sdram_wen_n, sd_dqm => O_sdram_dqm,
-            sd_a => O_sdram_addr, sd_ba => O_sdram_ba, sd_dq => IO_sdram_dq);
+            sd_a => O_sdram_addr, sd_ba => O_sdram_ba, sd_dq => IO_sdram_dq,
+            dbg_st => sd_dbg);
 
     -- ------------------------------------------------ disk
     -- held in reset until the memory can take the boot DMA
@@ -768,10 +785,75 @@ begin
                   st => dd_st, rst => dd_rst, busy => disk_busy, err => disk_dbg(0),
                   wdn => dd_wdn, rrs => dd_rrs, ops => dd_ops, fail => dd_fail, lba => dd_lba,
                   tx_ready => dl11_tx_idle, tx_ack => dl11_tx_ack, cpu_busy => dl11_stb,
-                  tx_byte => dr_byte, tx_stb => dr_stb);
+                  tx_byte => dr_byte, tx_stb => dr_stb, printing => dr_printing);
 
-    rep_byte <= mt_byte when MEMTEST else dr_byte;
-    rep_stb  <= mt_stb  when MEMTEST else dr_stb;
+    -- ... and then the CPU's state (src/hang_report.vhdl; 2026-11-29, the card
+    -- at 54 MHz hangs silently). Eight words, live and frozen:
+    --   0 cycles (free-running)
+    --   1 the core: uadr(11) int_act int_vec(3) idle1 | stall ready_d ready_s
+    --     trap | int_en(4) | ireq(4) | i_read cmd_end trap_mem trap_sh
+    --   2 the fetch PC (24) | the opcode byte
+    --   3 cpu_adr (24) | cyc stb we ack granted_dma dma_stb mem_ack 0
+    --   4 the cache: snoop_pend 0 port1(3) port0(3) | the SDRAM: ref_due ack_r
+    --     0 state(5) | sel_iopage sel_kreg sel_kwin sel_oor sel_igd in_gpumem
+    --     kb_rst kb_alive | io_ack oor_ack igd_ack kbus_ack kbus_irq gpu_irq
+    --     tick dl11_rx_irq
+    --   5 cycles the CPU has been stalled (saturating)
+    --   6 cycles since the last interrupt entry (saturating)
+    --   7 the last entry's microcode address (11) | entries counted (21)
+    -- The frozen copy is taken ONCE, the first time the CPU has been stalled
+    -- 2**22 cycles (~80 ms) or, after 1024 interrupts, has taken none for 2**26
+    -- (~1.2 s); it reads 0 until then.
+    g_hang : if HANG_REPORT generate
+        hr_live <= hr_cyc & dbg_cpu & dbg_pc
+                   & ext(cpu_adr, 24) & cpu_cyc & cpu_stb & cpu_we & cpu_ack & granted_dma & dma_stb & mem_ack & '0'
+                   & dbg_dc & sd_dbg
+                   & sel_iopage & sel_kreg & sel_kwin & sel_oor & sel_igd & in_gpumem & kb_rst & kb_alive
+                   & io_ack & oor_ack & igd_ack & kbus_ack & kbus_irq & gpu_irq & tick & dl11_rx_irq
+                   & hr_stall & hr_iage & hr_iuadr & hr_intn;
+        process (clk)
+            variable entry : std_logic;
+        begin
+            if rising_edge(clk) then
+                hr_cyc <= hr_cyc + 1;
+                -- dbg_cpu(31 downto 21) = the microcode address; 6E0h + 2 x line =
+                -- the interrupt entries ("1101110" & int_vec & "0", Decode)
+                if dbg_cpu(31 downto 25) = "1101110" then entry := '1'; else entry := '0'; end if;
+                hr_inent <= entry;
+                if reset = '1' then
+                    hr_stall <= (others => '0'); hr_iage <= (others => '0');
+                    hr_intn <= (others => '0'); hr_frozen <= '0';
+                else
+                    if dbg_cpu(15) = '0' then hr_stall <= (others => '0');
+                    elsif hr_stall /= x"FFFFFFFF" then hr_stall <= hr_stall + 1; end if;
+                    if entry = '1' and hr_inent = '0' then
+                        hr_iage <= (others => '0'); hr_iuadr <= dbg_cpu(31 downto 21);
+                        if hr_intn /= ('1' & x"FFFFF") then hr_intn <= hr_intn + 1; end if;
+                    elsif hr_iage /= x"FFFFFFFF" then
+                        hr_iage <= hr_iage + 1;
+                    end if;
+                    if hr_frozen = '0' and (hr_stall = x"00400000" or
+                       (hr_intn(20 downto 10) /= "00000000000" and hr_iage = x"04000000")) then
+                        hr_frz <= hr_live; hr_frozen <= '1';
+                    end if;
+                end if;
+            end if;
+        end process;
+
+        hreport : entity work.hang_report
+            generic map (BAUD_DIV => BAUD_DIV, NW => HR_NW)
+            port map (clk => clk, reset => reset, rxd => uart_rxd, hold => dr_printing,
+                      live => hr_live, frz => hr_frz,
+                      tx_ready => dl11_tx_idle, tx_ack => dl11_tx_ack, cpu_busy => dl11_stb,
+                      tx_byte => hr_byte, tx_stb => hr_stb, busy => hr_busy);
+    end generate;
+    g_nohang : if not HANG_REPORT generate
+        hr_byte <= (others => '0'); hr_stb <= '0'; hr_busy <= '0';
+    end generate;
+
+    -- (HANG_REPORT off: folds to the original `mt_byte when MEMTEST else dr_byte`)
+    rep_byte <= mt_byte when MEMTEST else dr_byte when (not HANG_REPORT) or dr_printing = '1' else hr_byte;
+    rep_stb  <= mt_stb  when MEMTEST else dr_stb or hr_stb;
 
     g_memtest : if MEMTEST generate
         bist : entity work.mem_bist

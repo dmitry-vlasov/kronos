@@ -150,7 +150,9 @@ entity sdram20k is
         sd_dqm   : out std_logic_vector(3 downto 0);
         sd_a     : out std_logic_vector(10 downto 0);
         sd_ba    : out std_logic_vector(1 downto 0);
-        sd_dq    : inout std_logic_vector(31 downto 0)
+        sd_dq    : inout std_logic_vector(31 downto 0);
+        -- DEBUG (2026-11-29, the 54 MHz hang): output only, open where unused
+        dbg_st   : out std_logic_vector(7 downto 0)   -- ref_due, ack_r, 0, the state (5 bits)
     );
 end sdram20k;
 
@@ -308,6 +310,7 @@ begin
     sd_dqm   <= dqm_all or dqm_w;
     sd_dq    <= dq_out when dq_oe = '1' else (others => 'Z');
     wb_ack   <= ack_r;
+    dbg_st   <= ref_due & ack_r & '0' & std_logic_vector(to_unsigned(state_t'pos(state), 5));
     wb_dat_o <= rdat;
     stat_req <= st_req;
     stat_hit <= st_hit;
