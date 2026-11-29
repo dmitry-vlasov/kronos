@@ -1,12 +1,19 @@
--- FORK OF ../../5.0/cpu/Kronos.vhdl -- ONE-LINE CHANGE, no logic changes.
---
--- `entity work.ALU` -> `entity work.KronosALU`. See the header of KronosALU.vhdl
--- for why the rename is forced (collision with Gowin's `ALU` fabric primitive,
--- which the encrypted PSRAM IP instantiates).
+-- FORK OF ../../5.0/cpu/Kronos.vhdl -- `entity work.ALU` -> `entity work.KronosALU`
+-- (see the header of KronosALU.vhdl for why the rename is forced: Gowin's `ALU`
+-- fabric primitive, which the encrypted PSRAM IP instantiates), and THE BYTE
+-- STORE (2026-11-29, ROADMAP direction 6; the lines marked BYTE STORE):
+--   * register code 30 as z (the microcode's mem_wbyte) is a memory op like
+--     rg_mwr: the ALU does alu_x and its field is the address offset -- without
+--     this the offset would run as an ALU operation (14 = alu_add_xb!);
+--   * the ALU's latched byte index goes to DataStorage (xb_lane);
+--   * flag code 7 (the microcode's flag_nobw) reads NOT bw_ok: '0' when the
+--     cache does byte stores, so the drawers take their mem_wbyte loops; the
+--     5.0 core reads '1' for it ("others") and keeps the read-merge-write ones.
 --
 -- Re-sync after any change to 5.0/cpu/Kronos.vhdl:
 --   sed -e 's/entity work\.ALU/entity work.KronosALU/' \
 --       ../../5.0/cpu/Kronos.vhdl > Kronos.vhdl
+-- and put the BYTE STORE lines back.
 
 library ieee;
 use ieee.std_logic_1164.all;
@@ -101,6 +108,9 @@ architecture Behaviour of Kronos is
     signal stk_err  : std_logic;
     signal cmd_end  : std_logic;
     signal cmd_end1 : std_logic;
+    signal xb_lane  : std_logic_vector(1 downto 0);   -- BYTE STORE
+    signal bw_ok    : std_logic;                      -- BYTE STORE
+    constant rg_mwb : std_logic_vector(4 downto 0) := "11110";   -- BYTE STORE: 30
 
 begin
 
@@ -150,6 +160,7 @@ begin
         not flag_c  when "100",
         flag_sp     when "101",
         flag_p      when "110",
+        not bw_ok   when "111",                       -- BYTE STORE: flag_nobw
         '1'         when others;
 
     cache : entity work.DataStorage
@@ -177,6 +188,8 @@ begin
             z_mem   => z_mem,
             z_mem_en=> z_mem_en,
             z_sreg  => z_sreg,
+            xb_lane => xb_lane,                       -- BYTE STORE
+            bw_ok   => bw_ok,                         -- BYTE STORE
             c_bus   => c_bus,
 	    i_bus   => i_bus,
 	    i_read  => i_read,
@@ -228,6 +241,7 @@ begin
     	    y_bus   => y_bus,
     	    z_bus   => z_alu,
             flag_c  => flag_c,
+            xb_lane => xb_lane,                       -- BYTE STORE
             clock   => clock,
             stall   => stall);
 
@@ -324,7 +338,8 @@ begin
     alu_control : process(clock)
     begin
         if clock'event and clock = '1' and stall = '0' then
-            if u_cmd(ub_reg_y) = rg_mrd or u_cmd(ub_reg_z) = rg_mwr then
+            if u_cmd(ub_reg_y) = rg_mrd or u_cmd(ub_reg_z) = rg_mwr
+               or u_cmd(ub_reg_z) = rg_mwb then              -- BYTE STORE
                 alu_op <= alu_x;
                 x_ofs <= u_cmd(ub_alu);
             else

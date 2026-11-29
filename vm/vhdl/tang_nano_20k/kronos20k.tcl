@@ -17,7 +17,7 @@ add_file -type vhdl src/KronosALU.vhdl
 add_file -type vhdl src/Decode.vhdl
 add_file -type vhdl $CPU/InstructionCache.vhdl
 add_file -type vhdl src/DataCacheFM_split.vhdl
-add_file -type vhdl $OCB/DataStorage.vhdl
+add_file -type vhdl src/DataStorage.vhdl
 add_file -type vhdl src/Kronos.vhdl
 
 add_file -type vhdl $OCB/sd_reader.vhdl

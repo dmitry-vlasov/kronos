@@ -2426,7 +2426,42 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   cycles a transaction (the strict model checks it in ns; a new negative
   control, the controller told tRAS 30 ns at 50 MHz, is caught). Timing 52.14
   MHz at the 50.14 constraint (4 %). build.sh CLK_MHZ=46 / 30 / 27 build the
-  older clocks; the boot sim CLK=46 / 30. SRAM image `kronos20k_c50.fs`, not
+  older clocks; the boot sim CLK=46 / 30. SRAM image `kronos20k_c50.fs`,
+  **flashed 2026-11-29 09:37** (verified; demo1 from the flash 18.35 fps,
+  identical).
+- 2026-11-29 — **THE BYTE STORE: demo1 18.35 -> 19.07 fps** (9223 realtics),
+  trace and frames identical; 2.72 -> 2.62 M cycles a frame (-104 K: the
+  drawers' read-merge-write of every pixel's word is gone). A new memory
+  micro-op on the 20K's core: **mem_wbyte** (z register code 30, free in the 5.0
+  core) writes y's low byte into byte <the ALU's latched add_xb index> of the
+  word at x + offset. The 20K forks of KronosALU (its byte index out), Kronos
+  (code 30 a memory op: the ALU field is the offset, not an operation) and a new
+  **20K fork of DataStorage** (the decode); the cache (BYTEST=1 in
+  mk_datacache_split.py, the build default) keeps each way's data in FOUR BYTE
+  LANES (2048 x 8, one BSRAM each, the same count): a hit writes its lane alone
+  -- fast or slow as a word store; a miss reads its word first (FLUSH a dirty
+  victim, READ) and the fill merges the byte in, dirty; not cacheable or
+  snooped = read, merge, write memory (a snooped hit writes its line's word,
+  merged). The cache says so (**bw_ok**), and the 20K's core turns it into
+  **flag code 7** (flag_nobw in Kronos.mkas: NOT bw_ok there, '1' -- "others" --
+  in the 5.0 core). The ROM stays SHARED with the OneChipBook: SYS 10h / 14h
+  (column) and 11h (span) test flag_nobw once a call and run new loops on the
+  20K (column 16 -> 14 lines a pixel, span 21 -> 18), the old read-merge-write
+  loops on every other core. Checks: run_cache_checks.sh +13 (the random test
+  with half its stores byte stores, both RAM models, a cache without byte stores
+  under it, 8 mutations caught; a 9th, the snooped read-merge-write's READ
+  allocating, is EQUIVALENT -- its fill merges too -- and is recorded as not a
+  control); **onechipbook_kronos/sim/dcol/run_dcol.sh CORE=20k** runs the drawer
+  bench on the 20K core (the 20K forks, its cache, the Gowin RAM model): ALL
+  PASS, column 20.5 -> 18.5 and span 25.2 -> 22.2 cycles a pixel against
+  BYTEST=0 (which takes the old loops and passes too), the whole-word mutation
+  FAILS; the OneChipBook core passes through the new dispatch; the timing marks
+  go to an uncached alias (the 20K's write-back cache kept them). The 20K boot
+  sim now builds the 20K's own core (sed-made sim copies of the forks): every
+  console line at the same picosecond as before, both RAM models. Timing
+  50.239 MHz at 50.143 (0.2 %: the path is the old one -- MRU RAM -> z_bus ->
+  the S check -> stall -> PC -- placed 2.7 ns longer). build.sh CACHE=unified
+  now refuses (its cache has no byte ports). SRAM image `kronos20k_bs.fs`, not
   flashed.
 
 ---

@@ -130,7 +130,12 @@ for op, f in CASES:
 
 code = []
 def liw(v): code.extend([0x12] + list((v & M32).to_bytes(4, 'little')))
-def mark(k): liw(MARK); liw(k); code.append(0x70)                 # STW 0: mem[MARK] := k
+# the mark goes to an ALIAS of MARK (word-address bit 19: the bench decodes 15 bits) that
+# no cache keeps -- the 20K's write-back cache (run_dcol.sh CORE=20k, RAM top 2 x 64K words)
+# would hold a store to MARK itself and the bench would never see it; the OneChipBook's
+# writes every store through anyway (2026-11-29)
+MARK_ALIAS = 1 << 19
+def mark(k): liw(MARK | MARK_ALIAS); liw(k); code.append(0x70)    # STW 0: mem[MARK] := k
 for k, (op, f) in enumerate(CASES):
     mark(k)
     liw(0x5A5A0000 + k)                                            # the sentinel

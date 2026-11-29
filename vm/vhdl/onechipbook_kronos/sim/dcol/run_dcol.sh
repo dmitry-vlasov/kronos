@@ -4,28 +4,48 @@
 # and compare every destination word and every sentinel with dcol_expect.txt (the VM's
 # semantics, mk_dcol_tb.py). Prints the cycles each case took. 2026-11-27.
 # Negative control: a microcode without SYS 10h / 11h (git show HEAD~N:...) must FAIL.
+# CORE=20k (2026-11-29): the Tang Nano 20K's core instead -- its forks of the ALU,
+# DataStorage and Kronos, which have the BYTE STORE (mem_wbyte), and its generated cache
+# (DWAYS/FASTST/NOTLB/BYTEST as build.sh builds it; BYTEST=0 = no byte stores, so the
+# drawers must take their read-merge-write loops) on the Gowin RAM model; CACHE_SED=
+# a sed expression applied to that cache (a mutation: a negative control).
 set -e
 cd "$(dirname "$0")"
 MK=${1:-../../src/Kronos.mkas}
 CPU=../../../5.0/cpu; S=..
 python3 mk_dcol_tb.py
 python3 $CPU/mkas.py $MK Microcode_d.vhdl > /dev/null
-rm -rf work && mkdir work
+WD=work${CORE:+_$CORE}; OUT=dcol_out${CORE:+_$CORE}.txt
+rm -rf $WD && mkdir $WD
 G=${GHDL:-ghdl-llvm}; OPT=; [ "$G" = ghdl-llvm ] && OPT=-O2
 STD="--std=93 -fsynopsys -fexplicit -frelaxed $OPT"; STD0="--std=93 -fsynopsys -frelaxed $OPT"
-W=--workdir=work
-$G -a $STD  $W $S/BlockRam_sim.vhdl ../../src/DistrRam.vhdl
-$G -a $STD0 $W $CPU/uCmdBits.vhdl $CPU/KronosTypes.vhdl Microcode_d.vhdl
-$G -a $STD  $W $CPU/ALU.vhdl $S/Decode_sim.vhdl $S/InstructionCache_sim.vhdl \
-              ../../src/DataCacheFM.vhdl $S/DataStorage_ocb_sim.vhdl $S/Kronos_sim.vhdl
+W=--workdir=$WD
+if [ "${CORE:-}" = 20k ]; then
+    T=../../../tang_nano_20k
+    export DWAYS=${DWAYS:-2}; export FASTST=${FASTST:-1}; export NOTLB=${NOTLB:-1}; export BYTEST=${BYTEST:-1}
+    python3 $T/src/mk_datacache_split.py 2 $WD/dc20k_sim.vhdl > /dev/null
+    if [ -n "${CACHE_SED:-}" ]; then sed -i "$CACHE_SED" $WD/dc20k_sim.vhdl; fi
+    for f in Kronos DataStorage; do       # the trace writes GHDL cannot resolve, as in ../*_sim.vhdl
+        sed 's/^\([[:space:]]*\)write(ln, "/\1-- COMMENTED FOR GHDL: write(ln, "/' $T/src/$f.vhdl > $WD/${f}_20k_sim.vhdl
+    done
+    $G -a $STD  $W $T/sim/BlockRam_gowin_sim.vhdl ../../src/DistrRam.vhdl
+    $G -a $STD0 $W $CPU/uCmdBits.vhdl $CPU/KronosTypes.vhdl Microcode_d.vhdl
+    $G -a $STD  $W $T/src/KronosALU.vhdl $S/Decode_sim.vhdl $S/InstructionCache_sim.vhdl \
+                  $WD/dc20k_sim.vhdl $WD/DataStorage_20k_sim.vhdl $WD/Kronos_20k_sim.vhdl
+else
+    $G -a $STD  $W $S/BlockRam_sim.vhdl ../../src/DistrRam.vhdl
+    $G -a $STD0 $W $CPU/uCmdBits.vhdl $CPU/KronosTypes.vhdl Microcode_d.vhdl
+    $G -a $STD  $W $CPU/ALU.vhdl $S/Decode_sim.vhdl $S/InstructionCache_sim.vhdl \
+                  ../../src/DataCacheFM.vhdl $S/DataStorage_ocb_sim.vhdl $S/Kronos_sim.vhdl
+fi
 $G -a $STD $W dcol_mem.vhdl
 $G -a $STD $W tb_dcol.vhdl
 case $G in
     ghdl|ghdl-mcode) $G -e $STD $W tb_dcol; RUN="$G -r $STD $W tb_dcol" ;;
-    *)               $G -e $STD $W -o work/tb_dcol tb_dcol; RUN="work/tb_dcol" ;;
+    *)               $G -e $STD $W -o $WD/tb_dcol tb_dcol; RUN="$WD/tb_dcol" ;;
 esac
-$RUN --asserts=disable-at-0 --stop-time=200ms 2>&1 | grep -v "^ghdl\|warning\|metavalue\|NUMERIC_STD" > dcol_out.txt || true
-python3 - <<'PY'
+$RUN --asserts=disable-at-0 --stop-time=200ms 2>&1 | grep -v "^ghdl\|warning\|metavalue\|NUMERIC_STD" > $OUT || true
+OUT=$OUT python3 - <<'PY'
 M32 = 0xFFFFFFFF
 exp, kinds = {}, {}
 for l in open('dcol_expect.txt'):
@@ -33,7 +53,8 @@ for l in open('dcol_expect.txt'):
     if p[0] in 'RD': exp[(p[0], int(p[1]))] = int(p[2]) & M32
     elif p[0] == 'C': kinds[int(p[1])] = (p[2], int(p[3]))
 got, marks = {}, {}
-for l in open('dcol_out.txt'):
+import os
+for l in open(os.environ['OUT']):
     p = l.split()
     if len(p) == 3 and p[0] in ('R', 'D'): got[(p[0], int(p[1]))] = int(p[2]) & M32
     elif len(p) == 3 and p[0] == 'mark': marks[int(p[1])] = int(p[2])

@@ -18,3 +18,5 @@ pscan_expect.txt
 pscan_out.txt
 Microcode_p.vhdl
 work_p/
+dcol_out_20k.txt
+work_20k/

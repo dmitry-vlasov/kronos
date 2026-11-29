@@ -4,6 +4,7 @@
 # Then the negative controls -- a cache WITHOUT the FLUSH/snoop fix and the
 # write-through variant -- each of which must fail exactly the checks it is
 # expected to fail. A check that has never fired has not been tested.
+# Since 2026-11-29 also the BYTE STORE (BYTEST=1): see the last section.
 # Since 2026-11-28 also the 2-WAY DATA SIDE (DWAYS=2): the directed test with
 # its nine eviction checks skipped, the random test (sim/tb_datacache_rand.vhdl)
 # on both geometries, and five mutations of the 2-way logic that the random
@@ -98,5 +99,30 @@ mutf "NEG fast read data: the mispredicted cycle does not latch the word" "s/^  
 gen DWAYS=2 FASTST=1 NOTLB=1 ; run "NOTLB: the directed test (2 ways; the TLB-on half ignored)" 0 tb_datacache_split -gWAYS=2 || st=1
 gen DWAYS=2 FASTST=1 NOTLB=1 ; run "NOTLB: random ops + bursts"                  0 tb_datacache_rand || st=1
 BRAM=gowin gen DWAYS=2 FASTST=1 NOTLB=1; BRAM=gowin run "NOTLB, Gowin RAM: random ops + bursts" 0 tb_datacache_rand || st=1
+# ---- BYTE STORES (BYTEST=1, 2026-11-29): the data arrays in byte lanes; the
+# random test with half its stores byte stores (-gBYTES=true), on both RAM
+# models, a cache WITHOUT byte stores under that test, and eight mutations
+B="DWAYS=2 FASTST=1 NOTLB=1 BYTEST=1"
+gen $B                   ; run "BYTEST: random ops + bursts, word stores only"        0 tb_datacache_rand || st=1
+gen $B                   ; run "BYTEST: the directed test (2 ways)"                    0 tb_datacache_split -gWAYS=2 || st=1
+gen $B                   ; run "BYTEST: random ops + bursts, half the stores byte stores" 0 tb_datacache_rand -gBYTES=true || st=1
+BRAM=gowin gen $B        ; BRAM=gowin run "BYTEST, Gowin RAM: random ops + bursts + byte stores" 0 tb_datacache_rand -gBYTES=true || st=1
+gen DWAYS=2 FASTST=1 NOTLB=1; BRAM=gowin run "NEG: a cache without byte stores under the byte-store test" some tb_datacache_rand -gBYTES=true || st=1
+mutb() {   # as mutf, on the BYTEST cache, under the byte-store test
+    gen $B; grep -q "$(echo "$2" | sed 's|^s/\(.*\)/.*/$|\1|;s/\\//g')" DataCacheFM_split_ut.vhdl || { echo "WRONG $1: pattern not in the cache"; return 1; }
+    sed -i "$2" DataCacheFM_split_ut.vhdl; BRAM=gowin run "$1" some tb_datacache_rand -gBYTES=true
+}
+mutb "NEG BYTEST: every lane written (the byte store writes a whole word)" "s/lane_we(j) <= '0' when bst1 = '1' and rd0_state = CACHE/lane_we(j) <= '0' when false and rd0_state = CACHE/" || st=1
+mutb "NEG BYTEST: the fill keeps memory's byte"            "s/d0_in1(7 downto 0) when bst1 = '1' and a0_lane1 = conv_std_logic_vector(j, 2) else/d0_in1(7 downto 0) when false else/" || st=1
+mutb "NEG BYTEST: a filled byte store left clean"          "s/di0_keys(cache_dirty) <= bst1 when rd0_state = READ/di0_keys(cache_dirty) <= '0' when rd0_state = READ/" || st=1
+mutb "NEG BYTEST: a byte store that misses taken as a word store" "s/elsif bst1 = '1' and cache_hit0 = '0' then/elsif false then/" || st=1
+mutb "NEG BYTEST: a byte store leaving FLUSH absorbed"     "s/                elsif bst1 = '1' then/                elsif false then/" || st=1
+mutb "NEG BYTEST: the read-merge-write never writes"       "s/elsif rmw0 = '1' and err_i = '0' then/elsif false then/" || st=1
+mutb "NEG BYTEST: a snooped byte store that hit writes its bare byte" "s/dat_o <= bmerge_d;/dat_o <= d0_in1;/" || st=1
+mutb "NEG BYTEST: the SNOOPED read-merge-write never writes" "s/elsif rmw0 = '1' and err_i = '0' then/elsif rmw0 = '1' and err_i = '0' and snoop_pend = '0' then/" || st=1
+# (NOT a control: the read-merge-write's READ allocating -- its fill merges the
+# byte too, so the line ends valid, dirty and right, and memory gets the same
+# word: equivalent. The cache keeps a snooped store's data line invalid, as for
+# a snooped word store.)
 rm -f DataCacheFM_split_ut.vhdl
 exit $st

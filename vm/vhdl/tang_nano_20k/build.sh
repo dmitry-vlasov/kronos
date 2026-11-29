@@ -47,13 +47,21 @@ export DWAYS=${DWAYS:-2}
 # path; without them Fmax 46.3 -> 52.1 MHz, demo1 unchanged on silicon);
 # NOTLB=0 = the cache with its TLB, as before
 export NOTLB=${NOTLB:-1}
+# BYTEST: the byte store (since 2026-11-29; the shipped split cache with the
+# one-cycle-store 2-way data side only): the data arrays in byte lanes, so the
+# core's mem_wbyte (src/DataStorage.vhdl) puts DOOM's pixels into their bytes;
+# BYTEST=0 = no byte stores (bw_ok = '0': the drawers read, merge, write). The
+# bisection CACHE= modes below build without it.
+[ "${CACHE:-split}" = split ] && [ "$DWAYS" = 2 ] && [ "${FASTST:-0}" = 1 ] && export BYTEST=${BYTEST:-1}
 # CACHE=unified builds the 9K's shipped UNIFIED direct-mapped cache instead of the
 # split I/D one (same entity, same file name, so the tcl is unchanged) -- a
 # bisection knob for the 20K's hang after rx3 transfers (ROADMAP dir 4 q. 6).
 # CACHE=off caches nothing at all (data AND instruction port); CACHE=noi caches
 # data only.
 if [ "${CACHE:-split}" = unified ]; then
-    python3 src/mk_datacache_dm.py 27 src/DataCacheFM_split.vhdl
+    # (since the byte store, 2026-11-29, the core's DataStorage connects a0_byte,
+    # a0_lane and bw_ok, which the unified generator does not have)
+    echo "CACHE=unified: the unified cache has no a0_byte/a0_lane/bw_ok ports for this core"; exit 2
 elif [ "${CACHE:-split}" = off ]; then
     # NOTHING cached, fetches included (CACHE_TOP=0 gates only the data port)
     ICACHE_OFF=1 python3 src/mk_datacache_split.py 0 src/DataCacheFM_split.vhdl

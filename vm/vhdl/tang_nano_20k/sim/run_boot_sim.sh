@@ -28,8 +28,9 @@ BLK=${BLK:-2}
 export DWAYS=${DWAYS:-2}
 [ "$DWAYS" = 2 ] && export FASTST=${FASTST:-1}
 export NOTLB=${NOTLB:-1}
+[ "$DWAYS" = 2 ] && [ "${FASTST:-0}" = 1 ] && export BYTEST=${BYTEST:-1}   # the byte store (as build.sh)
 # write-then-rename: parallel runs regenerate the same file
-CF=DataCacheFM_split_sim_$BLK${ICACHE_OFF:+_icoff}${DWAYS:+_w$DWAYS}${FASTST:+_f}${NOTLB:+_nt}.vhdl
+CF=DataCacheFM_split_sim_$BLK${ICACHE_OFF:+_icoff}${DWAYS:+_w$DWAYS}${FASTST:+_f}${NOTLB:+_nt}${BYTEST:+_b$BYTEST}.vhdl
 python3 ../src/mk_datacache_split.py $BLK $CF.$$ >/dev/null
 mv $CF.$$ $CF
 READER=$S/sd_reader_turbo.vhdl; [ "${TURBO:-1}" = 0 ] && READER=$SRC/sd_reader.vhdl
@@ -44,7 +45,7 @@ if [ -n "${PART:-}" ]; then
 fi
 
 G=${GHDL:-ghdl}; OPT=; [ "$G" = ghdl-llvm ] && OPT=-O2
-WB=work_boot_$BLK${PART:+p}${HOST:+h}${ICACHE_OFF:+_icoff}${CLK:+_c$CLK}${DWAYS:+_w$DWAYS}${FASTST:+_f}${NOTLB:+_nt}${GOWINRAM:+_gr}${GHDL:+_${GHDL#ghdl-}}; rm -rf $WB && mkdir $WB
+WB=work_boot_$BLK${PART:+p}${HOST:+h}${ICACHE_OFF:+_icoff}${CLK:+_c$CLK}${DWAYS:+_w$DWAYS}${FASTST:+_f}${NOTLB:+_nt}${BYTEST:+_b$BYTEST}${GOWINRAM:+_gr}${GHDL:+_${GHDL#ghdl-}}; rm -rf $WB && mkdir $WB
 W="--workdir=$WB"; STD="--std=93 -fsynopsys -fexplicit -frelaxed $OPT"
 STD0="--std=93 -fsynopsys -frelaxed $OPT"
 # GOWINRAM=1: the cache's block RAMs as Gowin BSRAM behaves (sim/BlockRam_gowin_sim.vhdl:
@@ -52,8 +53,14 @@ STD0="--std=93 -fsynopsys -frelaxed $OPT"
 RAMSIM=$S/BlockRam_sim.vhdl; [ -n "${GOWINRAM:-}" ] && RAMSIM=BlockRam_gowin_sim.vhdl
 $G -a $STD  $W $RAMSIM $SRC/DistrRam.vhdl
 $G -a $STD0 $W $CPU/uCmdBits.vhdl $CPU/KronosTypes.vhdl $SRC/Microcode.vhdl
-$G -a $STD  $W $CPU/ALU.vhdl $S/Decode_sim.vhdl $S/InstructionCache_sim.vhdl \
-                 $CF $S/DataStorage_ocb_sim.vhdl $S/Kronos_sim.vhdl
+# the 20K's own core (its forks of the ALU, DataStorage and Kronos: the byte
+# store since 2026-11-29), with the trace writes GHDL cannot resolve commented
+# out as in $S/*_sim.vhdl; Decode and the fetch unit are the 5.0 ones
+for f in Kronos DataStorage; do
+    sed 's/^\([[:space:]]*\)write(ln, "/\1-- COMMENTED FOR GHDL: write(ln, "/' ../src/$f.vhdl > $WB/${f}_20k_sim.vhdl
+done
+$G -a $STD  $W ../src/KronosALU.vhdl $S/Decode_sim.vhdl $S/InstructionCache_sim.vhdl \
+                 $CF $WB/DataStorage_20k_sim.vhdl $WB/Kronos_20k_sim.vhdl
 $G -a $STD  $W ../src/sdram20k.vhdl sdram20k_model.vhdl rPLL_sim.vhdl $READER $SRC/sd_disk_controller.vhdl \
                  $SRC/dl11_console.vhdl $S/sd_model_xd0.vhdl
 K=../../kbus/rtl

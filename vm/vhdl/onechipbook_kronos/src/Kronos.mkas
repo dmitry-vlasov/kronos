@@ -11,6 +11,11 @@ trap_vec = [ 39 38 37 36 ]
 
 mem_read  = [ y=21 19 18 17 16 15 ]
 mem_write = [ z=22 19 18 17 16 15 ]
+// the BYTE store (2026-11-29, ROADMAP direction 6): writes y's low byte into byte
+// <the ALU's byte index> of the word at x + offset -- the index alu_add_xb latched (it
+// is the line just before, in practice). Only the Tang Nano 20K's core has it; test
+// flag_nobw first (below).
+mem_wbyte = [ z=30 19 18 17 16 15 ]
 
 sio_read  = [ mem_read=0 x_io ]
 sio_write = [ mem_write=0 x_io ]
@@ -95,6 +100,11 @@ flag_c     = 3
 flag_not_c = 4
 flag_stk   = 5
 flag_p     = 6
+// '1' on every core WITHOUT the byte store (code 7 reads '1' in the 5.0 core's flag
+// mux, "others"); the Tang Nano 20K's core reads '0' when its cache does byte stores.
+// So [ ... flag=flag_nobw ] [ goto=old ] runs the read-merge-write loop elsewhere and
+// falls through to the mem_wbyte loop on the 20K.
+flag_nobw  = 7
 
 reset:
         [ goto=reset0 ]
@@ -1429,9 +1439,26 @@ dcols:  [ x=rg_stk z=7 ]                               // stride
         [ x=rg_stk z=3 ]                               // frac
         [ x=rg_stk z=2 ]                               // n
         [ x=rg_stk z=1 ]                               // dest
-dcgo:   [ x_const=0 alu=alu_add_xb y=6 z=6 ]          // colormap >> 2
-        [ x=2 alu=alu_sub y_const=0 flag=flag_z ]
+dcgo:   [ x=2 alu=alu_sub y_const=0 flag=flag_z ]
         [ goto=ret ]                                   // n = 0
+        [ x_const=0 alu=alu_add_xb y=6 z=6 flag=flag_nobw ]   // colormap >> 2
+        [ goto=dcl ]                                   // no byte store: read, merge, write
+// the 20K: the colour goes into its byte with mem_wbyte (14 lines a pixel, not 16)
+dclb:   [ x=3 alu=alu_ror_xy y_const=16 z=8 ]          // frac >> 16 ...
+        [ x=8 alu=alu_and y_const=127 z=8 ]            // ... & 127
+        [ x=8 alu=alu_add y=5 z=8 ]                    // + source
+        [ x_const=0 alu=alu_add_xb y=8 z=8 ]           // its word, byte index latched
+        [ mem_read=0 x=8 z=8 ]
+        [ x=8 alu=alu_lxb z=8 ]                        // the texel
+        [ x=6 alu=alu_add_xb y=8 z=8 ]                 // colormap word + texel / 4
+        [ mem_read=0 x=8 z=8 ]
+        [ x=8 alu=alu_lxb z=0 ]                        // r0 = the colour
+        [ x_const=0 alu=alu_add_xb y=1 z=8 ]           // dest's word, its byte latched
+        [ mem_wbyte=0 x=8 y=0 ]                        // the colour into its byte
+        [ x=3 alu=alu_add y=4 z=3 ]                    // frac += step
+        [ x=2 alu=alu_sub y_const=1 z=2 flag=flag_not_z ]
+        [ x=1 alu=alu_add y=7 z=1 goto=dclb ]          // dest += stride; again if n # 0
+        [ return ]
 dcl:    [ x=3 alu=alu_ror_xy y_const=16 z=8 ]          // frac >> 16 ...
         [ x=8 alu=alu_and y_const=127 z=8 ]            // ... & 127
         [ x=8 alu=alu_add y=5 z=8 ]                    // + source
@@ -1608,9 +1635,30 @@ dspan:  [ x=rg_stk z=8 ]
         [ mem_read=6 x=8 z=7 ]
         [ mem_read=7 x=8 z=0 ]
         [ x_const=0 alu=alu_add_xb y=7 z=7 ]          // source >> 2
-        [ x_const=0 alu=alu_add_xb y=0 z=0 ]          // colormap >> 2
         [ x=2 alu=alu_sub y_const=0 flag=flag_z ]
         [ goto=ret ]                                   // n = 0
+        [ x_const=0 alu=alu_add_xb y=0 z=0 flag=flag_nobw ]   // colormap >> 2
+        [ goto=dsl ]                                   // no byte store: read, merge, write
+// the 20K: the colour goes into its byte with mem_wbyte (18 lines a pixel, not 21)
+dslb:   [ x=4 alu=alu_ror_xy y_const=16 z=8 ]          // yfrac >> 16 ...
+        [ x=8 alu=alu_and y_const=63 z=8 ]
+        [ x=8 alu=alu_rol_xy y_const=6 z=rg_stk ]      // ... & 63, * 64: pushed
+        [ x=3 alu=alu_ror_xy y_const=16 z=8 ]          // xfrac >> 16 ...
+        [ x=8 alu=alu_and y_const=63 z=8 ]             // ... & 63
+        [ x=rg_stk alu=alu_add y=8 z=8 ]               // spot
+        [ x=7 alu=alu_add_xb y=8 z=8 ]                 // source word + spot / 4
+        [ mem_read=0 x=8 z=8 ]
+        [ x=8 alu=alu_lxb z=8 ]                        // the texel
+        [ x=0 alu=alu_add_xb y=8 z=8 ]                 // colormap word + texel / 4
+        [ mem_read=0 x=8 z=8 ]
+        [ x=8 alu=alu_lxb z=rg_stk ]                   // the colour: pushed
+        [ x_const=0 alu=alu_add_xb y=1 z=8 ]           // dest's word, its byte latched
+        [ mem_wbyte=0 x=8 y=rg_stk ]                   // the colour into its byte (popped)
+        [ x=1 alu=alu_add y_const=1 z=1 ]              // dest += 1
+        [ x=3 alu=alu_add y=5 z=3 ]                    // xfrac += xstep
+        [ x=2 alu=alu_sub y_const=1 z=2 flag=flag_not_z ]
+        [ x=4 alu=alu_add y=6 z=4 goto=dslb ]          // yfrac += ystep; again if n # 0
+        [ return ]
 dsl:    [ x=4 alu=alu_ror_xy y_const=16 z=8 ]          // yfrac >> 16 ...
         [ x=8 alu=alu_and y_const=63 z=8 ]
         [ x=8 alu=alu_rol_xy y_const=6 z=rg_stk ]      // ... & 63, * 64: pushed

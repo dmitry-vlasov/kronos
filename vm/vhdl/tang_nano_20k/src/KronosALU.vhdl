@@ -1,4 +1,7 @@
--- FORK OF ../../5.0/cpu/ALU.vhdl -- RENAME ONLY, no logic changes.
+-- FORK OF ../../5.0/cpu/ALU.vhdl -- the rename, and ONE OUTPUT (2026-11-29):
+-- xb_lane, the byte index alu_add_xb latched, for the byte-store micro-op
+-- (mem_wbyte, z=30 in Kronos.mkas) -- DataStorage.vhdl hands it to the cache.
+-- No other logic changes.
 --
 -- WHY: Gowin's fabric has a hard primitive literally named `ALU`, with a
 -- generic `ALU_MODE`, and the encrypted PSRAM IP instantiates it. A VHDL entity
@@ -18,6 +21,7 @@
 --       -e 's/^end ALU;/end KronosALU;/' \
 --       -e 's/architecture Behavioral of ALU is/architecture Behavioral of KronosALU is/' \
 --       ../../5.0/cpu/ALU.vhdl > KronosALU.vhdl
+-- and put the xb_lane port back (two lines, marked BYTE STORE).
 
 library ieee;
 use ieee.std_logic_1164.all;
@@ -33,6 +37,7 @@ entity KronosALU is
     	y_bus : in std_logic_vector(bits - 1 downto 0);
     	z_bus : out std_logic_vector(bits - 1 downto 0);
         flag_c: out std_logic;
+        xb_lane: out std_logic_vector(1 downto 0);  -- BYTE STORE: the latched byte index
         clock : in std_logic;
         stall : in std_logic);
 end KronosALU;
@@ -47,6 +52,7 @@ architecture Behavioral of KronosALU is
 begin
 
     flag_c <= flag_c0;
+    xb_lane <= byte_index;                          -- BYTE STORE
 
     -- Barrel shifter
     sh <= y_bus(4 downto 0) when op(0) = '1' else (not y_bus(4 downto 0)) + 1;

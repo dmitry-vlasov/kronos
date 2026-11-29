@@ -26,10 +26,15 @@ use ieee.std_logic_unsigned.all;
 -- request goes out in the very cycle the previous one completes (stall low),
 -- each load's data checked in its completion cycle -- which the one-op-at-a-
 -- time procedure never produces: it waits a cycle after every completion.
+-- BYTES (2026-11-29, for the byte store, BYTEST=1): half the stores -- single,
+-- in bursts and to I/O -- are BYTE stores (a0_byte, a random lane, garbage in
+-- d0_in's upper 24 bits): the word must change in that byte alone, and an I/O
+-- byte store must read its word from the bus and write it back merged, once.
 -- ===========================================================================
 
 entity tb_datacache_rand is
-    generic (N_OPS : integer := 4000; SEED : integer := 20261128; BURSTS : boolean := true);
+    generic (N_OPS : integer := 4000; SEED : integer := 20261128; BURSTS : boolean := true;
+             BYTES : boolean := false);
 end tb_datacache_rand;
 
 architecture test of tb_datacache_rand is
@@ -48,6 +53,9 @@ architecture test of tb_datacache_rand is
 
     signal a0_bus  : std_logic_vector(31 downto 0) := (others => '0');
     signal a0_read, a0_write, a0_wtlb, a0_wbase : std_logic := '0';
+    signal a0_byte : std_logic := '0';
+    signal a0_lane : std_logic_vector(1 downto 0) := "00";
+    signal bw_ok   : std_logic;
     signal d0_in   : std_logic_vector(31 downto 0) := (others => '0');
     signal d0_out  : std_logic_vector(31 downto 0);
     signal d0_error, d0_ready : std_logic;
@@ -58,6 +66,7 @@ architecture test of tb_datacache_rand is
 
     signal bus_reads, bus_writes : integer := 0;
     signal last_wr_adr, last_wr_dat : std_logic_vector(31 downto 0) := (others => '0');
+    signal last_rd_dat : std_logic_vector(31 downto 0) := (others => '0');
 
     -- memory folded to 8192 words: the low 9 bits (each pool set is distinct
     -- there) and bits 19..16 (the tags)
@@ -89,6 +98,14 @@ architecture test of tb_datacache_rand is
         return conv_std_logic_vector(SETS(k mod 4) + (k / 4) * 65536, 32);
     end function;
 
+    -- the word w with byte `lane` replaced by b's low byte (byte 0 = bits 7..0)
+    function bmerge(w, b : std_logic_vector(31 downto 0); lane : integer) return std_logic_vector is
+        variable r : std_logic_vector(31 downto 0) := w;
+    begin
+        r(8 * lane + 7 downto 8 * lane) := b(7 downto 0);
+        return r;
+    end function;
+
     function hexs(v : std_logic_vector) return string is
         constant D : string(1 to 16) := "0123456789ABCDEF";
         variable r : string(1 to v'length / 4);
@@ -117,6 +134,7 @@ begin
             ack_i => ack_i, err_i => err_i,
             a0_bus => a0_bus, a0_read => a0_read, a0_write => a0_write,
             a0_wtlb => a0_wtlb, a0_wbase => a0_wbase,
+            a0_byte => a0_byte, a0_lane => a0_lane, bw_ok => bw_ok,
             d0_in => d0_in, d0_out => d0_out, d0_error => d0_error, d0_ready => d0_ready,
             a1_bus => a1_bus, a1_read => a1_read,
             d1_out => d1_out, d1_error => d1_error, d1_ready => d1_ready,
@@ -148,6 +166,7 @@ begin
                         bus_writes <= bus_writes + 1;
                     else
                         dat_i <= mem(a);
+                        last_rd_dat <= mem(a);
                         bus_reads <= bus_reads + 1;
                     end if;
                     ack_i <= '1';
@@ -161,7 +180,8 @@ begin
         type sh_t is array (0 to 4 * NTAG - 1) of std_logic_vector(31 downto 0);
         variable shadow : sh_t;
         variable seedv  : std_logic_vector(31 downto 0) := conv_std_logic_vector(SEED, 32);
-        variable r, k, fk, op, nerr, nfetch, nload, nstore, nio, nburst : integer := 0;
+        variable r, k, fk, op, nerr, nfetch, nload, nstore, nio, nburst, nbyte, lane : integer := 0;
+        variable r0 : integer := 0;
         variable v, v1, wv : std_logic_vector(31 downto 0);
         variable w0 : integer;
 
@@ -183,12 +203,15 @@ begin
 
         -- one port-0 access (the fetch port as it is set by the caller)
         procedure access0(addr : std_logic_vector(31 downto 0); wr : boolean;
-                          wdat : std_logic_vector(31 downto 0); rdat : out std_logic_vector(31 downto 0)) is
+                          wdat : std_logic_vector(31 downto 0); rdat : out std_logic_vector(31 downto 0);
+                          byte : boolean := false; bl : integer := 0) is
         begin
             a0_bus <= addr; d0_in <= wdat;
             if wr then a0_write <= '1'; a0_read <= '0'; else a0_read <= '1'; a0_write <= '0'; end if;
+            if byte then a0_byte <= '1'; else a0_byte <= '0'; end if;
+            a0_lane <= conv_std_logic_vector(bl, 2);
             tick;
-            a0_read <= '0'; a0_write <= '0';
+            a0_read <= '0'; a0_write <= '0'; a0_byte <= '0';
             while stall = '1' loop tick; end loop;
             rdat := d0_out;
             tick;
@@ -215,18 +238,26 @@ begin
                         if kk = fk then kk := (kk + 1) mod (4 * NTAG); end if;
                         a0_bus <= pool(kk);
                         if (r2 / 64) mod 2 = 0 then
-                            a0_read <= '1'; a0_write <= '0';
+                            a0_read <= '1'; a0_write <= '0'; a0_byte <= '0';
                             infl_load := true; want := shadow(kk);
                             nload := nload + 1;
                         else
                             bv := conv_std_logic_vector(rnd mod 65536, 16) & conv_std_logic_vector(rnd mod 65536, 16);
                             d0_in <= bv; a0_write <= '1'; a0_read <= '0';
-                            shadow(kk) := bv; infl_load := false;
+                            if BYTES and (r2 / 128) mod 2 = 1 then        -- a byte store
+                                a0_byte <= '1'; a0_lane <= conv_std_logic_vector((r2 / 256) mod 4, 2);
+                                shadow(kk) := bmerge(shadow(kk), bv, (r2 / 256) mod 4);
+                                nbyte := nbyte + 1;
+                            else
+                                a0_byte <= '0';
+                                shadow(kk) := bv;
+                            end if;
+                            infl_load := false;
                             nstore := nstore + 1;
                         end if;
                         infl := true; infl_k := kk; left := left - 1;
                     else
-                        a0_read <= '0'; a0_write <= '0';
+                        a0_read <= '0'; a0_write <= '0'; a0_byte <= '0';
                         exit when not infl;
                     end if;
                 end if;
@@ -234,7 +265,7 @@ begin
                 guard := guard + 1;
                 if guard > 4000 then fail("burst hung"); exit; end if;
             end loop;
-            a0_read <= '0'; a0_write <= '0';
+            a0_read <= '0'; a0_write <= '0'; a0_byte <= '0';
         end procedure;
 
         -- the fetch port's word, re-fetched after the port-0 access is over
@@ -270,14 +301,33 @@ begin
                 end if;
             elsif op < 80 then                                      -- store
                 wv := conv_std_logic_vector(rnd mod 65536, 16) & conv_std_logic_vector(rnd mod 65536, 16);
-                access0(pool(k), true, wv, v);
-                shadow(k) := wv;
+                if BYTES and (r / 700000) mod 2 = 1 then                -- a byte store
+                    lane := rnd mod 4;
+                    access0(pool(k), true, wv, v, true, lane);
+                    shadow(k) := bmerge(shadow(k), wv, lane);
+                    nbyte := nbyte + 1;
+                else
+                    access0(pool(k), true, wv, v);
+                    shadow(k) := wv;
+                end if;
                 nstore := nstore + 1;
             elsif op < 90 then                                      -- fetch only, or a burst
                 if BURSTS then
                     burst(2 + rnd mod 7, fk);
                     nburst := nburst + 1;
                 end if;
+            elsif op < 95 and BYTES and (r / 700000) mod 2 = 1 then -- I/O byte store: read, merge, write
+                w0 := bus_writes; r0 := bus_reads;
+                wv := conv_std_logic_vector(rnd mod 65536, 16) & conv_std_logic_vector(rnd mod 65536, 16);
+                lane := rnd mod 4;
+                access0(IOREG, true, wv, v, true, lane);
+                tick;
+                if bus_reads /= r0 + 1 or bus_writes /= w0 + 1 or last_wr_adr /= IOREG
+                   or last_wr_dat /= bmerge(last_rd_dat, wv, lane) then
+                    fail("op " & integer'image(n) & " I/O byte store not read, merged and written once: wrote "
+                         & hexs(last_wr_dat) & " over " & hexs(last_rd_dat) & " lane " & integer'image(lane));
+                end if;
+                nio := nio + 1; nbyte := nbyte + 1;
             elsif op < 95 then                                      -- I/O store: through, at once
                 w0 := bus_writes;
                 wv := conv_std_logic_vector(rnd mod 65536, 32);
@@ -324,7 +374,7 @@ begin
         end loop;
 
         report "RANDOM: " & integer'image(N_OPS) & " ops (" & integer'image(nload) & " loads, "
-             & integer'image(nstore) & " stores, " & integer'image(nfetch) & " fetches, "
+             & integer'image(nstore) & " stores (" & integer'image(nbyte) & " byte), " & integer'image(nfetch) & " fetches, "
              & integer'image(nio) & " I/O, " & integer'image(nburst) & " bursts), bus " & integer'image(bus_reads) & " reads "
              & integer'image(bus_writes) & " writes: " & integer'image(nerr) & " errors";
         if nerr = 0 then report "PASS: random ops against the memory model";
