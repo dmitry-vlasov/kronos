@@ -20,3 +20,8 @@ Microcode_p.vhdl
 work_p/
 dcol_out_20k.txt
 work_20k/
+strap_mem.vhdl
+strap_expect.txt
+strap_out_*.txt
+Microcode_s.vhdl
+work_s_*/

@@ -104,6 +104,7 @@ entity DataCache is
 	a0_bus  : in std_logic_vector(31 downto 0);
 	a0_read : in std_logic;
 	a0_write: in std_logic;
+	d0_hold : out std_logic_vector(31 downto 0);        -- the latched read word (the core's S check)
 	a0_byte : in std_logic := '0';                      -- with a0_write: a BYTE store...
 	a0_lane : in std_logic_vector(1 downto 0) := "00";  -- ...of this byte of the word
 	bw_ok   : out std_logic;                            -- '1': this cache does byte stores
@@ -523,6 +524,10 @@ begin
     tlb_data1(63 downto 32) <= (others => '0');
 
     lock_o <= '0'; -- TODO: implement 'lock_o'
+    -- the read word as latched: the cycle after a load completes, d0_out shows
+    -- this (the state is IDLE then); the core's S check compares it there, so
+    -- that no path runs from the block RAMs into the compare (2026-11-29)
+    d0_hold <= do0_rg_data;
     bw_ok <= '1';                         -- BYTEST: the byte store (see the generator)
 
     ack_any <= ack_i or err_i;

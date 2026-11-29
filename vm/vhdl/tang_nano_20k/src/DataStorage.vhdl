@@ -7,6 +7,16 @@
 -- (DataCacheFM_split.vhdl, BYTEST in mk_datacache_split.py) and says whether it
 -- can (bw_ok), which Kronos.vhdl turns into flag code 7 -- so a cache built
 -- without byte stores sends the microcode back to its read-merge-write loops.
+-- THE S CHECK FROM REGISTERS (2026-11-29, timing headroom; the lines marked S
+-- CHECK). A write to S that exceeds H stalls a cycle and traps (40h). The check
+-- compared z_bus -- for a load, the cache's read data straight from its block
+-- RAMs -- so every build's critical path was RAM -> z_bus -> the 32-bit compare
+-- -> ready -> stall -> everything. Now the compare takes z_alu (an ALU result:
+-- a register) or, for an S LOADED from memory, d0_hold (the cache's latched
+-- read word), one cycle later: the first cycle of an S load always waits
+-- (s_hold), the second checks the latched word -- the same stall-then-trap as
+-- before, a cycle later. The microcode loads S from memory in one place only:
+-- restore_regs (every process switch), which costs that one cycle.
 -- Kept board-local: the OneChipBook's core has no byte store, and its file is
 -- compiled into the flashed host bitstream. Everything else is unchanged.
 
@@ -51,6 +61,7 @@ entity DataStorage is
 	z_mem_en: out std_logic;                                -- W
         z_sreg  : in std_logic;                                 -- R
         xb_lane : in std_logic_vector(1 downto 0);              -- E (BYTE STORE: the ALU's byte index)
+        z_alu   : in std_logic_vector(31 downto 0);             -- W (S CHECK: z_bus's ALU half)
         bw_ok   : out std_logic;                                -- the cache does byte stores
         c_bus   : in std_logic_vector(7 downto 0);              -- R
         trap_mem: out std_logic;                                -- W
@@ -99,6 +110,12 @@ architecture Behaviour of DataStorage is
     signal trap1    : std_logic;
     signal rg_s_chk : std_logic;
     signal rg_s_err : std_logic;
+    signal d0_hold  : std_logic_vector(31 downto 0);   -- S CHECK: the cache's latched read word
+    signal s_wr     : std_logic;                       -- S CHECK: this W stage writes S...
+    signal s_hold   : std_logic;                       -- ...from memory, first cycle: wait
+    signal s_ld_w   : std_logic := '0';                -- ...the cycle after: d0_hold has it
+    signal s_src    : std_logic_vector(31 downto 0);   -- the value written, from a register
+    signal s_over   : std_logic;                       -- S > H
 
     signal x_regs0  : std_logic_vector(31 downto 0);
     signal y_regs0  : std_logic_vector(31 downto 0);
@@ -174,6 +191,7 @@ begin
 	    a0_wbase => wr_base,
 	    d0_in    => y_bus,
 	    d0_out   => z_mem,
+	    d0_hold  => d0_hold,
 	    d0_error => d0_error,
             d0_ready => d0_ready,
 	    a1_bus   => a1_bus,
@@ -252,7 +270,13 @@ begin
     trap_mem <= mem_dat and d0_error;
     trap_sh <= rg_s_err;
 
-    rg_s_chk <= rg_s_err when z_sreg2 = '0' and z_addr2 = rg_s and z_bus > h_reg else '1';
+    -- S CHECK (see the header): from registers only -- z_alu, or for a load the
+    -- cache's latched word a cycle later; z_bus = z_alu whenever mem_dat = '0'
+    s_wr   <= '1' when z_sreg2 = '0' and z_addr2 = rg_s else '0';
+    s_hold <= s_wr and mem_dat and not s_ld_w;
+    s_src  <= d0_hold when mem_dat = '1' else z_alu;
+    s_over <= '1' when s_wr = '1' and s_hold = '0' and s_src > h_reg else '0';
+    rg_s_chk <= '0' when s_hold = '1' else rg_s_err when s_over = '1' else '1';
 
     wr_f    <= not trap when z_sreg1 = '0' and z_addr1 = rg_f    else '0';
     wr_pc   <= not trap when z_sreg1 = '1' and z_addr1 = rg_pc   else '0';
@@ -270,8 +294,14 @@ begin
         if clock'event and clock = '1' then
             if stall = '0' then
                 rg_s_err <= '0';
-            elsif d0_ready = '1' and rg_s_chk = '0' then
-                rg_s_err <= '1';
+                s_ld_w <= '0';
+            else
+                if d0_ready = '1' and s_over = '1' then
+                    rg_s_err <= '1';
+                end if;
+                if d0_ready = '1' and s_hold = '1' then      -- S CHECK: the load is in d0_hold
+                    s_ld_w <= '1';
+                end if;
             end if;
         end if;
     end process;

@@ -727,12 +727,17 @@ assert not BYTEST or (os.environ.get('DWAYS', '1') == '2' and os.environ.get('FA
 # whether it does byte stores
 sub("""\ta0_write: in std_logic;
 """, """\ta0_write: in std_logic;
+\td0_hold : out std_logic_vector(31 downto 0);        -- the latched read word (the core's S check)
 \ta0_byte : in std_logic := '0';                      -- with a0_write: a BYTE store...
 \ta0_lane : in std_logic_vector(1 downto 0) := "00";  -- ...of this byte of the word
 \tbw_ok   : out std_logic;                            -- '1': this cache does byte stores
 """)
 sub("""    lock_o <= '0'; -- TODO: implement 'lock_o'
 """, """    lock_o <= '0'; -- TODO: implement 'lock_o'
+    -- the read word as latched: the cycle after a load completes, d0_out shows
+    -- this (the state is IDLE then); the core's S check compares it there, so
+    -- that no path runs from the block RAMs into the compare (2026-11-29)
+    d0_hold <= do0_rg_data;
     bw_ok <= '%s';%s
 """ % (('1', '                         -- BYTEST: the byte store (see the generator)') if BYTEST else
        ('0', '                         -- no byte stores: the microcode reads, merges, writes')))

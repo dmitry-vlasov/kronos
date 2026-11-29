@@ -9,6 +9,8 @@
 --   * flag code 7 (the microcode's flag_nobw) reads NOT bw_ok: '0' when the
 --     cache does byte stores, so the drawers take their mem_wbyte loops; the
 --     5.0 core reads '1' for it ("others") and keeps the read-merge-write ones.
+-- and z_alu to DataStorage (2026-11-29, S CHECK: the S > H compare from
+-- registers -- see DataStorage.vhdl).
 --
 -- Re-sync after any change to 5.0/cpu/Kronos.vhdl:
 --   sed -e 's/entity work\.ALU/entity work.KronosALU/' \
@@ -190,6 +192,7 @@ begin
             z_sreg  => z_sreg,
             xb_lane => xb_lane,                       -- BYTE STORE
             bw_ok   => bw_ok,                         -- BYTE STORE
+            z_alu   => z_alu,                         -- S CHECK: the ALU's result, a register
             c_bus   => c_bus,
 	    i_bus   => i_bus,
 	    i_read  => i_read,

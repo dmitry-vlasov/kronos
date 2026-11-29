@@ -2463,6 +2463,31 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   the S check -> stall -> PC -- placed 2.7 ns longer). build.sh CACHE=unified
   now refuses (its cache has no byte ports). SRAM image `kronos20k_bs.fs`, not
   flashed.
+- 2026-11-29 — **THE S CHECK FROM REGISTERS: Fmax 50.24 -> 60.59 MHz (3.44 ns
+  of slack at 50.14, was 0.04)**. Every build since the 2-way cache had the same
+  critical path: the cache's read data (MRU RAM -> way mux -> d0_out -> z_bus)
+  into the S > H compare (trap 40h), then ready -> stall -> PC and decoder. The
+  20K's DataStorage now compares z_alu (the ALU's registered result; z_bus is it
+  whenever mem_dat = '0') or, for an S LOADED from memory, d0_hold (the cache's
+  do0_rg_data, a new port) a cycle later: the first cycle of an S load always
+  stalls (s_hold), the second checks the latched word -- the same stall then
+  trap, one cycle later. The microcode loads S from memory in one line only
+  (restore_regs: every process switch), so it costs a cycle a TRANSFER /
+  interrupt. New bench **onechipbook_kronos/sim/dcol/run_strap.sh**: four
+  processes -- an S loaded AT its limit, one loaded over it (from a cache HIT),
+  an ALU-sourced S over it (ENTR) -- through trap vector 3Fh, on the
+  OneChipBook's core, the 20K's core as committed and the new one: marks in
+  order, both traps recorded, the low 4096 words identical on all three (a
+  snapshot copied through the cache to an uncached alias: a flush by eviction
+  left the OneChipBook's dirty lines behind -- its one global round-robin bit);
+  NEG=1: three mutations caught. Drawer bench, cache checks (44), boot sims on
+  both RAM models pass. The worst paths are now ~3.5 ns: the cache's adr_o into
+  the SDRAM controller's write data, a loaded word through the bypass into the
+  ALU, the tag compare into dat_o. On silicon (50.14 MHz, as before): demo1
+  19.07 fps (9224 realtics; 667 cycles a frame more = its process switches),
+  trace and frames identical, dhrystone 42.7-43.1 K. SRAM image
+  `kronos20k_sc.fs`, not flashed. The headroom is for a clock step (54.0 or
+  57.9 MHz from 27 MHz), which needs the SDRAM phase swept again.
 
 ---
 
