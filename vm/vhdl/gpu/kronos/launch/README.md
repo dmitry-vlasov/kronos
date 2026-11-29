@@ -16,6 +16,7 @@ On the card (`card/` -> the card's /etc):
 | `gputest ...` | /usr1/c2/gputest |
 | `scrunlock` | release a screen lock a dead ped left behind |
 | `kbusd ...` | /usr1/kb/kbusd (e.g. `kbusd stat`) |
+| `doom [args]` | `cd /usr1/doom`, `i_main -mb 3 -gpu [args]` (e.g. `doom -warp 1 1`, `-skill 3`), then back to the text console (2026-11-30) |
 
 On the host (`host/` -> the host's /etc): `kterm` = /usr1/c2/kterm.
 
