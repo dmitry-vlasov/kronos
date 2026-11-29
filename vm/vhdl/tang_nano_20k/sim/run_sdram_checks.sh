@@ -21,6 +21,9 @@ st=0
 run "controller vs strict model, 30.857 MHz"                 pass || st=1
 run "controller vs strict model, 46.286 MHz (the board)"     pass $F46 || st=1
 run "controller vs strict model, 50.143 MHz"                 pass -gCLK_PS=19943 -gCLK_HZ_CTRL=50142857 || st=1
+run "controller vs strict model, 51.000 MHz (the board since 2026-11-29 evening)" pass -gCLK_PS=19608 -gCLK_HZ_CTRL=51000000 || st=1
+run "controller vs strict model, 54.000 MHz"                 pass -gCLK_PS=18519 -gCLK_HZ_CTRL=54000000 || st=1
+run "controller vs strict model, 57.857 MHz"                 pass -gCLK_PS=17284 -gCLK_HZ_CTRL=57857142 || st=1
 run "old policy (open rows, plain banks), 46.286 MHz"        pass $F46 -gAUTO_PRE=false -gBANK_XOR=false || st=1
 run "auto-precharge, plain banks, 46.286 MHz"                pass $F46 -gBANK_XOR=false || st=1
 run "open rows, hashed banks, 46.286 MHz"                    pass $F46 -gAUTO_PRE=false || st=1
@@ -31,4 +34,5 @@ run "NEG: controller told 100 MHz (refresh too rare)" fail -gCLK_HZ_CTRL=1000000
 run "NEG: auto-precharge guard one cycle short, 46.286 MHz" fail $F46 -gAP_ADJ=-1 -gN_OPS=2000 || st=1
 run "NEG: no write recovery before auto-precharge, 46.286 MHz" fail $F46 -gWRA_CTRL=0 -gN_OPS=2000 || st=1
 run "NEG: controller told tRAS 30 ns, 50.143 MHz (a read's precharge too early)" fail -gCLK_PS=19943 -gCLK_HZ_CTRL=50142857 -gRAS_CTRL=30 -gN_OPS=2000 || st=1
+run "NEG: controller told tRCD 17 ns, 57.857 MHz (a column 1 clock = 17.3 ns after ACTIVE)" fail -gCLK_PS=17284 -gCLK_HZ_CTRL=57857142 -gRCD_CTRL=17 -gN_OPS=2000 || st=1
 exit $st

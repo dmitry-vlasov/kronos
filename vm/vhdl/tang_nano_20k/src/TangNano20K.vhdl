@@ -49,14 +49,17 @@ entity TangNano20K is
         -- Every time-derived constant follows from this: the UART divisor,
         -- the OS's 50 Hz tick, the SD controller's watchdog and every SDRAM
         -- timing (sdram20k converts nanoseconds with it).
-        -- 27 MHz * 13 / 7 = 50.143 MHz since 2026-11-29 (after the timing
-        -- headroom: Fmax 55.8 at this constraint); 27 * 12 / 7 = 46.286 from
-        -- 2026-11-27 (build.sh CLK_MHZ=46), 27 * 8 / 7 = 30.857 before
-        -- (CLK_MHZ=30, the 9K's clock).
-        CLK_HZ       : integer := 50142857;
-        PLL_IDIV     : integer := 6;         -- CLK = 27 * (FBDIV+1) / (IDIV+1)
-        PLL_FBDIV    : integer := 12;
-        PLL_ODIV     : integer := 16;        -- VCO = CLK * ODIV = 802 MHz (500..1250)
+        -- 27 MHz * 17 / 9 = 51.000 MHz since 2026-11-29 evening (Fmax 57.0 at
+        -- this constraint; 95 min of DOOM + idle on silicon, identical); 54.0
+        -- and 57.86 boot but the card STOPS within minutes (ROADMAP dir 4), and
+        -- nothing between 51.0 and 54.0 can be made from 27 MHz (the phase
+        -- detector, 27 / (IDIV+1), must stay >= 3 MHz). Before: 27 * 13 / 7 =
+        -- 50.143 (build.sh CLK_MHZ=50, 2026-11-29), 27 * 12 / 7 = 46.286 from
+        -- 2026-11-27 (CLK_MHZ=46), 27 * 8 / 7 = 30.857 (CLK_MHZ=30, the 9K's).
+        CLK_HZ       : integer := 51000000;
+        PLL_IDIV     : integer := 8;         -- CLK = 27 * (FBDIV+1) / (IDIV+1)
+        PLL_FBDIV    : integer := 16;
+        PLL_ODIV     : integer := 16;        -- VCO = CLK * ODIV = 816 MHz (500..1250)
         -- The SDRAM interface's two timing knobs (2026-11-27, the 46 MHz work):
         -- the device clock's phase (CLKOUTP, PSDA_SEL x 22.5 degrees behind
         -- CLKOUT; "1000" = 180, see sdram20k's CLOCKING note) and the read
@@ -69,9 +72,10 @@ entity TangNano20K is
         -- 50 MHz (2026-11-29), CAP_ADJ 1, the phase swept on silicon in 45-
         -- degree steps (boot, dry, ~100 s of demo1 against the host): 0, 45
         -- and 90 do not boot; 135..315 all pass -> 225 degrees, the middle.
+        -- 51 MHz keeps 225 degrees (not swept again: the 95-min soak ran on it).
         SDRAM_PSDA    : string  := "1010";
         SDRAM_CAP_ADJ : integer := 1;
-        SD_CLK_DIV   : integer := 64;        -- SPI = clk/(2*DIV)
+        SD_CLK_DIV   : integer := 64;        -- SPI = clk/(2*DIV) during init: AT LEAST this (SD_DIV)
         BOOT_SECTORS : integer := 8;
         DISK_4KB     : integer := 197;
         DISK1_4KB    : integer := 5210;
@@ -151,6 +155,15 @@ architecture Behaviour of TangNano20K is
                                                         -- + 1 so the I/O page sits above it (GPU.md 14 step 2)
     constant TICK_DIV  : integer := CLK_HZ / 50;        -- OS 50 Hz tick
     constant BAUD_DIV  : integer := CLK_HZ / 57600;
+    -- The SD card's initialisation must run at <= 400 kHz; the divider was a
+    -- fixed 64 (391.7 kHz at 50.14 MHz, 452 at 57.86): at least SD_CLK_DIV,
+    -- more when the clock needs it (2026-11-29). Reads after init use the
+    -- reader's own CLK_DIV_FAST.
+    function imax2(a, b : integer) return integer is
+    begin
+        if a > b then return a; else return b; end if;
+    end function;
+    constant SD_DIV    : integer := imax2(SD_CLK_DIV, (CLK_HZ + 799999) / 800000);
 
     -- memory_top() sizes RAM by writing a block top and reading it back, so
     -- there must be a page above this that is neither RAM nor the I/O page,
@@ -650,7 +663,7 @@ begin
     dl11_stb   <= sel_dl11 and cpu_cyc and cpu_stb and not io_ack;
 
     disk : entity work.sd_disk_controller
-        generic map (CLK_DIV => SD_CLK_DIV, BOOT_SECTORS => BOOT_SECTORS,
+        generic map (CLK_DIV => SD_DIV, BOOT_SECTORS => BOOT_SECTORS,
                      DISK_4KB => DISK_4KB, DISK1_4KB => DISK1_4KB,
                      CLK_HZ => CLK_HZ, WRITE_FAKE => WRITE_FAKE)
         port map (

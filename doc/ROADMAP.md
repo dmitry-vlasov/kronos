@@ -2486,8 +2486,49 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   ALU, the tag compare into dat_o. On silicon (50.14 MHz, as before): demo1
   19.07 fps (9224 realtics; 667 cycles a frame more = its process switches),
   trace and frames identical, dhrystone 42.7-43.1 K. SRAM image
-  `kronos20k_sc.fs`, not flashed. The headroom is for a clock step (54.0 or
+  `kronos20k_sc.fs`, **flashed 2026-11-29 11:33** (verified; demo1 from the
+  flash 19.09 fps, identical). The headroom is for a clock step (54.0 or
   57.9 MHz from 27 MHz), which needs the SDRAM phase swept again.
+- 2026-11-29 — **THE CLOCK, SECOND STEP: 50.14 -> 51.0 MHz (27 x 17 / 9):
+  demo1 19.42 fps** (9060 realtics, was 19.09 from the flash), trace and frames
+  identical, dhrystone 43.1 K; Fmax 57.0 at the 51.0 constraint (12 %). **A
+  95-minute soak passed**: 13 cycles of demo1 + 2 minutes idle, 19.22-19.49
+  fps, 143/143 + 100/100 identical every time, the card answering after every
+  idle gap. **Nothing faster works**: 57.86 MHz (27 x 15 / 7; every SDRAM phase
+  0-315 degrees; the SD card's init divider now max(64, ceil(CLK_HZ/800 kHz)),
+  a build with 74 failed the same way) and 54.0 MHz (27 x 14 / 7; timing 3.1 %
+  -- the working 50.14 had 4 %) boot, then **the whole card stops at a random
+  moment, 5 s to 6.5 min after boot, busy or idle** -- not the bus: a boot hook
+  (`kbsnap`: the node's registers and kbusd's counters every 5 s, appended to
+  the card's disk and read back from a working boot) shows a healthy node in
+  its last snapshot and then nothing; a 4 MB pattern + MOVE memory test
+  (`memtest`, proven by an injected bit) ran 62 passes / 130 M words at 54
+  without an error before a death, another died in its first pass -> a hang in
+  the control path, not data errors. GHDL boots 54 and 57.86 like 50.14 and the
+  strict SDRAM model passes at both: whatever fails is not in the
+  simulation's reach (an unconstrained path? the SiP SDRAM's real timing?).
+  Nothing between 51.0 and 54.0 can be made from 27 MHz (the rPLL's phase
+  detector, 27 / (IDIV+1), must stay >= 3 MHz). **Found on the way: the host's
+  kbi0 ring has no reader** -- messages on a channel kbusd does not serve
+  itself pile up there and, at 8, the host's node refuses EVERYTHING, the
+  console included (every card looked dead, even at 50.14, until
+  `/usr1/c2/kbdtest rx` drained it); `kbpeek` (host) logs and drains kbi0, and
+  caught the sender: **all-zero headers (source 0, channel 0, length 0), ~1 a
+  second, while DOOM's W_Init failed** with its C library's `free: pointer
+  outside the arena` -- a raw 0 written to the card node's TXHDR, i.e. DOOM
+  writing through a wild pointer into the I/O page. That W_Init failure hit the
+  FIRST demo1 after a fresh boot twice at 51 MHz today (the soak's 13 on one
+  boot all passed); cause open. Tools in vm/vhdl/kbus/kronos: kbsnap, pcat (a
+  paced cat: a plain cat over kterm loses most of a long file), memtest
+  (`once=FLAG`: a boot hook armed for one boot), kbpeek. build.sh's clock
+  variants are a table (27/30/46/50/506/51/54/58, patterns matching any value);
+  the boot sim takes CLK=50/54/58 (51: console text identical, Loaded OK 1.6 %
+  sooner, both RAM models); run_sdram_checks 17/17 (+51, 54, 57.86 and a tRCD
+  NEG). Image `kronos20k_c51.fs` = the soaked SRAM image bit for bit (only the
+  header's time differs). **Flash: written twice (erase + write 100 %), the
+  read-back verify failed both times on USB errors of the module's bridge**
+  (its UART had already died); the first write booted, the card is not running
+  after the second -- a cold start has to prove the flash.
 
 ---
 

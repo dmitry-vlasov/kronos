@@ -75,11 +75,16 @@ case $G in
     *)               $G -e $STD $W -o $WB/tb_kronos20k tb_kronos20k; RUN="$WB/tb_kronos20k --max-stack-alloc=0"; ulimit -s unlimited ;;
 esac
 echo "-- run $STOP, RAM_TOP_BLK=$BLK${CLK:+, CLK=$CLK MHz} --"
-# The default is the top's 50.14 MHz (since 2026-11-29); CLK=46 boots the
-# 46.29 MHz clock (27 x 12 / 7, 2026-11-27..29), CLK=30 the old 30.86 MHz
+# The default is the top's 51.0 MHz (since 2026-11-29 evening); CLK=50 boots
+# the 50.14 MHz of that day (27 x 13 / 7), CLK=46 the
+# 46.29 MHz clock (27 x 12 / 7, 2026-11-27..29), CLK=54 / 58 the 54.00 / 57.86
+# MHz candidates (27 x 14 / 7, 27 x 15 / 7), CLK=30 the old 30.86 MHz
 # (27 x 8 / 7; build.sh CLK_MHZ=30)
 CLKG=; [ "${CLK:-}" = 30 ] && CLKG="-gCLK_HZ=30857142 -gPLL_IDIV=6 -gPLL_FBDIV=7 -gPLL_ODIV=32"
 [ "${CLK:-}" = 46 ] && CLKG="-gCLK_HZ=46285714 -gPLL_IDIV=6 -gPLL_FBDIV=11 -gPLL_ODIV=16"   # 27 x 12 / 7
-[ -n "${CLK:-}" ] && [ -z "$CLKG" ] && { echo "CLK: only 30 and 46 are wired up (50 is the default)"; exit 2; }
+[ "${CLK:-}" = 50 ] && CLKG="-gCLK_HZ=50142857 -gPLL_IDIV=6 -gPLL_FBDIV=12 -gPLL_ODIV=16"   # 27 x 13 / 7
+[ "${CLK:-}" = 54 ] && CLKG="-gCLK_HZ=54000000 -gPLL_IDIV=6 -gPLL_FBDIV=13 -gPLL_ODIV=16"   # 27 x 14 / 7
+[ "${CLK:-}" = 58 ] && CLKG="-gCLK_HZ=57857142 -gPLL_IDIV=6 -gPLL_FBDIV=14 -gPLL_ODIV=16"   # 27 x 15 / 7
+[ -n "${CLK:-}" ] && [ -z "$CLKG" ] && { echo "CLK: only 30, 46, 50, 54 and 58 are wired up (51 is the default)"; exit 2; }
 $RUN -gRAM_TOP_BLK=$BLK $CLKG ${HOST:+-gWITH_HOST=true} ${DSK_AT:+-gDSK_AT_MS=$DSK_AT} $STOP 2>&1 \
     | grep --line-buffered -aE "CONSOLE|HB |PROTOCOL|DEADBUS|failure|error" | stdbuf -oL head -400
