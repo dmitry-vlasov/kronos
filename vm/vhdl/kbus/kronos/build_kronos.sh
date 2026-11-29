@@ -38,6 +38,9 @@ sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$W/compile.log" | grep -a -E 'lines [0-9]+|err
 rc=0
 for f in "$@"; do
   case "$f" in *.d) n=$(basename "${f%.d}"); ext=sym;; *) n=$(basename "${f%.m}"); ext=cod;; esac
+  # a previous build's file in OUTDIR would pass the check below when this compile failed
+  # (2026-11-29: a RETURN in a module body was reported "built" with the old binary's csum)
+  rm -f "$out/$n.$ext"
   python3 $X export "$W/stage.dsk" "/u/$n.$ext" "$out" >/dev/null 2>&1 || true
   [ -n "${REFS:-}" ] && [ "$ext" = cod ] && { python3 $X export "$W/stage.dsk" "/u/$n.ref" "$out" >/dev/null 2>&1 || true; }   # REFS=1: the (hidden) .ref too, for `hi`
   if [ -s "$out/$n.$ext" ]; then
