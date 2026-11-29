@@ -22,8 +22,8 @@ entity tb_kronos20k is
              DSK_AT_MS : integer := 0;    -- > 0: send Ctrl-] then (disk_report)
              -- the CPU clock (2026-11-27): the top level's defaults, so a
              -- clock change can be booted here first (run_boot_sim.sh CLK=46)
-             CLK_HZ : integer := 46285714; PLL_IDIV : integer := 6;
-             PLL_FBDIV : integer := 11; PLL_ODIV : integer := 16;
+             CLK_HZ : integer := 50142857; PLL_IDIV : integer := 6;
+             PLL_FBDIV : integer := 12; PLL_ODIV : integer := 16;
              -- NOT the silicon pair (270 degrees, CAP_ADJ 1): the SDRAM model has
              -- no routing delay, so here the read is right where the 180-degree
              -- analysis puts it (sdram20k's CLOCKING note) -- the board needs the

@@ -4,7 +4,7 @@
 // clock pin gets CLKOUTP, the same frequency at 180 degrees, which only
 // leaves the package and clocks nothing in the fabric.
 create_clock -name clk_27mhz -period 37.037 -waveform {0 18.518} [get_ports {clk_27mhz}]
-create_clock -name cpu_clk -period 21.605 [get_nets {cpu_clk}]    // 46.286 MHz since 2026-11-27
+create_clock -name cpu_clk -period 19.943 [get_nets {cpu_clk}]    // 50.143 MHz since 2026-11-29 (46.286 from 2026-11-27)
 // The bus clock from the host (pad 77, ~12.9 MHz; 74 ns covers it with margin,
 // as in the bench builds). The node's FIFOs carry everything between BCLK and
 // cpu_clk, so the two domains are unrelated.

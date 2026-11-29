@@ -81,23 +81,31 @@ rm -f "$FS"
 # pass (same q. 6). SRAM only (--sram); never put it in the flash.
 TCL=kronos20k.tcl
 if [ -n "${CLK_MHZ:-}" ] || [ -n "${MEMTEST:-}" ] || [ -n "${WRFAKE:-}" ] || [ -n "${SDRAM_IO:-}" ] || [ -n "${PSDA:-}" ] || [ -n "${CAPADJ:-}" ]; then
-    [ -z "${CLK_MHZ:-}" ] || [ "$CLK_MHZ" = 27 ] || [ "$CLK_MHZ" = 30 ] || { echo "CLK_MHZ: 27 or 30 (46 is the default)"; exit 2; }
+    [ -z "${CLK_MHZ:-}" ] || [ "$CLK_MHZ" = 27 ] || [ "$CLK_MHZ" = 30 ] || [ "$CLK_MHZ" = 46 ] || { echo "CLK_MHZ: 27, 30 or 46 (50 is the default)"; exit 2; }
     mkdir -p impl/variant
     cp src/TangNano20K.vhdl impl/variant/TangNano20K.vhdl
     if [ "${CLK_MHZ:-}" = 30 ]; then
         # the old clock, 27 x 8 / 7 = 30.86 MHz (the default until 2026-11-27),
         # with the SDRAM settings it was flashed with (CAP_ADJ 0, 180 degrees)
-        sed -i -e 's/CLK_HZ       : integer := 46285714;/CLK_HZ       : integer := 30857142;/' \
-               -e 's/PLL_FBDIV    : integer := 11;/PLL_FBDIV    : integer := 7;/' \
+        sed -i -e 's/CLK_HZ       : integer := 50142857;/CLK_HZ       : integer := 30857142;/' \
+               -e 's/PLL_FBDIV    : integer := 12;/PLL_FBDIV    : integer := 7;/' \
                -e 's/PLL_ODIV     : integer := 16; /PLL_ODIV     : integer := 32; /' \
-               -e 's/SDRAM_PSDA    : string  := "1100";/SDRAM_PSDA    : string  := "1000";/' \
+               -e 's/SDRAM_PSDA    : string  := "1010";/SDRAM_PSDA    : string  := "1000";/' \
                -e 's/SDRAM_CAP_ADJ : integer := 1;/SDRAM_CAP_ADJ : integer := 0;/' impl/variant/TangNano20K.vhdl
         grep -q 'CLK_HZ       : integer := 30857142;' impl/variant/TangNano20K.vhdl &&
         grep -q 'SDRAM_CAP_ADJ : integer := 0;' impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
+    elif [ "${CLK_MHZ:-}" = 46 ]; then
+        # 27 x 12 / 7 = 46.29 MHz, the default 2026-11-27..29, with its phase
+        # (270 degrees, CAP_ADJ 1 as now)
+        sed -i -e 's/CLK_HZ       : integer := 50142857;/CLK_HZ       : integer := 46285714;/' \
+               -e 's/PLL_FBDIV    : integer := 12;/PLL_FBDIV    : integer := 11;/' \
+               -e 's/SDRAM_PSDA    : string  := "1010";/SDRAM_PSDA    : string  := "1100";/' impl/variant/TangNano20K.vhdl
+        grep -q 'CLK_HZ       : integer := 46285714;' impl/variant/TangNano20K.vhdl &&
+        grep -q 'SDRAM_PSDA    : string  := "1100";' impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
     elif [ -n "${CLK_MHZ:-}" ]; then
-        sed -i -e 's/CLK_HZ       : integer := 46285714;/CLK_HZ       : integer := 27000000;/' \
+        sed -i -e 's/CLK_HZ       : integer := 50142857;/CLK_HZ       : integer := 27000000;/' \
                -e 's/PLL_IDIV     : integer := 6; /PLL_IDIV     : integer := 7; /' \
-               -e 's/PLL_FBDIV    : integer := 11;/PLL_FBDIV    : integer := 7;/' \
+               -e 's/PLL_FBDIV    : integer := 12;/PLL_FBDIV    : integer := 7;/' \
                -e 's/PLL_ODIV     : integer := 16; /PLL_ODIV     : integer := 32; /' impl/variant/TangNano20K.vhdl
         grep -q 'CLK_HZ       : integer := 27000000;' impl/variant/TangNano20K.vhdl &&
         grep -q 'PLL_IDIV     : integer := 7;' impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
@@ -125,11 +133,12 @@ if [ -n "${CLK_MHZ:-}" ] || [ -n "${MEMTEST:-}" ] || [ -n "${WRFAKE:-}" ] || [ -
         grep -q 'MEMTEST      : boolean := true' impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
     fi
     sed 's|add_file -type vhdl src/TangNano20K.vhdl|add_file -type vhdl impl/variant/TangNano20K.vhdl|' kronos20k.tcl > impl/variant/k.tcl
-    PER=21.605
+    PER=19.943
     if [ -n "${CLK_MHZ:-}" ] && [ "$CLK_MHZ" = 30 ]; then PER=32.407; fi
     if [ -n "${CLK_MHZ:-}" ] && [ "$CLK_MHZ" = 27 ]; then PER=37.037; fi
-    if [ "$PER" != 21.605 ] || [ -n "${SDRAM_IO:-}" ]; then   # constrain cpu_clk at the build's period
-        sed "s|-name cpu_clk -period 21.605|-name cpu_clk -period $PER|" kronos20k.sdc > impl/variant/k.sdc
+    if [ -n "${CLK_MHZ:-}" ] && [ "$CLK_MHZ" = 46 ]; then PER=21.605; fi
+    if [ "$PER" != 19.943 ] || [ -n "${SDRAM_IO:-}" ]; then   # constrain cpu_clk at the build's period
+        sed "s|-name cpu_clk -period 19.943|-name cpu_clk -period $PER|" kronos20k.sdc > impl/variant/k.sdc
         grep -q "cpu_clk -period $PER" impl/variant/k.sdc || { echo "sdc edit failed"; exit 1; }
         if [ -n "${SDRAM_IO:-}" ]; then
             # SDRAM_IO=1 (2026-11-27): the SDRAM interface's own timing, which

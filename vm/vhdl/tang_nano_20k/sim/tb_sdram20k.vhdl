@@ -25,6 +25,7 @@ entity tb_sdram20k is
         BANK_XOR    : boolean := true;
         AP_ADJ      : integer := 0;
         WRA_CTRL    : integer := 8;         -- the controller's T_WRA_NS (the model: 7.5 ns)
+        RAS_CTRL    : integer := 42;        -- the controller's T_RAS_NS (the model: 42 ns)
         N_OPS       : integer := 20000
     );
 end tb_sdram20k;
@@ -65,7 +66,7 @@ begin
     ctl : entity work.sdram20k
         generic map (CLK_HZ => CLK_HZ_CTRL, CAP_ADJ => CAP_ADJ,
                      AUTO_PRE => AUTO_PRE, BANK_XOR => BANK_XOR, AP_ADJ => AP_ADJ,
-                     T_WRA_NS => WRA_CTRL)
+                     T_WRA_NS => WRA_CTRL, T_RAS_NS => RAS_CTRL)
         port map (clk => clk, reset => reset,
                   wb_adr => adr, wb_dat_i => di, wb_dat_o => do, wb_we => we,
                   wb_stb => stb, wb_cyc => stb, wb_ack => ack, ready => ready,

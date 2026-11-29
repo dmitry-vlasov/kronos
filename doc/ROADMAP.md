@@ -2410,7 +2410,24 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   kronos20k.tcl (alone: 46.3 -> 47.6). NOTLB=1 is the default of build.sh and
   the boot sim (NOTLB=0 = the TLB back). 31 cache checks (3 for NOTLB, 2 new
   controls for the read data); boot sims on both RAM models = the reference.
-  SRAM image `kronos20k_nt.fs`, not flashed.
+  Image `kronos20k_nt.fs`, **flashed 2026-11-29 02:00** (verified; demo1
+  from the flash 17.23 fps, identical).
+- 2026-11-29 — **THE CLOCK: 46.29 -> 50.14 MHz (27 x 13 / 7): demo1 18.33
+  fps** (9599 realtics, was 17.23 from the flash), trace and frames
+  identical; **dhrystone 39.3 K -> 42.6 K**. The SDRAM read capture as at 46
+  (CAP_ADJ 1); the device clock's phase SWEPT ON SILICON at 50 MHz in 45-degree
+  steps (boot, dhrystone, ~100 s of demo1 against the host): 0, 45, 90 do not
+  boot, 135-315 all pass -> **225 degrees ("1010"), the middle of the
+  window** (at 46 MHz every phase had booted). The first 50 MHz image gained
+  only 5.5 %: sdram20k's auto-precharge rule ("no reliance on tRAS lockout")
+  made every access wait a second clock after ACTIVE at 50 MHz, while only a
+  READ needs it (its precharge starts one clock after it; a WRITE's one clock
+  + 8 ns after it): C_COLW gives writes back the one clock -- 6.23 -> 5.93
+  cycles a transaction (the strict model checks it in ns; a new negative
+  control, the controller told tRAS 30 ns at 50 MHz, is caught). Timing 52.14
+  MHz at the 50.14 constraint (4 %). build.sh CLK_MHZ=46 / 30 / 27 build the
+  older clocks; the boot sim CLK=46 / 30. SRAM image `kronos20k_c50.fs`, not
+  flashed.
 
 ---
 

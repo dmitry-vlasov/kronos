@@ -20,6 +20,7 @@ F46="-gCLK_PS=21605 -gCLK_HZ_CTRL=46285714"
 st=0
 run "controller vs strict model, 30.857 MHz"                 pass || st=1
 run "controller vs strict model, 46.286 MHz (the board)"     pass $F46 || st=1
+run "controller vs strict model, 50.143 MHz"                 pass -gCLK_PS=19943 -gCLK_HZ_CTRL=50142857 || st=1
 run "old policy (open rows, plain banks), 46.286 MHz"        pass $F46 -gAUTO_PRE=false -gBANK_XOR=false || st=1
 run "auto-precharge, plain banks, 46.286 MHz"                pass $F46 -gBANK_XOR=false || st=1
 run "open rows, hashed banks, 46.286 MHz"                    pass $F46 -gAUTO_PRE=false || st=1
@@ -29,4 +30,5 @@ run "NEG: controller told 10 MHz (init too short)" fail -gCLK_HZ_CTRL=10000000 -
 run "NEG: controller told 100 MHz (refresh too rare)" fail -gCLK_HZ_CTRL=100000000 -gN_OPS=20000 || st=1
 run "NEG: auto-precharge guard one cycle short, 46.286 MHz" fail $F46 -gAP_ADJ=-1 -gN_OPS=2000 || st=1
 run "NEG: no write recovery before auto-precharge, 46.286 MHz" fail $F46 -gWRA_CTRL=0 -gN_OPS=2000 || st=1
+run "NEG: controller told tRAS 30 ns, 50.143 MHz (a read's precharge too early)" fail -gCLK_PS=19943 -gCLK_HZ_CTRL=50142857 -gRAS_CTRL=30 -gN_OPS=2000 || st=1
 exit $st

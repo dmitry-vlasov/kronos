@@ -185,15 +185,19 @@ architecture rtl of sdram20k is
         if a > b then return a; else return b; end if;
     end function;
     -- ACTIVE -> column for an auto-precharged access: tRCD, and late enough
-    -- that the precharge (a READ's starts one clock after it) cannot begin
-    -- before tRAS -- no reliance on a device's "tRAS lockout"
+    -- that the precharge cannot begin before tRAS -- no reliance on a device's
+    -- "tRAS lockout". A READ's precharge starts one clock after it (C_COL); a
+    -- WRITE's one clock + T_WRA after it (C_COLW): at 50 MHz the read needs 2
+    -- clocks after ACTIVE and the write still 1 (2026-11-29: one C_COL for
+    -- both cost every write a cycle -- 5.23 -> 6.23 cycles a transaction)
     constant C_COL  : integer := imax(C_RCD, cyc(imax(T_RAS_NS - TCK_DN, 1)));
+    constant C_COLW : integer := imax(C_RCD, cyc(imax(T_RAS_NS - TCK_DN - T_WRA_NS, 1)));
     -- column (issued C_COL after its ACTIVE) -> the bank may be ACTIVATED
     -- again: precharge start + tRP, and tRC from the ACTIVE
     constant C_APR  : integer := imax(cyc(imax(TCK_UP, T_RAS_NS - C_COL * TCK_DN) + T_RP_NS),
                                       cyc(imax(T_RC_NS - C_COL * TCK_DN, 1)));
-    constant C_APW  : integer := imax(cyc(imax(TCK_UP + T_WRA_NS, T_RAS_NS - C_COL * TCK_DN) + T_RP_NS),
-                                      cyc(imax(T_RC_NS - C_COL * TCK_DN, 1)));
+    constant C_APW  : integer := imax(cyc(imax(TCK_UP + T_WRA_NS, T_RAS_NS - C_COLW * TCK_DN) + T_RP_NS),
+                                      cyc(imax(T_RC_NS - C_COLW * TCK_DN, 1)));
     -- the same for a column into a row some other port opened at an unknown
     -- time (tRAS and tRC counted in full from the column command)
     constant C_APR_H : integer := imax(cyc(imax(TCK_UP, T_RAS_NS) + T_RP_NS), cyc(T_RC_NS));
@@ -478,7 +482,9 @@ begin
                                 cmd <= CMD_ACTIVE; a_r <= row; ba_r <= std_logic_vector(to_unsigned(bank, 2));
                                 row_open(bank) <= '1'; open_row(bank) <= row;
                                 pre_wait <= C_RAS;
-                                if AUTO_PRE then delay <= C_COL - 1; else delay <= C_RCD - 1; end if;
+                                if not AUTO_PRE then delay <= C_RCD - 1;
+                                elsif wb_we = '1' then delay <= C_COLW - 1;
+                                else delay <= C_COL - 1; end if;
                                 state <= S_ACT;
                             end if;
                         end if;
@@ -501,7 +507,9 @@ begin
                                 ba_r <= std_logic_vector(to_unsigned(r_bank, 2));
                                 row_open(r_bank) <= '1'; open_row(r_bank) <= r_row;
                                 pre_wait <= C_RAS;
-                                if AUTO_PRE then delay <= C_COL - 1; else delay <= C_RCD - 1; end if;
+                                if not AUTO_PRE then delay <= C_RCD - 1;
+                                elsif r_we = '1' then delay <= C_COLW - 1;
+                                else delay <= C_COL - 1; end if;
                             end if;
                         else
                             column(r_we);

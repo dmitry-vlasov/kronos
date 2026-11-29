@@ -49,12 +49,14 @@ entity TangNano20K is
         -- Every time-derived constant follows from this: the UART divisor,
         -- the OS's 50 Hz tick, the SD controller's watchdog and every SDRAM
         -- timing (sdram20k converts nanoseconds with it).
-        -- 27 MHz * 12 / 7 = 46.286 MHz since 2026-11-27 (flashed; was 27 * 8 / 7
-        -- = 30.857, the 9K's clock -- build.sh CLK_MHZ=30 builds it again).
-        CLK_HZ       : integer := 46285714;
+        -- 27 MHz * 13 / 7 = 50.143 MHz since 2026-11-29 (after the timing
+        -- headroom: Fmax 55.8 at this constraint); 27 * 12 / 7 = 46.286 from
+        -- 2026-11-27 (build.sh CLK_MHZ=46), 27 * 8 / 7 = 30.857 before
+        -- (CLK_MHZ=30, the 9K's clock).
+        CLK_HZ       : integer := 50142857;
         PLL_IDIV     : integer := 6;         -- CLK = 27 * (FBDIV+1) / (IDIV+1)
-        PLL_FBDIV    : integer := 11;
-        PLL_ODIV     : integer := 16;        -- VCO = CLK * ODIV = 741 MHz (500..1250)
+        PLL_FBDIV    : integer := 12;
+        PLL_ODIV     : integer := 16;        -- VCO = CLK * ODIV = 802 MHz (500..1250)
         -- The SDRAM interface's two timing knobs (2026-11-27, the 46 MHz work):
         -- the device clock's phase (CLKOUTP, PSDA_SEL x 22.5 degrees behind
         -- CLKOUT; "1000" = 180, see sdram20k's CLOCKING note) and the read
@@ -64,7 +66,10 @@ entity TangNano20K is
         -- cannot judge these two -- the board does.
         -- 46 MHz needs CAP_ADJ 1 (0 fails on silicon); phase 270 degrees, the
         -- one validated by DOOM's trace (every phase booted with CAP_ADJ 1).
-        SDRAM_PSDA    : string  := "1100";
+        -- 50 MHz (2026-11-29), CAP_ADJ 1, the phase swept on silicon in 45-
+        -- degree steps (boot, dry, ~100 s of demo1 against the host): 0, 45
+        -- and 90 do not boot; 135..315 all pass -> 225 degrees, the middle.
+        SDRAM_PSDA    : string  := "1010";
         SDRAM_CAP_ADJ : integer := 1;
         SD_CLK_DIV   : integer := 64;        -- SPI = clk/(2*DIV)
         BOOT_SECTORS : integer := 8;
