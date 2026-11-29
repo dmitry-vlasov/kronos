@@ -2527,8 +2527,10 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   NEG). Image `kronos20k_c51.fs` = the soaked SRAM image bit for bit (only the
   header's time differs). **Flash: written twice (erase + write 100 %), the
   read-back verify failed both times on USB errors of the module's bridge**
-  (its UART had already died); the first write booted, the card is not running
-  after the second -- a cold start has to prove the flash.
+  (its UART had already died); **proven by a cold start** (host power cycle,
+  the module's USB replugged -- which also revived its serial console):
+  dhrystone 43.1-43.9 K, demo1 from the flash 19.41 fps (9064 realtics),
+  143/143 + 100/100 identical, and that first demo1 after the boot passed.
 
 ---
 
