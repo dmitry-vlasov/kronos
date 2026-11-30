@@ -31,7 +31,10 @@ rcsid[] = "$Id: w_wad.c,v 1.5 1997/02/03 16:47:57 b1 Exp $";
 #include <sys/types.h>
 #include <string.h>
 #include <unistd.h>
-#include <malloc.h>
+#include <stdlib.h>	// Kronos port (2026-11-30): not <malloc.h>, whose K&R `char *realloc();`
+			// passed lumpinfo (a WORD address) unconverted -- clib took it for a
+			// byte address, freed a garbage pointer ("free: pointer ... outside the
+			// arena") and copied from it; the prototype converts it
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <alloca.h>
