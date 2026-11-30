@@ -42,6 +42,16 @@ static unsigned	framesum (byte *p, int n);	// defined last (see gpu_palette)
 #define G_SRCH		5
 #define G_STATUS	6	// bit 1 = a flip is pending; 31..16 frames
 #define G_WIN		8	// bit 0: the CPU may READ the GPU's memory
+#define G_BLTDST	0x10	// the blitter (pixel addresses and pitches)
+#define G_BLTSRC	0x11
+#define G_BLTW		0x12
+#define G_BLTH		0x13
+#define G_BLTDS		0x14
+#define G_BLTSS		0x15
+#define G_BLTOP		0x17	// write: 1 = copy, bit 31 = go; read: bit 31 busy, 30 rejected
+// the 20K's data-cache clean walk (build.sh DCLEAN=1, 2026-11-30): a store
+// returns once every dirty word is in the SDRAM; reads 434Ch << 16 + a count
+#define CLEANREG	((volatile int *) 0xFFFFF058)
 #define FB0		0x1B8000	// the DOOM frame buffers (word addresses)
 #define FB1		0x1BC000
 #define PALBOX		((volatile int *) 0x1B7F00)	// kbusd's palette mailbox
@@ -54,6 +64,11 @@ static unsigned	framesum (byte *p, int n);	// defined last (see gpu_palette)
 static int	gpu;		// -gpu: the frames go to the 20K's GPU
 static int	back;		// the frame buffer drawn next
 static int	perfevery;	// -perf N: the counters, every N frames (the 20K only)
+// The frame goes to the back buffer by the HARDWARE (2026-11-30): the cache
+// cleaned, then the blitter copies screens[0] out of RAM in bursts -- instead
+// of the CPU's MOVE, 15 cycles a word = 4.8 ms a frame. Off on a bitstream
+// without the clean walk, or with -swcopy.
+static int	hwcopy;
 
 // Defined LAST: a Kronos module's procedures are numbered in the order they
 // are defined, and the other modules call them by number, fixed when THEY
@@ -139,7 +154,30 @@ void I_FinishUpdate (void)
     {
 	while (GPU[G_STATUS] & 2)	// the last flip still waits for its vblank
 	    ;
-	memcpy ((char *) (int *) back, screens[0], SCREENWIDTH*SCREENHEIGHT);
+	if (hwcopy)
+	{
+	    *CLEANREG = 0;		// every dirty word into the SDRAM (the CPU waits)
+	    GPU[G_BLTDST] = back * 4;
+	    GPU[G_BLTSRC] = (int) screens[0];	// a byte pointer: its pixel address
+	    GPU[G_BLTW] = SCREENWIDTH;
+	    GPU[G_BLTH] = SCREENHEIGHT;
+	    GPU[G_BLTDS] = SCREENWIDTH;
+	    GPU[G_BLTSS] = SCREENWIDTH;
+	    GPU[G_BLTOP] = 0x80000001;	// copy, go
+	    // bit 31: busy. NOT `& 0x80000000`: with that test (pcc: li 2147483648)
+	    // DOOM on the card lost ALL its stdout, from the first line of the
+	    // startup on (stderr arrived; 2026-11-30, bisected: the same literal in
+	    // dead code, a padded module, an extra static -- all fine; cause unknown)
+	    while (GPU[G_BLTOP] < 0)
+		;
+	    if (GPU[G_BLTOP] & 0x40000000)
+	    {
+		printf ("I_FinishUpdate: the blitter rejected the copy -- the CPU copies from now on\n");
+		hwcopy = 0;
+	    }
+	}
+	if (!hwcopy)
+	    memcpy ((char *) (int *) back, screens[0], SCREENWIDTH*SCREENHEIGHT);
 	GPU[G_FBNEXT] = back;
 	back = back == FB0 ? FB1 : FB0;
     }
@@ -188,7 +226,9 @@ void I_InitGraphics (void)
 	back = FB1;
 	gpu = 1;
 	gpu_palette (palette);
-	printf ("I_InitGraphics: the 20K's GPU, 320x200 double-buffered\n");
+	hwcopy = ((*CLEANREG >> 16) & 0xffff) == 0x434c && !M_CheckParm ("-swcopy");
+	printf ("I_InitGraphics: the 20K's GPU, 320x200 double-buffered, %s copy\n",
+		hwcopy ? "hardware (clean + blitter)" : "CPU");
 	return;
     }
     printf ("I_InitGraphics: no display (frames counted%s)\n", dumpat ? ", some dumped" : "");
