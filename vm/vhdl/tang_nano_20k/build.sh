@@ -54,6 +54,12 @@ export NOTLB=${NOTLB:-1}
 # BYTEST=0 = no byte stores (bw_ok = '0': the drawers read, merge, write). The
 # bisection CACHE= modes below build without it.
 [ "${CACHE:-split}" = split ] && [ "$DWAYS" = 2 ] && [ "${FASTST:-0}" = 1 ] && export BYTEST=${BYTEST:-1}
+# DCLEAN: the data cache's CLEAN WALK (since 2026-11-30; the shipped cache only,
+# it needs the one-cycle-store 2-way data side): a store to I/O word 058h
+# completes only once every dirty word is in the SDRAM, so the GPU's blitter can
+# copy DOOM's frame out of the OS's RAM (src/mk_datacache_split.py); 058h reads
+# 434Ch << 16 + the cleans so far. DCLEAN=0 = no walk (058h reads 0).
+[ "${BYTEST:-0}" = 1 ] && export DCLEAN=${DCLEAN:-1}
 # CACHE=unified builds the 9K's shipped UNIFIED direct-mapped cache instead of the
 # split I/D one (same entity, same file name, so the tcl is unchanged) -- a
 # bisection knob for the 20K's hang after rx3 transfers (ROADMAP dir 4 q. 6).

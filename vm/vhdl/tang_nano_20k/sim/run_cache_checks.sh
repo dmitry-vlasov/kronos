@@ -124,5 +124,29 @@ mutb "NEG BYTEST: the SNOOPED read-merge-write never writes" "s/elsif rmw0 = '1'
 # byte too, so the line ends valid, dirty and right, and memory gets the same
 # word: equivalent. The cache keeps a snooped store's data line invalid, as for
 # a snooped word store.)
+# ---- THE CLEAN WALK (DCLEAN=1, 2026-11-30): a store to the clean register
+# completes only once every dirty word is in memory (the GPU's blitter then
+# copies DOOM's frame out of RAM). The random test with cleans (-gCLEAN=true:
+# memory checked after each, a second clean must write nothing), on both RAM
+# models; the earlier tests on the same cache; a cache WITHOUT the walk under
+# the clean test; five mutations
+C="$B DCLEAN=1"
+gen $C                   ; run "DCLEAN: the directed test (2 ways)"                    0 tb_datacache_split -gWAYS=2 || st=1
+gen $C                   ; run "DCLEAN: random ops + bursts + byte stores, no cleans"   0 tb_datacache_rand -gBYTES=true || st=1
+gen $C                   ; run "DCLEAN: random ops + bursts + byte stores + cleans"     0 tb_datacache_rand -gBYTES=true -gCLEAN=true || st=1
+BRAM=gowin gen $C        ; BRAM=gowin run "DCLEAN, Gowin RAM: random ops + byte stores + cleans" 0 tb_datacache_rand -gBYTES=true -gCLEAN=true || st=1
+gen $B                   ; BRAM=gowin run "NEG: a cache without the walk under the clean test" some tb_datacache_rand -gBYTES=true -gCLEAN=true || st=1
+mutc() {   # as mutb, on the DCLEAN cache, under the clean test
+    gen $C; grep -q "$(echo "$2" | sed 's|^s/\(.*\)/.*/$|\1|;s/\\//g')" DataCacheFM_split_ut.vhdl || { echo "WRONG $1: pattern not in the cache"; return 1; }
+    sed -i "$2" DataCacheFM_split_ut.vhdl; BRAM=gowin run "$1" some tb_datacache_rand -gBYTES=true -gCLEAN=true
+}
+mutc "NEG DCLEAN: the store to the register just completes" "s/elsif clean_req = '1' then/elsif false then/" || st=1
+mutc "NEG DCLEAN: the written-back word left dirty"    "s/di0_keys(cache_dirty) <= '0' when rd0_state = CLN_WB else/di0_keys(cache_dirty) <= '0' when false else/" || st=1
+mutc "NEG DCLEAN: way 1 never written back"             "s/elsif cln_d(1) = '1' then/elsif false then/" || st=1
+mutc "NEG DCLEAN: the walk stops after set 1023"        "s/elsif a0_bus1(va_cache_hash) = CLN_LAST then/elsif a0_bus1(9 downto 0) = CLN_LAST(9 downto 0) then/" || st=1
+mutc "NEG DCLEAN: way 1's write-back takes way 0's data" "s/dat_o <= do0_data_w1;/dat_o <= do0_data_w0;/" || st=1
+# (NOT a control: the wait for the fetch side's refill -- the CPU cannot have
+# issued the store while a refill was on the bus, and ds_ok keeps the fetch
+# side off it during the walk; the test is defensive)
 rm -f DataCacheFM_split_ut.vhdl
 exit $st

@@ -29,8 +29,9 @@ export DWAYS=${DWAYS:-2}
 [ "$DWAYS" = 2 ] && export FASTST=${FASTST:-1}
 export NOTLB=${NOTLB:-1}
 [ "$DWAYS" = 2 ] && [ "${FASTST:-0}" = 1 ] && export BYTEST=${BYTEST:-1}   # the byte store (as build.sh)
+[ "${BYTEST:-0}" = 1 ] && export DCLEAN=${DCLEAN:-1}                          # the clean walk (as build.sh)
 # write-then-rename: parallel runs regenerate the same file
-CF=DataCacheFM_split_sim_$BLK${ICACHE_OFF:+_icoff}${DWAYS:+_w$DWAYS}${FASTST:+_f}${NOTLB:+_nt}${BYTEST:+_b$BYTEST}.vhdl
+CF=DataCacheFM_split_sim_$BLK${ICACHE_OFF:+_icoff}${DWAYS:+_w$DWAYS}${FASTST:+_f}${NOTLB:+_nt}${BYTEST:+_b$BYTEST}${DCLEAN:+_cl$DCLEAN}.vhdl
 python3 ../src/mk_datacache_split.py $BLK $CF.$$ >/dev/null
 mv $CF.$$ $CF
 READER=$S/sd_reader_turbo.vhdl; [ "${TURBO:-1}" = 0 ] && READER=$SRC/sd_reader.vhdl
@@ -45,7 +46,7 @@ if [ -n "${PART:-}" ]; then
 fi
 
 G=${GHDL:-ghdl}; OPT=; [ "$G" = ghdl-llvm ] && OPT=-O2
-WB=work_boot_$BLK${PART:+p}${HOST:+h}${ICACHE_OFF:+_icoff}${CLK:+_c$CLK}${DWAYS:+_w$DWAYS}${FASTST:+_f}${NOTLB:+_nt}${BYTEST:+_b$BYTEST}${GOWINRAM:+_gr}${GHDL:+_${GHDL#ghdl-}}; rm -rf $WB && mkdir $WB
+WB=work_boot_$BLK${PART:+p}${HOST:+h}${ICACHE_OFF:+_icoff}${CLK:+_c$CLK}${DWAYS:+_w$DWAYS}${FASTST:+_f}${NOTLB:+_nt}${BYTEST:+_b$BYTEST}${DCLEAN:+_cl$DCLEAN}${GOWINRAM:+_gr}${GHDL:+_${GHDL#ghdl-}}; rm -rf $WB && mkdir $WB
 W="--workdir=$WB"; STD="--std=93 -fsynopsys -fexplicit -frelaxed $OPT"
 STD0="--std=93 -fsynopsys -frelaxed $OPT"
 # GOWINRAM=1: the cache's block RAMs as Gowin BSRAM behaves (sim/BlockRam_gowin_sim.vhdl:

@@ -53,6 +53,11 @@ entity Kronos is
             ack_i    : in std_logic;
             err_i    : in std_logic;
             lock_o   : out std_logic;
+            -- the data cache's clean walk (2026-11-30): '1' while the bus write
+            -- on adr_o is to the clean register -- the store then completes
+            -- only once every dirty word is in memory (DCLEAN=1 caches)
+            clean_req : in std_logic := '0';
+            clean_ok  : out std_logic;                    -- '1': the cache has the walk
             -- DEBUG (2026-11-29, the 54 MHz hang): outputs only, open where unused
             dbg_cpu  : out std_logic_vector(31 downto 0);   -- uadr int_act int_vec idle1 stall ready_d ready_s trap int_en ireq i_read cmd_end trap_mem trap_sh
             dbg_pc   : out std_logic_vector(31 downto 0);   -- the fetch PC (24) and the opcode byte
@@ -216,6 +221,8 @@ begin
             trap    => trap,
 	    clock   => clock,
 	    reset   => reset,
+            clean_req => clean_req,
+            clean_ok => clean_ok,
             dbg_pc  => dbg_pc24,
             dbg_dc  => dbg_dc);
 

@@ -17,7 +17,18 @@ MODULE cpbench; (* the cost of DOOM's frame copy into the GPU's memory -- 2026-1
      st256   stores to FB1, 256 words apart (the bank changes at every store)
      ram1    st1 into RAM;  ram256  st256 into RAM  (the loops' own cost)
      rd      loads of the 16,000-word source (cacheable)
-   FB1 (1BC000h) is DOOM's second buffer: nothing shows it while the console is up. *)
+   FB1 (1BC000h) is DOOM's second buffer: nothing shows it while the console is up.
+
+   cpbench hw [reps=20]  -- only this part (also run after the above):
+   THE HARDWARE COPY (2026-11-30): a store to I/O word 058h makes the data cache write every
+   dirty word back (the clean walk, build.sh DCLEAN=1; 058h reads 434Ch << 16 + the cleans so
+   far), then the blitter copies the 320x200 frame from RAM into FB1 in bursts. Checked: a
+   pattern stored (so dirty in the cache), cleaned, blitted and read back from FB1 three times
+   -- 0 words wrong -- and the control, NOT cleaned, which must find wrong words. Timed:
+     clean   the walk after a 16,000-word fill (the dirty words written back)
+     clean0  the walk over a clean cache
+     blit    the copy alone
+     hwcopy  clean + blit after a fill: DOOM's frame copy, done by the hardware *)
 IMPORT  sys: SYSTEM;
 IMPORT  std: Terminal;
 IMPORT  arg: tskArgs;
@@ -28,6 +39,8 @@ PROCEDURE inp(reg: INTEGER): INTEGER;   CODE 90h END inp;
 PROCEDURE out(reg,val: INTEGER);        CODE 91h END out;
 
 CONST N = 16000; NB = 16384; FB1 = 1BC000h; PERF = 50h; KHZ = 51000;
+      CLEAN = 58h; WIN = 108h;
+      BLTDST = 110h; BLTSRC = 111h; BLTW = 112h; BLTH = 113h; BLTDS = 114h; BLTSS = 115h; BLTOP = 117h;
 
 VAR src, dst, fb: sys.ADDRESS;
     reps, r, sink: INTEGER;
@@ -78,6 +91,61 @@ BEGIN
   RETURN s
 END loads;
 
+PROCEDURE word(w: ARRAY OF CHAR): BOOLEAN;
+  VAR i: INTEGER;
+BEGIN
+  FOR i := 0 TO HIGH(arg.words) DO IF arg.words[i] = w THEN RETURN TRUE END END;
+  RETURN FALSE
+END word;
+
+PROCEDURE pat(i, r: INTEGER): INTEGER;
+BEGIN RETURN INTEGER(BITSET(i) / (BITSET(i) << 13) / (BITSET(r * 7 + 1) << (r MOD 29))) END pat;
+
+PROCEDURE fillpat(r: INTEGER);
+  VAR i: INTEGER; a: sys.ADDRESS;
+BEGIN a := src; FOR i := 0 TO N - 1 DO a^ := pat(i, r); a := a + 1 END END fillpat;
+
+PROCEDURE bcopy(): INTEGER;             (* the frame, src -> FB1, by the blitter: its status *)
+  VAR s, guard: INTEGER;
+BEGIN
+  out(BLTDST, FB1 * 4); out(BLTSRC, INTEGER(src) * 4); out(BLTW, 320); out(BLTH, 200);
+  out(BLTDS, 320); out(BLTSS, 320);
+  out(BLTOP, INTEGER({0, 31}));         (* 1 = copy, bit 31 = go *)
+  guard := 0;
+  REPEAT s := inp(BLTOP); INC(guard) UNTIL NOT (31 IN BITSET(s)) OR (guard > 1000000);
+  RETURN s
+END bcopy;
+
+PROCEDURE wrong(r: INTEGER): INTEGER;   (* FB1's words that are not pattern r *)
+  VAR i, n: INTEGER; a: sys.ADDRESS;
+BEGIN
+  n := 0; a := fb;
+  FOR i := 0 TO N - 1 DO IF INTEGER(a^) # pat(i, r) THEN INC(n) END; a := a + 1 END;
+  RETURN n
+END wrong;
+
+PROCEDURE hw;
+  VAR v, win, s, k, r: INTEGER;
+BEGIN
+  v := inp(CLEAN);
+  IF INTEGER((BITSET(v) >> 16) * {0..15}) # 434Ch THEN
+    std.print('hw: no clean walk in this bitstream (058h reads %$8h)\n', v); RETURN
+  END;
+  win := inp(WIN); out(WIN, 1);         (* the CPU may read FB1 *)
+  FOR k := 1 TO 3 DO
+    fillpat(k); out(CLEAN, 0); s := bcopy();
+    std.print('hw: pattern %d stored, cleaned, blitted: %d words wrong (status %$8h)\n', k, wrong(k), s)
+  END;
+  fillpat(9); s := bcopy();
+  std.print('hw: control, NOT cleaned: %d words wrong (must be > 0)\n', wrong(9));
+  clear; FOR r := 1 TO reps DO fillpat(r); start; out(CLEAN, 0); stop END; report('clean');
+  clear; FOR r := 1 TO reps DO start; out(CLEAN, 0); stop END; report('clean0');
+  clear; FOR r := 1 TO reps DO start; s := bcopy(); stop END; report('blit');
+  clear; FOR r := 1 TO reps DO fillpat(r); start; out(CLEAN, 0); s := bcopy(); stop END; report('hwcopy');
+  std.print('hw: %d cleans so far\n', INTEGER(BITSET(inp(CLEAN)) * {0..15}));
+  out(WIN, win)
+END hw;
+
 PROCEDURE small(to: sys.ADDRESS);
   VAR k: INTEGER;
 BEGIN FOR k := 0 TO 15 DO low.move(to + k * 1000, src, 1000) END END small;
@@ -93,6 +161,7 @@ BEGIN
   fill(src, NB, 0); fill(dst, NB, 0);
   std.print('cpbench: %d reps, src %$8h dst %$8h fb %$8h, cycles at %d kHz\n',
             reps, INTEGER(src), INTEGER(dst), INTEGER(fb), KHZ);
+  IF word("hw") THEN hw; HALT END;
 
   clear; FOR r := 1 TO reps DO start; low.move(dst, src, N); stop END; report('ram');
   clear; FOR r := 1 TO reps DO start; low.move(fb, src, N); stop END; report('fb');
@@ -104,5 +173,6 @@ BEGIN
   clear; FOR r := 1 TO reps DO start; stores(dst, 1); stop END; report('ram1');
   clear; FOR r := 1 TO reps DO start; stores(dst, 256); stop END; report('ram256');
   clear; FOR r := 1 TO reps DO start; sink := sink + loads(src); stop END; report('rd');
+  hw;
   std.print('cpbench: done (%d)\n', sink MOD 10)
 END cpbench.

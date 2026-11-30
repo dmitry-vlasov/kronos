@@ -294,6 +294,12 @@ architecture Behaviour of TangNano20K is
     signal sel_sclk, sclk_stb, sclk_valid : std_logic;
     -- the memory path's performance counters (src/perf_ctr.vhdl, I/O 050h-057h)
     signal sel_perf, perf_stb : std_logic;
+    -- the data cache's clean walk (2026-11-30): a store to I/O word 058h
+    -- completes once every dirty word is in the SDRAM (the blitter then copies
+    -- DOOM's frame out of RAM); a read: 434Ch << 16 + the cleans so far when the
+    -- cache has the walk, 0 when it has not
+    signal sel_clean, cpu_clean, cpu_clean_ok : std_logic;
+    signal clean_cnt : std_logic_vector(15 downto 0) := (others => '0');
     signal perf_rdata : std_logic_vector(31 downto 0);
     signal sd_st_req, sd_st_hit, ev_cpu_rd, ev_cpu_wr, ev_rowmiss : std_logic;
     signal sclk_rdata : std_logic_vector(31 downto 0);
@@ -510,6 +516,7 @@ begin
             adr_o => cpu_adr, dat_i => cpu_dat_i, dat_o => cpu_dat_o,
             we_o => cpu_we, stb_o => cpu_stb, cyc_o => cpu_cyc,
             ack_i => cpu_ack, err_i => cpu_err, lock_o => cpu_lock,
+            clean_req => cpu_clean, clean_ok => cpu_clean_ok,
             dbg_cpu => dbg_cpu, dbg_pc => dbg_pc, dbg_dc => dbg_dc);
 
     -- ------------------------------------------------ interrupts
@@ -542,6 +549,19 @@ begin
     sel_sclk   <= '1' when sel_iopage = '1' and cpu_adr(11 downto 3) = "000000110" else '0';   -- 030h-037h
     sel_perf   <= '1' when sel_iopage = '1' and cpu_adr(11 downto 3) = "000001010" else '0';   -- 050h-057h
     sel_legacy <= '1' when sel_iopage = '1' and cpu_adr(11 downto 0) = X"000" else '0';
+    sel_clean  <= '1' when sel_iopage = '1' and cpu_adr(11 downto 0) = X"058" else '0';
+    -- raised for the whole of a store to it: the cache acts on that store's ack
+    cpu_clean  <= sel_clean and cpu_we and cpu_cyc and cpu_stb;
+    process (clk)
+    begin
+        if rising_edge(clk) then
+            if reset = '1' then
+                clean_cnt <= (others => '0');
+            elsif cpu_clean = '1' and io_ack = '1' then
+                clean_cnt <= clean_cnt + 1;
+            end if;
+        end if;
+    end process;
 
     -- Out of range (>= RAM_TOP, not I/O): reads 0, writes dropped, one-cycle
     -- ack -- what lets memory_top() find the top of RAM. cpu_err stays low:
@@ -594,6 +614,7 @@ begin
                 dl11_rdata  when sel_dl11 = '1'   else
                 gpu_rdata   when sel_gpu = '1'    else
                 X"00000001" when sel_legacy = '1' else
+                X"434C" & clean_cnt when sel_clean = '1' and cpu_clean_ok = '1' else
                 (others => '0');
 
     cpu_dat_i <= (others => '0') when sel_oor = '1'    else

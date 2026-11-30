@@ -958,5 +958,121 @@ sub("    d1_ready_i <= '1' when rd1_state = IDLE",
     "                                  \"011\" when WRITE, \"100\" when others;\n"
     "    dbg_st <= snoop_pend & '0' & dbg_s1 & dbg_s0;\n"
     "    d1_ready_i <= '1' when rd1_state = IDLE")
+
+# ------------------------------------------------------------ DCLEAN=1
+# THE CLEAN WALK (2026-11-30, DOOM on the panel). A store to the clean register
+# (the top level raises clean_req while the bus write to it is on the bus; on
+# the 20K, I/O word 058h) does not complete until the cache has written EVERY
+# dirty word back to memory: on that store's ack port 0 walks the 2048 sets
+# instead of going IDLE, so the CPU, stalled on its store, does nothing
+# meanwhile. Afterwards memory holds everything the CPU has stored, so a DMA
+# reader -- the GPU's blitter copying DOOM's frame out of the OS's RAM into the
+# frame buffer in bursts -- reads current data. (Measured on the card: the
+# CPU's own copy, one MOVE, is 15.2 cycles a word = 4.8 ms of every frame.)
+#
+#   CLN_WAIT  the RAMs read the set at a0_bus1's index (cache_hash0 follows
+#             a0_bus1 whenever port 0 is not ready)
+#   CLN_CHK   way 0 valid and dirty -> write it back (CLN_WB), else way 1, else
+#             the next set (CLN_WAIT), or after the last one IDLE: the store
+#             completes. Waits while the fetch side's refill has the bus.
+#   CLN_WB    the write; on its ack the way's tag is written through port 1 --
+#             the same key (a0_bus1 holds the word's whole address now), valid,
+#             NOT dirty -- then CLN_WAIT re-reads the set (port 0 sees port 1's
+#             write a cycle later), so way 1 is looked at next.
+# Lines stay valid: nothing has to be refetched. 2 clocks a clean set, ~9 a
+# dirty word. No path from the CPU's address into the RAMs changes: the walk
+# owns a0_bus1, which nothing else loads while the CPU is stalled. The port is
+# there in every variant (DataStorage connects it); the walk needs the shipped
+# data side: two ways, one-cycle stores (port 1 writes the tags).
+sub("\treset   : in std_logic;\n        dbg_st  : out",
+    "\treset   : in std_logic;\n"
+    "        clean_req : in std_logic := '0';   -- DCLEAN: the store on the bus is to the clean register\n"
+    "        clean_ok  : out std_logic;         -- '1': this cache has the walk\n"
+    "        dbg_st  : out")
+sub("    ack_any <= ack_i or err_i;",
+    "    ack_any <= ack_i or err_i;\n"
+    "    clean_ok <= '%s';                     -- DCLEAN: the clean walk" % ('1' if os.environ.get('DCLEAN', '0') == '1' else '0'))
+if os.environ.get('DCLEAN', '0') == '1':
+    assert os.environ.get('DWAYS', '1') == '2' and os.environ.get('FASTST', '0') == '1', \
+        'DCLEAN=1 needs DWAYS=2 FASTST=1 (the tags are written through port 1)'
+    sub("    type STATE_TYPE is (IDLE, CACHE, FLUSH, WRITE, READ);",
+        "    type STATE_TYPE is (IDLE, CACHE, FLUSH, WRITE, READ, CLN_WAIT, CLN_CHK, CLN_WB);")
+    sub("    signal rr      : std_logic := '0';   -- round-robin",
+        "    signal rr      : std_logic := '0';   -- round-robin\n"
+        "    -- the clean walk (DCLEAN=1)\n"
+        "    signal cln_d   : std_logic_vector(1 downto 0);   -- way w at the walk's set: valid and dirty\n"
+        "    signal cln_way : std_logic := '0';                -- the way being written back\n"
+        "    signal cln_wk  : std_logic_vector(1 downto 0);   -- its tag write, the dirty bit cleared\n"
+        "    constant CLN_LAST : std_logic_vector(va_cache_hash) := (others => '1');")
+    sub("    wk1(0) <= we0key_w(0) or st1_we(0);\n    wk1(1) <= we0key_w(1) or st1_we(1);",
+        "    wk1(0) <= we0key_w(0) or st1_we(0) or cln_wk(0);\n"
+        "    wk1(1) <= we0key_w(1) or st1_we(1) or cln_wk(1);\n"
+        "    -- DCLEAN: the walk's view of the set, and its tag write on the write-back's ack\n"
+        "    cln_d(0) <= do0_keys_w0(cache_valid) and do0_keys_w0(cache_dirty);\n"
+        "    cln_d(1) <= do0_keys_w1(cache_valid) and do0_keys_w1(cache_dirty);\n"
+        "    cln_wk(0) <= '1' when rd0_state = CLN_WB and ack_any = '1' and cln_way = '0' else '0';\n"
+        "    cln_wk(1) <= '1' when rd0_state = CLN_WB and ack_any = '1' and cln_way = '1' else '0';")
+    sub("    di0_keys(cache_valid) <= ack_i when rd0_state = READ else",
+        "    di0_keys(cache_valid) <= '1' when rd0_state = CLN_WB else       -- DCLEAN: still valid...\n"
+        "                             ack_i when rd0_state = READ else")
+    assert s.count("    di0_keys(cache_dirty) <= ") == 1
+    s = s.replace("    di0_keys(cache_dirty) <= ",
+                  "    di0_keys(cache_dirty) <= '0' when rd0_state = CLN_WB else     -- DCLEAN: ...and clean\n"
+                  "                             ", 1)
+    sub("""            elsif rd0_state = WRITE then
+                if ack_any = '0' then
+                    wr := true;
+                else
+                    rd0_state <= IDLE;
+                    do0_rg_error <= err_i;
+                end if;
+            end if;
+""", """            elsif rd0_state = WRITE then
+                if ack_any = '0' then
+                    wr := true;
+                elsif clean_req = '1' then
+                    -- DCLEAN: the store to the clean register -- it completes
+                    -- only once every dirty word is in memory (set 0 first)
+                    rd0_state <= CLN_WAIT;
+                    do0_rg_error <= err_i;
+                    a0_bus1 <= (others => '0');
+                else
+                    rd0_state <= IDLE;
+                    do0_rg_error <= err_i;
+                end if;
+            elsif rd0_state = CLN_WAIT then
+                rd0_state <= CLN_CHK;              -- the RAMs read the set now
+            elsif rd0_state = CLN_CHK then
+                if rd1_state = READ or rd1_state = FLUSH then
+                    null;                          -- the fetch side's refill has the bus
+                elsif cln_d(0) = '1' then
+                    rd0_state <= CLN_WB; cln_way <= '0'; wr := true;
+                    adr_o <= do0_keys_w0(cache_key) & a0_bus1(va_cache_hash);
+                    dat_o <= do0_data_w0;
+                    a0_bus1(va_cache_key) <= do0_keys_w0(cache_key);   -- the tag write's key
+                elsif cln_d(1) = '1' then
+                    rd0_state <= CLN_WB; cln_way <= '1'; wr := true;
+                    adr_o <= do0_keys_w1(cache_key) & a0_bus1(va_cache_hash);
+                    dat_o <= do0_data_w1;
+                    a0_bus1(va_cache_key) <= do0_keys_w1(cache_key);
+                elsif a0_bus1(va_cache_hash) = CLN_LAST then
+                    rd0_state <= IDLE;             -- every set clean: the store completes
+                else
+                    a0_bus1(va_cache_hash) <= a0_bus1(va_cache_hash) + 1;
+                    rd0_state <= CLN_WAIT;
+                end if;
+            elsif rd0_state = CLN_WB then
+                if ack_any = '0' then
+                    wr := true;
+                else
+                    rd0_state <= CLN_WAIT;         -- (cln_wk writes the clean tag now) the set again
+                end if;
+            end if;
+""")
+    sub('''    with rd0_state select dbg_s0 <= "000" when IDLE, "001" when CACHE, "010" when FLUSH,
+                                  "011" when WRITE, "100" when others;''',
+        '''    with rd0_state select dbg_s0 <= "000" when IDLE, "001" when CACHE, "010" when FLUSH,
+                                  "011" when WRITE, "101" when CLN_WAIT | CLN_CHK | CLN_WB, "100" when others;''')
+    s = s.replace('-- SPLIT INSTRUCTION/DATA CACHE', '-- SPLIT INSTRUCTION/DATA CACHE, CLEAN WALK (DCLEAN=1)', 1)
 open(OUT, 'w').write(s)
 print('wrote %s (%d lines)' % (OUT, len(s.split('\n'))))

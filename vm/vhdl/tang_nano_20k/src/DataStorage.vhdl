@@ -81,6 +81,8 @@ entity DataStorage is
         trap    : in std_logic;
 	clock	: in std_logic;
 	reset	: in std_logic;
+        clean_req : in std_logic := '0';                        -- the cache's clean walk (Kronos.vhdl)
+        clean_ok  : out std_logic;                              -- ...which this cache has
         -- DEBUG (2026-11-29, the 54 MHz hang): outputs only
         dbg_pc  : out std_logic_vector(23 downto 0);            -- the fetch PC
         dbg_dc  : out std_logic_vector(7 downto 0));            -- the cache's two port states
@@ -205,6 +207,8 @@ begin
             stall    => stall,
 	    clock    => clock,
 	    reset    => reset,
+            clean_req => clean_req,
+            clean_ok => clean_ok,
             dbg_st   => dbg_dc);
 
     dbg_pc <= pc_out;

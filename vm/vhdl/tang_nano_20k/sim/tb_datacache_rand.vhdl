@@ -30,11 +30,17 @@ use ieee.std_logic_unsigned.all;
 -- in bursts and to I/O -- are BYTE stores (a0_byte, a random lane, garbage in
 -- d0_in's upper 24 bits): the word must change in that byte alone, and an I/O
 -- byte store must read its word from the bus and write it back merged, once.
+-- CLEAN (2026-11-30, for the clean walk, DCLEAN=1): one op in fifty, the fetch
+-- port busy meanwhile, is a store to the clean register (clean_req raised while
+-- it is on the bus, as the 20K's top does for I/O word 058h); once it completes,
+-- memory must hold the last value stored to EVERY pool word, and a second clean
+-- at once must write nothing but its own register. One pool set (5E1h) is in
+-- the upper half of the 2048 sets, so a walk that stops halfway is caught.
 -- ===========================================================================
 
 entity tb_datacache_rand is
     generic (N_OPS : integer := 4000; SEED : integer := 20261128; BURSTS : boolean := true;
-             BYTES : boolean := false);
+             BYTES : boolean := false; CLEAN : boolean := false);
 end tb_datacache_rand;
 
 architecture test of tb_datacache_rand is
@@ -54,6 +60,7 @@ architecture test of tb_datacache_rand is
     signal a0_bus  : std_logic_vector(31 downto 0) := (others => '0');
     signal a0_read, a0_write, a0_wtlb, a0_wbase : std_logic := '0';
     signal a0_byte : std_logic := '0';
+    signal clean_req : std_logic;
     signal a0_lane : std_logic_vector(1 downto 0) := "00";
     signal bw_ok   : std_logic;
     signal d0_in   : std_logic_vector(31 downto 0) := (others => '0');
@@ -89,9 +96,14 @@ architecture test of tb_datacache_rand is
     signal mem : mem_t := init_mem;
 
     type sets_t is array (0 to 3) of integer;
-    constant SETS : sets_t := (16#1BB#, 16#2C4#, 16#0C7#, 16#3E1#);
+    function set3 return integer is      -- CLEAN: a set the walk reaches only after 1024
+    begin
+        if CLEAN then return 16#5E1#; else return 16#3E1#; end if;
+    end function;
+    constant SETS : sets_t := (16#1BB#, 16#2C4#, 16#0C7#, set3);
     constant NTAG : integer := 6;
     constant IOREG : std_logic_vector(31 downto 0) := x"FFFFF017";
+    constant CLEANREG : std_logic_vector(31 downto 0) := x"FFFFF058";
 
     function pool(k : integer) return std_logic_vector is     -- k in 0 .. 4*NTAG-1
     begin
@@ -125,6 +137,7 @@ architecture test of tb_datacache_rand is
 begin
     clk <= not clk after PERIOD / 2 when not done else '0';
     stall <= (not d0_ready) or (not d1_ready);           -- as Kronos.vhdl
+    clean_req <= '1' when cyc_o = '1' and stb_o = '1' and we_o = '1' and adr_o = CLEANREG else '0';
 
     uut : entity work.DataCache
         generic map (address_size => 32)
@@ -138,7 +151,7 @@ begin
             d0_in => d0_in, d0_out => d0_out, d0_error => d0_error, d0_ready => d0_ready,
             a1_bus => a1_bus, a1_read => a1_read,
             d1_out => d1_out, d1_error => d1_error, d1_ready => d1_ready,
-            stall => stall, clock => clk, reset => reset);
+            stall => stall, clock => clk, reset => reset, clean_req => clean_req);
 
     -- the memory: answers after 0..4 extra cycles, then one idle cycle (as the
     -- SDRAM controller's S_GAP)
@@ -180,7 +193,7 @@ begin
         type sh_t is array (0 to 4 * NTAG - 1) of std_logic_vector(31 downto 0);
         variable shadow : sh_t;
         variable seedv  : std_logic_vector(31 downto 0) := conv_std_logic_vector(SEED, 32);
-        variable r, k, fk, op, nerr, nfetch, nload, nstore, nio, nburst, nbyte, lane : integer := 0;
+        variable r, k, fk, op, nerr, nfetch, nload, nstore, nio, nburst, nbyte, lane, ncl : integer := 0;
         variable r0 : integer := 0;
         variable v, v1, wv : std_logic_vector(31 downto 0);
         variable w0 : integer;
@@ -311,6 +324,23 @@ begin
                     shadow(k) := wv;
                 end if;
                 nstore := nstore + 1;
+            elsif op >= 88 and op < 90 and CLEAN then               -- a clean, the fetch port busy
+                access0(CLEANREG, true, x"00000000", v);
+                tick;
+                for i in 0 to 4 * NTAG - 1 loop
+                    if mem(idx(pool(i))) /= shadow(i) then
+                        fail("op " & integer'image(n) & " after a clean, memory at " & hexs(pool(i))
+                             & " holds " & hexs(mem(idx(pool(i)))) & " want " & hexs(shadow(i)));
+                    end if;
+                end loop;
+                w0 := bus_writes;
+                access0(CLEANREG, true, x"00000000", v);
+                tick;
+                if bus_writes /= w0 + 1 then
+                    fail("op " & integer'image(n) & " a second clean wrote " & integer'image(bus_writes - w0 - 1)
+                         & " words besides its register");
+                end if;
+                ncl := ncl + 1;
             elsif op < 90 then                                      -- fetch only, or a burst
                 if BURSTS then
                     burst(2 + rnd mod 7, fk);
@@ -375,7 +405,7 @@ begin
 
         report "RANDOM: " & integer'image(N_OPS) & " ops (" & integer'image(nload) & " loads, "
              & integer'image(nstore) & " stores (" & integer'image(nbyte) & " byte), " & integer'image(nfetch) & " fetches, "
-             & integer'image(nio) & " I/O, " & integer'image(nburst) & " bursts), bus " & integer'image(bus_reads) & " reads "
+             & integer'image(nio) & " I/O, " & integer'image(nburst) & " bursts, " & integer'image(ncl) & " cleans), bus " & integer'image(bus_reads) & " reads "
              & integer'image(bus_writes) & " writes: " & integer'image(nerr) & " errors";
         if nerr = 0 then report "PASS: random ops against the memory model";
         else report "FAIL: " & integer'image(nerr) & " errors in the random test" severity error; end if;
