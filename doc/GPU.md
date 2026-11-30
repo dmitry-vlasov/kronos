@@ -96,7 +96,7 @@ remained — about one flipped bit per 50 s out of 47 M pixels/s. Phase sweep, m
 | 225 (`1010`) | 0 | 0 | 0 | 13 in 44 s | |
 | 247.5 (`1011`) | 61/s | 0.02/s | 0 | 0 | the right edge |
 | 270 (`1100`) | 28 k/s | 0 | 0 | 0 | |
-| 315 (`1110`) | 70 k/s | 0 | 0 | 0 | |
+| 315 (`1110`) | 70 k/s | 0 | 0 | 0 | **the default since 2026-11-30**: the sound's framing needs 247.5-0 (section 8) |
 
 Consequences for the design: the pixel-clock phase is a *measured* parameter
 of the physical link, not a constant — keep it adjustable (the rPLL's
@@ -514,24 +514,92 @@ path in kbusd. The send-path campaign, one day: 36 → 19 → 23 → 17 → 9 ms
 
 ## 8. Audio
 
-The July design's path, on the 20K instead of the 9K.
+**Since 2026-11-30: the sound travels INSIDE THE VIDEO STREAM and plays on the
+laptop's own DACs — no wire, no soldering.** The analog path of the first
+design (below, "the fallback") was never built: the carrier's RC network is not
+soldered. Two facts made it unnecessary: the OneChipBook has its own stereo
+6-bit resistor-ladder audio DACs (TR p.7: SR5..0 = FPGA 120..115, SL5..0 = 114
+113 108 107 106 105) into the same amplifier, speakers and volume knob, unused
+by Kronos until now; and the card already sends the host a byte bus 48,363 times
+a second, with a 136-clock sync pulse per line in which VD carries nothing.
 
-- **Mixer**: 8 voices, each an 8-bit PCM sample stream from the SDRAM at its
-  own 16.16 step (pitch), volume L/R, loop flag; multiply-accumulate into one
-  output, clamp. At 11,025 Hz output that is a rounding error for the 20K's
-  DSP blocks (4 multipliers of 48). The SDRAM reads are < 100 KB/s — a third
-  master behind the scanout and ahead of the CPU.
-- **Music**: the `STREAM` FIFO, 4 samples a word, fed by a program on the 20K
-  (its own files: a player with zero bus traffic) or over the bus (11 KB/s
-  for 11 kHz mono).
-- **Output**: a first-order sigma-delta at the CPU clock on one 20K pad, an RC
-  filter, a DC-blocking capacitor and an attenuator on the carrier, into slot
-  contact 49 = the laptop's SOUND_L: the laptop's speakers and volume knob,
-  mono. The module's own I2S amplifier stays muted (`PA_EN` pad 51 low).
+- **Transport** (`card/gpu_aud.vhdl` → `host/audio_in.vhdl`): in every
+  horizontal sync pulse, six bytes on VD at offsets 8..13 after HS falls:
+  `A5h`, left low, left high, right low, right high (signed 16-bit), check =
+  `5Ah` xor the four. One stereo sample a line = **48,363 Hz, and the sample
+  clock IS the line clock at both ends**: no FIFO, no rate matching. A line
+  without the marker is not audio (a card bitstream without sound); a line with
+  the marker and a wrong check (the link's measured ~1 error in 10^9 pixels: one
+  every ~80 minutes) keeps the previous sample and is counted. HS/VS pass
+  untouched and VD keeps its register → mux → pad shape. The host forces RGB
+  black inside the sync pulse.
+- **PCLK moved to 315° for it** (measured 2026-11-30, `build.sh VPSDA=`): the
+  host samples HS in an I/O cell but VD in the palette RAM's address register,
+  so the fixed offset frames the payload only where both land in the same PCLK.
+  Received / rejected per second at 48,360 sent: 45° and 90° 0 / 0 (the
+  payload a whole clock off), 135° ~10 K received, 157.5° ~31.8 K, 180° and
+  202.5° rejects saturated (hundreds a second), 225° ~10 rejects/s, 247.5° 0-1,
+  **270° to 0° clean**. 315° = the band's middle. CAUTION: §3's pixel sweep
+  (70 k errors/s in the `00/FF` band at 315°) was taken with the probe's own
+  receiver, which sampled VD in a plain register; today's host samples VD in
+  the palette RAM's address register, so that table does not carry over — but
+  the pixels at 315° have not been measured with this receiver (re-run the
+  probe pair's bands through `video_in` to settle it).
+  Soak at 315°: 300 s, **3 rejected of ~14.5 M**; one is inaudible (the
+  previous sample is held). A receiver that SEARCHES for the marker instead of
+  expecting it at offset 8 would make the phase matter less — not built.
+  The host's `vd_r` must stay the palette RAM's address register: the palette
+  is 26 bits wide (bits 25..18 = each entry's own index, so `vd_q` comes out of
+  the RAM) — a second fanout of `vd_r` moved it into the I/O cells and changed
+  its sampling time.
+- **Host** (I/O 046h-047h, ~170 LEs): the receiver, a test tone (~440 Hz square,
+  1/8 scale, from the line rate) and two first-order error-feedback modulators
+  that put the top 12 bits of each sample on the 6-bit ladders, updated every 16
+  PCLKs (~4 MHz; the amplifier's input filter takes the shaped noise). All on
+  the card's PCLK: no card video, no sound. `ACTL` resets to "the card", so card
+  sound needs no host software. `ASTAT` counts good / rejected samples.
+- **Card** (I/O 120h-125h of the GPU block): the sources, in the CPU clock
+  domain. The pixel side latches the current sample at the HS fall and asks for
+  the next one by a toggle right after the payload, ~20 us before it is needed —
+  the slot for the mixer below. v1 (2026-11-30): a 256-point test sine (`TONE`
+  phase step per line) and the **stream FIFO** (512 stereo samples, one BSRAM,
+  `SPUSH`, popped at `SSTEP` per line in 16.16: 3A5Ch = 11,025 Hz; an empty FIFO
+  repeats the last sample and counts an underrun).
+- **On silicon 2026-11-30 / 12-01** (both flashes): `snd beep` heard, left and
+  right correct; the card's line counter 48,363 a second exactly; `snd watch`
+  48,360 of 48,360 a second, 0 rejected; `snd play DSPISTOL` / `DSSHOTGN`
+  heard, 0 underruns while playing; DOOM demo1 unchanged (9,156-9,187
+  realtics, 4 of 4 in SRAM, 9,165 from the flash). DOOM itself is silent:
+  its sound calls are step 2e (3).
+- **What it cost.** *Host:* it did not fit — the fitter's tight-pack retry put a
+  23 ns wire on the CPU path (-13.8 ns); removing the cache's TLB, which the OS
+  never turns on (`tlb_off` is always true), gave 98 % LEs and timing back
+  (`DataCacheFM.vhdl`, NO TLB). *Card:* the sound's registers joined the GPU's
+  read mux, and the CPU's I/O read path (decode → mux → the instruction
+  cache's fill RAM) became critical: Fmax 62.0 → 52.3 MHz at 51.0, and DOOM
+  hung once and trapped once in two runs. Gowin's P&R options cannot help
+  (the placer is deterministic: `place_option` 1 and 2 give the same result bit
+  for bit, 0 is worse, 3 and 4 do not exist in 1.9.9.03). The fix: **I/O reads
+  take one cycle more and come from a register** (`TangNano20K.vhdl` io_rdw /
+  io_hold / io_q, latched at the edge the CPU used to sample, so the data is
+  the same): Fmax 58.8 MHz, the boot sim identical.
+- **Mixer** (next): 8 voices, each an 8-bit PCM stream from the SDRAM at its
+  own 16.16 step (pitch), volume L/R, loop flag; multiply-accumulate once a line
+  (~1,000 CPU clocks of budget), clamp, into the same sample register. DOOM
+  runs ON the card, so its sound lumps are already in the card's memory:
+  I_StartSound gives a voice a byte address, a length, a step and volumes — no
+  upload. The write-back cache: the clean walk (I/O 058h) before a voice starts.
 - **Not done**: MP3 — a large RTL job, and a Kronos core cannot decode it in
-  software either. PCM and ADPCM only.
-- DOOM's I_StartSound is one `PLAY` word; the SFX lumps are uploaded once (<
-  1 MB shareware, ~0.4 s over the bus) into a bank the audio server allocates.
+  software either. PCM and ADPCM only. Music (DOOM's MUS) needs a synthesizer:
+  sample instruments on more voices, or an FM core — a decision for later.
+- **The fallback** (the first design, not built): a first-order sigma-delta on
+  20K pad 56, RC filter, DC block and attenuator on the carrier into slot
+  contact 49 = the laptop's SOUND_L, mono. Only worth building if sound must
+  work without the video link.
+- Tools: `kronos/snd.m` (one program for both machines: `snd beep` on the
+  host = its own tone, `snd sine` / `snd play DSPISTOL` on the card); bench
+  `host/run_audio_sim.sh` (console raster → gpu_aud → slot → video_in +
+  audio_in → DAC line averages, 20 checks incl. a flipped bit on the slot).
 
 ## 9. The host side (the Cyclone)
 
@@ -614,7 +682,7 @@ are configuration pins, the HDMI connector is gone so 33-40 are free IO).
 | `HS` | 54 | 18 | 140 | the module's I2S WS pad |
 | `VS` | 55 | 19 | 141 | the module's I2S DIN pad |
 | `CON_TX` | 25 | 7 | 128 | host -> card (pad 25 as wired; was 26 in the plan). Contact 7 was the bus's reserved `GNT3#` until 2026-11-22; that moved to contact 21 / pin 156 |
-| `AUDIO` | 56 -> RC -> C -> attenuator | 49 (Audio-L) | — | analog, not an FPGA pin on the host |
+| `AUDIO` | 56 -> RC -> C -> attenuator | 49 (Audio-L) | — | analog, not an FPGA pin on the host; **the fallback only since 2026-11-30**: the sound rides in the video stream (section 8) |
 | `PA_EN` | 51 low | — | — | mutes the module's amplifier |
 
 The bus keeps 77 76 48 74 73 72 71 27 28 29 30 31 41 42 86 (BUS.md 5b). The
@@ -766,9 +834,13 @@ lines, then the probe pair (step 2b).
   the host streaming 600 frames into the same SDRAM over the DMA path 22,935
   / 22,831 — the scanout and the DMA together cost the CPU under 1 %.** With
   that, step 2d is complete.
-- **2e — audio**: one voice playing an uploaded sine from the laptop's
-  speakers, then 8 voices and the stream FIFO. Proof: by ear, and the
-  sigma-delta pad on a scope.
+- **2e — audio** (redesigned 2026-11-30, section 8: in the video stream, on
+  the host's DACs): (0) the host's own test tone (`snd beep`) — proves the DAC
+  pins, the amplifier and the volume path; (1) the card's sine and the stream
+  FIFO (`snd sine`, `snd play DSPISTOL`) — proves the transport, by ear and by
+  `snd` on the host (48,363 samples a second, 0 rejected); (2) 8 voices from
+  the SDRAM; (3) DOOM's sound calls. **(0) and (1) DONE on silicon 2026-11-30
+  / 12-01, in both flashes** (section 8).
 - Later: IGD480 mode (`ADDR_BITS` 22), the text overlay, the 2-tap scaler if
   needed, column/span drawers if DOOM's renderer needs the card (direction 6).
 
@@ -1013,6 +1085,10 @@ addresses truncate to the new pages by themselves).
   carrier is 165-245 degrees for the all-switching pattern; 180 leaves the
   crosstalk-slowed edges of `55/AA` sampled early (3 bit errors/s), 202.5 is
   clean to 7 mismatches in 177 s (4 G pixels). The phase is a link parameter, kept adjustable.
+- 2026-11-30: **sound in the video stream, not on contact 49** (section 8):
+  the laptop's own 6-bit DACs, a sample in every HS pulse; **PCLK 202.5 →
+  315 degrees** for the payload's framing; the host's cache loses its unused
+  TLB to make room; the card's I/O reads are registered (one cycle more).
 - 2026-11-22: **the console has moved** (step 2c): `vga_console` is the
   card's, unchanged; its pixels go out as indexes 0xFF/0x00 (RGB332 packing
   of its 6-bit outputs) and the host's power-on palette is RGB332, so the

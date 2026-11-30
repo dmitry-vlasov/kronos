@@ -46,4 +46,4 @@ set_clock_groups -asynchronous \
 # (vid_pclk is created above, next to the oscillator clock, so the clock groups below can name it)
 set_input_delay -clock vid_pclk -clock_fall -max 2.5 [get_ports {vid_hs vid_vs vid_vd[*]}]
 set_input_delay -clock vid_pclk -clock_fall -min 1.5 [get_ports {vid_hs vid_vs vid_vd[*]}]
-set_false_path -from * -to [get_ports {vga_* vid_con_tx}]
+set_false_path -from * -to [get_ports {vga_* vid_con_tx aud_*}]

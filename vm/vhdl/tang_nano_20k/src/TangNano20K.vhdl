@@ -216,6 +216,10 @@ architecture Behaviour of TangNano20K is
     signal wr_msk : std_logic_vector(3 downto 0);
     signal sel_dma, scan_stb, gdma_stb : std_logic;
     signal scan_rdata, dma_rdata : std_logic_vector(31 downto 0);
+    -- the sound (GPU.md 8, registers 20h-2Fh): samples ride in the sync pulse
+    signal sel_aud, gaud_stb, scan_hs : std_logic;
+    signal aud_rdata : std_logic_vector(31 downto 0);
+    signal scan_vd : std_logic_vector(7 downto 0);
     -- the blitter (registers 10h-17h): its reads share the line port with the
     -- scanout, its writes the write port with the DMA engine (gpu_arb)
     signal s_ln_req, s_ln_ack, s_ln_vld, s_ln_done : std_logic;
@@ -251,7 +255,10 @@ architecture Behaviour of TangNano20K is
     signal sel_iopage, sel_disk, sel_dl11, sel_legacy, sel_oor : std_logic;
     signal cpu_stb_mem : std_logic;
     signal io_ack, oor_ack : std_logic := '0';
-    signal io_rdata  : std_logic_vector(31 downto 0);
+    -- io_rdw: the extra cycle of an I/O READ; io_hold: no strobe after the first
+    -- cycle; io_q: the read data from a register (see the ack process)
+    signal io_rdw, io_hold : std_logic := '0';
+    signal io_rdata, io_q : std_logic_vector(31 downto 0);
 
     signal mem_adr   : std_logic_vector(ADDR_BITS-1 downto 0);
     signal mem_dat_i, mem_dat_o : std_logic_vector(31 downto 0);
@@ -382,13 +389,18 @@ begin
     O_sdram_clk <= sdram_clk;
 
     -- ------------------------------------------------ the video return path
-    -- 27 MHz x 12 / 5 = 64.8 MHz; CLKOUTP, the same clock 202.5 degrees later,
-    -- is PCLK on the slot (the eye centre measured over the carrier, GPU.md 3).
+    -- 27 MHz x 12 / 5 = 64.8 MHz; CLKOUTP, the same clock 315 degrees later, is
+    -- PCLK on the slot. It was 202.5 (the probe pair's eye centre, 2026-10-26)
+    -- until the sound's sweep of 2026-11-30 (GPU.md 8): the host samples HS in an
+    -- I/O cell and VD in the palette RAM's address register, and only in the band
+    -- 247.5..0 degrees do both land in the same PCLK -- 202.5 lost hundreds of
+    -- samples a second, 45 and 90 put the payload a whole clock off. 315 = the
+    -- band's middle; build.sh VPSDA= builds another phase.
     g_video : if WITH_VIDEO generate
         vpll : rPLL
             generic map (FCLKIN => "27", DEVICE => "GW2AR-18C",
                          IDIV_SEL => 4, FBDIV_SEL => 11, ODIV_SEL => 16,
-                         PSDA_SEL => "1001", DUTYDA_SEL => "1000")
+                         PSDA_SEL => "1110", DUTYDA_SEL => "1000")   -- 315 degrees, see above
             port map (CLKIN => clk_27mhz, CLKFB => '0',
                       IDSEL => "000000", FBDSEL => "000000", ODSEL => "000000",
                       RESET => '0', RESET_P => '0',
@@ -414,7 +426,14 @@ begin
                       ln_req => s_ln_req, ln_adr => s_ln_adr, ln_len => s_ln_len, ln_ack => s_ln_ack,
                       ln_dat => ln_dat, ln_vld => s_ln_vld, ln_done => s_ln_done,
                       pclk => vclk, prst => vrst_s(3), con_hs => con_hs, con_vs => con_vs, con_vd => con_vd,
-                      hs => vid_hs, vs => vid_vs, vd => vid_vd);
+                      hs => scan_hs, vs => vid_vs, vd => scan_vd);
+        vid_hs <= scan_hs;
+        -- the sound: a stereo sample in every sync pulse (GPU.md 8, ../gpu/card/gpu_aud.vhdl)
+        aud : entity work.gpu_aud
+            port map (clk => clk, reset => reset,
+                      reg_adr => cpu_adr(3 downto 0), reg_dat_i => cpu_dat_o, reg_dat_o => aud_rdata,
+                      reg_stb => gaud_stb, reg_we => cpu_we,
+                      pclk => vclk, hs_i => scan_hs, vd_i => scan_vd, vd_o => vid_vd);
         -- the IGD480's registers at memory 1F0000h.. (its 1990 driver's view, GPU.md 14)
         igd : entity work.igd_regs
             port map (clk => clk, reset => reset,
@@ -424,10 +443,13 @@ begin
         -- the node's DMA path: bus channels 2 and 4 straight into the GPU's memory
         sel_dma   <= '1' when cpu_adr(5 downto 2) = "0011" else '0';     -- 0Ch-0Fh of the block
         sel_blt   <= '1' when cpu_adr(5 downto 4) = "01" else '0';       -- 10h-1Fh: the blitter (18h = TXT_CHAR)
-        scan_stb  <= gpu_stb and not sel_dma and not sel_blt;
+        sel_aud   <= '1' when cpu_adr(5 downto 4) = "10" else '0';       -- 20h-2Fh: the sound
+        scan_stb  <= gpu_stb and not sel_dma and not sel_blt and not sel_aud;
         gdma_stb  <= gpu_stb and sel_dma;
         gblt_stb  <= gpu_stb and sel_blt;
-        gpu_rdata <= dma_rdata when sel_dma = '1' else blt_rdata when sel_blt = '1' else scan_rdata;
+        gaud_stb  <= gpu_stb and sel_aud;
+        gpu_rdata <= dma_rdata when sel_dma = '1' else blt_rdata when sel_blt = '1' else
+                     aud_rdata when sel_aud = '1' else scan_rdata;
         dma : entity work.gpu_dma
             generic map (ADDR_BITS => ADDR_BITS, RD_LAT => 1, LO => RAM_TOP_BLK * 65536, HI => GPU_TOP_W)
             port map (clk => clk, reset => kb_rst,
@@ -588,20 +610,29 @@ begin
 
     -- the GPU's registers: I/O words 100h-13Fh (GPU.md 6)
     sel_gpu <= '1' when WITH_VIDEO and sel_iopage = '1' and cpu_adr(11 downto 6) = "000100" else '0';
-    gpu_stb <= sel_gpu and cpu_cyc and cpu_stb and not io_ack;
+    gpu_stb <= sel_gpu and cpu_cyc and cpu_stb and not io_hold;
 
     -- the IGD480's registers (GPU.md 14): the memory words 1F0000h-1F00FFh are
     -- registers, not SDRAM, whatever GPU_WIN says -- the 1990 driver reads them
     sel_igd <= '1' when WITH_VIDEO and cpu_adr(ADDR_BITS-1 downto 8) = conv_std_logic_vector(16#1F00#, ADDR_BITS-8) else '0';
     igd_stb <= sel_igd and cpu_cyc and cpu_stb and not igd_ack;
 
+    -- An I/O READ takes one cycle more than a write (since 2026-11-30, the sound):
+    -- io_q latches io_rdata at the end of the cycle the CPU used to sample it in,
+    -- so it reads the same value, but the decode -> register mux -> CPU path (the
+    -- instruction cache's fill RAM at its end) is cut in two: it was the card's
+    -- critical path once the sound's registers joined the GPU's mux (Fmax 62.0 ->
+    -- 52.3 MHz at 51.0). The strobes see only the first cycle (io_hold).
+    io_hold <= io_ack or io_rdw;
     process (clk)
     begin
         if rising_edge(clk) then
+            io_q <= io_rdata;
             if reset = '1' then
-                io_ack <= '0'; oor_ack <= '0'; igd_ack <= '0';
+                io_ack <= '0'; io_rdw <= '0'; oor_ack <= '0'; igd_ack <= '0';
             else
-                io_ack  <= sel_iopage and not sel_kreg and cpu_cyc and cpu_stb and not io_ack;
+                io_rdw  <= sel_iopage and not sel_kreg and cpu_cyc and cpu_stb and not io_hold and not cpu_we;
+                io_ack  <= (sel_iopage and not sel_kreg and cpu_cyc and cpu_stb and not io_hold and cpu_we) or io_rdw;
                 oor_ack <= sel_oor    and cpu_cyc and cpu_stb and not oor_ack;
                 igd_ack <= sel_igd    and cpu_cyc and cpu_stb and not igd_ack;
             end if;
@@ -619,7 +650,7 @@ begin
 
     cpu_dat_i <= (others => '0') when sel_oor = '1'    else
                  kbus_rdata      when sel_kbus = '1'   else
-                 io_rdata        when sel_iopage = '1' else
+                 io_q            when sel_iopage = '1' else
                  igd_rdata       when sel_igd = '1'    else
                  mem_dat_o;
     cpu_ack   <= oor_ack  when sel_oor = '1'    else
@@ -678,9 +709,9 @@ begin
     -- ------------------------------------------------ disk
     -- held in reset until the memory can take the boot DMA
     disk_reset <= '1' when MEMTEST else reset or (not mem_ready);
-    disk_stb   <= sel_disk and cpu_cyc and cpu_stb and not io_ack;
-    sclk_stb   <= sel_sclk and cpu_cyc and cpu_stb and not io_ack;
-    perf_stb   <= sel_perf and cpu_cyc and cpu_stb and not io_ack;
+    disk_stb   <= sel_disk and cpu_cyc and cpu_stb and not io_hold;
+    sclk_stb   <= sel_sclk and cpu_cyc and cpu_stb and not io_hold;
+    perf_stb   <= sel_perf and cpu_cyc and cpu_stb and not io_hold;
 
     -- the memory path's counters: what a DOOM frame spends waiting for the SDRAM
     ev_cpu_rd <= mem_ack and not granted_dma and not cpu_we;
@@ -698,7 +729,7 @@ begin
                   adr => cpu_adr(2 downto 0), dat_i => cpu_dat_o, dat_o => sclk_rdata,
                   rtc_valid => sclk_valid, rtc_year => sclk_year, rtc_month => sclk_month,
                   rtc_day => sclk_day, rtc_hour => sclk_hour, rtc_min => sclk_min, rtc_sec => sclk_sec);
-    dl11_stb   <= sel_dl11 and cpu_cyc and cpu_stb and not io_ack;
+    dl11_stb   <= sel_dl11 and cpu_cyc and cpu_stb and not io_hold;
 
     disk : entity work.sd_disk_controller
         generic map (CLK_DIV => SD_DIV, BOOT_SECTORS => BOOT_SECTORS,

@@ -96,7 +96,7 @@ rm -f "$FS"
 # in reset and src/mem_bist.vhdl sweeps the SDRAM for ever, one console line per
 # pass (same q. 6). SRAM only (--sram); never put it in the flash.
 TCL=kronos20k.tcl
-if [ -n "${CLK_MHZ:-}" ] || [ -n "${MEMTEST:-}" ] || [ -n "${WRFAKE:-}" ] || [ -n "${SDRAM_IO:-}" ] || [ -n "${PSDA:-}" ] || [ -n "${CAPADJ:-}" ] || [ -n "${HANG_REPORT:-}" ]; then
+if [ -n "${CLK_MHZ:-}" ] || [ -n "${MEMTEST:-}" ] || [ -n "${WRFAKE:-}" ] || [ -n "${SDRAM_IO:-}" ] || [ -n "${PSDA:-}" ] || [ -n "${CAPADJ:-}" ] || [ -n "${HANG_REPORT:-}" ] || [ -n "${VPSDA:-}" ]; then
     # CLK_MHZ = another CPU clock, from a copy of the top level. Every variant
     # sets all four PLL numbers and CLK_HZ through patterns that match ANY
     # value, so the next change of the default cannot break them (2026-11-29).
@@ -148,6 +148,13 @@ if [ -n "${CLK_MHZ:-}" ] || [ -n "${MEMTEST:-}" ] || [ -n "${WRFAKE:-}" ] || [ -
     if [ -n "${PSDA:-}" ]; then
         sed -i "s/SDRAM_PSDA    : string  := \"[01]*\";/SDRAM_PSDA    : string  := \"$PSDA\";/" impl/variant/TangNano20K.vhdl
         grep -q "SDRAM_PSDA    : string  := \"$PSDA\";" impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
+    fi
+    # VPSDA=1000 (4 bits, x 22.5 degrees): PCLK's phase on the slot, the video PLL's
+    # CLKOUTP (the default 1110 = 315 since 2026-11-30: the audio sweep's clean band
+    # 247.5..0 degrees; it was 1001 = 202.5, the probe pair's eye centre of 2026-10-26)
+    if [ -n "${VPSDA:-}" ]; then
+        sed -i "s/PSDA_SEL => \"[01]*\", DUTYDA_SEL/PSDA_SEL => \"$VPSDA\", DUTYDA_SEL/" impl/variant/TangNano20K.vhdl
+        grep -q "PSDA_SEL => \"$VPSDA\"" impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
     fi
     if [ -n "${CAPADJ:-}" ]; then
         sed -i "s/SDRAM_CAP_ADJ : integer := [0-9];/SDRAM_CAP_ADJ : integer := $CAPADJ;/" impl/variant/TangNano20K.vhdl

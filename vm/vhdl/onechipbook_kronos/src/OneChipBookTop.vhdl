@@ -64,6 +64,9 @@ entity OneChipBookTop is
         vid_vs    : in   std_logic;
         vid_vd    : in   std_logic_vector(7 downto 0);
         vid_con_tx : out std_logic;
+        -- the audio DACs (TR p.7): SL5..0 = 114 113 108 107 106 105, SR5..0 = 120..115
+        aud_l     : out  std_logic_vector(5 downto 0);
+        aud_r     : out  std_logic_vector(5 downto 0);
         -- DS3231 RTC, open-drain I2C (FPGA 8 / FPGA 11)
         rtc_scl   : inout std_logic;
         rtc_sda   : inout std_logic;
@@ -198,6 +201,7 @@ begin
             vga_hsync => vga_hsync, vga_vsync => vga_vsync,
             vga_r => vga_r, vga_g => vga_g, vga_b => vga_b,
             vid_pclk => vid_pclk, vid_hs => vid_hs, vid_vs => vid_vs, vid_vd => vid_vd, vid_con_tx => vid_con_tx,
+            aud_l => aud_l, aud_r => aud_r,
             rtc_scl => rtc_scl, rtc_sda => rtc_sda,
             esp_txd => esp_txd, esp_rxd => esp_rxd, esp_rst => esp_rst,
             usb_dp => usb_dp, usb_dm => usb_dm,

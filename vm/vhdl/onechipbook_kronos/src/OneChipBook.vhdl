@@ -24,6 +24,9 @@ use ieee.std_logic_unsigned.all;
 --   0x040-0x043      video return path (../gpu/host/video_in.vhdl): PAL_ADDR, PAL_DATA,
 --                    VSTATUS -- the palette for the GPU card's indexes, card presence;
 --                    VIRQ -- the card's vblank as CPU interrupt line 4 (trap 14h)
+--   0x044-0x045      the USB mouse (src/usb/usb_mouse.vhdl)
+--   0x046-0x047      the card's audio (../gpu/host/audio_in.vhdl): ACTL (source: silence,
+--                    the test tone, the card), ASTAT (samples received / rejected)
 --   0x0E0-0x0EF      the interprocessor bus node (../kbus/rtl/kbus_regs.vhdl); 0x0EA TXDMA and
 --                    0x0EB STGWIN belong to kbus_txfill: the DMA fill of the node's transmit
 --                    buffer from the SDRAM, and the staging window above RAM_TOP it reads from
@@ -161,6 +164,10 @@ entity OneChipBook is
         vid_vs    : in   std_logic := '1';
         vid_vd    : in   std_logic_vector(7 downto 0) := (others => '0');
         vid_con_tx : out std_logic;
+        -- the laptop's 6-bit audio DACs (TR p.7: SR5..0 = FPGA 120..115,
+        -- SL5..0 = 114 113 108 107 106 105), fed with the card's sound
+        aud_l     : out std_logic_vector(5 downto 0);
+        aud_r     : out std_logic_vector(5 downto 0);
         -- DS3231 real-time clock, bit-banged I2C (FPGA 8 / FPGA 11). OPEN
         -- DRAIN: the module carries its own 4k7 pull-ups to its own 3.3 V, so
         -- these are driven low or released to 'Z', never driven high. With no
@@ -424,6 +431,9 @@ architecture Behaviour of OneChipBook is
     signal vid_rdata  : std_logic_vector(31 downto 0);
     signal usb_rdata  : std_logic_vector(31 downto 0);
     signal sel_usb, usb_rd : std_logic;
+    signal aud_rdata  : std_logic_vector(31 downto 0);
+    signal sel_aud, aud_stb, vid_hs_q : std_logic;
+    signal vid_vd_q   : std_logic_vector(7 downto 0);
     signal sel_video, vid_stb, vid_irq : std_logic;
     signal con_txd    : std_logic;                     -- the DL11's transmit line: DB9 and CON_TX
 
@@ -665,6 +675,9 @@ begin
     -- the USB mouse's two registers, 0x044-0x045 (free: right after the video block)
     sel_usb      <= '1' when WITH_USB and sel_iopage = '1' and cpu_adr(11 downto 1) = "00000100010" else '0';
     usb_rd       <= sel_usb and cpu_cyc and cpu_stb and not cpu_we and not io_ack;
+    -- the card's audio, 0x046-0x047 (free: right after the mouse)
+    sel_aud      <= '1' when sel_iopage = '1' and cpu_adr(11 downto 1) = "00000100011" else '0';
+    aud_stb      <= sel_aud and cpu_cyc and cpu_stb and not io_ack;
 
     -- Setting the clock from the machine. The OS writes the six fields and then
     -- commits, and i2c_rtc performs the I2C write at its next poll boundary --
@@ -735,6 +748,7 @@ begin
                 espx_rdata         when sel_espx = '1' else
                 vid_rdata          when sel_video = '1' else
                 usb_rdata          when sel_usb = '1' else
+                aud_rdata          when sel_aud = '1' else
                 X"00000001"        when sel_legacy = '1' else
                 (others => '0');
 
@@ -1170,7 +1184,16 @@ begin
                   reg_adr => cpu_adr(1 downto 0), reg_dat_i => cpu_dat_o, reg_dat_o => vid_rdata,
                   reg_stb => vid_stb, reg_we => cpu_we,
                   hsync => vga_hs_i, vsync => vga_vs_i, r => vga_r_i, g => vga_g_i, b => vga_b_i,
-                  present => open, vblank => open, irq => vid_irq);
+                  present => open, vblank => open, irq => vid_irq, hs_q => vid_hs_q, vd_q => vid_vd_q);
+
+    -- the card's sound: six bytes in every sync pulse of the video stream, out
+    -- through the laptop's own DACs (GPU.md 8, step 2e)
+    audio : entity work.audio_in
+        port map (clk => clk, reset => reset,
+                  reg_adr => cpu_adr(0), reg_dat_i => cpu_dat_o, reg_dat_o => aud_rdata,
+                  reg_stb => aud_stb, reg_we => cpu_we,
+                  pclk => vid_pclk, hs_q => vid_hs_q, vd_q => vid_vd_q,
+                  dac_l => aud_l, dac_r => aud_r);
 
     -- Screen off while asleep: blank the pixels AND drop hsync/vsync so the
     -- monitor loses signal and enters power-save (DPMS off). `sleeping` is in the

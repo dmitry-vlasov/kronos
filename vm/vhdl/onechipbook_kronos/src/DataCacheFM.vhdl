@@ -350,33 +350,19 @@ begin
                 do1   => do1_data_w(w));
     end generate;
 
-    tlb0 : entity work.BlockRam
-	port map (
-	    clock => clock,
-	    en0   => tlb_en,
-	    en1   => a1_stb,
-	    we0   => a0_wtlb,
-	    we1   => '0',
-	    a0    => a0_bus(va_tlb_hash),
-	    a1    => a1_bus(va_tlb_hash),
-	    di0   => tlb_in(31 downto 0),
-	    di1   => (31 downto 0 => '0'),
-	    do0   => tlb_data0(31 downto 0),
-	    do1   => tlb_data1(31 downto 0));
+    -- NO TLB RAM 0 (2026-11-30, as the 20K's NOTLB=1 of 2026-11-29): this OS
+    -- never writes rg_base, so the cache always ran tlb_off; the TLB's RAMs
+    -- only lengthened the critical path (the host's audio build failed timing
+    -- through tlb0 at -13.8 ns) and cost logic
+    tlb_data0(31 downto 0) <= (others => '0');
+    tlb_data1(31 downto 0) <= (others => '0');
 
-    tlb1 : entity work.BlockRam
-	port map (
-	    clock => clock,
-	    en0   => tlb_en,
-	    en1   => a1_stb,
-	    we0   => a0_wtlb,
-	    we1   => '0',
-	    a0    => a0_bus(va_tlb_hash),
-	    a1    => a1_bus(va_tlb_hash),
-	    di0   => tlb_in(63 downto 32),
-	    di1   => (31 downto 0 => '0'),
-	    do0   => tlb_data0(63 downto 32),
-	    do1   => tlb_data1(63 downto 32));
+    -- NO TLB RAM 1 (2026-11-30, as the 20K's NOTLB=1 of 2026-11-29): this OS
+    -- never writes rg_base, so the cache always ran tlb_off; the TLB's RAMs
+    -- only lengthened the critical path (the host's audio build failed timing
+    -- through tlb0 at -13.8 ns) and cost logic
+    tlb_data0(63 downto 32) <= (others => '0');
+    tlb_data1(63 downto 32) <= (others => '0');
 
     lock_o <= '0'; -- TODO: implement 'lock_o'
 
@@ -387,7 +373,7 @@ begin
     d0_ready <= d0_ready_i;
     d1_ready <= d1_ready_i;
 
-    tlb_off <= '1' when base = (base'range => '0') else '0';
+    tlb_off <= '1';                       -- NO TLB: the OS never turns it on (see tlb0 above)
 
     a0_stb <= not stall and (a0_read or a0_write);
     a1_stb <= not stall and a1_read;

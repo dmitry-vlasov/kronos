@@ -17,6 +17,7 @@ set_global_assignment -name VHDL_FILE src/dl11_console.vhdl
 set_global_assignment -name VHDL_FILE src/esp_reset.vhdl
 set_global_assignment -name VHDL_FILE src/suspend_ctrl.vhdl
 set_global_assignment -name VHDL_FILE ../gpu/host/video_in.vhdl
+set_global_assignment -name VHDL_FILE ../gpu/host/audio_in.vhdl
 set_global_assignment -name VHDL_FILE src/OneChipBook.vhdl
 set_global_assignment -name VHDL_FILE src/video_pll.vhdl
 set_global_assignment -name VHDL_FILE src/system_pll.vhdl
@@ -245,3 +246,17 @@ set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to vid_vd[*]
 # TR p.13: DP2 = FPGA 239, DN2 = FPGA 238; the socket's pin 1 carries 5 V (measured).
 set_location_assignment PIN_239 -to usb_dp
 set_location_assignment PIN_238 -to usb_dm
+
+# the audio DACs (TR p.7), fed by ../gpu/host/audio_in.vhdl: SL5..0 / SR5..0
+set_location_assignment PIN_105 -to aud_l[0]
+set_location_assignment PIN_106 -to aud_l[1]
+set_location_assignment PIN_107 -to aud_l[2]
+set_location_assignment PIN_108 -to aud_l[3]
+set_location_assignment PIN_113 -to aud_l[4]
+set_location_assignment PIN_114 -to aud_l[5]
+set_location_assignment PIN_115 -to aud_r[0]
+set_location_assignment PIN_116 -to aud_r[1]
+set_location_assignment PIN_117 -to aud_r[2]
+set_location_assignment PIN_118 -to aud_r[3]
+set_location_assignment PIN_119 -to aud_r[4]
+set_location_assignment PIN_120 -to aud_r[5]

@@ -55,12 +55,22 @@ entity video_in is
         r, g, b   : out std_logic_vector(5 downto 0);
         present   : out std_logic;                        -- system clock domain
         vblank    : out std_logic;                        -- one clk pulse per card frame
-        irq       : out std_logic);                       -- VIRQ: enabled and pending
+        irq       : out std_logic;                        -- VIRQ: enabled and pending
+        -- for audio_in (pclk domain): HS and VD one stage after the input registers,
+        -- VD out of the palette RAM (see pal_t)
+        hs_q      : out std_logic;
+        vd_q      : out std_logic_vector(7 downto 0));
 end video_in;
 
 architecture rtl of video_in is
     -- ------------------------------------------------------------ palette
-    type pal_t is array (0 to 255) of std_logic_vector(17 downto 0);
+    -- bits 17..0 the colour; bits 25..18 the entry's OWN INDEX (written with every
+    -- palette write, there from power-on): the palette's output then carries VD as
+    -- the M4K's address register sampled it, which is what audio_in reads. vd_r must
+    -- stay the RAM's address register and nothing else: on 2026-11-30 a second
+    -- fanout (vd_r -> audio_in) moved it into the I/O cells, VD was sampled ~ns
+    -- earlier than the picture had always been, and ~1 % of the audio samples failed
+    type pal_t is array (0 to 255) of std_logic_vector(25 downto 0);
     function rgb332 return pal_t is
         variable p : pal_t;
         variable rr, gg, bb : unsigned(5 downto 0);
@@ -69,7 +79,7 @@ architecture rtl of video_in is
             rr := to_unsigned(i / 32, 3) & to_unsigned(i / 32, 3);            -- 3 bits -> 6
             gg := to_unsigned((i / 4) mod 8, 3) & to_unsigned((i / 4) mod 8, 3);
             bb := to_unsigned(i mod 4, 2) & to_unsigned(i mod 4, 2) & to_unsigned(i mod 4, 2);
-            p(i) := std_logic_vector(rr) & std_logic_vector(gg) & std_logic_vector(bb);
+            p(i) := std_logic_vector(to_unsigned(i, 8)) & std_logic_vector(rr) & std_logic_vector(gg) & std_logic_vector(bb);
         end loop;
         return p;
     end function;
@@ -77,11 +87,11 @@ architecture rtl of video_in is
     signal pal_addr : unsigned(7 downto 0) := (others => '0');
     signal pal_we   : std_logic := '0';
     signal pal_wa   : unsigned(7 downto 0) := (others => '0');
-    signal pal_wd   : std_logic_vector(17 downto 0) := (others => '0');
+    signal pal_wd   : std_logic_vector(25 downto 0) := (others => '0');
     -- ------------------------------------------------------------ pclk domain
     signal hs_r, vs_r, hs_2, vs_2, hs_c, vs_c : std_logic := '1';
     signal vd_r     : std_logic_vector(7 downto 0) := (others => '0');
-    signal pal_q    : std_logic_vector(17 downto 0) := (others => '0');
+    signal pal_q    : std_logic_vector(25 downto 0) := (others => '0');
     signal r_c, g_c, b_c : std_logic_vector(5 downto 0) := (others => '0');
     signal vs_tog   : std_logic := '0';                   -- flips at every VS fall
     -- ------------------------------------------------------------ clk domain
@@ -108,7 +118,11 @@ begin
             pal_q <= pal(to_integer(unsigned(vd_r)));         -- palette read, 1 cycle
             hs_2 <= hs_r; vs_2 <= vs_r;
             hs_c <= hs_2; vs_c <= vs_2;                       -- aligned with the colour below
-            r_c <= pal_q(17 downto 12); g_c <= pal_q(11 downto 6); b_c <= pal_q(5 downto 0);
+            if hs_2 = '0' then                                -- the sync pulse carries the card's audio
+                r_c <= (others => '0'); g_c <= (others => '0'); b_c <= (others => '0');   -- (audio_in): keep it black
+            else
+                r_c <= pal_q(17 downto 12); g_c <= pal_q(11 downto 6); b_c <= pal_q(5 downto 0);
+            end if;
             if vs_2 = '1' and vs_r = '0' then vs_tog <= not vs_tog; end if;
         end if;
     end process;
@@ -137,7 +151,7 @@ begin
                 if reg_stb = '1' and reg_we = '1' then
                     case reg_adr is
                         when "00" => pal_addr <= unsigned(reg_dat_i(7 downto 0));
-                        when "01" => pal_we <= '1'; pal_wa <= pal_addr; pal_wd <= reg_dat_i(17 downto 0);
+                        when "01" => pal_we <= '1'; pal_wa <= pal_addr; pal_wd <= std_logic_vector(pal_addr) & reg_dat_i(17 downto 0);
                                      pal_addr <= pal_addr + 1;
                         when "11" => virq_en <= reg_dat_i(0);
                                      if reg_dat_i(1) = '1' or reg_dat_i(0) = '0' then virq_pend <= '0'; end if;
@@ -165,6 +179,8 @@ begin
                  (others => '0');
     present <= present_i;
     irq <= virq_en and virq_pend;
+    hs_q <= hs_2;                                         -- aligned with pal_q
+    vd_q <= pal_q(25 downto 18);
 
     -- ---------------------------------------------- fallback raster (fclk)
     -- the same 1344 x 806 totals; a dim set of eight colour bars with a white

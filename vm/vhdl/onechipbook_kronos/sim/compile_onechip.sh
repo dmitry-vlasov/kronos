@@ -43,10 +43,10 @@ echo "   reader: $READER"
 # ANALYSE (its altpll sits inside a generate that USE_PLL=false switches off).
 $G -a $STD  $W $READER $SRC/sd_disk_controller.vhdl $SRC/dl11_console.vhdl \
                 sd_model_xd0.vhdl $SRC/sdram_controller.vhdl sdram_model.vhdl \
-                ../../gpu/host/video_in.vhdl \
+                ../../gpu/host/video_in.vhdl ../../gpu/host/audio_in.vhdl \
                 $SRC/ps2_keyboard.vhdl $SRC/console_selftest.vhdl $SRC/perf_report.vhdl \
                 $SRC/video_pll.vhdl $SRC/suspend_ctrl.vhdl $SRC/i2c_rtc.vhdl \
-                $SRC/esp_reset.vhdl \
+                $SRC/esp_reset.vhdl $SRC/usb/usb_hid_rom.vhdl $SRC/usb/usb_ukp.vhdl $SRC/usb/usb_mouse.vhdl \
                 $SRC/OneChipBook.vhdl tb_onechip.vhdl
 if [ "$G" = ghdl-llvm ]; then $G -e $STD $W -o work_ocb/tb_onechip tb_onechip; RUN="work_ocb/tb_onechip --max-stack-alloc=0"; ulimit -s unlimited; else $G -e $STD $W tb_onechip; RUN="$G -r $STD $W tb_onechip"; fi
 echo "-- run ($STOP) --"

@@ -1122,8 +1122,8 @@ PCLK at 65 MHz card → host, proven on the laptop's own screen; (2c)
 `vga_console` moved to the 20K, the host keeping a one-wire console tap and
 the palette DAC; (2d) a framebuffer in the 20K's SDRAM written over the bus.
 (3) Sound v1 on the 20K (GPU.md 8, step 2e) = PCM playback into the laptop
-speakers (a sigma-delta bit on one 20K pad, RC + DC block into Audio-L,
-contact 49). (4) 25K bring-up: the 9K port again, then the bus slave on the
+speakers — **since 2026-11-30 in the video stream onto the host's own DACs,
+(0) and (1) done** (the log); the contact-49 RC network is only the fallback. (4) 25K bring-up: the 9K port again, then the bus slave on the
 external slot.
 
 **Files/Memories.** `doc/GPU.md` (the design, 2026-10-26), `vm/vhdl/gpu/`
@@ -1807,6 +1807,23 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   READY: a CONTROL inject deadlocked against CPD); Ctrl-Q in kterm shows
   the card's text console. Same day: **the IGD480 +1 row** in vid_scan
   (GPU.md 14 step 5, GHDL).
+- 2026-11-30 / 12-01 — **SOUND: step 2e (0) and (1) DONE on silicon, in both
+  flashes — with no soldering.** The parked contact-49 network is replaced by
+  the laptop's own stereo 6-bit DACs (TR p.7) fed from the video stream: the
+  card puts a stereo sample in every HS pulse (six bytes on VD, marker +
+  check), the host's `audio_in` (I/O 046h-047h) plays it through a
+  first-order modulator; 48,363 Hz, the line clock at both ends. The card's
+  `gpu_aud` (I/O 120h-125h): a test sine and a 512-sample stream FIFO at a
+  16.16 step. `snd beep` / `snd sine` / `snd play DSPISTOL` heard; `snd
+  watch` 48,360 of 48,360 a second; soak 3 rejected of 14.5 M. Costs, all
+  paid: PCLK 202.5 → 315° (the payload's framing, swept), the host's unused
+  TLB removed (98 % LEs, timing), the card's I/O reads registered (Fmax
+  52.3 → 58.8 MHz; Gowin's P&R options give the same placement bit for bit,
+  so only the source can fix timing). DOOM demo1 unchanged (9,165 realtics
+  from the flash). Card flash = `kronos20k_aud_iorw.fs`
+  (`~/dev/kronos-backups/2026-11-30-pre-audio-20k/`, the old flash beside it;
+  the verify failed on USB again, the cold start proved it). GPU.md 8. Next:
+  (2) 8 voices from the SDRAM, (3) DOOM's I_StartSound.
 
 **Brief for the GPU session (step 2, written 2026-10-26 for a fresh
 `/direction 4`).** Read BUS.md §9a (the design: all video made in the 20K,
