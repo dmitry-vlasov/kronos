@@ -121,6 +121,13 @@ int ExpandTics (int low)
 {
     int	delta;
 	
+    // Kronos port (2026-11-30): the tic numbers travel in `byte` members
+    // (starttic, retransmitfrom), but every struct member is a whole word
+    // here and a store does not truncate -- the full tic arrived, and from
+    // maketic 512 on this returned it +256: GetPackets took every packet for
+    // one that skipped tics, waited for a resend that never came, and the game
+    // stopped at tic ~512 (TryRunTics only let the menu run). Take the byte.
+    low &= 0xff;
     delta = low - (maketic&0xff);
 	
     if (delta >= -64 && delta <= 64)
