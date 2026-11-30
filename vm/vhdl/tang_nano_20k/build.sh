@@ -19,7 +19,8 @@
 # kbusd sets the disk controller's time of day from the host's clock), and
 # since 2026-11-24 (afternoon) with the IGD480 scanout mode and 22 address
 # bits (GPU.md 14: the I/O page at 3FF000h, the bus window at 3F4000h, the
-# planes at 1F8000h).
+# planes at 1F8000h), and since 2026-11-30 with the data cache's clean walk
+# (DCLEAN, I/O 058h: DOOM's frame goes to the panel by the blitter).
 # --flash writes and verifies; it left the running module alone on 2026-11-23
 # and restarted it on 2026-11-24 -- expect either. A sure reload from the
 # flash is `openFPGALoader -b tangnano20k -r` (console port closed).
