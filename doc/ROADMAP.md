@@ -2725,13 +2725,22 @@ doc's Roadmap section.)
    `-perf N` now prints a `Q` line (bank 1), `vm/doom/perfsum2.py` splits
    the frame. The bitstream (Fmax 61.6 MHz, logic 78%) is SRAM-only, NOT
    in the flash; reload it after a power cycle before trusting `pperf`.
-2. **Phase 1 — paper design (1–2 weeks).** Stages F/DA/M/X/W at ≤ ~7 logic
-   levels each (today: 12 at 58.8 MHz); ONE squash-and-refetch mechanism
-   (traps, jump mispredicts, cache replays, store-load) over an E-stack
-   shadow + store buffer; which opcodes stay multi-step behind a decode
-   hold; the fork written down (`PIPE=1`, 20K only; Microcode.vhdl /
-   DataStorage.vhdl shared or split cleanly); resources vs 83% CLS, 42/46
-   BSRAM. **Gate:** stages fit the level budget on paper, CLS ≤ ~90%.
+2. **Phase 1 — paper design (1–2 weeks). STARTED 2026-12-01: the design
+   is `doc/PIPELINE.md` (draft 1, gate-check PASS drafted, 5 open
+   questions).** The dispatch table reframed it: the core is ALREADY a
+   4-stage µword pipeline and a cache-hit load or store is ALREADY one
+   clock (`mem_read=n` in the 0x700+opcode dispatch word) — the 2.42
+   execute CPI is fetch skids (+1 per imm8 op), the taken-jump/call/
+   return `return-jump` restarts (~38% of execute together), and the
+   multi-step tail. So the plan is NOT a big-bang 5-stage rewrite: a new
+   FETCH (32-bit, length decode, static BTFN prediction, return-address
+   stack) + DIRECT-ISSUE DECODE (hot ~48 opcodes one packet, LUT-ROM;
+   CL/RTN cracked; everything else falls back to the EXISTING microcode
+   engine as the slow lane, byte-identical, OCB-shared) drops into the
+   verified Read/Exec/Write back end behind `PIPE=1`. Budget from
+   measured counts: dry CPI 2.59 → ~1.79 at 51 MHz (~61 K, 1.4×),
+   1.7–2.1× with Phase 4's clock, folding on top → 2.0–2.5×.
+   **Gate:** stages fit the level budget on paper, CLS ≤ ~90%.
 3. **Phase 2 — the core in simulation (the long pole).** `PIPE=1` beside
    the old core, ghdl-llvm -O2 only; gates in order: boot to shell →
    run_cache_checks.sh 16/16 → run_strap.sh → sim/quot 209 → dhrystone vs
