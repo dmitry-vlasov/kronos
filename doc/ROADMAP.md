@@ -2725,9 +2725,18 @@ doc's Roadmap section.)
    `-perf N` now prints a `Q` line (bank 1), `vm/doom/perfsum2.py` splits
    the frame. The bitstream (Fmax 61.6 MHz, logic 78%) is SRAM-only, NOT
    in the flash; reload it after a power cycle before trusting `pperf`.
-2. **Phase 1 — paper design (1–2 weeks). STARTED 2026-12-01: the design
-   is `doc/PIPELINE.md` (draft 1, gate-check PASS drafted, 5 open
-   questions).** The dispatch table reframed it: the core is ALREADY a
+2. **Phase 1 — paper design. DONE 2026-12-01, same day as phase 0: the
+   design is `doc/PIPELINE.md` (draft 2), gate-check PASS, the 5 open
+   questions CLOSED in its §3.1** — packets = today's `u_cmd` fields
+   unwidened (cracks are sequences, not wider packets); mispredict = a
+   front-end FSM, `fall_back` untouched (the slow lane keeps it); the
+   branch resolve point is issue+2, exactly the µcode relay's timing, no
+   new flag path; the direct table measured by a DOOM VM opcode histogram
+   (417 K instr/frame, 1.3 % off the silicon counter) covers 95.8 %
+   DOOM / 96.3 % dry, with LEW (5.35 % of DOOM) cracked in and the slow
+   lane keeping ≤ 4.2 %, nothing above 0.75 %; and ZERO shared-file
+   edits, audited against both project files (`InstructionFetch` is
+   replaced on the 20K, not edited). The dispatch table reframed it: the core is ALREADY a
    4-stage µword pipeline and a cache-hit load or store is ALREADY one
    clock (`mem_read=n` in the 0x700+opcode dispatch word) — the 2.42
    execute CPI is fetch skids (+1 per imm8 op), the taken-jump/call/
@@ -2741,7 +2750,10 @@ doc's Roadmap section.)
    measured counts: dry CPI 2.59 → ~1.79 at 51 MHz (~61 K, 1.4×),
    1.7–2.1× with Phase 4's clock, folding on top → 2.0–2.5×.
    **Gate:** stages fit the level budget on paper, CLS ≤ ~90%.
-3. **Phase 2 — the core in simulation (the long pole).** `PIPE=1` beside
+3. **Phase 2 — the core in simulation (the long pole). STARTED
+   2026-12-01: step 1 = the decoupled fetch unit (PIPELINE.md §4.1,
+   build.sh FETCH=1), the port audit's two lockstep invariants fixed in
+   the cache generator.** `PIPE=1` beside
    the old core, ghdl-llvm -O2 only; gates in order: boot to shell →
    run_cache_checks.sh 16/16 → run_strap.sh → sim/quot 209 → dhrystone vs
    the ~680-cycle budget. Smoke bitstreams on the board DURING the phase —

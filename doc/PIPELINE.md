@@ -1,6 +1,8 @@
 # PIPELINE.md — Direction 8 Phase 1: the paper design
 
-2026-12-01, draft 1. Inputs: the Phase 0 counters (ROADMAP direction 8),
+2026-12-01, draft 2 — **PHASE 1 CLOSED: the five open questions are answered
+in §3.1** (from the RTL, the microcode and a DOOM opcode histogram run in the
+VM the same day). Inputs: the Phase 0 counters (ROADMAP direction 8),
 the microcode dispatch table (Kronos.mkas, `mkas.py -l`), the Decode/Kronos
 RTL. No RTL is written by this phase; its gate is at the bottom.
 
@@ -149,27 +151,111 @@ crack sequencer ~300 FF/LUT → CLS 83% → **~88–90%**, BSRAM +0. Inside
 the gate, with no slack to waste — the bisection flags (`PIPE=0` builds
 the old Decode front end) stay mandatory.
 
-**Gate verdict (draft): PASS** — levels fit per stage, CLS ≤ ~90%,
+**Gate verdict: PASS** — levels fit per stage, CLS ≤ ~90%,
 BSRAM untouched, and the CPI budget above is built from measured
-counts, not assumptions. Open before Phase 2 freezes the RTL plan:
+counts, not assumptions. The five questions that were open in draft 1
+are closed below.
 
-1. The issue-packet format: exactly today's `u_cmd` fields, or widened
-   for the 2-packet CL/RTN crack? (Decides how much of Read changes.)
-2. Mispredict plumbing vs the µcode `fall_back`: reuse it (it already
-   restores `u_adr` and refuses the ROM) or a parallel small FSM?
-3. JFSC's flag source when the compare is the previous packet (today:
-   `flag_op1` is two registers behind — the F/D unit must see the same
-   latency or predict through it).
-4. Where LLW (long form), LGW/LEW land: direct table or tail? (Each is
-   rare in dry; DOOM histogram should decide the table's 48.)
-5. The OCB: F/D is 20K-only behind `PIPE=1`; Decode.vhdl/Microcode.vhdl
-   stay byte-identical. Confirm no shared-file edit is needed at all.
+## 3.1 The five questions, closed (2026-12-01)
+
+**1. The issue-packet format: today's `u_cmd` fields, unwidened.**
+The back end consumes exactly `ub_reg_x/y/z` (5+5+5), `ub_alu` (5),
+`ub_flag` (3) and an 8-bit constant lane (today Decode's `c_bus` mux:
+imm byte / `cmd_imm` nibble / `trap_rg` / `ub_const`) — `ub_goto`,
+`ub_addr` and `ub_trap` are µsequencer-internal and stay in the slow
+lane. An issue packet = those 31 bits, with the front end driving the
+constant lane (the fused literal replaces the `rg_imm` byte read), plus
+side-band bits that are NOT µword fields: `cmd_end` (retire mark — the
+`stk_e`/`pc_r` trap shadows step on it), a branch-shadow mark, and the
+slow-lane handoff. Multi-µword instructions (CL/RTN, LLW long, LEW,
+INC1…) issue SEQUENCES of standard packets from a small crack sequencer
+in D — the packets are literally today's µwords with the goto hops,
+skids and `return-jump` delay slots removed. Read/Exec/Write change
+nothing.
+
+**2. Mispredict plumbing: a parallel small FSM in the front end — do
+NOT reuse `fall_back`.** `fall_back` is Decode-internal and restores a
+µADDRESS (`addr_jump`, the µstack); a front-end mispredict restores a
+FETCH PC and buffer state. They coexist cleanly: slow-lane instructions
+keep the whole old machinery (including the µ-goto speculation relay),
+direct-issue branches resolve in the front end. What IS reused: the
+`flag` signal and its timing (see 3).
+
+**3. JFSC's flag latency: the RTL already defines the resolve point —
+issue + 2, no bypass needed.** Measured from the RTL: a µword's
+`ub_flag` select is registered twice (`flag_op0`→`flag_op1`) and its ALU
+result once (`z_alu`), so a µword's flag condition meets ITS OWN result
+exactly 2 cycles after it leaves the ROM. Today's conditional jumps are
+built on that: the dispatch word (`[x=rg_stk flag=flag_z goto=JSFC]`)
+pops the bool and sets the condition, the next word (`[goto=JSF]`) is a
+relay hop that keeps `speculation` up, and `fall_back` fires (or not) 2
+cycles after the dispatch — the µcode predicts TAKEN into the routine
+and falls back to the not-taken word. The front end replicates the same
+timing at the M level: the branch packet carries the pop+test, resolve
+samples `flag` at issue+2, the shadow is 2 slots, mispredict ≈ 3 cycles
+(squash 2 + redirect). The budget's `mispredict ×3` stands. Found on
+the way: the short jumps' PC arithmetic is HARDWARE — µaddresses 0x71B/
+0x71F fire `i_inc_pc`/`i_dec_pc` in `InstructionFetch` with the offset
+byte still on `i_bus`; the front end takes that over (offset fused at
+fetch), and CL's refill is ALREADY overlapped (the PC loads at cl_n's
+3rd µword, the frame writes continue behind it) — the crack's win on CL
+is the serial µwords, not the refill.
+
+**4. The direct table, measured (DOOM demo1 opcode histogram, VM,
+2.097 G instr ≈ 417 K/frame — within 1.3 % of the silicon counter's
+422.8 K; dump `kronos-backups/2026-12-01-dir8-phase0/doom_vm.hist`).**
+The table is per-opcode-CLASS, so "48" was the wrong unit: as a 256-entry
+LUT ROM every opcode has an entry, each marked direct or slow-lane. With
+direct = {LI0..LIF + imm8 loaders, LLWn/SLWn/LGWn/SGWn/LSWn/SSWn short
+forms, ALU/compare/COPT/DROP, all 8 short+long jumps + ORJMP/JMP/ADDPC,
+CL/CLn/RTN cracked, and the 2-packet cracks LLW/SLW/LGW/SGW long, LXW/
+LXB/SXW/SSW-indexed, LLA-chain, INC1/DEC1/INC/DEC}: **coverage 95.8 %
+of DOOM's and 96.3 % of dry's dynamic instructions.** LLW long (2.2 %
+DOOM), LGW long (2.6 %) and especially LEW (5.35 % — DOOM's #7 opcode)
+are IN — LEW cracks to ~4 packets (two chained loads stay serial) vs
+~6 cycles today. The slow lane keeps ≤ 4.2 % of instructions and
+nothing above 0.75 %: STORE 0.75, SYS 0.73 (the drawers — by design),
+MUL 0.67, CX 0.46, STOT/LODFV/SHL/SWAP below 0.5 each.
+
+**5. The OCB: ZERO shared-file edits, audited against both project
+files.** The 20K already compiles its own forks of Kronos.vhdl,
+Decode.vhdl, KronosALU.vhdl, DataStorage.vhdl, DataCacheFM_split.vhdl
+(generated by the 20K-local mk_datacache_split.py), BlockRam/DistrRam
+(kronos20k.tcl); the OneChipBook uses the 5.0 copies (kronos_onechip.qsf).
+Genuinely shared: KronosTypes.vhdl, uCmdBits.vhdl, Microcode.vhdl +
+Kronos.mkas, and 5.0/cpu/InstructionCache.vhdl (entity InstructionFetch).
+The pipeline touches the forks, a NEW 20K-local Fetch.vhdl, the top and
+the tcl; InstructionFetch is not edited but REPLACED on the 20K behind
+the build flag, and the microcode stays byte-identical. Confirmed.
 
 ## 4. What Phase 2 builds, in order (each lands on silicon)
 
 1. The fetch unit alone, feeding the EXISTING Decode's `i_bus` interface
    (a drop-in byte source with redirect): proves the I-side win on DOOM
-   before any decode work.
+   before any decode work. **The port audit (2026-12-01) found what this
+   really takes.** A buffer alone wins NOTHING in lockstep (an early miss
+   is an early stall of the same length); the CPU must RUN through I-side
+   refills, so `ready` drops `d1_ready` and takes the fetch unit's
+   `i_ready` = "a byte is wanted (`i_read` or `i_inc_pc`/`i_dec_pc` —
+   the short jumps read the offset WITHOUT `i_read`) and the buffer
+   doesn't have it". That decoupling breaks two lockstep invariants
+   inside the split cache, both fixed in the 20K-local generator, emitted
+   only under the PREFETCH build:
+   - `a1_stb = not stall and a1_read` deadlocks (a dispatch stalled on an
+     empty buffer gates its own refill): port 1 acceptance and the
+     `a1_bus1` capture go stall-free, and `ds_ok`'s "a1_bus1 is moving"
+     term follows.
+   - port 0 never defers to port 1 (today `stall` covers it): rd0's
+     CACHE state gets `elsif rd1_state = FLUSH or READ then null` before
+     every bus-taking branch, as CLN_CHK already does. D-hits and store
+     absorbs still complete during an I-refill — only bus ops wait.
+   Known, accepted relaxation: the buffer (2 words + the in-flight word)
+   can serve bytes a concurrent store just changed, and a store can
+   absorb while port 1 refills the same word — code that stores into the
+   straight-line instructions it is about to execute, with no jump
+   between. No loader does that (a jump/return always intervenes, and
+   any redirect flushes the buffer); the snoop machinery itself is
+   untouched. Watch demo1 checksums and the boot for it anyway.
 2. The issue table for the 1-µword opcodes + imm8 class (skids gone).
 3. Branch prediction + RAS (+ the µcode `return-jump` bypass).
 4. The CL/RTN crack.

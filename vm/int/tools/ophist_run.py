@@ -10,7 +10,8 @@ signal.signal(signal.SIGUSR1, signal.SIG_IGN)   # the child's signal, not ours
 signal.signal(signal.SIGUSR2, signal.SIG_IGN)
 ROOT = '/home/dmitry/dev/kronos'
 VM = ROOT + '/vm/int/build/kronos_vm'
-DISKS = [ROOT + '/xd0.dsk', ROOT + '/xd1.dsk',
+DISKS = [os.environ.get('XD0', ROOT + '/xd0.dsk'),
+         os.environ.get('XD1', ROOT + '/xd1.dsk'),
          os.environ.get('XD2', ROOT + '/xd2.dsk')]
 CMD = os.environ.get('CMD', 'dry'); DONE = os.environ.get('DONE', 'benchmarks at')
 OUT = os.environ.get('OUT', '/tmp/run.hist'); CD = os.environ.get('CD', '')
