@@ -32,7 +32,7 @@ architecture sim of tb_audio is
     signal hs_c, vs_c : std_logic;
     signal vd_con, vd_c : std_logic_vector(7 downto 0);
     -- card registers
-    signal c_adr : std_logic_vector(3 downto 0) := x"0";
+    signal c_adr : std_logic_vector(4 downto 0) := "00000";
     signal c_dat_i, c_dat_o : std_logic_vector(31 downto 0) := (others => '0');
     signal c_stb, c_we : std_logic := '0';
     -- the slot
@@ -67,6 +67,7 @@ begin
         generic map (OFF => OFF)
         port map (clk => cclk, reset => reset,
                   reg_adr => c_adr, reg_dat_i => c_dat_i, reg_dat_o => c_dat_o, reg_stb => c_stb, reg_we => c_we,
+                  ln_req => open, ln_adr => open, ln_len => open, ln_ack => '0', ln_dat => (others => '0'), ln_vld => '0',
                   pclk => pclk_c, hs_i => hs_c, vd_i => vd_con, vd_o => vd_c);
 
     -- the flipped bit: offset OFF+2 (the left sample's high byte) of one line
@@ -139,14 +140,14 @@ begin
         procedure cwr(a : integer; d : std_logic_vector(31 downto 0)) is
         begin
             wait until rising_edge(cclk);
-            c_adr <= std_logic_vector(to_unsigned(a, 4)); c_dat_i <= d; c_stb <= '1'; c_we <= '1';
+            c_adr <= std_logic_vector(to_unsigned(a, 5)); c_dat_i <= d; c_stb <= '1'; c_we <= '1';
             wait until rising_edge(cclk);
             c_stb <= '0'; c_we <= '0';
         end procedure;
         procedure crd(a : integer; variable d : out integer) is
         begin
             wait until rising_edge(cclk);
-            c_adr <= std_logic_vector(to_unsigned(a, 4));
+            c_adr <= std_logic_vector(to_unsigned(a, 5));
             wait until rising_edge(cclk); wait until rising_edge(cclk);
             d := to_integer(unsigned(c_dat_o(30 downto 0)));
         end procedure;

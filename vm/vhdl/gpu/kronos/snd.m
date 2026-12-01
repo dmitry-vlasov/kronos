@@ -16,12 +16,18 @@ MODULE snd; (* $N+ *)
      snd watch [s=10]       clear, then a line a second: samples received in exactly
                             60 frames (48,360 = all), rejected so far
 
-   On the card (registers 120h-125h, gpu_aud.vhdl):
-     snd                    the source, the FIFO, the underruns, the line rate
+   On the card (registers 120h-12Dh, gpu_aud.vhdl):
+     snd                    the source, the FIFO, the underruns, the voices, the line rate
      snd sine [f=440] [l] [r] [s=2]   a sine (1/4 scale) for s seconds
      snd play NAME [wad=/usr1/doom/doom1.wad] [v=128]
                             a DOOM sound lump (DSPISTOL, DSSHOTGN ...: 8-bit PCM
                             at its own rate) through the stream FIFO, volume v/256
+     snd mix NAME... [loop] [v=128] [d=0] [s=2] [wad=/usr1/doom/doom1.wad]
+                            up to eight lumps on the MIXER's voices at once (step
+                            2e (2)): each read into memory, the cache cleaned (the
+                            voices read the SDRAM), voice n started d ms after
+                            voice n-1; until all have ended -- or, with loop, for
+                            s seconds; then the late mixes (0 = every line in time)
      snd off                no audio in the sync pulse
    Without l or r, both channels.                                             *)
 IMPORT  sys: SYSTEM;
@@ -29,6 +35,7 @@ IMPORT  std: Terminal;
 IMPORT  arg: tskArgs;
 IMPORT  bio: BIO;
 IMPORT  str: Strings;
+IMPORT  tim: Time;
 
 PROCEDURE inp(reg: INTEGER): INTEGER;   CODE 90h END inp;
 PROCEDURE out(reg,val: INTEGER);        CODE 91h END out;
@@ -37,10 +44,14 @@ CONST (* the host *)
       ACTL = 046h; ASTAT = 047h; VSTATUS = 042h;
       (* the card *)
       CACTL = 120h; TONE = 121h; SPUSH = 122h; SSTAT = 123h; SSTEP = 124h; LINES = 125h;
+      MSTAT = 126h; VSEL = 128h; VSTART = 129h; VEND = 12Ah; VSTEP = 12Bh; VVOL = 12Ch; VCTL = 12Dh;
+      CLEAN = 058h;                         (* a store here: the data cache's dirty words to the SDRAM *)
+      SBUFB = 524288;                       (* the mixer's lumps, all of them *)
       RATE = 48363;                         (* lines = samples a second *)
       BUFB = 65536;                         (* the largest sound lump we take *)
 
 VAR buf: ARRAY [0..BUFB-1] OF CHAR;
+    sbuf: ARRAY [0..SBUFB-1] OF CHAR;
 
 PROCEDURE word(w: ARRAY OF CHAR): BOOLEAN;
   VAR i: INTEGER;
@@ -128,7 +139,12 @@ END watch;
 
 (* ---------------------------------------------------------------- the card *)
 
-PROCEDURE lines(n: INTEGER);                (* n raster lines: 48,363 a second *)
+PROCEDURE nap(ms: INTEGER);                 (* SLEEP: the waits must leave the CPU to others (DOOM) *)
+BEGIN
+  IF ms > 0 THEN tim.delay(ms, tim.milisec) END
+END nap;
+
+PROCEDURE lines(n: INTEGER);                (* n raster lines, SPINNING: only for exact short waits *)
   VAR a: INTEGER;
 BEGIN
   a := inp(LINES);
@@ -144,7 +160,7 @@ BEGIN
     0: std.print('off')
    |1: std.print('sine, step %d', inp(TONE))
    |2: std.print('stream, step %h', inp(SSTEP))
-  ELSE std.print('?')
+   |3: std.print('mixer, voices on %h, late mixes %d', inp(MSTAT) MOD 256, (inp(MSTAT) DIV 10000h) MOD 10000h)
   END;
   std.print('), FIFO %d of 512, underruns %d\n', s MOD 1024, (s DIV 10000h) MOD 10000h);
   l0 := inp(LINES); lines(RATE); l1 := inp(LINES);
@@ -158,9 +174,15 @@ BEGIN
   out(TONE, (f * 65536 + RATE DIV 2) DIV RATE);
   out(CACTL, 1 + chans());
   std.print('sine %d Hz (step %d) for %d s\n', f, inp(TONE), seconds());
-  lines(seconds() * RATE);
+  nap(seconds() * 1000);
   out(CACTL, 0)
 END sine;
+
+PROCEDURE up(c: CHAR): CHAR;               (* CAP turns digits into control codes *)
+BEGIN
+  IF (c >= 'a') & (c <= 'z') THEN RETURN CHR(ORD(c) - 32) END;
+  RETURN c
+END up;
 
 PROCEDURE le(i, n: INTEGER): INTEGER;       (* a little-endian number of n bytes at buf[i] *)
   VAR v: INTEGER;
@@ -177,6 +199,7 @@ PROCEDURE play;
       found: BOOLEAN;
 BEGIN
   IF HIGH(arg.words) < 1 THEN std.print('snd play NAME (DSPISTOL ...)\n'); RETURN END;
+  FOR j := 0 TO HIGH(name) DO name[j] := 0C END;
   str.copy(name, arg.words[1]);
   IF arg.string("wad", ws) THEN str.copy(wad, ws) ELSE str.copy(wad, "/usr1/doom/doom1.wad") END;
   IF NOT arg.number("v", v) THEN v := 128 END;
@@ -195,7 +218,7 @@ BEGIN
     found := TRUE; j := 0;
     WHILE found & (j < 8) DO
       IF (j <= HIGH(name)) & (name[j] # 0C) THEN
-        found := CAP(name[j]) = buf[i * 16 + 8 + j]
+        found := up(name[j]) = buf[i * 16 + 8 + j]
       ELSE
         found := buf[i * 16 + 8 + j] = 0C
       END;
@@ -220,13 +243,13 @@ BEGIN
   out(CACTL, 2);
   i := 0;
   WHILE i < ns DO
-    WHILE inp(SSTAT) MOD 1024 >= 512 DO END;
+    WHILE inp(SSTAT) MOD 1024 >= 512 DO nap(10) END;   (* 512 samples = 46 ms at 11,025 Hz *)
     s := (ORD(buf[8 + i]) - 128) * v;                  (* signed, at most 32767 *)
     w := INTEGER(BITSET(s) * {0..15});
     out(SPUSH, INTEGER(BITSET(w) + BITSET(w << 16)));
     INC(i)
   END;
-  WHILE inp(SSTAT) MOD 1024 > 0 DO END;
+  WHILE inp(SSTAT) MOD 1024 > 0 DO nap(10) END;
   (* counted BEFORE the tail: the empty FIFO keeps counting (a request every
      RATE/rate lines) while the last sample plays out *)
   und0 := (inp(SSTAT) DIV 10000h) MOD 10000h - und0;
@@ -235,18 +258,109 @@ BEGIN
   out(CACTL, 0)
 END play;
 
+PROCEDURE sle(i, n: INTEGER): INTEGER;      (* the same in sbuf *)
+  VAR v: INTEGER;
+BEGIN
+  v := 0;
+  WHILE n > 0 DO DEC(n); v := v * 256 + ORD(sbuf[i + n]) END;
+  RETURN v
+END sle;
+
+PROCEDURE mix;
+  VAR f: bio.FILE; ws: STRING;
+      wad, name: ARRAY [0..63] OF CHAR;
+      nl, dofs, i, j, k, nv, off, pos, size, rate, ns, v, d, base, n: INTEGER;
+      found, lp: BOOLEAN;
+BEGIN
+  IF HIGH(arg.words) < 1 THEN std.print('snd mix NAME... (DSPISTOL DSSHOTGN ...)\n'); RETURN END;
+  IF arg.string("wad", ws) THEN str.copy(wad, ws) ELSE str.copy(wad, "/usr1/doom/doom1.wad") END;
+  IF NOT arg.number("v", v) OR (v < 0) OR (v > 255) THEN v := 128 END;
+  IF NOT arg.number("d", d) OR (d < 0) THEN d := 0 END;
+  lp := word("loop");
+  bio.open(f, wad, "r");
+  IF NOT bio.done THEN std.print('snd: cannot open %s (%h)\n', wad, bio.error); RETURN END;
+  bio.fread(f, sys.ADR(buf), 0, 12);
+  nl := le(4, 4); dofs := le(8, 4);
+  IF (nl <= 0) OR (nl * 16 > BUFB) THEN std.print('snd: %s: not a WAD I can read\n', wad); bio.close(f); RETURN END;
+  bio.seek(f, dofs, 0);
+  bio.fread(f, sys.ADR(buf), 0, nl * 16);
+  IF NOT bio.done THEN std.print('snd: %s: directory read error %h\n', wad, bio.error); bio.close(f); RETURN END;
+  base := INTEGER(sys.ADR(sbuf)) * 4;       (* the voices take BYTE addresses *)
+  off := 0; nv := 0;
+  FOR k := 1 TO HIGH(arg.words) DO
+    IF (arg.words[k] # "loop") & (nv < 8) THEN
+      FOR j := 0 TO HIGH(name) DO name[j] := 0C END;      (* str.copy leaves the old tail *)
+      str.copy(name, arg.words[k]);
+      found := FALSE; i := 0;
+      WHILE (i < nl) & NOT found DO
+        found := TRUE; j := 0;
+        WHILE found & (j < 8) DO
+          IF (j <= HIGH(name)) & (name[j] # 0C) THEN found := up(name[j]) = buf[i * 16 + 8 + j]
+          ELSE found := buf[i * 16 + 8 + j] = 0C
+          END;
+          INC(j)
+        END;
+        INC(i)
+      END;
+      DEC(i);
+      IF NOT found THEN std.print('snd: no lump %s\n', name)
+      ELSE
+        pos := le(i * 16, 4); size := le(i * 16 + 4, 4);
+        IF off + size > SBUFB THEN std.print('snd: %s: no room\n', name)
+        ELSE
+          bio.seek(f, pos, 0);
+          bio.fread(f, sys.ADR(sbuf), off, size);     (* here the buffer offset IS what we want *)
+          IF sle(off, 2) # 3 THEN std.print('snd: %s is not a sound lump\n', name)
+          ELSE
+            rate := sle(off + 2, 2); ns := sle(off + 4, 4);
+            IF ns > size - 8 THEN ns := size - 8 END;
+            out(VSEL, nv); out(VCTL, 0);
+            out(VSTART, base + off + 8); out(VEND, base + off + 8 + ns);
+            out(VSTEP, (rate * 65536 + RATE DIV 2) DIV RATE); out(VVOL, v + v * 256);
+            std.print('voice %d: %s, %d samples at %d Hz (%d ms)\n', nv, name, ns, rate, ns * 1000 DIV rate);
+            INC(nv); off := (off + size + 3) DIV 4 * 4
+          END
+        END
+      END
+    END
+  END;
+  bio.close(f);
+  IF nv = 0 THEN RETURN END;
+  out(CLEAN, 0);                            (* the voices read the SDRAM, not the cache *)
+  out(MSTAT, 0);
+  out(CACTL, 3);
+  FOR k := 0 TO nv - 1 DO
+    out(VSEL, k);
+    IF lp THEN out(VCTL, 3) ELSE out(VCTL, 1) END;
+    nap(d)
+  END;
+  IF lp THEN
+    nap(seconds() * 1000);
+    FOR k := 0 TO nv - 1 DO out(VSEL, k); out(VCTL, 0) END
+  ELSE
+    n := 0;
+    WHILE (inp(MSTAT) MOD 256 # 0) & (n < 600) DO nap(100); INC(n) END;
+    IF n >= 600 THEN std.print('snd: voices still on after 60 s: %h\n', inp(MSTAT) MOD 256) END
+  END;
+  lines(100);
+  std.print('late mixes: %d\n', (inp(MSTAT) DIV 10000h) MOD 10000h);
+  out(CACTL, 0)
+END mix;
+
 BEGIN
   IF arg.flag('-','-') OR word("help") THEN
     std.print('snd [beep [l] [r] [s=2] | card | off | clear | watch [s=10]]   on the OneChipBook\n');
     std.print('snd [sine [f=440] [l] [r] [s=2] | play NAME [wad=] [v=128] | off]   on the card\n');
+    std.print('snd mix NAME... [loop] [v=128] [d=0] [s=2] [wad=]                   on the card: the voices\n');
     HALT
   END;
   IF oncard() THEN
     IF HIGH(arg.words) < 0 THEN cstatus
     ELSIF arg.words[0] = "sine" THEN sine
     ELSIF arg.words[0] = "play" THEN play
+    ELSIF arg.words[0] = "mix" THEN mix
     ELSIF arg.words[0] = "off" THEN out(CACTL, 0)
-    ELSE std.print('snd: on the card: sine, play, off (snd help)\n')
+    ELSE std.print('snd: on the card: sine, play, mix, off (snd help)\n')
     END
   ELSE
     IF HIGH(arg.words) < 0 THEN hstatus

@@ -1824,6 +1824,17 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   (`~/dev/kronos-backups/2026-11-30-pre-audio-20k/`, the old flash beside it;
   the verify failed on USB again, the cold start proved it). GPU.md 8. Next:
   (2) 8 voices from the SDRAM, (3) DOOM's I_StartSound.
+- 2026-12-01 — **SOUND step 2e (2): THE 8-VOICE MIXER, on silicon and in the
+  card's flash** (`kronos20k_mix.fs`, verify passed). `gpu_aud` source 3: eight
+  voices of 8-bit PCM read straight from the SDRAM (DOOM's lumps where they
+  lie) through the line port behind the scanout, ahead of the blitter, each
+  at its own 16.16 step and L/R volume, + the stream FIFO; I/O 126h-12Dh. The
+  voice state lives in one block RAM: in flip-flops it cost 7 % of the logic
+  and the CPU's placement (Fmax 54.0); in the RAM Fmax is 63.3 MHz. `snd mix
+  NAME...` plays up to eight lumps at once; DOOM demo1 under four looping
+  voices 9,114 realtics (9,156 idle), 0 late mixes. Bench
+  `gpu/card/run_mix_sim.sh` (line-by-line model, mutations caught). Next:
+  (3) DOOM's I_StartSound / I_UpdateSoundParams on the voices.
 
 **Brief for the GPU session (step 2, written 2026-10-26 for a fresh
 `/direction 4`).** Read BUS.md §9a (the design: all video made in the 20K,

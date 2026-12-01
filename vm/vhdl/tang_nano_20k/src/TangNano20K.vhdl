@@ -216,7 +216,7 @@ architecture Behaviour of TangNano20K is
     signal wr_msk : std_logic_vector(3 downto 0);
     signal sel_dma, scan_stb, gdma_stb : std_logic;
     signal scan_rdata, dma_rdata : std_logic_vector(31 downto 0);
-    -- the sound (GPU.md 8, registers 20h-2Fh): samples ride in the sync pulse
+    -- the sound (GPU.md 8, registers 20h-3Fh): samples ride in the sync pulse
     signal sel_aud, gaud_stb, scan_hs : std_logic;
     signal aud_rdata : std_logic_vector(31 downto 0);
     signal scan_vd : std_logic_vector(7 downto 0);
@@ -228,6 +228,13 @@ architecture Behaviour of TangNano20K is
     signal b_ln_req, b_ln_ack, b_ln_vld, b_ln_done : std_logic;
     signal b_ln_adr : std_logic_vector(ADDR_BITS-1 downto 0);
     signal b_ln_len : std_logic_vector(7 downto 0);
+    -- the sound's voices read the line port ahead of the blitter (an inner arbiter)
+    signal a_ln_req, a_ln_ack, a_ln_vld, a_ln_done : std_logic;
+    signal a_ln_adr : std_logic_vector(ADDR_BITS-1 downto 0);
+    signal a_ln_len : std_logic_vector(7 downto 0);
+    signal ab_ln_req, ab_ln_ack, ab_ln_vld, ab_ln_done : std_logic;
+    signal ab_ln_adr : std_logic_vector(ADDR_BITS-1 downto 0);
+    signal ab_ln_len : std_logic_vector(7 downto 0);
     signal d_wr_req, d_wr_vld, d_wr_ack, d_wr_rdy, d_wr_done : std_logic;
     signal d_wr_adr : std_logic_vector(ADDR_BITS-1 downto 0);
     signal d_wr_len : std_logic_vector(7 downto 0);
@@ -430,9 +437,12 @@ begin
         vid_hs <= scan_hs;
         -- the sound: a stereo sample in every sync pulse (GPU.md 8, ../gpu/card/gpu_aud.vhdl)
         aud : entity work.gpu_aud
+            generic map (ADDR_BITS => ADDR_BITS)
             port map (clk => clk, reset => reset,
-                      reg_adr => cpu_adr(3 downto 0), reg_dat_i => cpu_dat_o, reg_dat_o => aud_rdata,
+                      reg_adr => cpu_adr(4 downto 0), reg_dat_i => cpu_dat_o, reg_dat_o => aud_rdata,
                       reg_stb => gaud_stb, reg_we => cpu_we,
+                      ln_req => a_ln_req, ln_adr => a_ln_adr, ln_len => a_ln_len, ln_ack => a_ln_ack,
+                      ln_dat => ln_dat, ln_vld => a_ln_vld,
                       pclk => vclk, hs_i => scan_hs, vd_i => scan_vd, vd_o => vid_vd);
         -- the IGD480's registers at memory 1F0000h.. (its 1990 driver's view, GPU.md 14)
         igd : entity work.igd_regs
@@ -443,7 +453,7 @@ begin
         -- the node's DMA path: bus channels 2 and 4 straight into the GPU's memory
         sel_dma   <= '1' when cpu_adr(5 downto 2) = "0011" else '0';     -- 0Ch-0Fh of the block
         sel_blt   <= '1' when cpu_adr(5 downto 4) = "01" else '0';       -- 10h-1Fh: the blitter (18h = TXT_CHAR)
-        sel_aud   <= '1' when cpu_adr(5 downto 4) = "10" else '0';       -- 20h-2Fh: the sound
+        sel_aud   <= cpu_adr(5);                                         -- 20h-3Fh: the sound
         scan_stb  <= gpu_stb and not sel_dma and not sel_blt and not sel_aud;
         gdma_stb  <= gpu_stb and sel_dma;
         gblt_stb  <= gpu_stb and sel_blt;
@@ -474,10 +484,21 @@ begin
             port map (clk => clk, reset => reset,
                       a_req => s_ln_req, a_adr => s_ln_adr, a_len => s_ln_len,
                       a_ack => s_ln_ack, a_vld => s_ln_vld, a_done => s_ln_done,
-                      b_req => b_ln_req, b_adr => b_ln_adr, b_len => b_ln_len,
-                      b_ack => b_ln_ack, b_vld => b_ln_vld, b_done => b_ln_done,
+                      b_req => ab_ln_req, b_adr => ab_ln_adr, b_len => ab_ln_len,
+                      b_ack => ab_ln_ack, b_vld => ab_ln_vld, b_done => ab_ln_done,
                       m_req => ln_req, m_adr => ln_adr, m_len => ln_len,
                       m_ack => ln_ack, m_vld => ln_vld, m_done => ln_done);
+        -- behind the scanout: the sound's voices (one word, ~3 k reads a second
+        -- each) ahead of the blitter
+        lnb : entity work.ln_arb
+            generic map (ADDR_BITS => ADDR_BITS)
+            port map (clk => clk, reset => reset,
+                      a_req => a_ln_req, a_adr => a_ln_adr, a_len => a_ln_len,
+                      a_ack => a_ln_ack, a_vld => a_ln_vld, a_done => a_ln_done,
+                      b_req => b_ln_req, b_adr => b_ln_adr, b_len => b_ln_len,
+                      b_ack => b_ln_ack, b_vld => b_ln_vld, b_done => b_ln_done,
+                      m_req => ab_ln_req, m_adr => ab_ln_adr, m_len => ab_ln_len,
+                      m_ack => ab_ln_ack, m_vld => ab_ln_vld, m_done => ab_ln_done);
         wra : entity work.wr_arb
             generic map (ADDR_BITS => ADDR_BITS)
             port map (clk => clk, reset => reset,

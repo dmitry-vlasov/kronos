@@ -558,7 +558,7 @@ a second, with a 136-clock sync pulse per line in which VD carries nothing.
   PCLKs (~4 MHz; the amplifier's input filter takes the shaped noise). All on
   the card's PCLK: no card video, no sound. `ACTL` resets to "the card", so card
   sound needs no host software. `ASTAT` counts good / rejected samples.
-- **Card** (I/O 120h-125h of the GPU block): the sources, in the CPU clock
+- **Card** (I/O 120h-13Fh of the GPU block, `card/gpu_aud.vhdl` has the register list): the sources, in the CPU clock
   domain. The pixel side latches the current sample at the HS fall and asks for
   the next one by a toggle right after the payload, ~20 us before it is needed —
   the slot for the mixer below. v1 (2026-11-30): a 256-point test sine (`TONE`
@@ -583,12 +583,33 @@ a second, with a 136-clock sync pulse per line in which VD carries nothing.
   take one cycle more and come from a register** (`TangNano20K.vhdl` io_rdw /
   io_hold / io_q, latched at the edge the CPU used to sample, so the data is
   the same): Fmax 58.8 MHz, the boot sim identical.
-- **Mixer** (next): 8 voices, each an 8-bit PCM stream from the SDRAM at its
-  own 16.16 step (pitch), volume L/R, loop flag; multiply-accumulate once a line
-  (~1,000 CPU clocks of budget), clamp, into the same sample register. DOOM
-  runs ON the card, so its sound lumps are already in the card's memory:
-  I_StartSound gives a voice a byte address, a length, a step and volumes — no
-  upload. The write-back cache: the clean walk (I/O 058h) before a voice starts.
+- **Mixer** (source 3, on silicon and in the card's flash 2026-12-01): 8
+  voices, each 8-bit unsigned PCM from the SDRAM (a byte address `VSTART` up to
+  `VEND`) at its own 16.16 step a line (`VSTEP`, ≤ 3FFFFh), volume left/right
+  0-255 (`VVOL`, 255 = a full-scale voice), on/loop (`VCTL`), chosen by `VSEL`
+  (I/O 128h-12Dh); `MSTAT` (126h) = the voices on + the late mixes. Plus the
+  stream FIFO, clamped to 16 bits. Once a line the mixer walks the voices: the
+  state is eight words a voice in ONE block RAM, read word by word (~20 clocks
+  a voice of the ~1,050 a line); each voice keeps the last SDRAM word it read
+  (at 11,025 Hz a read every ~17 lines) and reads through the line port behind
+  the scanout and ahead of the blitter (a second `ln_arb`). A mix not done by
+  the next line is counted; the next one starts as soon as it is. VSTART is
+  one RAM write + a restart flag the mixer applies when it next loads the
+  voice. The CPU cleans its cache (I/O 058h) before starting voices. DOOM runs
+  ON the card, so I_StartSound will give a voice the lump's address in memory
+  — no upload (step 2e (3)).
+  *The first version kept the voice state in flip-flops*: +1,385 logic units
+  (70 → 77 %) for the 8-way muxes, and the CPU's own paths lost placement —
+  Fmax 54.0 MHz. In the block RAM: 76 % logic, **Fmax 63.3 MHz**.
+  On silicon: 1, 4 and 6 voices at once heard, 0 late mixes; the host received
+  48,360 of 48,360 a second during a looping mix; DOOM demo1 9,156 / 9,161
+  realtics with the mixer idle and **9,114 under four looping voices, 0 late
+  mixes** — the mixer costs DOOM nothing. Bench `card/run_mix_sim.sh`: the real
+  arbiters, a fake scanout at its worst mode (two 128-word bursts a line) and a
+  fake blitter, the samples taken off VD and compared LINE BY LINE with
+  `card/mix_model.py`; a hogged port must count late mixes and recover; three
+  mutations (byte lane, loop fraction, restart) are each caught. Cosmetic: in
+  source 3 an unused FIFO counts an underrun every line (SSTAT saturates).
 - **Not done**: MP3 — a large RTL job, and a Kronos core cannot decode it in
   software either. PCM and ADPCM only. Music (DOOM's MUS) needs a synthesizer:
   sample instruments on more voices, or an FM core — a decision for later.
@@ -597,7 +618,9 @@ a second, with a 136-clock sync pulse per line in which VD carries nothing.
   contact 49 = the laptop's SOUND_L, mono. Only worth building if sound must
   work without the video link.
 - Tools: `kronos/snd.m` (one program for both machines: `snd beep` on the
-  host = its own tone, `snd sine` / `snd play DSPISTOL` on the card); bench
+  host = its own tone, `snd sine` / `snd play DSPISTOL` / `snd mix NAME...
+  [loop] [v=] [d=] [s=]` on the card; its waits SLEEP — a spinning `snd` in the
+  background halved DOOM's frame rate); bench
   `host/run_audio_sim.sh` (console raster → gpu_aud → slot → video_in +
   audio_in → DAC line averages, 20 checks incl. a flipped bit on the slot).
 
@@ -840,7 +863,8 @@ lines, then the probe pair (step 2b).
   FIFO (`snd sine`, `snd play DSPISTOL`) — proves the transport, by ear and by
   `snd` on the host (48,363 samples a second, 0 rejected); (2) 8 voices from
   the SDRAM; (3) DOOM's sound calls. **(0) and (1) DONE on silicon 2026-11-30
-  / 12-01, in both flashes** (section 8).
+  / 12-01, in both flashes; (2) DONE 2026-12-01, in the card's flash**
+  (section 8).
 - Later: IGD480 mode (`ADDR_BITS` 22), the text overlay, the 2-tap scaler if
   needed, column/span drawers if DOOM's renderer needs the card (direction 6).
 
