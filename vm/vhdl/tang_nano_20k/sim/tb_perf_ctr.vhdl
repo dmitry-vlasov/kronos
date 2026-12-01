@@ -16,6 +16,7 @@ architecture sim of tb_perf_ctr is
     signal adr : std_logic_vector(2 downto 0) := "000";
     signal dat_i, dat_o : std_logic_vector(31 downto 0) := (others => '0');
     signal ev : std_logic_vector(1 to 6) := (others => '0');   -- rd wr busy rowmiss idle access
+    signal ev2 : std_logic_vector(7 to 13) := (others => '0');  -- bank 1: instr dstall istall mispred draw stall draws
     signal done : boolean := false;
     signal errors : integer := 0;
 begin
@@ -25,10 +26,13 @@ begin
         port map (clk => clk, reset => reset, stb => stb, we => we, adr => adr,
                   dat_i => dat_i, dat_o => dat_o,
                   ev_rd => ev(1), ev_wr => ev(2), ev_busy => ev(3), ev_rowmiss => ev(4),
-                  ev_idle => ev(5), ev_access => ev(6));
+                  ev_idle => ev(5), ev_access => ev(6),
+                  ev_instr => ev2(7), ev_dstall => ev2(8), ev_istall => ev2(9),
+                  ev_mispred => ev2(10), ev_draw => ev2(11), ev_stall => ev2(12),
+                  ev_draws => ev2(13));
 
     process
-        type cnt_t is array (1 to 6) of integer;
+        type cnt_t is array (1 to 13) of integer;
         variable want : cnt_t := (others => 0);
         variable win : integer;
         variable e : integer := 0;
@@ -56,17 +60,18 @@ begin
         procedure events(k : integer; count : boolean) is
         begin
             for c in 0 to k - 1 loop
-                for j in 1 to 6 loop
+                for j in 1 to 13 loop
                     if (c + j) mod (j + 1) = 0 then
-                        ev(j) <= '1';
+                        if j <= 6 then ev(j) <= '1'; else ev2(j) <= '1'; end if;
                         if count then want(j) := want(j) + 1; end if;
                     else
-                        ev(j) <= '0';
+                        if j <= 6 then ev(j) <= '0'; else ev2(j) <= '0'; end if;
                     end if;
                 end loop;
                 wait until rising_edge(clk);
             end loop;
             ev <= (others => '0');
+            ev2 <= (others => '0');
         end procedure;
     begin
         wait until rising_edge(clk); wait until rising_edge(clk);
@@ -91,6 +96,10 @@ begin
         check(0, 0, "stopped flag");
         check(1, win, "CYCLES");
         for j in 1 to 6 loop check(j + 1, want(j), "event " & integer'image(j)); end loop;
+        wr(0, 4);                               -- stopped, read bank 1
+        check(0, 4, "bank 1 flag");
+        for j in 7 to 13 loop check(j - 6, want(j), "bank1 event " & integer'image(j)); end loop;
+        wr(0, 0);                               -- back to bank 0
 
         events(12, false);                      -- stopped again: unchanged
         check(1, win, "CYCLES held");
@@ -106,6 +115,9 @@ begin
         wr(0, 2);                               -- clear, not running
         check(0, 0, "clear only");
         for r in 1 to 7 loop check(r, 0, "cleared"); end loop;
+        wr(0, 6);                               -- bank 1 is cleared too
+        for r in 1 to 7 loop check(r, 0, "bank1 cleared"); end loop;
+        wr(0, 0);
 
         if e = 0 then report "perf_ctr: ALL PASS" severity note;
         else report "perf_ctr: " & integer'image(e) & " FAILED" severity note; end if;

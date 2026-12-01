@@ -2674,6 +2674,121 @@ physical interconnect, connector reuse), `fpga-hardware-inventory`.
 
 ---
 
+## Direction 8 — Pipeline the 20K core (and fold instructions)
+
+**Goal.** The Kronos core on the Tang Nano 20K executes M-code in a 5-stage
+pipeline (fetch, decode/address, D-cache, ALU, write-back) with
+squash-and-refetch recovery instead of the global stall: 2.5 → 1.4–1.7
+cycles per instruction at 62–75 MHz = **1.8–2.6x on dhrystone, 2.2–3.2x
+with instruction folding** (≈95–140 K dhrystones), DOOM re-projected with
+30 fps as the floor. The OneChipBook keeps the multi-cycle core.
+
+**Where we are (2026-12-01).** The assessment is done (the claude.ai doc
+"Kronos CPU on Tang Nano 20K: pipeline and folding assessment"; its numbers
+are repeated here so this section stands alone). Measured baseline: 468
+M-instructions per dhrystone loop (VM opcode histogram), 2.48–2.53
+cycles/instruction on silicon (dry 42.4–43.9 K at 50.14/51.0 MHz), Fmax
+58.77 MHz. The two timing walls are (1) the D-cache hit/stall decision
+through the 198-fan-out `stall` net into every clock enable (2.59 ns slack)
+and (2) the load-use path RAM → way mux → `z_bus` (2.74 ns) — both become
+stage boundaries in a pipeline, and fixing them *without* one is worth only
+~1.0–1.1x, because every load (226 data reads/loop measured) pays +1 cycle
+in a multi-cycle core. **Phase 0 is DONE (2026-12-01) and its gate PASSED.**
+The VM class mix: word loads 150.4/loop, stores 76.4+2 string, calls 15 +
+15 RTN + 12 ENTR, jumps 28.3 conditional + 4 unconditional, COPT 19.2, push
+66.6, ALU/compare 65.7. On silicon (the bank-1 counters below; 8 tight
+`pperf run\rdry\rpperf` brackets + demo1's 4500 frames, logs + bitstream in
+`~/dev/kronos-backups/2026-12-01-dir8-phase0/`): dry stalls only **7.4% of
+its cycles** (D 5.3%, I 2.2%, SDRAM busy 1.2%) → **execute = 2.42
+cycles/instruction: the 2.5 CPI is microcode execute time, and the
+pipeline's prize is real**; way mispredicts 0.45/loop. DOOM: 2.59 M
+cycles/frame at 19.68 fps headless; **422.8 K instructions/frame on silicon
+against the VM's 424 K — the counter's ground truth**; **drawers 41%** of
+the frame (23% of that stalled), ordinary code 59% at **3.60
+cycles/instruction**; stalls 21.6% of the frame, **86% of stall time on the
+I-side (≈19% of the frame)**, D 14%, mispredicts 6.4 K/frame — the
+instruction fetch path is the biggest non-pipeline lever the counters
+expose.
+
+**The plan: six phases, a gate each.** (Detail per phase in the assessment
+doc's Roadmap section.)
+
+1. **Phase 0 — measure (days). DONE 2026-12-01, the gate PASSED** (the
+   numbers in Where-we-are). `perf_ctr` grew the second read bank (CTL bit
+   2): retired instructions, stall cycles D / I, way mispredicts,
+   SYS-drawer cycles (microcode 416h–53Dh = dcol..fdvz) and stalled drawer
+   cycles; the mispredict leaves the cache on `dbg_st` bit 6 (the generator
+   mk_datacache_split.py). Tools: `pperf.cod` in the card's /usr1/c2
+   (`pperf run` / `pperf`; bracket tightly by TYPE-AHEAD in one sercmd
+   line, or the shell's busy poll pollutes the window — idle counts 0
+   because the 20K's shell never executes the idle instruction), DOOM's
+   `-perf N` now prints a `Q` line (bank 1), `vm/doom/perfsum2.py` splits
+   the frame. The bitstream (Fmax 61.6 MHz, logic 78%) is SRAM-only, NOT
+   in the flash; reload it after a power cycle before trusting `pperf`.
+2. **Phase 1 — paper design (1–2 weeks).** Stages F/DA/M/X/W at ≤ ~7 logic
+   levels each (today: 12 at 58.8 MHz); ONE squash-and-refetch mechanism
+   (traps, jump mispredicts, cache replays, store-load) over an E-stack
+   shadow + store buffer; which opcodes stay multi-step behind a decode
+   hold; the fork written down (`PIPE=1`, 20K only; Microcode.vhdl /
+   DataStorage.vhdl shared or split cleanly); resources vs 83% CLS, 42/46
+   BSRAM. **Gate:** stages fit the level budget on paper, CLS ≤ ~90%.
+3. **Phase 2 — the core in simulation (the long pole).** `PIPE=1` beside
+   the old core, ghdl-llvm -O2 only; gates in order: boot to shell →
+   run_cache_checks.sh 16/16 → run_strap.sh → sim/quot 209 → dhrystone vs
+   the ~680-cycle budget. Smoke bitstreams on the board DURING the phase —
+   sim has lied twice (the two-writer RAM, the BSRAM output hold).
+   **Gate:** sim CPI ≤ 1.7, every bench identical to the old core.
+4. **Phase 3 — silicon at 51 MHz.** SRAM images; dry ×8, demo1 checksums
+   143/143 + 100/100, DOOM `-config nocfg`, kbusd/gpud/kterm alive; soak
+   ≥ 95 min / 13 DOOM cycles (the 54 MHz failure hid from memtest for up
+   to 6.5 min); flash only after adoption, proven by a cold start.
+   **Gate:** dhrystone ≥ ~63 K (CPI ≤ 1.7 at 51) and the soak passes —
+   else `PIPE=0` is one rebuild away and the branch keeps the work.
+5. **Phase 4 — raise the clock.** Enumerate the legal 27×N/M grid in
+   58–75 MHz first (nothing exists in 51.0–54); per candidate an SDRAM
+   phase sweep on silicon in 45° steps, then the full soak; adopt the
+   highest that soaks, flash + cold start. **Gate:** ~2–2.6x total; if
+   nothing above 58.8 soaks, keep the pipeline at 51 (still ~1.5–1.8x).
+6. **Phase 5 — the call path, then folding.** Return stack + tight
+   ENTR/RTN first (calls ≈ 16% of pipelined cycles, no clock risk); then
+   fold the histogram's top adjacent pairs (load+op, op+store,
+   compare+jump) one flag at a time, each kept only if trace-identical and
+   Fmax stays above the adopted clock. **Gate:** 2.2–3.2x dhrystone, DOOM
+   re-projected from the measured split.
+
+**Open questions.**
+1. ~~The DOOM frame split: 40% ordinary instructions (dhrystone-CPI model)
+   or ~55% (the 2026-11-28 back-solved decomposition)?~~ — ANSWERED
+   2026-12-01 by the counters: both half right. Drawers 41% of the frame
+   (the 40% model's share was right); ordinary code fills the other 59%
+   because it runs at 3.60 cycles/instruction, not dhrystone's 2.53 (the
+   back-solve's ~3.8 was close). The pipeline therefore helps DOOM *more*
+   than the 30 fps floor, and the I-side stalls (≈19% of the frame, 86% of
+   stall time) are a lever of their own.
+2. Does way prediction survive the pipeline? With a full stage for the
+   D-cache both tag compares fit in-cycle and the mispredict replay may be
+   deleted outright.
+3. How the E-stack commits at write-back (shadow copy vs rename) — the one
+   genuinely new design problem; folding depends on the same answer.
+4. Takenness of dry's 28 conditional jumps/loop: the VM histogram counts
+   executions, not outcomes; the budget's 30×1 bubble is still assumed.
+
+**Standing rules.** No perf claim from < 8 runs; nothing adopted from
+simulation alone; this direction never touches the host's EPCS; capture,
+don't infer.
+
+**How to pick it up.** Core: `vm/vhdl/tang_nano_20k/src/` (Kronos.vhdl,
+Decode.vhdl + the OCB's shared Microcode.vhdl/Kronos.mkas,
+DataCacheFM_split.vhdl, perf_ctr.vhdl); build `build.sh`, load `load20k.sh`
+(SRAM), console = card serial or `kterm` from the host. Timing:
+`impl/pnr/kronos20k.timing_paths` (the top-8 paths = the stall net; the
+runner-up = load-use). Measurement recipes: OPTIMIZATION.md "VM opcode
+histogram" (`KRONOS_OPHIST`, `vm/int/tools/ophist_run.py`, `histrep.py`;
+the dry dump of 2026-12-01 is reproducible in ~5 s), DOOM's `-perf N` in
+i_video.c, `perfsum.py` in `~/dev/kronos-backups/2026-11-27-clk46/`.
+
+---
+
 ## Dependencies
 
 ```
@@ -2688,6 +2803,8 @@ Direction 1 is independent and continues now. Direction 2 is the critical
 path: 3, 4 (bus side), 5 and 7 wait for its protocol. Direction 4 can start
 the 20K CPU port and the HDMI scanout before the bus exists. Direction 6 can
 start the compiler work (pointer model, VM timedemo) before any hardware.
+Direction 8 (the pipelined 20K core) is independent of 1–7 and feeds 6:
+every DOOM number above the drawers scales with it.
 
 ## Suggested order for the next weeks (revised 2026-10-25, night)
 

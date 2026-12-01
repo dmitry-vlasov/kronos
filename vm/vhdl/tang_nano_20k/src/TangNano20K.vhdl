@@ -316,6 +316,9 @@ architecture Behaviour of TangNano20K is
     signal clean_cnt : std_logic_vector(15 downto 0) := (others => '0');
     signal perf_rdata : std_logic_vector(31 downto 0);
     signal sd_st_req, sd_st_hit, ev_cpu_rd, ev_cpu_wr, ev_rowmiss : std_logic;
+    -- perf_ctr bank 1 (direction 8 phase 0): CPU-path events, registered once
+    signal ev_instr, ev_dstall, ev_istall, ev_mispred : std_logic := '0';
+    signal ev_draw, ev_stall, ev_draws, mispred1      : std_logic := '0';
     signal sclk_rdata : std_logic_vector(31 downto 0);
     signal sclk_year  : integer range 0 to 4095;
     signal sclk_month : integer range 0 to 15;
@@ -738,12 +741,45 @@ begin
     ev_cpu_rd <= mem_ack and not granted_dma and not cpu_we;
     ev_cpu_wr <= mem_ack and not granted_dma and cpu_we;
     ev_rowmiss <= sd_st_req and not sd_st_hit;
+    -- bank 1's events, derived from the debug buses (dbg_cpu = uadr(31..21) &
+    -- int(20..16) & stall(15) & ready_d(14) & ready_s(13) & ... & cmd_end(2) &
+    -- ...; dbg_dc(6) = the data cache's way mispredict) and registered once --
+    -- a clock of skew is nothing to a counter, and the 11-bit range compare
+    -- stays off the CPU's own paths. Drawer range 416h..53Dh = dcol..fdvz in
+    -- the microcode listing (mkas.py -l src/Kronos.mkas on the OCB tree);
+    -- re-check it whenever Kronos.mkas changes.
+    perf_ev2 : process (clk)
+        variable draw : std_logic;
+    begin
+        if rising_edge(clk) then
+            -- 416h = "10000010110", 53Dh = "10100111101" (std_logic_unsigned compare)
+            if dbg_cpu(31 downto 21) >= "10000010110"
+               and dbg_cpu(31 downto 21) <= "10100111101" then
+                draw := '1';
+            else
+                draw := '0';
+            end if;
+            ev_instr   <= dbg_cpu(2) and not dbg_cpu(15);                   -- cmd_end, unstalled
+            ev_dstall  <= dbg_cpu(15) and not dbg_cpu(14);                  -- stalled, D not ready
+            ev_istall  <= dbg_cpu(15) and dbg_cpu(14) and not dbg_cpu(13);  -- stalled, I not ready
+            ev_stall   <= dbg_cpu(15);
+            ev_draw    <= draw;
+            ev_draws   <= draw and dbg_cpu(15);
+            mispred1   <= dbg_dc(6);
+            ev_mispred <= dbg_dc(6) and not mispred1;                       -- one count per mispredict
+        end if;
+    end process;
+
     perf : entity work.perf_ctr
         port map (clk => clk, reset => reset, stb => perf_stb, we => cpu_we,
                   adr => cpu_adr(2 downto 0), dat_i => cpu_dat_o, dat_o => perf_rdata,
                   ev_rd => ev_cpu_rd, ev_wr => ev_cpu_wr, ev_busy => cpu_stb_mem,
                   ev_rowmiss => ev_rowmiss, ev_idle => cpu_idle,
-                  ev_access => sd_st_req);
+                  ev_access => sd_st_req,
+                  ev_instr => ev_instr, ev_dstall => ev_dstall,
+                  ev_istall => ev_istall, ev_mispred => ev_mispred,
+                  ev_draw => ev_draw, ev_stall => ev_stall,
+                  ev_draws => ev_draws);
 
     sclk : entity work.soft_clock
         port map (clk => clk, reset => reset, stb => sclk_stb, we => cpu_we,

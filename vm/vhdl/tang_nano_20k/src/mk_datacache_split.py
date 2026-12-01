@@ -545,7 +545,8 @@ if os.environ.get('DWAYS', '1') == '2':
     mispred0 <= '1' when rd0_state = CACHE and a0_write1 = '0' and cache_hit0 = '1'
                          and hit_sel0 /= '1' else '0';
     mru_we <= '1' when mispred0 = '1' or (we0key = '1' and di0_keys(cache_valid) = '1') else '0';
-    mru_di(0) <= way0;""")
+    mru_di(0) <= way0;
+    dbg_mispred <= mispred0;                      -- perf_ctr bank 1 (direction 8 phase 0)""")
     sub("""    cache_ready0 <= cache_hit0 and not a0_write1;""",
         """    cache_ready0 <= hit_sel0 and not a0_write1;   -- DWAYS=2: a hit in the PREDICTED way""")
     sub("""    we0key <= not d0_ready_i when rd0_state = CACHE else we0;""",
@@ -956,8 +957,14 @@ sub("    d1_ready_i <= '1' when rd1_state = IDLE",
     "                                  \"011\" when WRITE, \"100\" when others;\n"
     "    with rd1_state select dbg_s1 <= \"000\" when IDLE, \"001\" when CACHE, \"010\" when FLUSH,\n"
     "                                  \"011\" when WRITE, \"100\" when others;\n"
-    "    dbg_st <= snoop_pend & '0' & dbg_s1 & dbg_s0;\n"
+    "    -- bit 6 (was a constant '0'): the way mispredict, for perf_ctr's bank 1\n"
+    "    -- (2026-12-01, direction 8 phase 0); the top level counts rising edges\n"
+    "    dbg_st <= snoop_pend & dbg_mispred & dbg_s1 & dbg_s0;\n"
     "    d1_ready_i <= '1' when rd1_state = IDLE")
+# DWAYS=1 has no mispred0 signal; name the bit through an alias each flavor sets
+sub("    signal dbg_s0, dbg_s1 : std_logic_vector(2 downto 0);",
+    "    signal dbg_s0, dbg_s1 : std_logic_vector(2 downto 0);\n"
+    "    signal dbg_mispred : std_logic := '0';")
 
 # ------------------------------------------------------------ DCLEAN=1
 # THE CLEAN WALK (2026-11-30, DOOM on the panel). A store to the clean register

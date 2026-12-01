@@ -174,6 +174,7 @@ architecture Variant1 of DataCache is
     signal rd0_state   : STATE_TYPE;
     signal rd1_state   : STATE_TYPE;
     signal dbg_s0, dbg_s1 : std_logic_vector(2 downto 0);
+    signal dbg_mispred : std_logic := '0';
     signal a0_write1   : std_logic;
     signal a0_stb      : std_logic;
     signal a1_stb      : std_logic;
@@ -547,7 +548,9 @@ begin
                                   "011" when WRITE, "101" when CLN_WAIT | CLN_CHK | CLN_WB, "100" when others;
     with rd1_state select dbg_s1 <= "000" when IDLE, "001" when CACHE, "010" when FLUSH,
                                   "011" when WRITE, "100" when others;
-    dbg_st <= snoop_pend & '0' & dbg_s1 & dbg_s0;
+    -- bit 6 (was a constant '0'): the way mispredict, for perf_ctr's bank 1
+    -- (2026-12-01, direction 8 phase 0); the top level counts rising edges
+    dbg_st <= snoop_pend & dbg_mispred & dbg_s1 & dbg_s0;
     d1_ready_i <= '1' when rd1_state = IDLE else cache_ready1 when rd1_state = CACHE else '0';
     d0_ready <= d0_ready_i;
     d1_ready <= d1_ready_i;
@@ -658,6 +661,7 @@ begin
                          and hit_sel0 /= '1' else '0';
     mru_we <= '1' when mispred0 = '1' or (we0key = '1' and di0_keys(cache_valid) = '1') else '0';
     mru_di(0) <= way0;
+    dbg_mispred <= mispred0;                      -- perf_ctr bank 1 (direction 8 phase 0)
     cache_hit1 <= cache_en1 and do1_keys(cache_valid) and not collision when do1_keys(cache_key) = di1_keys(cache_key) else '0';
 
     we0 <= ack_any and cache_en0 and not rmw0 when rd0_state = READ else '0';   -- BYTEST: rmw0 does not allocate

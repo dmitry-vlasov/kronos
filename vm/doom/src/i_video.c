@@ -57,8 +57,11 @@ static unsigned	framesum (byte *p, int n);	// defined last (see gpu_palette)
 #define PALBOX		((volatile int *) 0x1B7F00)	// kbusd's palette mailbox
 #define PALMAGIC	0x50414C38
 // the 20K's memory-path counters (vm/vhdl/tang_nano_20k/src/perf_ctr.vhdl):
-// 0 CTL (bit 0 run, bit 1 clear), 1 cycles, 2 SDRAM reads, 3 writes, 4 busy
-// clocks, 5 row misses, 6 idle clocks, 7 accesses -- I/O words 050h-057h
+// 0 CTL (bit 0 run, bit 1 clear, bit 2 read bank), 1 cycles, 2 SDRAM reads,
+// 3 writes, 4 busy clocks, 5 row misses, 6 idle clocks, 7 accesses -- I/O
+// words 050h-057h. Bank 1 (CTL bit 2; direction 8 phase 0): 1 instructions
+// retired, 2 D-stall clocks, 3 I-stall clocks, 4 way mispredicts, 5 drawer
+// clocks (SYS 10h-17h), 6 all stalled clocks, 7 stalled drawer clocks.
 #define PERF		((volatile int *) 0xFFFFF050)
 
 static int	gpu;		// -gpu: the frames go to the 20K's GPU
@@ -141,7 +144,10 @@ void I_FinishUpdate (void)
 	PERF[0] = 0;
 	printf ("P %d %u %u %u %u %u %u %u\n", frames, PERF[1], PERF[2], PERF[3],
 		PERF[4], PERF[5], PERF[6], PERF[7]);
-	PERF[0] = 3;
+	PERF[0] = 4;	// bank 1: the CPU-path counters (direction 8 phase 0)
+	printf ("Q %d %u %u %u %u %u %u %u\n", frames, PERF[1], PERF[2], PERF[3],
+		PERF[4], PERF[5], PERF[6], PERF[7]);
+	PERF[0] = 3;	// clear + run (and back to bank 0)
     }
     // -fsum N: compare the frames of two builds without writing files (the
     // Kronos -dump runs died in the OS's file writes, 2026-11-27)
