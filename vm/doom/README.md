@@ -51,6 +51,10 @@ Options added by the port:
   flipped at vblank. The palette goes to the host through kbusd's 256-colour
   mailbox, so the card's and the host's kbusd must both be the 2026-11-27 one.
   At exit the panel returns to text mode in the host's RGB332 colours.
+  With `-gpu` the SOUND EFFECTS play too (`i_sound.c`, since 2026-12-01):
+  the card's 8-voice mixer reads each DMX lump where W_CacheLumpNum put it
+  and the samples reach the OneChipBook's speakers inside the video stream
+  (doc/GPU.md 8). `-nosound` (or `-nosfx`) keeps it silent. No music.
 
 ### Playing on the 20K
 
@@ -210,6 +214,19 @@ VM log's `.err` file.
   next column that differs): **15.84 fps** on the 20K (11,105 realtics),
   trace and frame sums identical to the host -- a frame 441 K instructions,
   and now the drawers' pixels (cache misses) are most of its time.
+- **2026-12-01: SOUND.** `i_sound.c` drives the 20K's 8-voice mixer
+  (GPU.md 8, step 2e (3)): I_StartSound points a free voice (else the oldest)
+  at the lump in memory -- no upload -- at its rate times DOOM's pitch
+  (64 steps an octave) and linuxdoom's x^2 stereo law; a lump is PU_SOUND
+  while a voice may play it, PU_CACHE after (all 55 sounds are 535 KB), and
+  the data cache is cleaned after a fresh load (the mixer reads the SDRAM).
+  I_GetSfxLumpNum follows `sfx->link` as linuxdoom does (the chaingun is the
+  pistol at another pitch: without it, its first shot was an I_Error);
+  I_Error turns the voices off. On the card: demo1 **with -trace 35 identical
+  to the host** on all 143 samples, **9,245 / 9,266 realtics with sound,
+  9,161 with -nosound** (about 1 %); gunshots and doors heard on the
+  laptop's speakers. The first build put its helpers before the I_ entry
+  points and trapped (TRAP 4Ch): see the note at the end.
 - **Next:**
   - play it at the OneChipBook through kterm with `-gpu` (the user's
     hands): the key release times, the mouse's sensitivity and sense;
@@ -221,7 +238,8 @@ VM log's `.err` file.
     codes into characters in hardware (ps2_keyboard.vhdl), so the releases
     are lost before the OS; a register with the key states (or scan codes
     through kterm) would remove the made-up releases;
-  - sound (GPU.md step 2e);
+  - music: MUS needs a synthesizer (sampled instruments on spare voices,
+    or an FM core on the card) -- a decision for later;
   - run on the OneChipBook host.
 
 A trap met on the way: a Kronos module's procedures are numbered in the

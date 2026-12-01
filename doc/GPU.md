@@ -596,8 +596,12 @@ a second, with a 136-clock sync pulse per line in which VD carries nothing.
   the next line is counted; the next one starts as soon as it is. VSTART is
   one RAM write + a restart flag the mixer applies when it next loads the
   voice. The CPU cleans its cache (I/O 058h) before starting voices. DOOM runs
-  ON the card, so I_StartSound will give a voice the lump's address in memory
-  — no upload (step 2e (3)).
+  ON the card, so I_StartSound gives a voice the lump's address in memory —
+  no upload: **DOOM's sound effects play since 2026-12-01** (step 2e (3),
+  `vm/doom/src/i_sound.c`: a free voice or the oldest, the lump's rate x
+  DOOM's pitch, linuxdoom's x² stereo law, lumps PU_SOUND while playing then
+  purgeable, a clean after each fresh load; demo1 traced identical to the
+  host, ~1 % of the frame rate).
   *The first version kept the voice state in flip-flops*: +1,385 logic units
   (70 → 77 %) for the 8-way muxes, and the CPU's own paths lost placement —
   Fmax 54.0 MHz. In the block RAM: 76 % logic, **Fmax 63.3 MHz**.
@@ -863,8 +867,9 @@ lines, then the probe pair (step 2b).
   FIFO (`snd sine`, `snd play DSPISTOL`) — proves the transport, by ear and by
   `snd` on the host (48,363 samples a second, 0 rejected); (2) 8 voices from
   the SDRAM; (3) DOOM's sound calls. **(0) and (1) DONE on silicon 2026-11-30
-  / 12-01, in both flashes; (2) DONE 2026-12-01, in the card's flash**
-  (section 8).
+  / 12-01, in both flashes; (2) DONE 2026-12-01, in the card's flash;
+  (3) DONE 2026-12-01: DOOM's sound effects** (section 8). Music (MUS) is
+  not part of 2e: it needs a synthesizer.
 - Later: IGD480 mode (`ADDR_BITS` 22), the text overlay, the 2-tap scaler if
   needed, column/span drawers if DOOM's renderer needs the card (direction 6).
 

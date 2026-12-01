@@ -1835,6 +1835,10 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   voices 9,114 realtics (9,156 idle), 0 late mixes. Bench
   `gpu/card/run_mix_sim.sh` (line-by-line model, mutations caught). Next:
   (3) DOOM's I_StartSound / I_UpdateSoundParams on the voices.
+- 2026-12-01 (night) — **SOUND step 2e (3): DOOM'S SOUND EFFECTS** play on
+  the laptop's speakers (`vm/doom/src/i_sound.c` on the mixer; direction 6's
+  log has the details): demo1 traced identical to the host, ~1 % of the frame
+  rate. **Step 2e is complete.** Music needs a synthesizer — open.
 
 **Brief for the GPU session (step 2, written 2026-10-26 for a fresh
 `/direction 4`).** Read BUS.md §9a (the design: all video made in the 20K,
@@ -2559,6 +2563,16 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   the module's USB replugged -- which also revived its serial console):
   dhrystone 43.1-43.9 K, demo1 from the flash 19.41 fps (9064 realtics),
   143/143 + 100/100 identical, and that first demo1 after the boot passed.
+
+- 2026-12-01 — **DOOM HAS SOUND** (`i_sound.c` on the 20K's 8-voice mixer,
+  GPU.md 8 step 2e (3); vm/doom/README.md): a voice points at the DMX lump in
+  memory, DOOM's pitch and stereo separation map to its step and volumes,
+  lumps stay resident only while playing. demo1 with sound: `-trace 35`
+  identical to the host on all 143 samples, 9,245 / 9,266 realtics against
+  9,161 with `-nosound` (~1 %). `I_GetSfxLumpNum` follows `sfx->link` (the
+  chaingun's first shot would have been an I_Error). The first build trapped:
+  helpers placed before the I_ entry points renumbered them for the card's
+  old modules (the README's closing note). Music: open.
 
 ---
 

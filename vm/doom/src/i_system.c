@@ -154,6 +154,7 @@ void I_Error (char *error, ...)
     if (demorecording)
 	G_CheckDemoStatus ();
     D_QuitNetGame ();
+    I_ShutdownSound ();		// Kronos: the card's voices off (a timedemo ends here)
     I_ShutdownGraphics ();
     exit (-1);
 }
