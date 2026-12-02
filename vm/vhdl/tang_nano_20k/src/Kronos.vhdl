@@ -35,7 +35,8 @@ entity Kronos is
         generic (
             address_size : in integer := 32;
             NINT         : positive := 4;          -- interrupt lines
-            PREFETCH     : integer := 0);          -- the prefetching fetcher (DataStorage)
+            PREFETCH     : integer := 0;           -- the prefetching fetcher (DataStorage)
+            FUSE         : integer := 0);          -- the imm8 fuse (Decode; needs PREFETCH)
         port (
             rs_mode  : in std_logic_vector(1 downto 0);
             halt     : in std_logic;
@@ -74,6 +75,11 @@ architecture Behaviour of Kronos is
     signal trap     : std_logic;
     signal i_bus    : std_logic_vector(7 downto 0);
     signal i_read   : std_logic;
+    signal i_bus2   : std_logic_vector(7 downto 0);   -- IMM8 FUSE: the second lane
+    signal i_ok2    : std_logic;                      -- IMM8 FUSE
+    signal i_err2   : std_logic;                      -- IMM8 FUSE
+    signal i_read2  : std_logic;                      -- IMM8 FUSE
+    signal i_fuse   : std_logic;                      -- IMM8 FUSE
     signal i_dec_pc : std_logic;
     signal i_inc_pc : std_logic;
     signal i_rst_pc : std_logic;
@@ -209,6 +215,11 @@ begin
             c_bus   => c_bus,
 	    i_bus   => i_bus,
 	    i_read  => i_read,
+            i_bus2  => i_bus2,                        -- IMM8 FUSE
+            i_ok2   => i_ok2,                         -- IMM8 FUSE
+            i_err2  => i_err2,                        -- IMM8 FUSE
+            i_read2 => i_read2,                       -- IMM8 FUSE
+            i_fuse  => i_fuse,                        -- IMM8 FUSE
 	    i_dec_pc=> i_dec_pc,
 	    i_inc_pc=> i_inc_pc,
 	    i_rst_pc=> i_rst_pc,
@@ -227,10 +238,15 @@ begin
             dbg_pc  => dbg_pc24,
             dbg_dc  => dbg_dc);
 
-    command_decoder : entity work.Decode generic map (NINT => NINT)
+    command_decoder : entity work.Decode generic map (NINT => NINT, FUSE => FUSE)
     	port map (
 	    i_bus   => i_bus,
 	    i_read  => i_read,
+            i_bus2  => i_bus2,                        -- IMM8 FUSE
+            i_ok2   => i_ok2,                         -- IMM8 FUSE
+            i_err2  => i_err2,                        -- IMM8 FUSE
+            i_read2 => i_read2,                       -- IMM8 FUSE
+            i_fuse  => i_fuse,                        -- IMM8 FUSE
 	    i_dec_pc=> i_dec_pc,
 	    i_inc_pc=> i_inc_pc,
 	    i_rst_pc=> i_rst_pc,

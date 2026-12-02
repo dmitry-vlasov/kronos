@@ -20,6 +20,7 @@ use ieee.numeric_std.all;
 entity tb_kronos20k is
     generic (RAM_TOP_BLK : integer := 2; WITH_HOST : boolean := false;
              PREFETCH : integer := 0;     -- the prefetching fetcher (run_boot_sim.sh FETCH=1)
+             FUSE     : integer := 0;     -- the imm8 fuse (run_boot_sim.sh FUSE=1)
              TRACE_INSTR : boolean := false;  -- "TRI <pc> <op>" per dispatch (TRI=1)
              TRI_FROM_MS : integer := 0; TRI_TO_MS : integer := 0;
              DSK_AT_MS : integer := 0;    -- > 0: send Ctrl-] then (disk_report)
@@ -73,7 +74,7 @@ begin
 
     dut : entity work.TangNano20K
         generic map (BOOT_DELAY_S => 0, RAM_TOP_BLK => RAM_TOP_BLK,
-                     PREFETCH => PREFETCH, TRACE_INSTR => TRACE_INSTR,
+                     PREFETCH => PREFETCH, FUSE => FUSE, TRACE_INSTR => TRACE_INSTR,
                      TRI_FROM_MS => TRI_FROM_MS, TRI_TO_MS => TRI_TO_MS,
                      CLK_HZ => CLK_HZ, PLL_IDIV => PLL_IDIV, HANG_REPORT => HANG_REPORT,
                      PLL_FBDIV => PLL_FBDIV, PLL_ODIV => PLL_ODIV,

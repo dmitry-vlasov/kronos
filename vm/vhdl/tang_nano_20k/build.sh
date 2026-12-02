@@ -60,6 +60,9 @@ export NOTLB=${NOTLB:-1}
 # phase 2 step 1, doc/PIPELINE.md 4.1): the core no longer stalls on the fetch
 # side, port 1 refills while it runs. Needs the shipped cache (DWAYS=2 FASTST=1).
 # FETCH=0 (the default) = the lockstep fetcher, bit-identical to before.
+# FUSE=1 (step 2) adds the imm8 fuse (Decode + the fetch unit's second lane)
+# and implies FETCH=1.
+[ "${FUSE:-0}" = 1 ] && export FETCH=1
 [ "${FETCH:-0}" = 1 ] && export PREFETCH=1
 # DCLEAN: the data cache's CLEAN WALK (since 2026-11-30; the shipped cache only,
 # it needs the one-cycle-store 2-way data side): a store to I/O word 058h
@@ -190,6 +193,10 @@ if [ -n "${CLK_MHZ:-}" ] || [ -n "${MEMTEST:-}" ] || [ -n "${WRFAKE:-}" ] || [ -
         [ "${1:-}" = --flash ] && { echo "FETCH: SRAM only (direction 8, unproven)"; exit 2; }
         sed -i 's/PREFETCH     : integer := 0;/PREFETCH     : integer := 1;/' impl/variant/TangNano20K.vhdl
         grep -q 'PREFETCH     : integer := 1;' impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
+        if [ "${FUSE:-0}" = 1 ]; then
+            sed -i 's/FUSE         : integer := 0;/FUSE         : integer := 1;/' impl/variant/TangNano20K.vhdl
+            grep -q 'FUSE         : integer := 1;' impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
+        fi
     fi
     sed 's|add_file -type vhdl src/TangNano20K.vhdl|add_file -type vhdl impl/variant/TangNano20K.vhdl|' kronos20k.tcl > impl/variant/k.tcl
     [ -n "${CLK_MHZ:-}" ] || PER=19.608

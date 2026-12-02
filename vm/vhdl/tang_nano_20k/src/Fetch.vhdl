@@ -35,6 +35,16 @@
 -- into the straight-line instructions it is about to execute with no jump in
 -- between would read stale bytes; no loader does that, and any redirect
 -- flushes the buffer. The cache's snoop machinery itself is untouched.
+--
+-- THE SECOND LANE (step 2, the imm8 fuse): i_bus2 serves the byte AFTER pc
+-- (i_ok2 = it is here, i_err2 = its error), so Decode can consume a literal
+-- AND dispatch on the next opcode in one cycle. i_read2 high on an unstalled
+-- edge consumes BOTH bytes (pc += 2); i_fuse marks that cycle's cmd_end as a
+-- fused one, so the trap shadow pc_r records pc+1 (the dispatched opcode),
+-- not pc (the literal). The fuse is OPPORTUNISTIC: Decode fuses only when
+-- i_ok2 says the byte is already in the buffer -- i_ready does NOT wait for
+-- it, so no new stall can appear, and the cross-word case asks for cnt >= 2
+-- (no bypass across a word boundary).
 
 library ieee;
 use ieee.std_logic_1164.all;
@@ -55,6 +65,12 @@ entity FetchUnit is
 	i_read	: in  std_logic;
 	i_error : out std_logic;
         i_ready : out std_logic;
+        -- the second lane (the imm8 fuse, step 2)
+        i_bus2  : out std_logic_vector(7 downto 0);
+        i_ok2   : out std_logic;
+        i_err2  : out std_logic;
+        i_read2 : in  std_logic := '0';
+        i_fuse  : in  std_logic := '0';
 	a_bus	: out std_logic_vector(31 downto 0);
 	a_read	: out std_logic;
 	d_bus	: in  std_logic_vector(31 downto 0);
@@ -119,6 +135,20 @@ begin
         cur_dat(31 downto 24) when others;
     i_bus <= i_bus0;
 
+    -- the second lane: the byte after pc. Same word for pc(1:0) /= "11"
+    -- (same source as i_bus, slot 0 or the bypassed landing word); the next
+    -- word's byte 0 across the boundary -- then only from slot 1, no bypass.
+    with pc(1 downto 0) select i_bus2 <=
+        cur_dat(15 downto  8)  when "00",
+        cur_dat(23 downto 16)  when "01",
+        cur_dat(31 downto 24)  when "10",
+        sdat(1)( 7 downto  0)  when others;
+    i_ok2 <= '1' when stream_ok = '1' and
+                      ((pc(1 downto 0) /= "11" and (s0_ok = '1' or bypass = '1'))
+                       or (pc(1 downto 0) = "11" and cnt >= 2)) else '0';
+    i_err2 <= ((s0_ok and serr(0)) or (bypass and d_error))
+                  when pc(1 downto 0) /= "11" else serr(1);
+
     need    <= i_read or dec_pc or inc_pc;
     i_ready <= (s0_ok or bypass) when need = '1' else '1';
     i_error <= not stream_ok or (s0_ok and serr(0)) or (bypass and d_error);
@@ -126,6 +156,7 @@ begin
     pc_new <=
         pc_inp(23 downto 0) when write_pc1 = '1' else
         pc_jmp when pc_jmp_ok = '1' else
+        pc + 2 when i_read2 = '1' else
         pc + 1;
 
     -- a live redirect with the port free presents its request IN the redirect
@@ -152,14 +183,25 @@ begin
             if stall = '0' then
                 redirect := reset = '1' or trap = '1' or write_pc1 = '1'
                             or pc_jmp_ok = '1';
-                shift := not redirect and i_read = '1'
-                         and (s0_ok = '1' or bypass = '1')
-                         and pc(1 downto 0) = "11";
+                -- a word shifts out when its last byte is consumed: byte 3 by
+                -- a plain read, bytes 2+3 or 3+next.0 by a fused double read
+                -- (i_read2 is only raised when i_ok2 proved both bytes served)
+                shift := not redirect and
+                         ((i_read2 = '1' and pc(1) = '1')
+                          or (i_read2 = '0' and i_read = '1'
+                              and (s0_ok = '1' or bypass = '1')
+                              and pc(1 downto 0) = "11"));
                 -- the byte server, InstructionFetch's rules verbatim
                 write_pc1 <= write_pc;
                 write_f1  <= write_f;
                 if cmd_end = '1' then
-                    pc_r <= pc;
+                    -- a fused cmd_end dispatched the byte AFTER the literal:
+                    -- the trap shadow records that opcode, not the literal
+                    if i_fuse = '1' then
+                        pc_r <= pc + 1;
+                    else
+                        pc_r <= pc;
+                    end if;
                 end if;
                 pc_e <= pc_r;
                 pc_w <= pc_e;

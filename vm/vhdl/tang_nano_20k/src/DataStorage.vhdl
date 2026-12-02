@@ -77,6 +77,12 @@ entity DataStorage is
         i_bus   : out std_logic_vector(7 downto 0);             
         i_read  : in std_logic;
         i_error : out std_logic;
+        -- IMM8 FUSE (PREFETCH only; tied off in lockstep)
+        i_bus2  : out std_logic_vector(7 downto 0);
+        i_ok2   : out std_logic;
+        i_err2  : out std_logic;
+        i_read2 : in std_logic := '0';
+        i_fuse  : in std_logic := '0';
         i_dec_pc: in std_logic;
         i_inc_pc: in std_logic;
         i_rst_pc: in std_logic;
@@ -243,6 +249,9 @@ begin
 	        clock   => clock,
 	        reset   => reset);
         i_ready_s <= d1_ready;   -- lockstep: the port's state stalls the core
+        i_bus2 <= (others => '0');   -- IMM8 FUSE: no second lane in lockstep
+        i_ok2  <= '0';
+        i_err2 <= '0';
     end generate g_fetch0;
 
     g_fetch1 : if PREFETCH /= 0 generate
@@ -260,6 +269,11 @@ begin
 	        i_read  => i_read,
 	        i_error => i_error,
                 i_ready => i_ready_s,
+                i_bus2  => i_bus2,                    -- IMM8 FUSE
+                i_ok2   => i_ok2,                     -- IMM8 FUSE
+                i_err2  => i_err2,                    -- IMM8 FUSE
+                i_read2 => i_read2,                   -- IMM8 FUSE
+                i_fuse  => i_fuse,                    -- IMM8 FUSE
 	        a_bus   => a1_bus,
 	        a_read  => a1_read,
 	        d_bus   => d1_out,

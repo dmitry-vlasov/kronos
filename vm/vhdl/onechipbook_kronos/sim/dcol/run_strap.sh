@@ -29,20 +29,24 @@ build_run() {   # <tag> ocb | <tag> 20k <dir with the 20K's Kronos/DataStorage/K
             DWAYS=2 FASTST=1 NOTLB=1 BYTEST=1 python3 $T/src/mk_datacache_split.py 2 $WD/dc.vhdl > /dev/null
         fi
         if [ "$tag" = new ] && [ -n "${CACHE_SED:-}" ]; then sed -i "$CACHE_SED" $WD/dc.vhdl; fi
-        for f in Kronos DataStorage; do
+        for f in Kronos DataStorage Decode; do
             sed 's/^\([[:space:]]*\)write(ln, "/\1-- COMMENTED FOR GHDL: write(ln, "/' $src/$f.vhdl > $WD/${f}_sim.vhdl
         done
         if [ "$tag" = new ] && [ -n "${K20_SED:-}" ]; then sed -i "$K20_SED" $WD/DataStorage_sim.vhdl; fi
         if [ "$tag" = pf ]; then
-            sed -i 's/PREFETCH     : integer := 0)/PREFETCH     : integer := 1)/' $WD/Kronos_sim.vhdl
-            grep -q 'PREFETCH     : integer := 1)' $WD/Kronos_sim.vhdl || { echo "pf: generic edit failed"; exit 1; }
+            # the pf core = the working tree's direction-8 config: the
+            # prefetching fetcher AND the imm8 fuse (step 2)
+            sed -i -e 's/PREFETCH     : integer := 0;/PREFETCH     : integer := 1;/' \
+                   -e 's/FUSE         : integer := 0)/FUSE         : integer := 1)/' $WD/Kronos_sim.vhdl
+            grep -q 'PREFETCH     : integer := 1;' $WD/Kronos_sim.vhdl &&
+            grep -q 'FUSE         : integer := 1)' $WD/Kronos_sim.vhdl || { echo "pf: generic edit failed"; exit 1; }
         fi
         $G -a $STD  $W $T/sim/BlockRam_gowin_sim.vhdl ../../src/DistrRam.vhdl
         $G -a $STD0 $W $CPU/uCmdBits.vhdl $CPU/KronosTypes.vhdl Microcode_s.vhdl
         # the 20K's DataStorage names FetchUnit (direction 8; not elaborated
         # here, PREFETCH stays 0) -- GHDL wants the entity analyzed anyway
         if grep -q FetchUnit $src/DataStorage.vhdl; then $G -a $STD $W $T/src/Fetch.vhdl; fi
-        $G -a $STD  $W $src/KronosALU.vhdl $S/Decode_sim.vhdl $S/InstructionCache_sim.vhdl \
+        $G -a $STD  $W $src/KronosALU.vhdl $WD/Decode_sim.vhdl $S/InstructionCache_sim.vhdl \
                       $WD/dc.vhdl $WD/DataStorage_sim.vhdl $WD/Kronos_sim.vhdl
     else
         $G -a $STD  $W $S/BlockRam_sim.vhdl ../../src/DistrRam.vhdl
@@ -58,7 +62,7 @@ build_run() {   # <tag> ocb | <tag> 20k <dir with the 20K's Kronos/DataStorage/K
     $RUN --asserts=disable-at-0 --stop-time=200ms 2>&1 | grep -v "^ghdl\|warning\|metavalue\|NUMERIC_STD" > strap_out_$tag.txt || true
 }
 R=work_s_refsrc; rm -rf $R && mkdir $R
-for f in Kronos DataStorage KronosALU; do git show $REF:vm/vhdl/tang_nano_20k/src/$f.vhdl > $R/$f.vhdl; done
+for f in Kronos DataStorage KronosALU Decode; do git show $REF:vm/vhdl/tang_nano_20k/src/$f.vhdl > $R/$f.vhdl; done
 build_run ocb ocb 2>/dev/null &
 build_run ref 20k $R 2>/dev/null &
 build_run new 20k $T/src 2>/dev/null &

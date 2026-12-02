@@ -2758,7 +2758,14 @@ doc's Roadmap section.)
    the cache's we0key tag smash made atomic (rd1_owns) — the lockstep
    protocol relied on CACHE never waiting. Parity, not a win: DOOM's
    I-misses sit at jump targets, which only step 3's prediction hides;
-   what step 1 buys is the decoupled front end the next steps need.**
+   what step 1 buys is the decoupled front end the next steps need.
+   STEP 2 LANDED ON SILICON 2026-12-02: the IMM8 FUSE (build.sh FUSE=1,
+   PIPELINE.md §4.1 step 2) — `[.. y_imm8 .. goto=ret]` words dispatch
+   in their own cycle on the fetch unit's second lane, killing the skid
+   of LIB/LLA/LGA/LSA/ENTR and the not-taken JSFC/JSBC: dry 44,247
+   center (+2.2 %), DOOM 19.94/20.00 fps (+1.3 %), fsum 50/50 = host;
+   the fuse sets are microcode-derived, locked by sim/check_fuse.py;
+   Fmax 51.47 TNS 0 (margin notes in PIPELINE.md).**
    `PIPE=1` beside
    the old core, ghdl-llvm -O2 only; gates in order: boot to shell →
    run_cache_checks.sh 16/16 → run_strap.sh → sim/quot 209 → dhrystone vs

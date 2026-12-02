@@ -34,6 +34,13 @@ architecture tb of tb_fetch is
     signal i_read   : std_logic := '0';
     signal i_error  : std_logic;
     signal i_ready  : std_logic;
+    signal i_bus2   : std_logic_vector(7 downto 0);   -- the imm8 fuse lane
+    signal i_ok2    : std_logic;
+    signal i_err2   : std_logic;
+    signal i_read2  : std_logic := '0';
+    signal i_fuse   : std_logic := '0';
+    signal nfused   : integer := 0;                   -- fused double consumes
+    signal nplain   : integer := 0;                   -- fallbacks (ok2 = 0)
     signal a_bus    : std_logic_vector(31 downto 0);
     signal a_read   : std_logic;
     signal d_bus    : std_logic_vector(31 downto 0);
@@ -131,6 +138,8 @@ begin
             cmd_end => cmd_end,
             i_bus => i_bus, i_read => i_read, i_error => i_error,
             i_ready => i_ready,
+            i_bus2 => i_bus2, i_ok2 => i_ok2, i_err2 => i_err2,
+            i_read2 => i_read2, i_fuse => i_fuse,
             a_bus => a_bus, a_read => a_read,
             d_bus => d_bus, d_error => d_error, d_ready => d_ready,
             stall => stall, trap => trap, clock => clock, reset => reset);
@@ -229,6 +238,50 @@ begin
             exp := exp + 1;
         end eat;
 
+        -- a FUSED consume (the imm8 fuse): eat TWO bytes in one cycle when
+        -- the second lane serves the next byte, else fall back to two plain
+        -- consumes -- exactly Decode's opportunism. Checks both bytes.
+        procedure eat2(noise : integer) is
+            variable got2, want2 : integer;
+            variable fused : boolean;
+        begin
+            if noise > 0 then
+                d_stall <= '1';
+                for k in 1 to noise loop wait until clock = '1'; end loop;
+                d_stall <= '0';
+            end if;
+            i_read <= '1';
+            loop
+                wait until clock = '0';
+                if i_ready = '1' then
+                    got := conv_integer(i_bus);
+                    fused := i_ok2 = '1';
+                    if fused then
+                        assert i_err2 = '0' report "unexpected i_err2" severity failure;
+                        got2 := conv_integer(i_bus2);
+                        i_read2 <= '1'; i_fuse <= '1';
+                    end if;
+                    wait until clock = '1';
+                    exit;
+                end if;
+                wait until clock = '1';
+            end loop;
+            i_read <= '0'; i_read2 <= '0'; i_fuse <= '0';
+            want := exp mod 251 + 1;
+            assert got = want report "WRONG BYTE (fused lane 1)" severity failure;
+            assert i_error = '0' report "unexpected i_error" severity failure;
+            exp := exp + 1;
+            if fused then
+                want2 := exp mod 251 + 1;
+                assert got2 = want2 report "WRONG BYTE (fused lane 2)" severity failure;
+                exp := exp + 1;
+                nfused <= nfused + 1;
+            else
+                nplain <= nplain + 1;
+                eat(0);                       -- the second byte, unfused
+            end if;
+        end eat2;
+
         -- redirect through rg_pc to byte address `t` (write_pc at E, the
         -- value on pc_inp at W, exactly DataStorage's wr_pc timing)
         procedure jump(t : integer) is
@@ -310,8 +363,42 @@ begin
         d_stall <= '0';
         for k in 1 to 20 loop eat(0); end loop;
 
+        -- 10: FUSED double consumes at every alignment (the imm8 fuse):
+        -- jumps set pc(1:0) = 00/01/10/11, then pairs stream through word
+        -- boundaries; ok2 = 0 falls back and must stay byte-exact
+        jump(96);  for k in 1 to 8 loop eat2(0); end loop;
+        jump(129); for k in 1 to 8 loop eat2(0); end loop;
+        jump(166); for k in 1 to 8 loop eat2(0); end loop;
+        jump(203); for k in 1 to 8 loop eat2(0); end loop;
+        -- 11: fused with D-stall noise (the buffer fills ahead meanwhile)
+        for k in 1 to 12 loop eat2(k mod 5); end loop;
+        -- 12: fused straight after a redirect: the first pair usually rides
+        -- the landing bypass (same word) or falls back (cross word)
+        for k in 1 to 10 loop
+            jump(40 + 13 * k); eat2(0); eat2(0);
+        end loop;
+        -- 13: the fused trap shadow: a fused consume with cmd_end records
+        -- pc_r = pc + 1 (the dispatched opcode, not the literal); after two
+        -- more unstalled cycles pc_w has it, and a trap restores it to pc
+        jump(120); eat(0);                           -- exp = 121
+        cmd_end <= '1'; eat2(0); cmd_end <= '0';     -- fused end: pc_r := 122
+        assert exp = 123 report "test 13 needs the fused path" severity failure;
+        eat(0); eat(0);                              -- pc_e, pc_w step
+        trap <= '1';
+        loop wait until clock'event and clock = '1'; exit when stall = '0'; end loop;
+        trap <= '0';
+        loop wait until clock'event and clock = '1'; exit when stall = '0'; end loop;
+        assert conv_integer(pc_out) = 122
+            report "fused cmd_end: pc_w should hold the dispatched opcode"
+            severity failure;
+        jump(64); for k in 1 to 5 loop eat(0); end loop;
+
         write(ln, string'("FETCH-CHECKS PASS, misses "));
         write(ln, misses);
+        write(ln, string'(", fused "));
+        write(ln, nfused);
+        write(ln, string'("+"));
+        write(ln, nplain);
         writeline(output, ln);
         done <= true;
         wait;

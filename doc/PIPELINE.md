@@ -285,6 +285,39 @@ the build flag, and the microcode stays byte-identical. Confirmed.
      prediction, as §2d budgeted. Step 1's value is the decoupled
      front end steps 2–4 build on, at zero cost.
 2. The issue table for the 1-µword opcodes + imm8 class (skids gone).
+
+   **LANDED 2026-12-02 (the IMM8 FUSE: Decode fork + the fetch unit's
+   second lane, build.sh FUSE=1, SRAM only).** The shape that emerged:
+   the 1-µword opcodes need NO table (the dispatch word IS the packet
+   and already issues 1/cycle); the whole step-2 win is the skid, and
+   the skid is a PATTERN — `[ .. y_imm8 .. goto=ret ]`, a word whose
+   only sequencing is the hop to the shared `ret` dispatch word. The
+   fuse dispatches IN that word's cycle on the byte after the literal
+   (the fetch unit's `i_bus2` lane), consumes both bytes (`i_read2`,
+   pc += 2) and fires `cmd_end` with the trap shadow at pc + 1 — the
+   fused word becomes exactly a 1-µword instruction. The sets:
+   FUSE_OP = {LIB LLA LGA LSA ENTR} (dispatch entries) and FUSE_ADDR =
+   {ret_skip1, JSFC+1, JSBC+1} (the not-taken conditional jumps' offset
+   eaters, reached by fall_back — the bigger half of the win). Both are
+   derived from the shared microcode (NOT edited) and locked by
+   sim/check_fuse.py. Fusing is OPPORTUNISTIC — only when i_ok2 says
+   the byte is already buffered, with no error and no pending interrupt
+   (an interrupt takes the fused dispatch slot exactly as at `ret`) —
+   so no new stall or error path exists; unfused = today, bit-exact.
+   - Benches: tb_fetch 50 fused pairs + 15 fallbacks byte-exact, fused
+     trap shadow verified; strap 4 cores identical (the fused pf core
+     FASTEST); dcol 12308/12308 with the fuzz case 454 → 425 cycles;
+     PART boot console identical, kernel boot 1.2 ms faster.
+   - Silicon 2026-12-02: dry 43,859–44,642, center 44,247 (lockstep
+     43,103–43,478: **+2.2 %**), cycles 127.3 M vs 130.3 M; DOOM
+     2.56 M cyc/frame = 19.94 fps counters, 20.00 wall (baseline
+     19.68: **+1.3 %**), code outside drawers 3.53 cyc/instr (was
+     3.60); demo1 `-fsum 100` 50/50 = the host.
+   - Cost: Fmax 56.2 → 51.47 MHz (TNS 0 at 51.0, slack +0.18 ns). The
+     critical path is port-1 tag read → hit → bypass → i_ok2 → fuse_go
+     → the dispatch µaddress. If margin is needed later, drop i_ok2's
+     bypass term (fuse from registered buffer state only — the fallback
+     then costs the old skid cycle right after redirects, rare).
 3. Branch prediction + RAS (+ the µcode `return-jump` bypass).
 4. The CL/RTN crack.
 5. Folding only after Phase 4's clock, per the roadmap.

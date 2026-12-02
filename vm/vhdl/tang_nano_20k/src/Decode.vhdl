@@ -1,7 +1,29 @@
--- FORK OF ../../5.0/cpu/Decode.vhdl -- adds ONE synthesis attribute, no logic changes.
--- See the `syn_ramstyle` note on `stack` below for why. Kept board-local rather
+-- FORK OF ../../5.0/cpu/Decode.vhdl -- adds ONE synthesis attribute (see the
+-- `syn_ramstyle` note on `stack` below) and, behind generic FUSE (direction 8
+-- phase 2 step 2, doc/PIPELINE.md 4.1), THE IMM8 FUSE. Kept board-local rather
 -- than editing the shared file, which is compiled into the flashed-and-validated
 -- OneChipBook bitstream.
+--
+-- THE IMM8 FUSE (FUSE=1, needs the FetchUnit's second lane -- build.sh FUSE=1):
+-- µwords of the shape [ ... y_imm8 ... goto=ret ] finish their instruction and
+-- hop to the shared `ret` skid word, whose only job is dispatching the next
+-- opcode -- a whole cycle per LIB/LLA/LGA/LSA/ENTR and per not-taken JSFC/JSBC
+-- (their offset-eating words). With the fetch unit serving the byte AFTER the
+-- literal on i_bus2, such a word can dispatch in ITS OWN cycle: u_adr takes
+-- "111" & i_bus2, cmd_end fires, i_read2 consumes both bytes (pc += 2), and
+-- the skid is skipped. The fused word becomes exactly a 1-µword instruction,
+-- which this machine runs back to back all day. Rules:
+--   * the fuse set is STATIC, derived from the shared microcode (which is NOT
+--     edited): FUSE_OP marks dispatch-table opcodes, FUSE_A1..A3 the goto/
+--     fall_back-reached eat words; sim/check_fuse.py re-derives both from
+--     Kronos.mkas and fails if these constants drift;
+--   * fusing is OPPORTUNISTIC: it needs i_ok2 (the byte is already buffered),
+--     i_error = i_err2 = '0', and no pending interrupt dispatch -- otherwise
+--     the word runs UNFUSED exactly as today (goto=ret), so no new stall,
+--     no new error path, and interrupt latency keeps its dispatch points
+--     (an interrupt at a fused dispatch vectors exactly like at `ret`);
+--   * the fused word's goto="10" side effects are suppressed (speculation
+--     stays down; addr_jump is dead without speculation).
 
 library ieee;
 use ieee.std_logic_1164.all;
@@ -14,10 +36,17 @@ use work.Kronos_Types.all;
 
 entity Decode is
     generic (
-        NINT    : positive := 4);                     -- interrupt lines (the OneChipBook uses 5)
+        NINT    : positive := 4;                      -- interrupt lines (the OneChipBook uses 5)
+        FUSE    : integer := 0);                      -- the imm8 fuse (needs PREFETCH)
     port (
 	i_bus	: in std_logic_vector(7 downto 0);
 	i_read	: out std_logic;
+        -- the imm8 fuse (FUSE=1): the FetchUnit's second lane
+        i_bus2  : in std_logic_vector(7 downto 0) := (others => '0');
+        i_ok2   : in std_logic := '0';
+        i_err2  : in std_logic := '0';
+        i_read2 : out std_logic;
+        i_fuse  : out std_logic;
 	i_dec_pc: out std_logic;
 	i_inc_pc: out std_logic;
 	i_rst_pc: out std_logic;
@@ -85,6 +114,43 @@ architecture Behavioral of Decode is
     signal trap_vec_r  : std_logic_vector(3 downto 0);
     signal trap_vec_e  : std_logic_vector(3 downto 0);
     signal i_read_i    : std_logic;
+
+    -- THE IMM8 FUSE: the sets below are derived from the shared microcode and
+    -- cross-checked by sim/check_fuse.py -- change them only through it.
+    -- FUSE_OP_HEX: opcodes whose dispatch word is [ .. y_imm8 .. goto=ret ]
+    -- (LIB LLA LGA LSA ENTR); FUSE_A1..A3: fusable words reached by goto or
+    -- fall_back (ret_skip1 and the not-taken eat words of JSFC/JSBC).
+    constant FUSE_OP_HEX : string := "10 14 15 16 c9";
+    constant FUSE_A1 : std_logic_vector(10 downto 0) := conv_std_logic_vector(16#142#, 11);
+    constant FUSE_A2 : std_logic_vector(10 downto 0) := conv_std_logic_vector(16#155#, 11);
+    constant FUSE_A3 : std_logic_vector(10 downto 0) := conv_std_logic_vector(16#15c#, 11);
+
+    function fuse_op_map(s : string) return std_logic_vector is
+        variable m    : std_logic_vector(255 downto 0) := (others => '0');
+        variable v    : integer := 0;
+        variable have : boolean := false;
+    begin
+        for i in s'range loop
+            case s(i) is
+                when '0' to '9' =>
+                    v := v * 16 + (character'pos(s(i)) - character'pos('0'));
+                    have := true;
+                when 'a' to 'f' =>
+                    v := v * 16 + (character'pos(s(i)) - character'pos('a') + 10);
+                    have := true;
+                when others =>
+                    if have then m(v) := '1'; end if;
+                    v := 0; have := false;
+            end case;
+        end loop;
+        if have then m(v) := '1'; end if;
+        return m;
+    end fuse_op_map;
+    constant FUSE_OP_TAB : std_logic_vector(255 downto 0) := fuse_op_map(FUSE_OP_HEX);
+
+    signal fuse_cur : std_logic := '0';   -- the current µword is fusable
+    signal fuse_next: std_logic;
+    signal fuse_go  : std_logic;          -- ...and this cycle actually fuses
 
 begin
 
@@ -172,6 +238,27 @@ begin
     en_rom <= not stall or fall_back;
     ready <= not fall_back and (not idle1 or int_act);
     idle <= idle1;
+
+    -- THE IMM8 FUSE: fuse_next watches the µaddress being read -- a dispatch
+    -- into a FUSE_OP opcode ("111" & opcode covers normal AND fused
+    -- dispatches, so fusable instructions chain) or a hop/fall_back onto a
+    -- fusable eat word. fuse_go then commits only when the second byte is
+    -- served clean and no interrupt wants the dispatch slot; otherwise the
+    -- word runs unfused, exactly as today. stk_size = 0 holds structurally
+    -- at any dispatch-reached word, and is checked anyway.
+    fuse_next <= '1' when FUSE /= 0 and
+                     ((u_adr(10 downto 8) = "111" and
+                       FUSE_OP_TAB(conv_integer(u_adr(7 downto 0))) = '1')
+                      or u_adr = FUSE_A1 or u_adr = FUSE_A2 or u_adr = FUSE_A3)
+                 else '0';
+    fuse_go <= '1' when fuse_cur = '1' and i_ok2 = '1' and i_err2 = '0'
+                        and i_error = '0' and stk_size = 0
+               else '0';
+    -- active only when the fused arm of addr_mx actually executes (reset and
+    -- fall_back outrank it there; stall gates all consumption in the fetch)
+    i_read2 <= '1' when fuse_go = '1' and int_act = '0'
+                        and reset = '0' and fall_back = '0' else '0';
+    i_fuse  <= '1' when fuse_go = '1' and reset = '0' and fall_back = '0' else '0';
     dbg_uadr <= u_adr;
     dbg_int  <= int_act & int_vec & idle1;
     fall_back <= (speculation and not flag) or (trap and not trapped);
@@ -209,7 +296,8 @@ begin
     end process int_logic;
 
     addr_mx : process (clock, reset, addr_next, addr_jump, fall_back, u_cmd_i, i_bus,
-            trap, trap_vec_e, stack, stk_size, int_vec, int_act, i_error, rs_mode)
+            trap, trap_vec_e, stack, stk_size, int_vec, int_act, i_error, rs_mode,
+            fuse_go, i_bus2)
         variable jump_time : boolean;
         variable jump_done : boolean;
         variable jump_ibus : boolean;
@@ -224,6 +312,20 @@ begin
                 u_adr <= "1101111" & trap_vec_e;
             else
                 u_adr <= addr_jump;
+            end if;
+        elsif fuse_go = '1' then
+            -- THE IMM8 FUSE: this word consumes its literal (y_imm8, i_read)
+            -- and its only sequencing is the hop to the `ret` skid -- dispatch
+            -- HERE instead, on the byte after the literal (i_bus2, consumed by
+            -- i_read2). An interrupt takes the slot exactly as it would at
+            -- `ret`: the next opcode stays unconsumed for the handler's return.
+            if int_act = '1' then
+                jump_done := true;
+                jump_time := int_vec = "001";
+                u_adr <= "1101110" & int_vec & "0";
+            else
+                jump_done := true;
+                u_adr <= "111" & i_bus2;
             end if;
         elsif u_cmd_i(ub_goto) = "00" then
             if stk_size /= 0 then
@@ -343,7 +445,9 @@ begin
     begin
        	if clock'event and clock = '1' then
             if stall = '0' then
-                if u_cmd_i(ub_goto) = "10" then
+                if fuse_go = '1' then
+                    speculation <= '0'; -- the fused word's goto=ret is dead
+                elsif u_cmd_i(ub_goto) = "10" then
 	            speculation <= '1'; -- conditional jump
                 else
 	            speculation <= '0';
@@ -366,6 +470,7 @@ begin
     process (clock)
     begin
        	if clock'event and clock = '1' and en_rom = '1' then
+            fuse_cur <= fuse_next;   -- aligned with the ROM word u_adr names
             if u_adr = "11100011011" then
                 i_inc_pc <= '1';
             else

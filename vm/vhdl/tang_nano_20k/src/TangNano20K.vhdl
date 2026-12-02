@@ -95,6 +95,9 @@ entity TangNano20K is
         -- step 1): build.sh FETCH=1, which also builds the PREFETCH=1 cache
         -- the fetcher's port protocol needs -- never set this without it
         PREFETCH     : integer := 0;
+        -- the imm8 fuse (step 2, Decode + the fetch unit's second lane):
+        -- build.sh FUSE=1 (which implies FETCH=1); needs PREFETCH
+        FUSE         : integer := 0;
         WITH_KBUS    : boolean := true;
         KBUS_NODE    : natural := 1;
         KBUS_TX_AW   : natural := 8;         -- 256-word transmit buffer
@@ -566,7 +569,7 @@ begin
     end process;
 
     cpu : entity work.Kronos
-        generic map (address_size => ADDR_BITS, PREFETCH => PREFETCH)
+        generic map (address_size => ADDR_BITS, PREFETCH => PREFETCH, FUSE => FUSE)
         port map (
             rs_mode => "01", halt => '0', halted => cpu_halted, idle => cpu_idle,
             ireq => cpu_ireq, clk_i => clk, rst_i => cpu_reset,
