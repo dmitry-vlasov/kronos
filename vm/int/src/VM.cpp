@@ -1005,6 +1005,44 @@ void VM::Run(bool init_bDebug)
         if (ophist::on)
         {
             ophist::count[IR]++;
+            // branch stats (direction 8 step 3): resolve the PREVIOUS opcode
+            // now that this dispatch shows where it landed. Taken = not the
+            // fall-through. The RAS model is what the hardware would hold:
+            // 4 entries, circular, push on every call, pop+compare on RTN.
+            {
+                static int      pir = -1;
+                static unsigned pfall = 0;
+                static unsigned rasF[4], rasPC[4];
+                static int      rasTop = 0, rasCnt = 0;
+                unsigned here = (unsigned)PC - 1;        // this opcode's address
+                if (pir >= 0x18 && pir <= 0x1E && !(pir & 1))
+                    ophist::jtaken[pir - 0x18] += (here != pfall);
+                if (pir == 0xCA)                         // RTN landed here
+                {
+                    if (rasCnt) { rasTop = (rasTop + 3) & 3; rasCnt--;
+                                  if (rasF[rasTop] == (unsigned)F
+                                      && rasPC[rasTop] == here)
+                                       ophist::ras_hit++;
+                                  else ophist::ras_miss++; }
+                    else ophist::ras_miss++;
+                }
+                pir = IR;
+                if (IR >= 0x18 && IR <= 0x1F)            // PC = opcode addr + 1
+                    pfall = (unsigned)PC + ((IR & 2) ? 1 : 2);
+                int opb = -1;                            // call operand bytes
+                if      (IR == 0xCF || IR == 0xCD) opb = 1;   // CL, CI
+                else if (IR == 0xCE)               opb = 0;   // CF
+                else if (IR == 0xCC)               opb = 2;   // CX
+                else if (IR >= 0xD0 && IR <= 0xDF) opb = 0;   // CLn
+                if (opb >= 0)
+                {
+                    ophist::ras_calls++;
+                    rasF[rasTop] = (unsigned)F;
+                    rasPC[rasTop] = (unsigned)PC + opb;
+                    rasTop = (rasTop + 1) & 3;
+                    if (rasCnt < 4) rasCnt++;
+                }
+            }
             if (ophist::want_dump) { ophist::want_dump = 0; ophist::dump(); }
         }
         kwatch::curPC = PCs; kwatch::curG = G; kwatch::curIR = IR; kwatch::curL = L;

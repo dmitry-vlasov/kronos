@@ -98,6 +98,9 @@ entity TangNano20K is
         -- the imm8 fuse (step 2, Decode + the fetch unit's second lane):
         -- build.sh FUSE=1 (which implies FETCH=1); needs PREFETCH
         FUSE         : integer := 0;
+        -- the branch commits + target hints (step 3, Decode + the fetch
+        -- unit's side slot): build.sh TAKE=1 (implies FUSE=1); needs FUSE
+        TAKE         : integer := 0;
         WITH_KBUS    : boolean := true;
         KBUS_NODE    : natural := 1;
         KBUS_TX_AW   : natural := 8;         -- 256-word transmit buffer
@@ -569,7 +572,8 @@ begin
     end process;
 
     cpu : entity work.Kronos
-        generic map (address_size => ADDR_BITS, PREFETCH => PREFETCH, FUSE => FUSE)
+        generic map (address_size => ADDR_BITS, PREFETCH => PREFETCH,
+                     FUSE => FUSE, TAKE => TAKE)
         port map (
             rs_mode => "01", halt => '0', halted => cpu_halted, idle => cpu_idle,
             ireq => cpu_ireq, clk_i => clk, rst_i => cpu_reset,
@@ -940,6 +944,44 @@ begin
                     write(ln, conv_integer(dbg_pc(31 downto 8)));
                     write(ln, string'(" "));
                     write(ln, conv_integer(dbg_pc(7 downto 0)));
+                    writeline(output, ln);
+                end if;
+            end if;
+        end process;
+        -- the bus-write tracer: "TRW <adr>" on every CPU wishbone write ack
+        -- in the window (step 3's kernel-hang hunt: are the console writes
+        -- reaching the bus at all?)
+        trw : process (clk)
+            use std.textio.all;
+            variable ln : line;
+        begin
+            if rising_edge(clk) then
+                if now >= TRI_FROM_MS * 1 ms and now < TRI_TO_MS * 1 ms
+                   and cpu_stb = '1' and cpu_we = '1' and cpu_ack = '1' then
+                    write(ln, string'("TRW "));
+                    write(ln, conv_integer(cpu_adr(21 downto 0)));
+                    write(ln, string'(" "));
+                    write(ln, conv_integer(cpu_dat_o(7 downto 0)));
+                    writeline(output, ln);
+                end if;
+            end if;
+        end process;
+        -- the microcode-address tracer: "TRU <uadr> <stall>" on every uadr
+        -- CHANGE in the window -- bounded by the window, names a wedged
+        -- microcode loop directly (step 3's kernel-hang hunt)
+        tru : process (clk)
+            use std.textio.all;
+            variable ln : line;
+            variable last : std_logic_vector(10 downto 0) := (others => '1');
+        begin
+            if rising_edge(clk) then
+                if now >= TRI_FROM_MS * 1 ms and now < TRI_TO_MS * 1 ms
+                   and dbg_cpu(31 downto 21) /= last then
+                    last := dbg_cpu(31 downto 21);
+                    write(ln, string'("TRU "));
+                    write(ln, conv_integer(dbg_cpu(31 downto 21)));
+                    write(ln, string'(" "));
+                    write(ln, conv_integer(dbg_cpu(15 downto 15)));
                     writeline(output, ln);
                 end if;
             end if;

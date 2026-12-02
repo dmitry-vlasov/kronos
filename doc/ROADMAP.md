@@ -2765,7 +2765,23 @@ doc's Roadmap section.)
    of LIB/LLA/LGA/LSA/ENTR and the not-taken JSFC/JSBC: dry 44,247
    center (+2.2 %), DOOM 19.94/20.00 fps (+1.3 %), fsum 50/50 = host;
    the fuse sets are microcode-derived, locked by sim/check_fuse.py;
-   Fmax 51.47 TNS 0 (margin notes in PIPELINE.md).**
+   Fmax 51.47 TNS 0 (margin notes in PIPELINE.md).
+   STEP 3 LANDED ON SILICON 2026-12-02: the BRANCH COMMITS + the SIDE
+   SLOT (build.sh TAKE=1, PIPELINE.md §4 step 3) — a short conditional
+   resolving not-taken dispatches the fall-through IN the resolve cycle
+   (the fuse lane), taken dispatches the hinted target word prefetched
+   into the fetch unit's side slot; RTN hints its 4-entry RAS top and
+   redirects adopt a matching side word. Dry 45,458 center (+2.7 % over
+   the fuse, +5.0 % over lockstep), DOOM 2.53 M cyc/frame = 20.18/20.24
+   fps (+1.2 %), fsum 50/50 = host; Fmax 56.61 TNS 0. Two kernel-only
+   bugs found by the PART boot and fixed by construction: stale RAS
+   entries across write_f fetched uncacheable addresses through port 1
+   (RAS now empties on write_f), and ORJMP/ANDJMP share the short
+   jumps' relay but their eat word POPS — the commits now require the
+   fall_back target to be one of the two pure eat words
+   (sim/check_take.py locks it all). The taken/NT mix that sized the
+   step came from new VM branch counters: DOOM's JSFC is 53 % taken at
+   7.2 % of all instructions, JSBC 81 %, RAS 92.7 % predictable.**
    `PIPE=1` beside
    the old core, ghdl-llvm -O2 only; gates in order: boot to shell →
    run_cache_checks.sh 16/16 → run_strap.sh → sim/quot 209 → dhrystone vs

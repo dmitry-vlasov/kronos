@@ -319,6 +319,75 @@ the build flag, and the microcode stays byte-identical. Confirmed.
      bypass term (fuse from registered buffer state only — the fallback
      then costs the old skid cycle right after redirects, rare).
 3. Branch prediction + RAS (+ the µcode `return-jump` bypass).
+
+   **LANDED 2026-12-02 (the BRANCH COMMITS + the side slot: Decode fork +
+   src/Fetch.vhdl, build.sh TAKE=1, SRAM only).** Ground truth first: the
+   VM grew taken/not-taken counters and a modeled 4-entry RAS (vm/int,
+   `# taken`/`# ras` lines in the ophist dump). Dry: JSFC 35 % taken,
+   JSBC 50 %, RAS 99.95 % hit. DOOM: JSFC 53 % taken (7.2 % of all
+   instructions — the dominant opcode is a coin flip), JSBC 81 %, JLBC
+   94.7 % but long (out of scope), RAS 92.7 %. So: hint ALL four short
+   jumps, no BTFN restriction.
+   The shape that emerged — three mechanisms sharing machinery, all
+   opportunistic with today's path as the bit-exact fallback:
+   - the NT COMMIT (`nt_go`): a short conditional resolves while
+     0x71B/0x71F executes under live speculation, `flag` holding the
+     dispatch word's own test. Not taken: the fall-through opcode is
+     already on the second lane (i_bus is the offset, i_bus2 the next
+     opcode) — dispatch it THERE via the fuse's own i_read2/i_fuse
+     mechanics instead of falling back to the eat word: 4 → 3 cycles,
+     and the fall_back stall never happens. Uses i_ok2r, a registered-
+     only i_ok2, so flag never chains behind the landing bypass.
+   - the TAKEN COMMIT (`take_go` + the SIDE SLOT): the jump's dispatch
+     cycle hints the fetch (i_hint/i_hdir, offset on i_bus2, registered
+     slots only); the fetch prefetches f + pc + 2 ± offset into a side
+     slot through the same port (one request outstanding in total). At
+     a taken resolve with the word landed clean and still armed
+     (i_ok3), dispatch its byte (i_bus3) and switch the stream
+     (i_take): 5 → 3 cycles. A hit lands exactly at the resolve cycle.
+   - RAS + ADOPT: cl_m pushes (i_rpush), an RTN dispatch pops and hints
+     the top (i_hras); a pc_jmp_ok redirect whose target matches adopts
+     the side word — landed, landing, or in flight (jmp_hit is
+     REGISTERED a cycle early from pc + 1 ± offset; a live compare
+     against pc_new dragged the tag/bypass path onto the port pins:
+     Fmax 51.5 → 44.0, fixed together with `pc_red`, a redirect-only
+     pc_new copy for the golive arm — the port path now carries no
+     fuse logic at all). write_pc1 redirects never adopt: the side
+     fetch went through the I-cache, so the prefilled line is the
+     prize and the redirect's own request just hits it.
+   - TWO BUGS THE BENCHES COULD NOT SEE, found by the PART boot:
+     (1) stale RAS entries across write_f let `f + old-pc` point
+     anywhere — a side fetch can then install a line OUTSIDE the
+     cacheable region through port 1 (the invariant "nothing ever
+     requests an uncacheable address" was load-bearing); the RAS is
+     EMPTIED on write_f, so every side address is current-module code.
+     (2) ORJMP/ANDJMP relay through the SAME 0x71B words with a real
+     flag test, but their not-taken eat word POPS the stack
+     (`[x=rg_stk y_imm8 goto=ret]`) — the NT commit skipped that pop
+     and leaked one E-stack slot per not-taken ORJMP until the
+     kernel's bitblt arguments went negative (trap 4A, the ROM
+     monitor). The commits now require `addr_jump` — which at the
+     resolve holds exactly the word fall_back would run — to be one
+     of the two PURE eat words; sim/check_take.py locks the purity
+     and the whole opcode/address derivation like check_fuse.py does.
+   - Benches: tb_fetch tests 14–20 (commits at all four alignments,
+     the committed trap shadow, the missing-target adopt inside one
+     miss, wasted hints, RAS push/pop/underflow, the NT suppression of
+     the jump word's own redirect); dcol 12308/12308; strap 4 cores
+     identical; PART boot console IDENTICAL (13 lines), the kernel's
+     first output 1.1 ms EARLIER than the reference.
+   - Silicon 2026-12-02: dry 45,045–45,871, center 45,458 (fuse
+     44,247: **+2.7 %**; lockstep 43,103–43,478: **+5.0 %**), cycles
+     124.5 M vs 127.3 M; DOOM 2.53 M cyc/frame = 20.18 fps counters,
+     20.24 wall (fuse 19.94/20.00: **+1.2 %**), code outside drawers
+     3.45 cyc/instr (was 3.53); demo1 `-fsum 100` 50/50 = the host.
+     The I-stall pool did NOT shrink (21.9 % of the frame, 89 % of
+     stalls): the win is all µwords — DOOM's remaining target misses
+     sit behind the LONG jumps (JLBC 94.7 % taken, 2-byte offsets,
+     unhinted) and the drawers' SYS dispatches, next on the list if
+     the I-side is attacked again.
+   - Timing: Fmax 56.61 MHz, TNS 0 (BETTER than step 2's 51.47 — the
+     pc_red refactor paid for the whole step).
 4. The CL/RTN crack.
 5. Folding only after Phase 4's clock, per the roadmap.
 

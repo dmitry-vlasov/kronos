@@ -24,6 +24,34 @@
 --     (an interrupt at a fused dispatch vectors exactly like at `ret`);
 --   * the fused word's goto="10" side effects are suppressed (speculation
 --     stays down; addr_jump is dead without speculation).
+--
+-- THE BRANCH COMMITS (TAKE=1, direction 8 phase 2 step 3 -- build.sh TAKE=1,
+-- needs FUSE). A short conditional jump resolves while 0x71B/0x71F executes
+-- under live speculation (`flag` then holds the dispatch word's own test --
+-- the relay word's whole purpose). Today the machine then walks 2 more delay
+-- words (taken) or falls back to the eat word (not taken). With the fetch
+-- unit's lanes both outcomes can dispatch IN the resolve cycle:
+--   * NOT TAKEN (nt_go): the stream's own bytes are the fall-through -- i_bus
+--     is the offset, i_bus2 the next opcode. Dispatch on i_bus2, consume both
+--     (i_read2/i_fuse, the imm8 fuse's exact mechanics): 4 cycles -> 3, and
+--     the fall_back stall never happens. Uses the REGISTERED-ONLY i_ok2r so
+--     the flag term never chains behind the landing bypass.
+--   * TAKEN (take_go): the jump's own dispatch cycle hinted the fetch
+--     (i_hint/i_hdir -- opcodes 1A/1B/1E/1F, offset on i_bus2), which
+--     prefetched the target word into a SIDE SLOT. If it landed clean and
+--     still belongs to this jump (i_ok3), dispatch its byte (i_bus3) and
+--     commit the stream switch (i_take): 5 cycles -> 3. The executing
+--     0x71B/0x71F word is a pure-control word; its inc/dec_pc is suppressed
+--     by the fetch on i_take/i_fuse, its goto="10" speculation here.
+--   * both are OPPORTUNISTIC like the fuse: any missing condition (byte not
+--     buffered, side not landed, interrupt, trap, error) falls back to
+--     today's path bit-exactly. An interrupt vectors at the `ret`-equivalent
+--     dispatch points exactly as before.
+-- RTN dispatches fire i_hras instead: the fetch pops its 4-entry return-
+-- address stack (pushed at cl_m, i_rpush) and prefetches the predicted
+-- return point; the REDIRECT five cycles later adopts the side word if the
+-- address matches (FetchUnit's adopt) -- a pure I-miss hider, no commit.
+-- The opcode patterns and cl_m's address are locked by sim/check_take.py.
 
 library ieee;
 use ieee.std_logic_1164.all;
@@ -37,7 +65,8 @@ use work.Kronos_Types.all;
 entity Decode is
     generic (
         NINT    : positive := 4;                      -- interrupt lines (the OneChipBook uses 5)
-        FUSE    : integer := 0);                      -- the imm8 fuse (needs PREFETCH)
+        FUSE    : integer := 0;                       -- the imm8 fuse (needs PREFETCH)
+        TAKE    : integer := 0);                      -- the branch commits (needs FUSE)
     port (
 	i_bus	: in std_logic_vector(7 downto 0);
 	i_read	: out std_logic;
@@ -47,6 +76,16 @@ entity Decode is
         i_err2  : in std_logic := '0';
         i_read2 : out std_logic;
         i_fuse  : out std_logic;
+        -- the branch commits (TAKE=1): the side slot's lane and the hints
+        i_ok2r  : in std_logic := '0';   -- i_ok2 from registered slots only
+        i_bus3  : in std_logic_vector(7 downto 0) := (others => '0');
+        i_ok3   : in std_logic := '0';   -- side slot landed, clean, still armed
+        i_err3  : in std_logic := '0';
+        i_take  : out std_logic;         -- commit: dispatch the hinted target
+        i_hint  : out std_logic;         -- dispatching a short jump: hint it
+        i_hdir  : out std_logic;         -- '1' = backward (subtract the offset)
+        i_hras  : out std_logic;         -- dispatching RTN: hint the RAS top
+        i_rpush : out std_logic;         -- cl_m executes: push the return point
 	i_dec_pc: out std_logic;
 	i_inc_pc: out std_logic;
 	i_rst_pc: out std_logic;
@@ -152,6 +191,17 @@ architecture Behavioral of Decode is
     signal fuse_next: std_logic;
     signal fuse_go  : std_logic;          -- ...and this cycle actually fuses
 
+    -- THE BRANCH COMMITS: cl_m's µaddress (the RAS push point -- the word
+    -- that stores rg_pc into every local/intermediate call frame), locked by
+    -- sim/check_take.py like the fuse sets.
+    constant TAKE_CLM : std_logic_vector(10 downto 0) := conv_std_logic_vector(16#36B#, 11);
+    signal inc_pc_i : std_logic := '0';   -- the registered 0x71B/0x71F decodes,
+    signal dec_pc_i : std_logic := '0';   -- internal so the commits can read them
+    signal rpush_i  : std_logic := '0';
+    signal disp_ibus: std_logic;          -- the clean opcode-dispatch arm is live
+    signal nt_go    : std_logic;          -- resolve cycle, not taken: dispatch i_bus2
+    signal take_go  : std_logic;          -- resolve cycle, taken: dispatch i_bus3
+
 begin
 
     -- synthesis translate_off
@@ -254,15 +304,63 @@ begin
     fuse_go <= '1' when fuse_cur = '1' and i_ok2 = '1' and i_err2 = '0'
                         and i_error = '0' and stk_size = 0
                else '0';
+    -- THE BRANCH COMMITS: the resolve cycle is "0x71B/0x71F executes under
+    -- live speculation" -- inc_pc_i/dec_pc_i high with speculation up happens
+    -- only on a conditional relay path into those words. `flag` then holds
+    -- the dispatch word's own test, the same signal and cycle that decide
+    -- fall_back. ORJMP/ANDJMP arrive down the SAME relay, but their eat
+    -- word pops the stack ([x=rg_stk y_imm8 goto=ret] -- not taken drops
+    -- the operand, taken keeps it), so skipping it leaks an E-stack entry
+    -- per not-taken jump (found the hard way: the kernel's bitblt args
+    -- went negative -> trap 4A -> the ROM monitor, 2026-12-02). The
+    -- commits therefore require addr_jump -- which at the resolve cycle
+    -- holds exactly the word fall_back would run -- to be one of the two
+    -- PURE eat words (FUSE_A2/A3, locked with the fuse sets); check_take.py
+    -- verifies those words really are side-effect-free. Both commits also
+    -- refuse interrupts, traps, errors and reset -- the old path then runs
+    -- bit-exactly.
+    nt_go <= '1' when TAKE /= 0 and (inc_pc_i = '1' or dec_pc_i = '1')
+                      and speculation = '1' and flag = '0'
+                      and (addr_jump = FUSE_A2 or addr_jump = FUSE_A3)
+                      and i_ok2r = '1' and i_err2 = '0' and i_error = '0'
+                      and stk_size = 0 and int_act = '0'
+                      and trap = '0' and reset = '0'
+             else '0';
+    take_go <= '1' when TAKE /= 0 and (inc_pc_i = '1' or dec_pc_i = '1')
+                        and speculation = '1' and flag = '1'
+                        and (addr_jump = FUSE_A2 or addr_jump = FUSE_A3)
+                        and i_ok3 = '1' and i_err3 = '0'
+                        and stk_size = 0 and int_act = '0'
+                        and trap = '0' and reset = '0'
+               else '0';
+    i_take <= take_go;
+    -- the hints, live in a clean dispatch-select cycle: the short jumps
+    -- 1A/1B/1E/1F (bits 7..3 = 00011, bit 1 = 1; bit 2 = backward) ask for
+    -- their target word, RTN (0xCA) for the RAS top. The fetch samples them
+    -- on the dispatch edge and does the arithmetic itself.
+    i_hint <= '1' when TAKE /= 0 and disp_ibus = '1'
+                       and i_bus(7 downto 3) = "00011" and i_bus(1) = '1'
+              else '0';
+    i_hdir <= i_bus(2);
+    i_hras <= '1' when TAKE /= 0 and disp_ibus = '1' and i_bus = x"CA" else '0';
+    i_rpush <= rpush_i when TAKE /= 0 else '0';
     -- active only when the fused arm of addr_mx actually executes (reset and
     -- fall_back outrank it there; stall gates all consumption in the fetch)
-    i_read2 <= '1' when fuse_go = '1' and int_act = '0'
-                        and reset = '0' and fall_back = '0' else '0';
-    i_fuse  <= '1' when fuse_go = '1' and reset = '0' and fall_back = '0' else '0';
+    i_read2 <= '1' when (fuse_go = '1' and int_act = '0'
+                         and reset = '0' and fall_back = '0')
+                        or nt_go = '1' else '0';
+    i_fuse  <= '1' when (fuse_go = '1' and reset = '0' and fall_back = '0')
+                        or nt_go = '1' else '0';
     dbg_uadr <= u_adr;
     dbg_int  <= int_act & int_vec & idle1;
-    fall_back <= (speculation and not flag) or (trap and not trapped);
+    -- nt_go pre-empts the not-taken fall_back: the dispatch happens THIS
+    -- cycle instead, so neither the fall_back stall nor the eat-word hop
+    -- runs. A trap's fall_back is never pre-empted (nt_go requires trap=0).
+    fall_back <= (speculation and not flag and not nt_go)
+                 or (trap and not trapped);
     i_read <= i_read_i;
+    i_inc_pc <= inc_pc_i;
+    i_dec_pc <= dec_pc_i;
     u_cmd <= u_cmd_i(ucmd_bits0);
     cmd_end <= cmd_end_i;
 
@@ -297,7 +395,7 @@ begin
 
     addr_mx : process (clock, reset, addr_next, addr_jump, fall_back, u_cmd_i, i_bus,
             trap, trap_vec_e, stack, stk_size, int_vec, int_act, i_error, rs_mode,
-            fuse_go, i_bus2)
+            fuse_go, i_bus2, nt_go, take_go, i_bus3)
         variable jump_time : boolean;
         variable jump_done : boolean;
         variable jump_ibus : boolean;
@@ -313,6 +411,23 @@ begin
             else
                 u_adr <= addr_jump;
             end if;
+        elsif nt_go = '1' then
+            -- THE NT COMMIT: the branch resolved not-taken this cycle; the
+            -- fall-through opcode is already on the second lane (i_bus is the
+            -- offset byte, i_bus2 the byte after). Dispatch it now -- i_read2
+            -- consumes both bytes and i_fuse puts the trap shadow on the
+            -- opcode, the imm8 fuse's exact mechanics. The executing
+            -- 0x71B/0x71F word is pure control; the fetch drops its
+            -- inc/dec_pc on i_fuse, speculation is suppressed below.
+            jump_done := true;
+            u_adr <= "111" & i_bus2;
+        elsif take_go = '1' then
+            -- THE TAKEN COMMIT: the branch resolved taken and the hinted
+            -- target word sits in the fetch's side slot. Dispatch its byte;
+            -- i_take tells the fetch to switch the stream to the side word
+            -- (pc := target + 1, trap shadow on the target).
+            jump_done := true;
+            u_adr <= "111" & i_bus3;
         elsif fuse_go = '1' then
             -- THE IMM8 FUSE: this word consumes its literal (y_imm8, i_read)
             -- and its only sequencing is the hop to the `ret` skid -- dispatch
@@ -366,6 +481,11 @@ begin
             cmd_end_i <= '1';
         else
             cmd_end_i <= '0';
+        end if;
+        if jump_ibus then
+            disp_ibus <= '1';
+        else
+            disp_ibus <= '0';
         end if;
     end process addr_mx;
 
@@ -445,8 +565,11 @@ begin
     begin
        	if clock'event and clock = '1' then
             if stall = '0' then
-                if fuse_go = '1' then
-                    speculation <= '0'; -- the fused word's goto=ret is dead
+                if fuse_go = '1' or nt_go = '1' or take_go = '1' then
+                    -- fuse: the word's goto=ret is dead; commits: the
+                    -- executing 0x71B/0x71F's goto=return-jump1 must not
+                    -- re-arm speculation past the resolved branch
+                    speculation <= '0';
                 elsif u_cmd_i(ub_goto) = "10" then
 	            speculation <= '1'; -- conditional jump
                 else
@@ -472,14 +595,19 @@ begin
        	if clock'event and clock = '1' and en_rom = '1' then
             fuse_cur <= fuse_next;   -- aligned with the ROM word u_adr names
             if u_adr = "11100011011" then
-                i_inc_pc <= '1';
+                inc_pc_i <= '1';
             else
-                i_inc_pc <= '0';
+                inc_pc_i <= '0';
             end if;
             if u_adr = "11100011111" then
-                i_dec_pc <= '1';
+                dec_pc_i <= '1';
             else
-                i_dec_pc <= '0';
+                dec_pc_i <= '0';
+            end if;
+            if u_adr = TAKE_CLM then
+                rpush_i <= '1';      -- cl_m executes next cycle: push rg_pc
+            else
+                rpush_i <= '0';
             end if;
             if u_adr = "11111001010" or u_adr(10 downto 4) = "1111101" then
                 i_rst_pc <= '1';

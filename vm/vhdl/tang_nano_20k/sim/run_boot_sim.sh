@@ -32,7 +32,9 @@ export NOTLB=${NOTLB:-1}
 [ "${BYTEST:-0}" = 1 ] && export DCLEAN=${DCLEAN:-1}                          # the clean walk (as build.sh)
 # FETCH=1: the prefetching byte fetcher (src/Fetch.vhdl + the PREFETCH=1 cache,
 # direction 8 phase 2 step 1) -- as build.sh FETCH=1. FUSE=1 (step 2) adds the
-# imm8 fuse and implies FETCH=1, as build.sh FUSE=1.
+# imm8 fuse and implies FETCH=1, as build.sh FUSE=1. TAKE=1 (step 3) adds the
+# branch commits + target hints and implies FUSE=1, as build.sh TAKE=1.
+[ "${TAKE:-0}" = 1 ] && FUSE=1
 [ "${FUSE:-0}" = 1 ] && FETCH=1
 [ "${FETCH:-0}" = 1 ] && export PREFETCH=1
 # write-then-rename: parallel runs regenerate the same file
@@ -51,7 +53,7 @@ if [ -n "${PART:-}" ]; then
 fi
 
 G=${GHDL:-ghdl}; OPT=; [ "$G" = ghdl-llvm ] && OPT=-O2
-WB=work_boot_$BLK${PART:+p}${HOST:+h}${ICACHE_OFF:+_icoff}${CLK:+_c$CLK}${DWAYS:+_w$DWAYS}${FASTST:+_f}${NOTLB:+_nt}${BYTEST:+_b$BYTEST}${DCLEAN:+_cl$DCLEAN}${PREFETCH:+_pf}${FUSE:+_fu}${GOWINRAM:+_gr}${GHDL:+_${GHDL#ghdl-}}; rm -rf $WB && mkdir $WB
+WB=work_boot_$BLK${PART:+p}${HOST:+h}${ICACHE_OFF:+_icoff}${CLK:+_c$CLK}${DWAYS:+_w$DWAYS}${FASTST:+_f}${NOTLB:+_nt}${BYTEST:+_b$BYTEST}${DCLEAN:+_cl$DCLEAN}${PREFETCH:+_pf}${FUSE:+_fu}${TAKE:+_tk}${GOWINRAM:+_gr}${GHDL:+_${GHDL#ghdl-}}; rm -rf $WB && mkdir $WB
 W="--workdir=$WB"; STD="--std=93 -fsynopsys -fexplicit -frelaxed $OPT"
 STD0="--std=93 -fsynopsys -frelaxed $OPT"
 # GOWINRAM=1: the cache's block RAMs as Gowin BSRAM behaves (sim/BlockRam_gowin_sim.vhdl:
@@ -99,11 +101,11 @@ CLKG=; [ "${CLK:-}" = 30 ] && CLKG="-gCLK_HZ=30857142 -gPLL_IDIV=6 -gPLL_FBDIV=7
 # TRI_FROM to TRI_TO ms; the raw "TRI <pc> <op>" lines land in boot_tri_<tag>.txt
 TRIG=; [ -n "${TRI:-}" ] && TRIG="-gTRACE_INSTR=true -gTRI_FROM_MS=${TRI_FROM:-134} -gTRI_TO_MS=${TRI_TO:-142}"
 if [ -n "${TRI:-}" ]; then
-    $RUN -gRAM_TOP_BLK=$BLK $CLKG ${PREFETCH:+-gPREFETCH=1} ${FUSE:+-gFUSE=1} $TRIG ${HR:+-gHANG_REPORT=true} ${HOST:+-gWITH_HOST=true} ${DSK_AT:+-gDSK_AT_MS=$DSK_AT} $STOP > boot_tri_${TRI}_raw.log 2>&1 || true
+    $RUN -gRAM_TOP_BLK=$BLK $CLKG ${PREFETCH:+-gPREFETCH=1} ${FUSE:+-gFUSE=1} ${TAKE:+-gTAKE=1} $TRIG ${HR:+-gHANG_REPORT=true} ${HOST:+-gWITH_HOST=true} ${DSK_AT:+-gDSK_AT_MS=$DSK_AT} $STOP > boot_tri_${TRI}_raw.log 2>&1 || true
     grep -a "^TRI " boot_tri_${TRI}_raw.log > boot_tri_${TRI}.txt || true
     grep -aE "CONSOLE|HB |PROTOCOL|DEADBUS|failure|error" boot_tri_${TRI}_raw.log | head -400
     echo "-- TRI lines: $(wc -l < boot_tri_${TRI}.txt) in boot_tri_${TRI}.txt --"
 else
-    $RUN -gRAM_TOP_BLK=$BLK $CLKG ${PREFETCH:+-gPREFETCH=1} ${FUSE:+-gFUSE=1} ${HR:+-gHANG_REPORT=true} ${HOST:+-gWITH_HOST=true} ${DSK_AT:+-gDSK_AT_MS=$DSK_AT} $STOP 2>&1 \
+    $RUN -gRAM_TOP_BLK=$BLK $CLKG ${PREFETCH:+-gPREFETCH=1} ${FUSE:+-gFUSE=1} ${TAKE:+-gTAKE=1} ${HR:+-gHANG_REPORT=true} ${HOST:+-gWITH_HOST=true} ${DSK_AT:+-gDSK_AT_MS=$DSK_AT} $STOP 2>&1 \
     | grep --line-buffered -aE "CONSOLE|HB |PROTOCOL|DEADBUS|failure|error" | stdbuf -oL head -400
 fi

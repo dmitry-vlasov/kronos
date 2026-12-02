@@ -62,6 +62,9 @@ export NOTLB=${NOTLB:-1}
 # FETCH=0 (the default) = the lockstep fetcher, bit-identical to before.
 # FUSE=1 (step 2) adds the imm8 fuse (Decode + the fetch unit's second lane)
 # and implies FETCH=1.
+# TAKE=1 (step 3) adds the branch commits + target hints (Decode + the fetch
+# unit's side slot and RAS) and implies FUSE=1.
+[ "${TAKE:-0}" = 1 ] && export FUSE=1
 [ "${FUSE:-0}" = 1 ] && export FETCH=1
 [ "${FETCH:-0}" = 1 ] && export PREFETCH=1
 # DCLEAN: the data cache's CLEAN WALK (since 2026-11-30; the shipped cache only,
@@ -196,6 +199,10 @@ if [ -n "${CLK_MHZ:-}" ] || [ -n "${MEMTEST:-}" ] || [ -n "${WRFAKE:-}" ] || [ -
         if [ "${FUSE:-0}" = 1 ]; then
             sed -i 's/FUSE         : integer := 0;/FUSE         : integer := 1;/' impl/variant/TangNano20K.vhdl
             grep -q 'FUSE         : integer := 1;' impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
+        fi
+        if [ "${TAKE:-0}" = 1 ]; then
+            sed -i 's/TAKE         : integer := 0;/TAKE         : integer := 1;/' impl/variant/TangNano20K.vhdl
+            grep -q 'TAKE         : integer := 1;' impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
         fi
     fi
     sed 's|add_file -type vhdl src/TangNano20K.vhdl|add_file -type vhdl impl/variant/TangNano20K.vhdl|' kronos20k.tcl > impl/variant/k.tcl

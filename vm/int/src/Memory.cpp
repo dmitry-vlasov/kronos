@@ -97,6 +97,8 @@ namespace ophist
 {
     unsigned long long count[256];
     unsigned long long nrd = 0, nwr = 0;
+    unsigned long long jtaken[8];
+    unsigned long long ras_hit = 0, ras_miss = 0, ras_calls = 0;
     bool               on = false;
     volatile int       want_dump = 0;
     static const char* path = nullptr;
@@ -113,11 +115,19 @@ namespace ophist
                 section++, total, nrd, nwr);
         for (int i = 0; i < 256; i++)
             if (count[i]) fprintf(f, "%02X %llu\n", i, count[i]);
+        for (int i = 0; i < 8; i += 2)
+            if (count[0x18 + i] || jtaken[i])
+                fprintf(f, "# taken %02X %llu of %llu\n",
+                        0x18 + i, jtaken[i], count[0x18 + i]);
+        fprintf(f, "# ras hit %llu miss %llu calls %llu\n",
+                ras_hit, ras_miss, ras_calls);
         fprintf(f, "# end\n");
         fclose(f);
         fprintf(stderr, "[ophist] section %d: %llu instructions -> %s\n",
                 section - 1, total, path);
         memset(count, 0, sizeof count);
+        memset(jtaken, 0, sizeof jtaken);
+        ras_hit = ras_miss = ras_calls = 0;
         nrd = nwr = 0;
     }
 

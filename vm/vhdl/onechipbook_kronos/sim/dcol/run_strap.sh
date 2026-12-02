@@ -35,11 +35,14 @@ build_run() {   # <tag> ocb | <tag> 20k <dir with the 20K's Kronos/DataStorage/K
         if [ "$tag" = new ] && [ -n "${K20_SED:-}" ]; then sed -i "$K20_SED" $WD/DataStorage_sim.vhdl; fi
         if [ "$tag" = pf ]; then
             # the pf core = the working tree's direction-8 config: the
-            # prefetching fetcher AND the imm8 fuse (step 2)
+            # prefetching fetcher, the imm8 fuse (step 2) AND the branch
+            # commits (step 3)
             sed -i -e 's/PREFETCH     : integer := 0;/PREFETCH     : integer := 1;/' \
-                   -e 's/FUSE         : integer := 0)/FUSE         : integer := 1)/' $WD/Kronos_sim.vhdl
+                   -e 's/FUSE         : integer := 0;/FUSE         : integer := 1;/' \
+                   -e 's/TAKE         : integer := 0)/TAKE         : integer := 1)/' $WD/Kronos_sim.vhdl
             grep -q 'PREFETCH     : integer := 1;' $WD/Kronos_sim.vhdl &&
-            grep -q 'FUSE         : integer := 1)' $WD/Kronos_sim.vhdl || { echo "pf: generic edit failed"; exit 1; }
+            grep -q 'FUSE         : integer := 1;' $WD/Kronos_sim.vhdl &&
+            grep -q 'TAKE         : integer := 1)' $WD/Kronos_sim.vhdl || { echo "pf: generic edit failed"; exit 1; }
         fi
         $G -a $STD  $W $T/sim/BlockRam_gowin_sim.vhdl ../../src/DistrRam.vhdl
         $G -a $STD0 $W $CPU/uCmdBits.vhdl $CPU/KronosTypes.vhdl Microcode_s.vhdl

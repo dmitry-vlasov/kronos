@@ -44,6 +44,11 @@ namespace ophist
 {
     extern unsigned long long count[256];   // executed opcodes, by byte
     extern unsigned long long nrd, nwr;     // data reads / writes
+    // branch stats (direction 8 step 3): taken counts for the conditional
+    // jumps 18/1A/1C/1E (indexed op - 0x18), and a modeled 4-entry return-
+    // address stack: hits = an RTN landed where the matching call predicted
+    extern unsigned long long jtaken[8];
+    extern unsigned long long ras_hit, ras_miss, ras_calls;
     extern bool               on;
     extern volatile int       want_dump;    // set by SIGUSR1, served by the loop
     void init();

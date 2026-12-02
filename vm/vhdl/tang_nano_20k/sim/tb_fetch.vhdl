@@ -41,6 +41,17 @@ architecture tb of tb_fetch is
     signal i_fuse   : std_logic := '0';
     signal nfused   : integer := 0;                   -- fused double consumes
     signal nplain   : integer := 0;                   -- fallbacks (ok2 = 0)
+    signal i_ok2r   : std_logic;                      -- the side slot (step 3)
+    signal i_bus3   : std_logic_vector(7 downto 0);
+    signal i_ok3    : std_logic;
+    signal i_err3   : std_logic;
+    signal i_take   : std_logic := '0';
+    signal i_hint   : std_logic := '0';
+    signal i_hdir   : std_logic := '0';
+    signal i_hras   : std_logic := '0';
+    signal i_rpush  : std_logic := '0';
+    signal ncommit  : integer := 0;                   -- taken commits done
+    signal cycles   : integer := 0;                   -- free-running counter
     signal a_bus    : std_logic_vector(31 downto 0);
     signal a_read   : std_logic;
     signal d_bus    : std_logic_vector(31 downto 0);
@@ -87,6 +98,10 @@ architecture tb of tb_fetch is
 begin
     clock <= not clock after 5 ns when not done else '0';
     stall <= (d_stall or not i_ready) and not reset;
+    counter : process (clock)
+    begin
+        if clock'event and clock = '1' then cycles <= cycles + 1; end if;
+    end process;
 
     -- synthesis translate_off
     monitor : process (clock)
@@ -140,6 +155,10 @@ begin
             i_ready => i_ready,
             i_bus2 => i_bus2, i_ok2 => i_ok2, i_err2 => i_err2,
             i_read2 => i_read2, i_fuse => i_fuse,
+            i_ok2r => i_ok2r, i_bus3 => i_bus3, i_ok3 => i_ok3,
+            i_err3 => i_err3, i_take => i_take,
+            i_hint => i_hint, i_hdir => i_hdir, i_hras => i_hras,
+            i_rpush => i_rpush,
             a_bus => a_bus, a_read => a_read,
             d_bus => d_bus, d_error => d_error, d_ready => d_ready,
             stall => stall, trap => trap, clock => clock, reset => reset);
@@ -203,6 +222,7 @@ begin
         variable ln   : line;
         variable got, want : integer;
         variable nred : integer := 0;
+        variable t0, m0 : integer;           -- step-3 timing/miss snapshots
 
         -- consume one byte at the current pc, with optional D-stall noise
         procedure eat(noise : integer) is
@@ -294,6 +314,62 @@ begin
             pc_inp <= (others => '0');
             exp := t;
         end jump;
+
+        -- let the lookahead finish so the port sits idle (a hint then gets
+        -- the port on its own edge, the deterministic commit timing)
+        procedure settle(n : integer) is
+        begin
+            for k in 1 to n loop wait until clock = '1'; end loop;
+        end settle;
+
+        -- the short-jump dispatch (step 3): consume the opcode byte with the
+        -- hint up -- the fetch computes pc + 2 +/- i_bus2 at the same edge
+        procedure eat_hint(dir : std_logic) is
+        begin
+            i_hint <= '1'; i_hdir <= dir; cmd_end <= '1';
+            eat(0);
+            i_hint <= '0'; i_hdir <= '0'; cmd_end <= '0';
+        end eat_hint;
+
+        -- a taken short conditional, committed: hint at the dispatch, two
+        -- relay cycles, then sample the side lane in the resolve cycle and
+        -- commit (i_take + cmd_end, with inc_pc up exactly like the real
+        -- 0x71B word -- its redirect must be suppressed). `a` = the opcode's
+        -- address (= exp on entry); returns with the stream at the target+1.
+        procedure take_jump(dir : std_logic; chk : boolean) is
+            variable off, tgt : integer;
+        begin
+            off := (exp + 1) mod 251 + 1;
+            if dir = '1' then tgt := exp + 2 - off; else tgt := exp + 2 + off; end if;
+            eat_hint(dir);                       -- pc now at the offset byte
+            wait until clock = '1';              -- the dispatch word's cycle
+            wait until clock = '1';              -- the relay's cycle
+            wait until clock = '0';              -- mid-resolve: lane 3 settled
+            if chk then
+                assert i_ok3 = '1'
+                    report "take_jump: the side slot is not ready" severity failure;
+                assert conv_integer(i_bus3) = (tgt mod 251 + 1)
+                    report "take_jump: wrong side byte" severity failure;
+                assert i_err3 = '0'
+                    report "take_jump: unexpected i_err3" severity failure;
+            end if;
+            if i_ok3 = '1' then
+                i_take <= '1'; cmd_end <= '1'; inc_pc <= '1';
+                wait until clock'event and clock = '1';     -- the commit edge
+                i_take <= '0'; cmd_end <= '0'; inc_pc <= '0';
+                exp := tgt + 1;
+                ncommit <= ncommit + 1;
+            else
+                -- not ready (a missing target): the real taken path -- the
+                -- 0x71B word's inc/dec_pc redirect, which must ADOPT the
+                -- side word's flight instead of re-requesting it
+                if dir = '1' then dec_pc <= '1'; else inc_pc <= '1'; end if;
+                loop wait until clock'event and clock = '1'; exit when stall = '0'; end loop;
+                inc_pc <= '0'; dec_pc <= '0';
+                loop wait until clock'event and clock = '1'; exit when stall = '0'; end loop;
+                exp := tgt;
+            end if;
+        end take_jump;
     begin
         wait until clock = '1'; wait until clock = '1';
         reset <= '0';
@@ -393,12 +469,114 @@ begin
             severity failure;
         jump(64); for k in 1 to 5 loop eat(0); end loop;
 
+        -- 14: the taken commit (step 3) at all four target alignments:
+        -- A=96 -> tgt 196 (00), A=97 -> 198 (10), A=250 -> 253 (01),
+        -- A=251 -> 255 (11, the committed byte is its word's last), and one
+        -- backward (A=200 -> tgt 0). Targets all hit; the commit must fire.
+        jump(96);  settle(44); take_jump('0', true);
+        for k in 1 to 5 loop eat(0); end loop;
+        jump(97);  settle(44); take_jump('0', true);
+        for k in 1 to 5 loop eat(0); end loop;
+        jump(250); settle(44); take_jump('0', true);
+        for k in 1 to 5 loop eat(0); end loop;
+        jump(251); settle(44); take_jump('0', true);   -- the "11" edge
+        for k in 1 to 5 loop eat(0); end loop;
+        jump(200); settle(44); take_jump('1', true);   -- backward to 0
+        for k in 1 to 5 loop eat(0); end loop;
+        -- 15: the committed trap shadow: pc_r records the TARGET opcode
+        jump(96);  settle(44); take_jump('0', true);   -- pc_r := 196
+        eat(0); eat(0);                                -- pc_e, pc_w step
+        trap <= '1';
+        loop wait until clock'event and clock = '1'; exit when stall = '0'; end loop;
+        trap <= '0';
+        loop wait until clock'event and clock = '1'; exit when stall = '0'; end loop;
+        assert conv_integer(pc_out) = 196
+            report "committed cmd_end: pc_w should hold the target opcode"
+            severity failure;
+        -- 16: a MISSING target (A=24 -> tgt 52, port word 77 = a 9-cycle
+        -- miss): the resolve finds the side still in flight, the real taken
+        -- path runs, and the redirect ADOPTS the flight. Proof is twofold:
+        -- the first target byte arrives inside the ORIGINAL miss's remainder
+        -- (a dropped flight + refetch would double it), and the target word
+        -- misses once (the second miss below is the lookahead reaching the
+        -- scripted port word 81, not a refetch of 77)
+        jump(24); settle(44);
+        m0 := misses; t0 := cycles;
+        take_jump('0', false);                         -- falls to the adopt
+        eat(0);                                        -- the target's byte
+        assert cycles - t0 <= 21
+            report "missing target: the adopt should finish the one miss"
+            severity failure;
+        for k in 1 to 4 loop eat(0); end loop;
+        assert misses - m0 <= 2
+            report "missing target: the flight was dropped and refetched"
+            severity failure;
+        -- 17: a wasted hint (predicted taken, went not-taken): the stream
+        -- must stay byte-exact past the untouched side slot, and a LATER
+        -- unrelated redirect must not adopt the stale word
+        jump(96); settle(44);
+        eat_hint('0');                                 -- hint, never taken
+        for k in 1 to 6 loop eat(0); end loop;         -- sequential past it
+        jump(300); for k in 1 to 5 loop eat(0); end loop;
+        -- 18: the RAS: push the return point (a missing word, byte 142 ->
+        -- port word 99 = 5 cycles), call away, hint at the RTN dispatch,
+        -- then the write_pc redirect: it never adopts (the prize is the
+        -- CACHE prefill, which this memoryless port model cannot show), so
+        -- the bound only excludes a pathological third fetch
+        jump(140); eat(0); eat(0);                     -- "the call": pc = 142
+        i_rpush <= '1';
+        loop wait until clock'event and clock = '1'; exit when stall = '0'; end loop;
+        i_rpush <= '0';
+        jump(32); for k in 1 to 4 loop eat(0); end loop; settle(44);
+        m0 := misses;
+        i_hras <= '1'; cmd_end <= '1'; eat(0);         -- the RTN dispatch
+        i_hras <= '0'; cmd_end <= '0';
+        for k in 1 to 4 loop wait until clock = '1'; end loop;  -- RTN's words
+        t0 := cycles;
+        jump(142);                                     -- the write_pc redirect
+        eat(0);
+        assert cycles - t0 <= 15
+            report "RAS hint: the return byte took a third fetch's worth"
+            severity failure;
+        for k in 1 to 4 loop eat(0); end loop;
+        assert misses - m0 <= 2
+            report "RAS hint: the return word was fetched three times"
+            severity failure;
+        -- 19: a WRONG RAS top (deeper pushes, the return elsewhere): the
+        -- redirect mismatches, the side word dies, the stream is exact
+        jump(140); eat(0);
+        i_rpush <= '1';
+        loop wait until clock'event and clock = '1'; exit when stall = '0'; end loop;
+        i_rpush <= '0';
+        jump(32); eat(0); settle(44);
+        i_hras <= '1'; cmd_end <= '1'; eat(0);
+        i_hras <= '0'; cmd_end <= '0';
+        for k in 1 to 3 loop wait until clock = '1'; end loop;
+        jump(400); for k in 1 to 5 loop eat(0); end loop;
+        -- and an empty-RAS RTN: no hint, nothing breaks
+        i_hras <= '1'; cmd_end <= '1'; eat(0);
+        i_hras <= '0'; cmd_end <= '0';
+        jump(404); for k in 1 to 3 loop eat(0); end loop;
+        -- 20: the NT commit's fetch half: i_read2 + i_fuse with inc_pc up
+        -- (the squashed 0x71B) -- both bytes consumed, NO redirect after
+        jump(180); eat(0);                             -- pc = 181
+        settle(6);
+        wait until clock = '0';
+        assert i_ok2r = '1' report "test 20 needs the registered lane" severity failure;
+        inc_pc <= '1'; i_read2 <= '1'; i_fuse <= '1'; cmd_end <= '1';
+        wait until clock'event and clock = '1';
+        inc_pc <= '0'; i_read2 <= '0'; i_fuse <= '0'; cmd_end <= '0';
+        exp := exp + 2;
+        for k in 1 to 6 loop eat(0); end loop;         -- sequential: no pc_jmp
+
         write(ln, string'("FETCH-CHECKS PASS, misses "));
         write(ln, misses);
         write(ln, string'(", fused "));
         write(ln, nfused);
         write(ln, string'("+"));
         write(ln, nplain);
+        write(ln, string'(", commits "));
+        write(ln, ncommit);
         writeline(output, ln);
         done <= true;
         wait;

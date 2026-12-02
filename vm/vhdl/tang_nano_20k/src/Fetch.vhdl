@@ -45,6 +45,36 @@
 -- i_ok2 says the byte is already in the buffer -- i_ready does NOT wait for
 -- it, so no new stall can appear, and the cross-word case asks for cnt >= 2
 -- (no bypass across a word boundary).
+--
+-- THE SIDE SLOT (step 3, the branch commits -- Decode's TAKE=1):
+--   * a short jump's dispatch cycle hints its target (i_hint/i_hdir: the
+--     offset is on i_bus2, REGISTERED slots only): htgt := pc + 2 +/- offset,
+--     and one word -- f + htgt's word -- is prefetched into the side slot
+--     through the same port, one request outstanding in total, the side
+--     request taking priority over stream lookahead but never over a word
+--     the consume side is actually waiting for (it only runs when the port
+--     sits idle). RTN's dispatch hints the return-address stack's top the
+--     same way (i_hras; pushes come from cl_m via i_rpush, 4 entries).
+--   * i_bus3/i_ok3/i_err3 serve the side slot's target byte to Decode;
+--     i_take commits a taken branch: pc := htgt + 1, the side word becomes
+--     slot 0, the fill re-aims behind it, and the trap shadow records htgt.
+--     The executing jump word's inc/dec_pc is dropped on i_take/i_fuse.
+--   * a pc_jmp_ok redirect (an uncommitted short jump) ADOPTS the side slot
+--     when its target is the hinted one: jmp_hit is REGISTERED at the
+--     inc/dec_pc edge (pc + 1 +/- offset against htgt, buffer registers
+--     only -- a live compare against pc_new chained the whole tag-hit/
+--     bypass path into the port's address pins: Fmax 51.5 -> 44.0, the
+--     step-3 timing lesson), so the adopt and the golive suppression read
+--     plain registers. Landed: the word preloads slot 0; still in flight:
+--     the flight becomes the stream's own fill.
+--   * a write_pc1 redirect (RTN and the long/µcode jumps) never adopts:
+--     the side fetch went THROUGH the I-cache, so a prefetched line stays
+--     filled and the redirect's own request simply hits it -- the miss
+--     latency was paid early, which is the whole RAS prize. The side word
+--     itself is discarded (its compare would chain z_bus into the port).
+--   * wrong hints are harmless by construction: the side word is served or
+--     adopted only on an exact match, the slot dies at any foreign dispatch
+--     (cmd_end), redirect, trap or write_f, and arming (i_ok3) dies with it.
 
 library ieee;
 use ieee.std_logic_1164.all;
@@ -71,6 +101,16 @@ entity FetchUnit is
         i_err2  : out std_logic;
         i_read2 : in  std_logic := '0';
         i_fuse  : in  std_logic := '0';
+        -- the side slot (step 3, the branch commits)
+        i_ok2r  : out std_logic;         -- i_ok2 from registered slots only
+        i_bus3  : out std_logic_vector(7 downto 0);
+        i_ok3   : out std_logic;         -- side landed, clean, still armed
+        i_err3  : out std_logic;
+        i_take  : in  std_logic := '0';  -- commit: switch the stream to it
+        i_hint  : in  std_logic := '0';  -- a short jump dispatches: hint it
+        i_hdir  : in  std_logic := '0';  -- '1' = backward
+        i_hras  : in  std_logic := '0';  -- RTN dispatches: hint the RAS top
+        i_rpush : in  std_logic := '0';  -- cl_m executes: push pc
 	a_bus	: out std_logic_vector(31 downto 0);
 	a_read	: out std_logic;
 	d_bus	: in  std_logic_vector(31 downto 0);
@@ -115,6 +155,30 @@ architecture Behaviour of FetchUnit is
     signal bypass   : std_logic;                 -- serving d_bus as it lands
     signal cur_dat  : std_logic_vector(31 downto 0);
     signal golive_c : std_logic;                 -- redirect-cycle request
+    -- the side slot (step 3)
+    signal htgt     : std_logic_vector(23 downto 0);  -- the hinted target pc
+    signal sa_adr   : std_logic_vector(31 downto 0);  -- its word on the port
+    signal hpend    : std_logic := '0';          -- hint waiting for the port
+    signal sa_req   : std_logic := '0';          -- the side request pulse
+    signal sa_fly   : std_logic := '0';          -- side word in flight
+    signal sa_skip  : std_logic := '0';          -- ...and stale: drop it
+    signal sdat3    : std_logic_vector(31 downto 0); -- the landed side word
+    signal serr3    : std_logic := '0';
+    signal sval     : std_logic := '0';          -- it landed clean and live
+    signal sarm     : std_logic := '0';          -- commit-eligible (this jump's)
+    signal ok2r_i   : std_logic;
+    signal i_bus2_i : std_logic_vector(7 downto 0);
+    signal jmp_hit  : std_logic := '0';          -- pc_jmp = htgt (registered)
+    signal pc_red   : std_logic_vector(23 downto 0);
+    -- the return-address stack: 4 entries, circular, pc offsets (entries
+    -- survive f changes uselessly but safely -- the adopt compare is
+    -- pc-against-pc under an unchanged f). Explicit case access below:
+    -- GowinSynthesis extracts variable-indexed arrays as read-first RAM,
+    -- which the DPB cannot implement (see Decode.vhdl's `stack` note).
+    type ras_t is array (0 to 3) of std_logic_vector(23 downto 0);
+    signal ras      : ras_t;
+    signal ras_top  : std_logic_vector(1 downto 0) := "00";
+    signal ras_cnt  : integer range 0 to 4 := 0;
 begin
 
     pc_out <= pc;
@@ -138,16 +202,33 @@ begin
     -- the second lane: the byte after pc. Same word for pc(1:0) /= "11"
     -- (same source as i_bus, slot 0 or the bypassed landing word); the next
     -- word's byte 0 across the boundary -- then only from slot 1, no bypass.
-    with pc(1 downto 0) select i_bus2 <=
+    -- (an internal mirror: the hint capture reads it for the offset)
+    with pc(1 downto 0) select i_bus2_i <=
         cur_dat(15 downto  8)  when "00",
         cur_dat(23 downto 16)  when "01",
         cur_dat(31 downto 24)  when "10",
         sdat(1)( 7 downto  0)  when others;
+    i_bus2 <= i_bus2_i;
     i_ok2 <= '1' when stream_ok = '1' and
                       ((pc(1 downto 0) /= "11" and (s0_ok = '1' or bypass = '1'))
                        or (pc(1 downto 0) = "11" and cnt >= 2)) else '0';
     i_err2 <= ((s0_ok and serr(0)) or (bypass and d_error))
                   when pc(1 downto 0) /= "11" else serr(1);
+
+    -- step 3: the registered-only second lane (no landing bypass), so the
+    -- NT commit's flag term never chains behind the cache's hit/bypass path
+    ok2r_i <= '1' when stream_ok = '1' and
+                       ((pc(1 downto 0) /= "11" and s0_ok = '1')
+                        or (pc(1 downto 0) = "11" and cnt >= 2)) else '0';
+    i_ok2r <= ok2r_i;
+    -- the side slot's lane: the hinted target's byte, all registered
+    with htgt(1 downto 0) select i_bus3 <=
+        sdat3( 7 downto  0)  when "00",
+        sdat3(15 downto  8)  when "01",
+        sdat3(23 downto 16)  when "10",
+        sdat3(31 downto 24)  when others;
+    i_ok3  <= sval and sarm;
+    i_err3 <= serr3;
 
     need    <= i_read or dec_pc or inc_pc;
     i_ready <= (s0_ok or bypass) when need = '1' else '1';
@@ -165,24 +246,57 @@ begin
     -- the target byte then lands with lockstep's latency, served by the bypass.
     -- The registered fl_req raise cost one stall cycle on EVERY taken jump,
     -- call and return: measured on silicon 2026-12-01, dry -5 %.
+    -- (step 3 adds: no live request while the side slot owns the port, and
+    -- none at all when the redirect ADOPTS the side word -- the target is
+    -- already here or already in flight)
     golive_c <= '1' when reset = '0' and stall = '0' and trap = '0'
                      and (write_pc1 = '1' or pc_jmp_ok = '1')
-                     and fl_req = '0' and d_ready = '1' else '0';
-    a_bus  <= fill_a when golive_c = '0' else f + pc_new(23 downto 2);
-    a_read <= fl_req or golive_c;
+                     and fl_req = '0' and d_ready = '1'
+                     and sa_req = '0' and sa_fly = '0'
+                     and not (pc_jmp_ok = '1' and jmp_hit = '1' and sval = '1')
+                     else '0';
+    -- the port arm uses a redirect-only copy of pc_new: in a golive cycle
+    -- (write_pc1/pc_jmp_ok) the full pc_new equals it, and the full mux's
+    -- i_read2 term would drag the whole fuse/tag path onto the address pins
+    pc_red <= pc_inp(23 downto 0) when write_pc1 = '1' else pc_jmp;
+    a_bus  <= sa_adr when sa_req = '1' else
+              fill_a when golive_c = '0' else f + pc_red(23 downto 2);
+    a_read <= fl_req or sa_req or golive_c;
 
     process (clock)
         variable redirect : boolean;
         variable shift    : boolean;
         variable land     : boolean;
+        variable sland    : boolean;   -- the side word lands this edge
+        variable hcap     : boolean;   -- a jump hint captures this edge
+        variable rcap     : boolean;   -- a RAS hint captures this edge
+        variable kills    : boolean;   -- the side slot goes stale this edge
+        variable adopt    : boolean;   -- this redirect restarts ON the side word
+        variable t24      : std_logic_vector(23 downto 0);
     begin
         if clock'event and clock = '1' then
             land     := fl_wait = '1' and d_ready = '1';   -- NOT stall-gated
+            sland    := sa_fly = '1' and d_ready = '1';
             redirect := reset = '1';
             shift    := false;
+            hcap     := false;
+            rcap     := false;
+            adopt    := false;
             if stall = '0' then
                 redirect := reset = '1' or trap = '1' or write_pc1 = '1'
-                            or pc_jmp_ok = '1';
+                            or pc_jmp_ok = '1' or i_take = '1';
+                -- a short jump's own redirect restarting exactly at the
+                -- hinted target adopts the side word -- landed, landing, or
+                -- still in flight -- instead of flushing and re-requesting
+                -- it (write_pc1 redirects never adopt: see the header)
+                adopt := pc_jmp_ok = '1'
+                         and trap = '0' and reset = '0' and jmp_hit = '1'
+                         and (sval = '1' or (sa_fly = '1' and sa_skip = '0'));
+                -- the hint captures (dispatch cycles only, never redirects)
+                hcap := i_hint = '1' and ok2r_i = '1' and reset = '0'
+                        and trap = '0' and write_pc1 = '0' and pc_jmp_ok = '0';
+                rcap := i_hras = '1' and ras_cnt /= 0 and reset = '0'
+                        and trap = '0' and write_pc1 = '0' and pc_jmp_ok = '0';
                 -- a word shifts out when its last byte is consumed: byte 3 by
                 -- a plain read, bytes 2+3 or 3+next.0 by a fused double read
                 -- (i_read2 is only raised when i_ok2 proved both bytes served)
@@ -195,9 +309,12 @@ begin
                 write_pc1 <= write_pc;
                 write_f1  <= write_f;
                 if cmd_end = '1' then
-                    -- a fused cmd_end dispatched the byte AFTER the literal:
-                    -- the trap shadow records that opcode, not the literal
-                    if i_fuse = '1' then
+                    -- a fused cmd_end dispatched the byte AFTER the literal,
+                    -- a committed one the hinted target: the trap shadow
+                    -- records the dispatched opcode either way
+                    if i_take = '1' then
+                        pc_r <= htgt;
+                    elsif i_fuse = '1' then
                         pc_r <= pc + 1;
                     else
                         pc_r <= pc;
@@ -216,7 +333,13 @@ begin
                 end if;
                 if trap = '1' then
                     pc <= pc_w;
-                elsif write_pc1 = '1' or pc_jmp_ok = '1' or i_read = '1' then
+                elsif i_take = '1' then
+                    -- the committed dispatch consumed the target's byte
+                    pc <= htgt + 1;
+                elsif write_pc1 = '1' or pc_jmp_ok = '1' or i_read = '1'
+                      or i_read2 = '1' then
+                    -- i_read2 alone happens at an NT commit: the executing
+                    -- jump word reads nothing itself
                     pc <= pc_new;
                 end if;
                 if dec_pc = '1' then
@@ -224,21 +347,118 @@ begin
                 elsif inc_pc = '1' then
                     pc_jmp <= pc_new + i_bus0;
                 end if;
-                pc_jmp_ok <= dec_pc or inc_pc;
+                -- the adopt compare, a cycle early from plain registers (in
+                -- an inc/dec_pc cycle pc_new = pc + 1 by construction; the
+                -- explicit form keeps the fuse lane's logic off this path)
+                if dec_pc = '1' then
+                    if pc + 1 - ("0000000000000000" & i_bus0) = htgt then
+                        jmp_hit <= '1';
+                    else
+                        jmp_hit <= '0';
+                    end if;
+                elsif inc_pc = '1' then
+                    if pc + 1 + ("0000000000000000" & i_bus0) = htgt then
+                        jmp_hit <= '1';
+                    else
+                        jmp_hit <= '0';
+                    end if;
+                end if;
+                -- a commit (either direction) ends the branch THIS cycle:
+                -- the jump word's own pc arithmetic must not redirect again
+                pc_jmp_ok <= (dec_pc or inc_pc) and not i_fuse and not i_take;
                 -- re-aim the fill at a redirect (after a trap the stream is
                 -- off anyway until the handler writes rg_pc)
-                if write_pc1 = '1' then
+                if i_take = '1' then
+                    fill_a <= sa_adr + 1;       -- slot 0 takes the side word
+                elsif adopt then
+                    if sval = '1' or d_ready = '1' then
+                        fill_a <= sa_adr + 1;   -- adopted into slot 0 below
+                    else
+                        fill_a <= sa_adr;       -- in flight: its landing +1s
+                    end if;
+                elsif write_pc1 = '1' then
                     fill_a <= f + pc_inp(23 downto 2);
                 elsif pc_jmp_ok = '1' then
                     fill_a <= f + pc_jmp(23 downto 2);
                 end if;
+                -- the hint captures and the commit arming
+                if hcap then
+                    if i_hdir = '1' then
+                        t24 := pc + 2 - ("0000000000000000" & i_bus2_i);
+                    else
+                        t24 := pc + 2 + ("0000000000000000" & i_bus2_i);
+                    end if;
+                    htgt   <= t24;
+                    sa_adr <= f + t24(23 downto 2);
+                    sarm   <= '1';
+                elsif rcap then
+                    case ras_top is                  -- read ras(top - 1)
+                        when "00"   => t24 := ras(3);
+                        when "01"   => t24 := ras(0);
+                        when "10"   => t24 := ras(1);
+                        when others => t24 := ras(2);
+                    end case;
+                    htgt   <= t24;
+                    sa_adr <= f + t24(23 downto 2);
+                    sarm   <= '0';                   -- adopt-only, no commit
+                elsif i_take = '1' or cmd_end = '1' or redirect then
+                    sarm <= '0';     -- any other dispatch or stream switch:
+                end if;              -- the slot no longer belongs to a live jump
+                -- the return-address stack (explicit indexing: see ras_t).
+                -- A module switch EMPTIES it: entries are pc offsets, and
+                -- f + a stale offset can point anywhere -- the kernel hang
+                -- of 2026-12-02 was exactly such a fetch INSTALLING an
+                -- IO-page line through port 1, after which console writes
+                -- hit the cache and vanished. With the clear, every side
+                -- address is current-module code, cacheable by the same
+                -- argument as the stream's own lookahead.
+                if write_f = '1' then
+                    ras_cnt <= 0;
+                elsif rcap then
+                    ras_top <= ras_top - 1;
+                    ras_cnt <= ras_cnt - 1;
+                elsif i_rpush = '1' then
+                    case ras_top is
+                        when "00"   => ras(0) <= pc;
+                        when "01"   => ras(1) <= pc;
+                        when "10"   => ras(2) <= pc;
+                        when others => ras(3) <= pc;
+                    end case;
+                    ras_top <= ras_top + 1;
+                    if ras_cnt /= 4 then ras_cnt <= ras_cnt + 1; end if;
+                end if;
             end if;
+            kills := redirect or hcap or rcap
+                     or (i_take = '1' and stall = '0')
+                     or (write_f = '1' and stall = '0')
+                     or (cmd_end = '1' and stall = '0');
+                     -- any foreign dispatch stales the slot too (hcap/rcap
+                     -- cycles are dispatches, but they RELOAD it above, and
+                     -- a fresh capture outranks the kill in every consumer)
 
-            -- the buffer: a redirect flushes it; consuming a word's last byte
-            -- shifts it out; a landed fill joins at the tail (both can happen
-            -- in the same cycle -- the later assignment wins)
+            -- the buffer: a redirect flushes it -- unless it adopts the side
+            -- word or commits onto it; consuming a word's last byte shifts it
+            -- out; a landed fill joins at the tail (both can happen in the
+            -- same cycle -- the later assignment wins)
             if redirect then
-                cnt <= 0;
+                if stall = '0' and i_take = '1' then
+                    sdat(0) <= sdat3; serr(0) <= serr3;
+                    if htgt(1 downto 0) = "11" then
+                        cnt <= 0;    -- the committed byte was the word's last
+                    else
+                        cnt <= 1;
+                    end if;
+                elsif adopt then
+                    if sval = '1' then
+                        sdat(0) <= sdat3;  serr(0) <= serr3;  cnt <= 1;
+                    elsif sland then
+                        sdat(0) <= d_bus;  serr(0) <= d_error; cnt <= 1;
+                    else
+                        cnt <= 0;    -- in flight: it lands as the stream's fill
+                    end if;
+                else
+                    cnt <= 0;
+                end if;
             elsif shift then
                 for i in 0 to 2 loop
                     sdat(i) <= sdat(i + 1);
@@ -284,8 +504,14 @@ begin
                     -- a_read above): accepted at this edge, now in flight
                     fl_wait <= '1';
                 end if;
+                if adopt and sa_fly = '1' and not sland then
+                    -- the in-flight side word becomes the stream's own fill
+                    -- (fill_a was aimed at it above; the landing +1s it)
+                    fl_wait <= '1';
+                end if;
                 if land and not redirect and stream_ok = '1'
-                      and (cnt < 3 or shift) then
+                      and (cnt < 3 or shift)
+                      and not hcap and not rcap and hpend = '0' then
                     -- back to back: the next word's request leaves on the
                     -- capture's heel (the port goes idle this edge), one
                     -- word every 2 cycles while the buffer wants more
@@ -293,9 +519,59 @@ begin
                 elsif redirect or land or fl_req = '1' then
                     fl_req <= '0';
                 elsif fl_wait = '0' and d_ready = '1' and stream_ok = '1'
-                      and cnt < 4 then
+                      and cnt < 4 and sa_req = '0' and sa_fly = '0'
+                      and not hcap and not rcap and hpend = '0' then
                     -- d_ready high = the port is free to accept at this edge
+                    -- (a waiting hint outranks stream lookahead)
                     fl_req <= '1';
+                end if;
+            end if;
+
+            -- the side engine: the hinted word's own request and landing.
+            -- One request outstanding in TOTAL -- every raise checks the
+            -- stream's engine idle, and the stream's raises yield to a hint.
+            if reset = '1' then
+                sa_req <= '0'; sa_fly <= '0'; sa_skip <= '0';
+                sval <= '0'; hpend <= '0';
+            else
+                if sland then
+                    sa_fly <= '0';
+                    if sa_skip = '1' then
+                        sa_skip <= '0';              -- an orphan: drop it
+                    elsif adopt or kills then
+                        null;   -- adopted into slot 0 above, or gone stale
+                    else
+                        sdat3 <= d_bus; serr3 <= d_error; sval <= '1';
+                    end if;
+                elsif kills and not adopt then
+                    if sa_req = '1' then
+                        sa_fly <= '1'; sa_skip <= '1'; -- presented = accepted
+                    elsif sa_fly = '1' then
+                        sa_skip <= '1';
+                    end if;
+                elsif sa_req = '1' then
+                    sa_fly <= '1';                     -- presented = accepted
+                end if;
+                if adopt then
+                    sa_fly <= '0';   -- consumed, or transferred to the stream
+                end if;
+                if kills then
+                    sval <= '0';     -- captures overwrite it, redirects consume
+                end if;              -- or stale it, write_f breaks the compare
+                if (hcap or rcap) and fl_req = '0' and fl_wait = '0'
+                      and sa_req = '0' and sa_fly = '0' and d_ready = '1' then
+                    sa_req <= '1'; hpend <= '0';   -- present on the hint's heel
+                elsif hcap or rcap then
+                    sa_req <= '0'; hpend <= '1';   -- port busy: present later
+                elsif redirect or (i_take = '1' and stall = '0')
+                      or (write_f = '1' and stall = '0')
+                      or (cmd_end = '1' and stall = '0') then
+                    sa_req <= '0'; hpend <= '0';   -- stale before presentation
+                elsif sa_req = '1' then
+                    sa_req <= '0';
+                elsif hpend = '1' and fl_req = '0' and fl_wait = '0'
+                      and sa_fly = '0' and d_ready = '1' then
+                    sa_req <= '1'; hpend <= '0';
                 end if;
             end if;
         end if;

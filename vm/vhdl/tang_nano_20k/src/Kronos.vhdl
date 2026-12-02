@@ -36,7 +36,8 @@ entity Kronos is
             address_size : in integer := 32;
             NINT         : positive := 4;          -- interrupt lines
             PREFETCH     : integer := 0;           -- the prefetching fetcher (DataStorage)
-            FUSE         : integer := 0);          -- the imm8 fuse (Decode; needs PREFETCH)
+            FUSE         : integer := 0;           -- the imm8 fuse (Decode; needs PREFETCH)
+            TAKE         : integer := 0);          -- the branch commits (Decode; needs FUSE)
         port (
             rs_mode  : in std_logic_vector(1 downto 0);
             halt     : in std_logic;
@@ -80,6 +81,15 @@ architecture Behaviour of Kronos is
     signal i_err2   : std_logic;                      -- IMM8 FUSE
     signal i_read2  : std_logic;                      -- IMM8 FUSE
     signal i_fuse   : std_logic;                      -- IMM8 FUSE
+    signal i_ok2r   : std_logic;                      -- BRANCH COMMITS (step 3)
+    signal i_bus3   : std_logic_vector(7 downto 0);   -- BRANCH COMMITS
+    signal i_ok3    : std_logic;                      -- BRANCH COMMITS
+    signal i_err3   : std_logic;                      -- BRANCH COMMITS
+    signal i_take   : std_logic;                      -- BRANCH COMMITS
+    signal i_hint   : std_logic;                      -- BRANCH COMMITS
+    signal i_hdir   : std_logic;                      -- BRANCH COMMITS
+    signal i_hras   : std_logic;                      -- BRANCH COMMITS
+    signal i_rpush  : std_logic;                      -- BRANCH COMMITS
     signal i_dec_pc : std_logic;
     signal i_inc_pc : std_logic;
     signal i_rst_pc : std_logic;
@@ -220,6 +230,15 @@ begin
             i_err2  => i_err2,                        -- IMM8 FUSE
             i_read2 => i_read2,                       -- IMM8 FUSE
             i_fuse  => i_fuse,                        -- IMM8 FUSE
+            i_ok2r  => i_ok2r,                        -- BRANCH COMMITS
+            i_bus3  => i_bus3,                        -- BRANCH COMMITS
+            i_ok3   => i_ok3,                         -- BRANCH COMMITS
+            i_err3  => i_err3,                        -- BRANCH COMMITS
+            i_take  => i_take,                        -- BRANCH COMMITS
+            i_hint  => i_hint,                        -- BRANCH COMMITS
+            i_hdir  => i_hdir,                        -- BRANCH COMMITS
+            i_hras  => i_hras,                        -- BRANCH COMMITS
+            i_rpush => i_rpush,                       -- BRANCH COMMITS
 	    i_dec_pc=> i_dec_pc,
 	    i_inc_pc=> i_inc_pc,
 	    i_rst_pc=> i_rst_pc,
@@ -238,7 +257,8 @@ begin
             dbg_pc  => dbg_pc24,
             dbg_dc  => dbg_dc);
 
-    command_decoder : entity work.Decode generic map (NINT => NINT, FUSE => FUSE)
+    command_decoder : entity work.Decode
+        generic map (NINT => NINT, FUSE => FUSE, TAKE => TAKE)
     	port map (
 	    i_bus   => i_bus,
 	    i_read  => i_read,
@@ -247,6 +267,15 @@ begin
             i_err2  => i_err2,                        -- IMM8 FUSE
             i_read2 => i_read2,                       -- IMM8 FUSE
             i_fuse  => i_fuse,                        -- IMM8 FUSE
+            i_ok2r  => i_ok2r,                        -- BRANCH COMMITS
+            i_bus3  => i_bus3,                        -- BRANCH COMMITS
+            i_ok3   => i_ok3,                         -- BRANCH COMMITS
+            i_err3  => i_err3,                        -- BRANCH COMMITS
+            i_take  => i_take,                        -- BRANCH COMMITS
+            i_hint  => i_hint,                        -- BRANCH COMMITS
+            i_hdir  => i_hdir,                        -- BRANCH COMMITS
+            i_hras  => i_hras,                        -- BRANCH COMMITS
+            i_rpush => i_rpush,                       -- BRANCH COMMITS
 	    i_dec_pc=> i_dec_pc,
 	    i_inc_pc=> i_inc_pc,
 	    i_rst_pc=> i_rst_pc,
