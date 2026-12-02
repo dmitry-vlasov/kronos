@@ -256,6 +256,34 @@ the build flag, and the microcode stays byte-identical. Confirmed.
    between. No loader does that (a jump/return always intervenes, and
    any redirect flushes the buffer); the snoop machinery itself is
    untouched. Watch demo1 checksums and the boot for it anyway.
+
+   **LANDED 2026-12-02 (src/Fetch.vhdl, build.sh FETCH=1, SRAM only).**
+   Three silicon iterations taught the shape:
+   - 2-word FIFO, registered request raise: dry 40,983 (−5 %), DOOM
+     19.30 fps (−2 %). The registered raise costs one stall cycle on
+     EVERY taken jump/call/return, and 2 slots of lookahead start a
+     sequential refill too late to hide it.
+   - 4-word FIFO + back-to-back fills (the next request leaves on the
+     landing's heel, a word every 2 cycles): dry ~41,500, DOOM 19.49.
+   - + the combinational redirect (`golive_c`: a redirect with the port
+     free presents `f + pc_new` IN the redirect cycle — lockstep's own
+     a_read path and adder — and a landing bypass serves `d_bus` as it
+     lands): dry 42.4–43.1 K vs lockstep's 43.1–43.5 K, DOOM 2.59 M
+     cyc/frame = 19.72 fps (counters) / 19.78 (wall) vs 19.68, demo1
+     `-fsum 100` 50/50 checksums = the host, Fmax 56.2 MHz TNS 0.
+   - A THIRD lockstep invariant surfaced on silicon (boot hang, one
+     word lost in dcol): `we0key` smashes the victim's tag in the SAME
+     single not-ready cycle the FLUSH decision reads the pre-smash
+     keys — atomic only because the data side never waited in CACHE.
+     The rd0 defer added wait states, the smash ran early, dirty
+     victims were orphaned. Fix: `we0key`/`we0dat` hold while
+     `rd1_owns` (FLUSH/READ). The unit bench (sim/tb_fetch.vhdl,
+     run_fetch_checks.sh) now asserts the port protocol in seconds.
+   - Verdict: PARITY (DOOM +0.2 %, dry −0..1 %). The remaining 19 %
+     I-stall is jump-target misses — a prefetcher cannot hide a miss
+     it learns about in the redirect cycle; that is step 3's
+     prediction, as §2d budgeted. Step 1's value is the decoupled
+     front end steps 2–4 build on, at zero cost.
 2. The issue table for the 1-µword opcodes + imm8 class (skids gone).
 3. Branch prediction + RAS (+ the µcode `return-jump` bypass).
 4. The CL/RTN crack.

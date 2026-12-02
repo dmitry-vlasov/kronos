@@ -55,6 +55,12 @@ export NOTLB=${NOTLB:-1}
 # BYTEST=0 = no byte stores (bw_ok = '0': the drawers read, merge, write). The
 # bisection CACHE= modes below build without it.
 [ "${CACHE:-split}" = split ] && [ "$DWAYS" = 2 ] && [ "${FASTST:-0}" = 1 ] && export BYTEST=${BYTEST:-1}
+# FETCH: the prefetching byte fetcher (src/Fetch.vhdl behind the top's PREFETCH
+# generic + the PREFETCH=1 cache variant its port protocol needs -- direction 8
+# phase 2 step 1, doc/PIPELINE.md 4.1): the core no longer stalls on the fetch
+# side, port 1 refills while it runs. Needs the shipped cache (DWAYS=2 FASTST=1).
+# FETCH=0 (the default) = the lockstep fetcher, bit-identical to before.
+[ "${FETCH:-0}" = 1 ] && export PREFETCH=1
 # DCLEAN: the data cache's CLEAN WALK (since 2026-11-30; the shipped cache only,
 # it needs the one-cycle-store 2-way data side): a store to I/O word 058h
 # completes only once every dirty word is in the SDRAM, so the GPU's blitter can
@@ -96,7 +102,7 @@ rm -f "$FS"
 # in reset and src/mem_bist.vhdl sweeps the SDRAM for ever, one console line per
 # pass (same q. 6). SRAM only (--sram); never put it in the flash.
 TCL=kronos20k.tcl
-if [ -n "${CLK_MHZ:-}" ] || [ -n "${MEMTEST:-}" ] || [ -n "${WRFAKE:-}" ] || [ -n "${SDRAM_IO:-}" ] || [ -n "${PSDA:-}" ] || [ -n "${CAPADJ:-}" ] || [ -n "${HANG_REPORT:-}" ] || [ -n "${VPSDA:-}" ]; then
+if [ -n "${CLK_MHZ:-}" ] || [ -n "${MEMTEST:-}" ] || [ -n "${WRFAKE:-}" ] || [ -n "${SDRAM_IO:-}" ] || [ -n "${PSDA:-}" ] || [ -n "${CAPADJ:-}" ] || [ -n "${HANG_REPORT:-}" ] || [ -n "${VPSDA:-}" ] || [ "${FETCH:-0}" = 1 ]; then
     # CLK_MHZ = another CPU clock, from a copy of the top level. Every variant
     # sets all four PLL numbers and CLK_HZ through patterns that match ANY
     # value, so the next change of the default cannot break them (2026-11-29).
@@ -178,6 +184,12 @@ if [ -n "${CLK_MHZ:-}" ] || [ -n "${MEMTEST:-}" ] || [ -n "${WRFAKE:-}" ] || [ -
         [ "${1:-}" = --flash ] && { echo "MEMTEST: SRAM only"; exit 2; }
         sed -i 's/MEMTEST      : boolean := false/MEMTEST      : boolean := true/' impl/variant/TangNano20K.vhdl
         grep -q 'MEMTEST      : boolean := true' impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
+    fi
+    if [ "${FETCH:-0}" = 1 ]; then
+        # the prefetching fetcher: SRAM only until it is proven on silicon
+        [ "${1:-}" = --flash ] && { echo "FETCH: SRAM only (direction 8, unproven)"; exit 2; }
+        sed -i 's/PREFETCH     : integer := 0;/PREFETCH     : integer := 1;/' impl/variant/TangNano20K.vhdl
+        grep -q 'PREFETCH     : integer := 1;' impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
     fi
     sed 's|add_file -type vhdl src/TangNano20K.vhdl|add_file -type vhdl impl/variant/TangNano20K.vhdl|' kronos20k.tcl > impl/variant/k.tcl
     [ -n "${CLK_MHZ:-}" ] || PER=19.608

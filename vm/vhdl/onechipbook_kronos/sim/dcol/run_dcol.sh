@@ -23,13 +23,20 @@ W=--workdir=$WD
 if [ "${CORE:-}" = 20k ]; then
     T=../../../tang_nano_20k
     export DWAYS=${DWAYS:-2}; export FASTST=${FASTST:-1}; export NOTLB=${NOTLB:-1}; export BYTEST=${BYTEST:-1}
+    # PF=1: the prefetching fetcher (direction 8 phase 2 step 1)
+    [ "${PF:-0}" = 1 ] && export PREFETCH=1
     python3 $T/src/mk_datacache_split.py 2 $WD/dc20k_sim.vhdl > /dev/null
     if [ -n "${CACHE_SED:-}" ]; then sed -i "$CACHE_SED" $WD/dc20k_sim.vhdl; fi
     for f in Kronos DataStorage; do       # the trace writes GHDL cannot resolve, as in ../*_sim.vhdl
         sed 's/^\([[:space:]]*\)write(ln, "/\1-- COMMENTED FOR GHDL: write(ln, "/' $T/src/$f.vhdl > $WD/${f}_20k_sim.vhdl
     done
+    if [ "${PF:-0}" = 1 ]; then
+        sed -i 's/PREFETCH     : integer := 0)/PREFETCH     : integer := 1)/' $WD/Kronos_20k_sim.vhdl
+        grep -q 'PREFETCH     : integer := 1)' $WD/Kronos_20k_sim.vhdl || { echo "PF: generic edit failed"; exit 1; }
+    fi
     $G -a $STD  $W $T/sim/BlockRam_gowin_sim.vhdl ../../src/DistrRam.vhdl
     $G -a $STD0 $W $CPU/uCmdBits.vhdl $CPU/KronosTypes.vhdl Microcode_d.vhdl
+    if grep -q FetchUnit $T/src/DataStorage.vhdl; then $G -a $STD $W $T/src/Fetch.vhdl; fi
     $G -a $STD  $W $T/src/KronosALU.vhdl $S/Decode_sim.vhdl $S/InstructionCache_sim.vhdl \
                   $WD/dc20k_sim.vhdl $WD/DataStorage_20k_sim.vhdl $WD/Kronos_20k_sim.vhdl
 else

@@ -2752,8 +2752,14 @@ doc's Roadmap section.)
    **Gate:** stages fit the level budget on paper, CLS ≤ ~90%.
 3. **Phase 2 — the core in simulation (the long pole). STARTED
    2026-12-01: step 1 = the decoupled fetch unit (PIPELINE.md §4.1,
-   build.sh FETCH=1), the port audit's two lockstep invariants fixed in
-   the cache generator.** `PIPE=1` beside
+   build.sh FETCH=1) — LANDED ON SILICON 2026-12-02: 4-word FIFO +
+   combinational redirect, dry 42.4–43.1 K (lockstep 43.1–43.5 K),
+   DOOM 19.72–19.78 fps vs 19.68, demo1 -fsum 50/50 = host, Fmax 56.2;
+   the cache's we0key tag smash made atomic (rd1_owns) — the lockstep
+   protocol relied on CACHE never waiting. Parity, not a win: DOOM's
+   I-misses sit at jump targets, which only step 3's prediction hides;
+   what step 1 buys is the decoupled front end the next steps need.**
+   `PIPE=1` beside
    the old core, ghdl-llvm -O2 only; gates in order: boot to shell →
    run_cache_checks.sh 16/16 → run_strap.sh → sim/quot 209 → dhrystone vs
    the ~680-cycle budget. Smoke bitstreams on the board DURING the phase —

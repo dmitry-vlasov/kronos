@@ -1,0 +1,14 @@
+#!/bin/bash
+# run_fetch_checks.sh -- the FetchUnit alone against the scripted port model
+# (tb_fetch.vhdl; direction 8 phase 2 step 1). Prints FETCH-CHECKS PASS.
+set -e
+cd "$(dirname "$0")"
+G=${GHDL:-ghdl-llvm}; OPT=; [ "$G" = ghdl-llvm ] && OPT=-O2
+STD="--std=93 -fsynopsys -fexplicit -frelaxed $OPT"
+WB=work_fetch; rm -rf $WB && mkdir $WB; W=--workdir=$WB
+$G -a $STD $W ../src/Fetch.vhdl tb_fetch.vhdl
+case $G in
+    ghdl|ghdl-mcode) $G -e $STD $W tb_fetch; RUN="$G -r $STD $W tb_fetch" ;;
+    *)               $G -e $STD $W -o $WB/tb_fetch tb_fetch; RUN="$WB/tb_fetch" ;;
+esac
+$RUN --stop-time=300us

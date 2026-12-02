@@ -35,7 +35,13 @@ use work.uCmdBits.all;
 entity DataStorage is
     generic (
         address_size : in integer := 32;
-        NINT         : positive := 4);              -- interrupt lines
+        NINT         : positive := 4;               -- interrupt lines
+        -- PREFETCH /= 0 (build.sh FETCH=1, direction 8 phase 2): the byte
+        -- fetcher is src/Fetch.vhdl's FetchUnit -- a 2-word prefetch buffer
+        -- whose OWN readiness replaces d1_ready in `ready`, so the core runs
+        -- while the fetch side refills. Needs the PREFETCH=1 cache (stall-free
+        -- port-1 acceptance). 0 = 5.0/cpu's InstructionFetch, as always.
+        PREFETCH     : integer := 0);
     port (
         -- Wishbone interface
 	adr_o   : out std_logic_vector(address_size - 1 downto 0);
@@ -136,6 +142,7 @@ architecture Behaviour of DataStorage is
     signal d1_out   : std_logic_vector(31 downto 0);
     signal d1_error : std_logic;
     signal d1_ready : std_logic;
+    signal i_ready_s: std_logic;                       -- PREFETCH (see `ready`)
 
     signal x_bus0   : std_logic_vector(31 downto 0);
     signal y_bus0   : std_logic_vector(31 downto 0);
@@ -213,27 +220,56 @@ begin
 
     dbg_pc <= pc_out;
 
-    i_cache : entity work.InstructionFetch
-        port map (
-	    pc_inp  => z_bus,
-            pc_out  => pc_out,
-	    write_pc=> wr_pc,
-	    write_f => wr_f,
-            dec_pc  => i_dec_pc,
-            inc_pc  => i_inc_pc,
-            reset_pc=> i_rst_pc,
-            cmd_end => cmd_end,
-	    i_bus   => i_bus,
-	    i_read  => i_read,
-	    i_error => i_error,
-	    a_bus   => a1_bus,
-	    a_read  => a1_read,
-	    d_bus   => d1_out,
-	    d_error => d1_error,
-            stall   => stall,
-            trap    => trap,
-	    clock   => clock,
-	    reset   => reset);
+    g_fetch0 : if PREFETCH = 0 generate
+        i_cache : entity work.InstructionFetch
+            port map (
+	        pc_inp  => z_bus,
+                pc_out  => pc_out,
+	        write_pc=> wr_pc,
+	        write_f => wr_f,
+                dec_pc  => i_dec_pc,
+                inc_pc  => i_inc_pc,
+                reset_pc=> i_rst_pc,
+                cmd_end => cmd_end,
+	        i_bus   => i_bus,
+	        i_read  => i_read,
+	        i_error => i_error,
+	        a_bus   => a1_bus,
+	        a_read  => a1_read,
+	        d_bus   => d1_out,
+	        d_error => d1_error,
+                stall   => stall,
+                trap    => trap,
+	        clock   => clock,
+	        reset   => reset);
+        i_ready_s <= d1_ready;   -- lockstep: the port's state stalls the core
+    end generate g_fetch0;
+
+    g_fetch1 : if PREFETCH /= 0 generate
+        i_cache : entity work.FetchUnit
+            port map (
+	        pc_inp  => z_bus,
+                pc_out  => pc_out,
+	        write_pc=> wr_pc,
+	        write_f => wr_f,
+                dec_pc  => i_dec_pc,
+                inc_pc  => i_inc_pc,
+                reset_pc=> i_rst_pc,
+                cmd_end => cmd_end,
+	        i_bus   => i_bus,
+	        i_read  => i_read,
+	        i_error => i_error,
+                i_ready => i_ready_s,
+	        a_bus   => a1_bus,
+	        a_read  => a1_read,
+	        d_bus   => d1_out,
+	        d_error => d1_error,
+                d_ready => d1_ready,
+                stall   => stall,
+                trap    => trap,
+	        clock   => clock,
+	        reset   => reset);
+    end generate g_fetch1;
 
     regs_block: for i in z_bus'range generate
     begin
@@ -270,7 +306,10 @@ begin
                         DPO => y_regs1(i));
     end generate regs_block;
 
-    ready <= d0_ready and d1_ready and rg_s_chk;
+    -- i_ready_s: lockstep = d1_ready (the port's state); PREFETCH = the fetch
+    -- unit's own readiness (a wanted byte is missing), and port 1 refills
+    -- while the core runs
+    ready <= d0_ready and i_ready_s and rg_s_chk;
 
     regs_we0 <= not trap and not trap1 and not z_sreg2 and not z_addr2(4);
     regs_we1 <= not trap and not trap1 and not z_sreg2 and z_addr2(4);

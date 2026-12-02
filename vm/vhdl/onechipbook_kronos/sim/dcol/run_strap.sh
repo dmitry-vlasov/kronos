@@ -21,14 +21,27 @@ REF=${REF:-HEAD}
 build_run() {   # <tag> ocb | <tag> 20k <dir with the 20K's Kronos/DataStorage/KronosALU>
     local tag=$1 core=$2 src=${3:-} WD=work_s_$1; rm -rf $WD && mkdir $WD; local W=--workdir=$WD
     if [ "$core" = 20k ]; then
-        DWAYS=2 FASTST=1 NOTLB=1 BYTEST=1 python3 $T/src/mk_datacache_split.py 2 $WD/dc.vhdl > /dev/null
+        # tag pf: the prefetching fetcher (direction 8 phase 2 step 1) -- the
+        # PREFETCH=1 cache, the FetchUnit, and the core's generic flipped
+        if [ "$tag" = pf ]; then
+            DWAYS=2 FASTST=1 NOTLB=1 BYTEST=1 PREFETCH=1 python3 $T/src/mk_datacache_split.py 2 $WD/dc.vhdl > /dev/null
+        else
+            DWAYS=2 FASTST=1 NOTLB=1 BYTEST=1 python3 $T/src/mk_datacache_split.py 2 $WD/dc.vhdl > /dev/null
+        fi
         if [ "$tag" = new ] && [ -n "${CACHE_SED:-}" ]; then sed -i "$CACHE_SED" $WD/dc.vhdl; fi
         for f in Kronos DataStorage; do
             sed 's/^\([[:space:]]*\)write(ln, "/\1-- COMMENTED FOR GHDL: write(ln, "/' $src/$f.vhdl > $WD/${f}_sim.vhdl
         done
         if [ "$tag" = new ] && [ -n "${K20_SED:-}" ]; then sed -i "$K20_SED" $WD/DataStorage_sim.vhdl; fi
+        if [ "$tag" = pf ]; then
+            sed -i 's/PREFETCH     : integer := 0)/PREFETCH     : integer := 1)/' $WD/Kronos_sim.vhdl
+            grep -q 'PREFETCH     : integer := 1)' $WD/Kronos_sim.vhdl || { echo "pf: generic edit failed"; exit 1; }
+        fi
         $G -a $STD  $W $T/sim/BlockRam_gowin_sim.vhdl ../../src/DistrRam.vhdl
         $G -a $STD0 $W $CPU/uCmdBits.vhdl $CPU/KronosTypes.vhdl Microcode_s.vhdl
+        # the 20K's DataStorage names FetchUnit (direction 8; not elaborated
+        # here, PREFETCH stays 0) -- GHDL wants the entity analyzed anyway
+        if grep -q FetchUnit $src/DataStorage.vhdl; then $G -a $STD $W $T/src/Fetch.vhdl; fi
         $G -a $STD  $W $src/KronosALU.vhdl $S/Decode_sim.vhdl $S/InstructionCache_sim.vhdl \
                       $WD/dc.vhdl $WD/DataStorage_sim.vhdl $WD/Kronos_sim.vhdl
     else
@@ -49,6 +62,7 @@ for f in Kronos DataStorage KronosALU; do git show $REF:vm/vhdl/tang_nano_20k/sr
 build_run ocb ocb 2>/dev/null &
 build_run ref 20k $R 2>/dev/null &
 build_run new 20k $T/src 2>/dev/null &
+build_run pf  20k $T/src 2>/dev/null &
 wait
 python3 - <<'PY'
 exp_marks, exp_w = None, {}
@@ -57,7 +71,7 @@ for l in open('strap_expect.txt'):
     if p[0] == 'marks': exp_marks = [int(x) for x in p[1:]]
     elif p[0] == 'W': exp_w[int(p[1])] = int(p[2])
 dumps, ok = {}, True
-for tag in ('ocb', 'ref', 'new'):
+for tag in ('ocb', 'ref', 'new', 'pf'):
     marks, words = [], {}
     for l in open('strap_out_%s.txt' % tag):
         p = l.split()
@@ -72,7 +86,7 @@ for tag in ('ocb', 'ref', 'new'):
     ok = ok and good
     print('%-3s marks %s  cycles %s  %s' % (tag, got, steps, 'ok' if good else 'WRONG'))
     for a, v, g in bad: print('    word %03Xh: got %s want %08X' % (a - 0x4000, 'none' if g is None else '%08X' % g, v))
-for tag in ('ref', 'new'):
+for tag in ('ref', 'new', 'pf'):
     diff = [a for a in dumps['ocb'] if dumps[tag].get(a) != dumps['ocb'][a]]
     ok = ok and not diff and len(dumps[tag]) == len(dumps['ocb'])
     print('%s vs ocb: %d of %d words differ%s' % (tag, len(diff), len(dumps['ocb']),

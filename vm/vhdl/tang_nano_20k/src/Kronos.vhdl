@@ -34,7 +34,8 @@ use work.Kronos_Types.all;
 entity Kronos is
         generic (
             address_size : in integer := 32;
-            NINT         : positive := 4);         -- interrupt lines
+            NINT         : positive := 4;          -- interrupt lines
+            PREFETCH     : integer := 0);          -- the prefetching fetcher (DataStorage)
         port (
             rs_mode  : in std_logic_vector(1 downto 0);
             halt     : in std_logic;
@@ -179,7 +180,7 @@ begin
 
     cache : entity work.DataStorage
         generic map(
-            address_size => address_size, NINT => NINT)
+            address_size => address_size, NINT => NINT, PREFETCH => PREFETCH)
     	port map (
 	    adr_o   => adr_o,
 	    dat_i   => dat_i,

@@ -1081,5 +1081,78 @@ if os.environ.get('DCLEAN', '0') == '1':
         '''    with rd0_state select dbg_s0 <= "000" when IDLE, "001" when CACHE, "010" when FLUSH,
                                   "011" when WRITE, "101" when CLN_WAIT | CLN_CHK | CLN_WB, "100" when others;''')
     s = s.replace('-- SPLIT INSTRUCTION/DATA CACHE', '-- SPLIT INSTRUCTION/DATA CACHE, CLEAN WALK (DCLEAN=1)', 1)
+# PREFETCH=1 (build.sh FETCH=1, direction 8 phase 2 step 1): the port-1
+# variant src/Fetch.vhdl's FetchUnit needs. The core no longer stalls on the
+# fetch side (DataStorage's ready takes the unit's i_ready, not d1_ready), so
+# port 1 must accept and run requests WHILE the core runs -- which breaks two
+# invariants the lockstep protocol provided for free (doc/PIPELINE.md 4.1):
+#   * a1_stb = not stall and a1_read deadlocks: a dispatch stalled on an empty
+#     buffer would gate its own refill. Acceptance and the a1_bus1 latch go
+#     stall-free (the unit presents one-cycle pulses with a stable address,
+#     only when d1_ready proves the port free, so the latch never moves
+#     mid-refill), and ds_ok's "a1_bus1 is about to move" term follows.
+#   * the data side never deferred to the fetch side's refill, because stall
+#     covered it: a D access could not be ACCEPTED while port 1 held the bus.
+#     Now it can, so rd0's CACHE state waits while rd1 is in FLUSH or READ
+#     before taking the bus itself -- exactly as CLN_CHK always has. D hits
+#     and store absorbs still complete during a fetch refill; only bus
+#     operations wait.
+if os.environ.get('PREFETCH'):
+    assert os.environ.get('FASTST', '0') == '1', \
+        'PREFETCH=1 is built on the shipped cache: DWAYS=2 FASTST=1 (ds_ok)'
+    sub("    a1_stb <= not stall and a1_read;",
+        """    a1_stb <= a1_read;   -- PREFETCH: acceptance is stall-free (see the header)
+    rd1_owns <= '1' when rd1_state = FLUSH or rd1_state = READ else '0';""")
+    sub("    signal d1_ready_i  : std_logic;",
+        """    signal d1_ready_i  : std_logic;
+    signal rd1_owns    : std_logic;   -- PREFETCH: the fetch refill has the bus""")
+    # THE ATOMICITY RULE. In lockstep, an rd0 CACHE cycle that is not ready is
+    # always the DECISION cycle: we0key smashes the victim's tag in that very
+    # cycle, and the FLUSH/READ/WRITE decision reads the pre-smash keys
+    # combinationally in the same cycle -- atomic by construction. The defer
+    # below makes rd0 WAIT in CACHE, and a key (or write-allocate data) write
+    # that fires during the wait destroys the dirty victim's tag cycles before
+    # the decision reads it: the dirty line is orphaned and its data lost (the
+    # dcol bench caught exactly that -- one span word's write-back vanished).
+    # So while the fetch side owns the bus, the CACHE-state key and
+    # write-allocate data writes freeze too, and the whole smash-and-decide
+    # happens in the single cycle after rd1 frees, as in lockstep.
+    sub("    we0dat <= we0 or (absorb0 and not fast0);    -- FASTST: a fast store writes port 1",
+        "    we0dat <= we0 or (absorb0 and not fast0 and not rd1_owns);    -- FASTST (PREFETCH: atomic with the decision)")
+    sub("    we0key <= (not d0_ready_i and not mispred0) when rd0_state = CACHE else we0;",
+        "    we0key <= (not d0_ready_i and not mispred0 and not rd1_owns) when rd0_state = CACHE else we0;")
+    sub("""            if stall = '0' then
+                if a0_wbase = '1' then
+                    base <= d0_in(base'range);
+                end if;
+                if a1_read = '1' then
+                    a1_bus1 <= a1_bus;
+                end if;""",
+        """            if a1_read = '1' then
+                -- PREFETCH: latched on the request pulse, stall-free; the
+                -- pulse discipline keeps it still until the word lands
+                a1_bus1 <= a1_bus;
+            end if;
+            if stall = '0' then
+                if a0_wbase = '1' then
+                    base <= d0_in(base'range);
+                end if;""")
+    sub("            elsif p1_d = '0' and not (stall = '0' and a1_read = '1') then",
+        "            elsif p1_d = '0' and a1_read = '0' then   -- PREFETCH: the latch moves on the pulse")
+    sub("""                -- cache_hit0 = '0' is now REQUIRED here. Previously a store""",
+        """                elsif rd1_state = FLUSH or rd1_state = READ then
+                    -- PREFETCH: the fetch side's refill has the bus. Every
+                    -- branch below either takes the bus or is a rare store
+                    -- completion; hits and absorbs completed above, so they
+                    -- never wait here.
+                    null;
+                -- cache_hit0 = '0' is now REQUIRED here. Previously a store""")
+    sub("            assert we1 = '0' or stall = '1' severity failure;",
+        """            -- (PREFETCH: the fetch side's refill write happens while the
+            -- core RUNS -- that is the point. The byte stream is served from
+            -- the fetch unit's slots, never from the array mid-refill, so the
+            -- lockstep assert `we1 = '0' or stall = '1'` is retired here.)""")
+    s = s.replace('-- SPLIT INSTRUCTION/DATA CACHE', '-- SPLIT INSTRUCTION/DATA CACHE, PREFETCH PORT 1 (PREFETCH=1)', 1)
+
 open(OUT, 'w').write(s)
 print('wrote %s (%d lines)' % (OUT, len(s.split('\n'))))

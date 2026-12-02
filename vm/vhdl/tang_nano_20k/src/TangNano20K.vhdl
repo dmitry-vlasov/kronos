@@ -91,6 +91,10 @@ entity TangNano20K is
         -- argument (src/mk_datacache_split.py, run by build.sh).
         RAM_TOP_BLK  : integer := 27;        -- 6912 KB: 1B0000h.. is the GPU's (GPU.md 5), since step 2d
         SDRAM_INIT_US : integer := 200;
+        -- the prefetching byte fetcher (src/Fetch.vhdl; direction 8 phase 2
+        -- step 1): build.sh FETCH=1, which also builds the PREFETCH=1 cache
+        -- the fetcher's port protocol needs -- never set this without it
+        PREFETCH     : integer := 0;
         WITH_KBUS    : boolean := true;
         KBUS_NODE    : natural := 1;
         KBUS_TX_AW   : natural := 8;         -- 256-word transmit buffer
@@ -103,6 +107,13 @@ entity TangNano20K is
         -- CPU's state after disk_report's line. Debug only (build.sh HANG_REPORT=1):
         -- off, the debug ports drive nothing and the image is the shipped one
         HANG_REPORT  : boolean := false;
+        -- SIM ONLY (run_boot_sim.sh TRI=1): print every dispatched
+        -- instruction's PC and opcode between TRI_FROM/TRI_TO (ms of sim
+        -- time) -- "TRI <pc> <op>" lines on stdout, for diffing two cores'
+        -- executed streams (direction 8). Synthesis ignores all three.
+        TRACE_INSTR  : boolean := false;
+        TRI_FROM_MS  : integer := 0;
+        TRI_TO_MS    : integer := 0;
         -- bisection knob (build.sh WRFAKE=1): disk writes are consumed, not done
         WRITE_FAKE   : boolean := false;
         -- The video return path (doc/GPU.md, step 2c): the OneChipBook's text
@@ -555,7 +566,7 @@ begin
     end process;
 
     cpu : entity work.Kronos
-        generic map (address_size => ADDR_BITS)
+        generic map (address_size => ADDR_BITS, PREFETCH => PREFETCH)
         port map (
             rs_mode => "01", halt => '0', halted => cpu_halted, idle => cpu_idle,
             ireq => cpu_ireq, clk_i => clk, rst_i => cpu_reset,
@@ -913,6 +924,26 @@ begin
     -- The frozen copy is taken ONCE, the first time the CPU has been stalled
     -- 2**22 cycles (~80 ms) or, after 1024 interrupts, has taken none for 2**26
     -- (~1.2 s); it reads 0 until then.
+    -- synthesis translate_off
+    g_tri : if TRACE_INSTR generate
+        tri : process (clk)
+            use std.textio.all;
+            variable ln : line;
+        begin
+            if rising_edge(clk) then
+                if dbg_cpu(2) = '1' and dbg_cpu(15) = '0'
+                   and now >= TRI_FROM_MS * 1 ms and now < TRI_TO_MS * 1 ms then
+                    write(ln, string'("TRI "));
+                    write(ln, conv_integer(dbg_pc(31 downto 8)));
+                    write(ln, string'(" "));
+                    write(ln, conv_integer(dbg_pc(7 downto 0)));
+                    writeline(output, ln);
+                end if;
+            end if;
+        end process;
+    end generate;
+    -- synthesis translate_on
+
     g_hang : if HANG_REPORT generate
         hr_live <= hr_cyc & dbg_cpu & dbg_pc
                    & ext(cpu_adr, 24) & cpu_cyc & cpu_stb & cpu_we & cpu_ack & granted_dma & dma_stb & mem_ack & '0'
