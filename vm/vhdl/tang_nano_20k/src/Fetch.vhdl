@@ -209,10 +209,15 @@ begin
         cur_dat(31 downto 24)  when "10",
         sdat(1)( 7 downto  0)  when others;
     i_bus2 <= i_bus2_i;
+    -- REGISTERED SLOTS ONLY since step 4 (the reserve step 2 wrote down):
+    -- the bypass term chained the I-tag read into fuse_go and the dispatch
+    -- µaddress, and the two-way tags made that the critical cone. Cost: a
+    -- fuse right after a redirect waits one cycle for the landing to enter
+    -- a slot -- the old skid, rare.
     i_ok2 <= '1' when stream_ok = '1' and
-                      ((pc(1 downto 0) /= "11" and (s0_ok = '1' or bypass = '1'))
+                      ((pc(1 downto 0) /= "11" and s0_ok = '1')
                        or (pc(1 downto 0) = "11" and cnt >= 2)) else '0';
-    i_err2 <= ((s0_ok and serr(0)) or (bypass and d_error))
+    i_err2 <= (s0_ok and serr(0))
                   when pc(1 downto 0) /= "11" else serr(1);
 
     -- step 3: the registered-only second lane (no landing bypass), so the

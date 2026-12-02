@@ -2781,7 +2781,28 @@ doc's Roadmap section.)
    fall_back target to be one of the two pure eat words
    (sim/check_take.py locks it all). The taken/NT mix that sized the
    step came from new VM branch counters: DOOM's JSFC is 53 % taken at
-   7.2 % of all instructions, JSBC 81 %, RAS 92.7 % predictable.**
+   7.2 % of all instructions, JSBC 81 %, RAS 92.7 % predictable.
+   STEP 4 CLOSED 2026-12-02 WITH TWO MEASURED VERDICTS AND NO DEFAULT
+   CHANGE (PIPELINE.md §4 step 4): the CL/RTN crack is EMPTY — those
+   µwords sit at the one-memory-port dataflow floor — and the measured
+   replacement, the two-way way-predicted I-cache (IWAYS=2, built and
+   silicon-correct at 50.14 MHz, fsum 50/50), is a WASH: the DOOM-trace
+   model's halved miss count is real (SDRAM reads −13 %/frame) but the
+   frame moved only 2.53 → 2.49 M cycles while the fatter tag cone
+   cannot reach 51.0's REAL margin bar. That bar is step 4's second
+   find: Gowin's timing model is ~2–3 MHz optimistic on this fabric —
+   tool-clean 51.0 builds reporting ≤ ~52.3 Fmax (a plain TAKE reseed
+   included) hang at the kernel handoff, 55+ builds run — so images
+   are now built OVERCONSTRAINED (build.sh OC_PER=17.857: the SDC at
+   56 MHz, the PLL at 51.0; TAKE reports 55.0 and is the proven
+   shipping build). THE FINDING THAT MATTERS: the I-stall pool
+   (19 % of DOOM's frame) is LATENCY-bound — per-word auto-precharge
+   SDRAM service plus redirect waits — so the next I-side lever is the
+   refill path (burst/open-row, critical word first), controller work.
+   The IWAYS=2 variant stays in the generator, off by default, with
+   run_cache_checks.sh rows + 4 mutation controls; the collision-term
+   lesson (refill gate and hit suppression must share one term, or a
+   2-way cache allocates duplicates) is written into the generator.**
    `PIPE=1` beside
    the old core, ghdl-llvm -O2 only; gates in order: boot to shell →
    run_cache_checks.sh 16/16 → run_strap.sh → sim/quot 209 → dhrystone vs

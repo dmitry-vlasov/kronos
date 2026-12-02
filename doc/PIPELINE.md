@@ -389,6 +389,57 @@ the build flag, and the microcode stays byte-identical. Confirmed.
    - Timing: Fmax 56.61 MHz, TNS 0 (BETTER than step 2's 51.47 — the
      pc_red refactor paid for the whole step).
 4. The CL/RTN crack.
+
+   **CLOSED 2026-12-02 — MEASURED EMPTY, AND THE STEP BECAME THE I-SIDE
+   EXPERIMENT (IWAYS=2), WHICH MEASURED A WASH. Both verdicts are the
+   step's product; nothing ships by default.**
+   - The crack first: read against the real microcode, CLn is `entry +
+     cl_n..return` = 7 µwords carrying 4 memory operations and 2 register
+     writes through ONE memory port and ONE register write port — the
+     dataflow floor. RTN is 7 ± a load-use interlock. §2b's "2–3 packets"
+     assumed parallel datapaths this machine does not have. Available:
+     ~1 cycle in 14–15. No step there.
+   - The measured candidate instead: phase 0's I-stall pool (19 % of
+     DOOM's frame, 86–89 % of its stalls). A 64M-access DOOM trace
+     through the extended cache model (vm/int/tools/cachemodel_lines.c)
+     said the fetch misses 51K per 1M fetched words as built (2048 × 1,
+     word lines) and 26K at 1024 × 2 — the conflicts halve at the same
+     8 BSRAM. An XOR-hashed index bought only 14 %. Line-size rows look
+     good in miss counts but the SDRAM runs per-word auto-precharge, so
+     a 2-beat refill pays ~2 misses — controller work, not cache work.
+   - IWAYS=2 was built in the generator exactly like DWAYS=2: way-
+     predicted (dsel1/ovr1 — the hit and data muxes select on the MRU
+     bit, never the tag compare), snoop and dsnoop per way, LRU in one
+     BSRAM, run_cache_checks.sh grew 3 positive rows + 4 mutation
+     controls (all caught). TWO real lessons came out:
+     (a) the refill gate and the hit suppression MUST share one
+     collision term — an 11-bit FSM gate with a 10-bit hit gate let a
+     refill allocate a line already valid in the other way (a
+     DUPLICATE, one copy stale). Direct-mapped was immune by
+     overwriting in place; the dsnoop-update write needed the same
+     gate. (b) THE MARGIN RULE, which turned out not to be about
+     IWAYS at all: builds that close timing on paper at 51.0 but
+     report Fmax <= ~52.3 hang at the kernel handoff on real silicon
+     -- including a plain TAKE reseed at 52.3 -- while 55+ builds of
+     the same RTL run. The tool's model is ~2-3 MHz optimistic on
+     this fabric, so a 51.0 image must REPORT ~54+. build.sh grew
+     OC_PER (overconstrain the SDC while the PLL stays at the real
+     clock): TAKE built against 17.857 ns reports 55.0 and runs --
+     the shipping recipe now. The step-2 reserve (i_ok2 from
+     registered slots only, now permanent; dry and DOOM measured
+     unchanged) and pipelined perf taps calm the cone, but IWAYS=2
+     under the same overconstraint tops out at 52.0 reported: the
+     two-way I side cannot reach the real 51.0 bar on this fabric.
+   - Silicon at 50.14 (boot + login + demo1 `-fsum 100` 50/50 = the
+     step-3 run): SDRAM reads 53.6K → 46.4K per frame (the model's
+     halving is real), but the frame only 2.53 → 2.49 M cycles
+     (−1.6 %) and wall clock a WASH against step 3 at 51.0 (20.21 vs
+     20.24 fps). **The I-stall pool is LATENCY-bound, not miss-count
+     bound**: its mass is the ~15–25-cycle per-word SDRAM service and
+     the redirect waits, not excess misses. The next real I-side lever
+     is the refill path itself — burst/open-row reads, critical-word
+     first — i.e. the memory controller, not the cache. IWAYS=2 stays
+     in the generator behind its flag, correct and documented, OFF.
 5. Folding only after Phase 4's clock, per the roadmap.
 
 Benches at every step: boot sim, run_cache_checks, run_strap, sim/quot,

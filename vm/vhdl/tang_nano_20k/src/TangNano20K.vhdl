@@ -336,6 +336,8 @@ architecture Behaviour of TangNano20K is
     -- perf_ctr bank 1 (direction 8 phase 0): CPU-path events, registered once
     signal ev_instr, ev_dstall, ev_istall, ev_mispred : std_logic := '0';
     signal ev_draw, ev_stall, ev_draws, mispred1      : std_logic := '0';
+    signal dbg_cpu1 : std_logic_vector(31 downto 0) := (others => '0');
+    signal dbg_dc1  : std_logic_vector(7 downto 0)  := (others => '0');
     signal sclk_rdata : std_logic_vector(31 downto 0);
     signal sclk_year  : integer range 0 to 4095;
     signal sclk_month : integer range 0 to 15;
@@ -771,20 +773,26 @@ begin
     begin
         if rising_edge(clk) then
             -- 416h = "10000010110", 53Dh = "10100111101" (std_logic_unsigned compare)
-            if dbg_cpu(31 downto 21) >= "10000010110"
-               and dbg_cpu(31 downto 21) <= "10100111101" then
+            if dbg_cpu1(31 downto 21) >= "10000010110"
+               and dbg_cpu1(31 downto 21) <= "10100111101" then
                 draw := '1';
             else
                 draw := '0';
             end if;
-            ev_instr   <= dbg_cpu(2) and not dbg_cpu(15);                   -- cmd_end, unstalled
-            ev_dstall  <= dbg_cpu(15) and not dbg_cpu(14);                  -- stalled, D not ready
-            ev_istall  <= dbg_cpu(15) and dbg_cpu(14) and not dbg_cpu(13);  -- stalled, I not ready
-            ev_stall   <= dbg_cpu(15);
+            -- the taps read a PIPELINED copy of the debug buses (dbg_cpu1,
+            -- registered below): the raw stall bit's cone plus the route to
+            -- this corner owned the worst paths of the IWAYS=2 build. Every
+            -- event shifts one cycle together, which a counter cannot see.
+            ev_instr   <= dbg_cpu1(2) and not dbg_cpu1(15);                 -- cmd_end, unstalled
+            ev_dstall  <= dbg_cpu1(15) and not dbg_cpu1(14);                -- stalled, D not ready
+            ev_istall  <= dbg_cpu1(15) and dbg_cpu1(14) and not dbg_cpu1(13); -- stalled, I not ready
+            ev_stall   <= dbg_cpu1(15);
             ev_draw    <= draw;
-            ev_draws   <= draw and dbg_cpu(15);
-            mispred1   <= dbg_dc(6);
-            ev_mispred <= dbg_dc(6) and not mispred1;                       -- one count per mispredict
+            ev_draws   <= draw and dbg_cpu1(15);
+            mispred1   <= dbg_dc1(6);
+            ev_mispred <= dbg_dc1(6) and not mispred1;                      -- one count per mispredict
+            dbg_cpu1   <= dbg_cpu;
+            dbg_dc1    <= dbg_dc;
         end if;
     end process;
 

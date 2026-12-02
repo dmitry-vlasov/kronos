@@ -1081,6 +1081,298 @@ if os.environ.get('DCLEAN', '0') == '1':
         '''    with rd0_state select dbg_s0 <= "000" when IDLE, "001" when CACHE, "010" when FLUSH,
                                   "011" when WRITE, "101" when CLN_WAIT | CLN_CHK | CLN_WB, "100" when others;''')
     s = s.replace('-- SPLIT INSTRUCTION/DATA CACHE', '-- SPLIT INSTRUCTION/DATA CACHE, CLEAN WALK (DCLEAN=1)', 1)
+# IWAYS=2 (build.sh IWAYS=2, direction 8 phase 2 step 4): the instruction
+# side becomes TWO-WAY, 1024 sets x 2 ways of one-word lines -- the same 8
+# BSRAM as 2048 x 1 (+1 for the LRU bits). Sized on a 64M-access DOOM demo1
+# trace (tools/cachemodel20k.c lineage): as built 51K misses per 1M fetched
+# words, 1024 x 2 = 26K -- the I side's misses are CONFLICTS, and on silicon
+# they are ~20 % of DOOM's frame (89 % of its stall cycles). An XOR-hashed
+# index was tried first and bought only 14 %.
+# The port-1 FSM is untouched: cache_hit1 / do1_keys / do1_data keep their
+# names and become way-muxes. The I tag keeps its own field layout (one more
+# index bit moves into the key); its valid bit sits at bit 23 so that bit 22
+# -- where the FSM reads the D layout's cache_dirty -- is written ZERO, which
+# keeps the port-1 FLUSH arm provably dead (I lines are never dirty, see
+# di1_keys(cache_dirty) <= '0').
+if os.environ.get('IWAYS', '1') == '2':
+    sub("""    signal rr      : std_logic := '0';   -- round-robin""",
+        """    signal rr      : std_logic := '0';   -- round-robin
+
+    -- ---- THE INSTRUCTION SIDE'S SECOND WAY (IWAYS=2, see the generator) --
+    signal do1_ikeys_w0, do1_ikeys_w1 : std_logic_vector(31 downto 0);
+    signal do1_idata_w0, do1_idata_w1 : std_logic_vector(31 downto 0);
+    signal isnoop_do_w0, isnoop_do_w1 : std_logic_vector(31 downto 0);
+    signal di1_ikeys   : std_logic_vector(31 downto 0);
+    signal ihit_w      : std_logic_vector(1 downto 0);
+    signal isnp_w      : std_logic_vector(1 downto 0);
+    signal iwe1_w      : std_logic_vector(1 downto 0);
+    signal isnoop_wr_w : std_logic_vector(1 downto 0);
+    signal ihash0, ihash1 : std_logic_vector(icache_hash_bits - 1 downto 0);
+    signal icollision  : std_logic;
+    signal ivic        : std_logic;      -- the victim a refill would take now
+    signal ivic1       : std_logic := '0';   -- ...latched leaving CACHE
+    signal iway1       : std_logic;      -- the way a port-1 write targets
+    signal snp_way     : std_logic := '0';   -- the way the snoop hit
+    signal imru_do, imru_di : std_logic_vector(0 downto 0);
+    signal imru_we     : std_logic;
+    signal imru_wa     : std_logic_vector(icache_hash_bits - 1 downto 0);
+    -- way prediction (the data side's pattern): the fetch is served from the
+    -- MRU way; when only the OTHER way holds the line, the port stays in
+    -- CACHE one cycle and the override serves it then -- the hit and data
+    -- muxes select on a register/RAM bit, never on the tag compare
+    signal dsel1       : std_logic;      -- the way this fetch is served from
+    signal imis1       : std_logic;      -- predicted way missed, other hit
+    signal ovr1        : std_logic := '0';
+    signal ovr1_way    : std_logic := '0';""")
+
+    sub("""    constant cache_hash_bits : integer := 11;""",
+        """    constant cache_hash_bits : integer := 11;
+    -- IWAYS=2: the instruction side's own geometry -- half the sets, two ways
+    constant icache_hash_bits : integer := cache_hash_bits - 1;""")
+
+    sub("""    -- Cache entry fields:
+    subtype cache_key is integer range va_cache_key'high - va_cache_key'low downto 0;""",
+        """    -- IWAYS=2: the instruction side's slices and tag fields
+    subtype va_icache_hash is integer range icache_hash_bits - 1 downto 0;
+    subtype va_idf is integer range page_offs_bits - 1 downto icache_hash_bits;
+    subtype va_icache_key is integer range address_size - 1 downto icache_hash_bits;
+    subtype icache_key is integer range va_icache_key'high - va_icache_key'low downto 0;
+    constant icache_valid : integer := icache_key'high + 2;   -- bit 23; bit 22
+    -- (the D layout's dirty position, still read by the port-1 FSM) stays 0
+
+    -- Cache entry fields:
+    subtype cache_key is integer range va_cache_key'high - va_cache_key'low downto 0;""")
+
+    sub("""    keys_i : entity work.BlockRam
+        generic map (ADDR_W => cache_hash_bits, DATA_W => 32)
+\tport map (
+\t    clock => clock,
+\t    en0   => '1',
+\t    en1   => '1',
+\t    we0   => snoop_wr,
+\t    we1   => we1,
+\t    a0    => cache_hash0,
+\t    a1    => cache_hash1,
+            di0   => snoop_di,
+            di1   => di1_keys,
+            do0   => snoop_do,
+            do1   => do1_keys);""",
+        """    keys_i_w0 : entity work.BlockRam
+        generic map (ADDR_W => icache_hash_bits, DATA_W => 32)
+\tport map (
+\t    clock => clock,
+\t    en0   => '1',
+\t    en1   => '1',
+\t    we0   => isnoop_wr_w(0),
+\t    we1   => iwe1_w(0),
+\t    a0    => ihash0,
+\t    a1    => ihash1,
+            di0   => snoop_di,
+            di1   => di1_ikeys,
+            do0   => isnoop_do_w0,
+            do1   => do1_ikeys_w0);
+
+    keys_i_w1 : entity work.BlockRam
+        generic map (ADDR_W => icache_hash_bits, DATA_W => 32)
+\tport map (
+\t    clock => clock,
+\t    en0   => '1',
+\t    en1   => '1',
+\t    we0   => isnoop_wr_w(1),
+\t    we1   => iwe1_w(1),
+\t    a0    => ihash0,
+\t    a1    => ihash1,
+            di0   => snoop_di,
+            di1   => di1_ikeys,
+            do0   => isnoop_do_w1,
+            do1   => do1_ikeys_w1);
+
+    -- the way's LRU bit: read beside the tags, written on hits and refills
+    -- at the request's (registered) index. A cross-port read-during-write
+    -- can only return a stale bit, which only flips a victim choice.
+    imru_ram : entity work.BlockRam
+        generic map (ADDR_W => icache_hash_bits, DATA_W => 1)
+\tport map (
+\t    clock => clock,
+\t    en0   => '1',
+\t    en1   => '1',
+\t    we0   => imru_we,
+\t    we1   => '0',
+\t    a0    => imru_wa,
+\t    a1    => ihash1,
+            di0   => imru_di,
+            di1   => (others => '0'),
+            do0   => open,
+            do1   => imru_do);""")
+
+    sub("""    data_i : entity work.BlockRam
+        generic map (ADDR_W => cache_hash_bits, DATA_W => 32)
+\tport map (
+\t    clock => clock,
+\t    en0   => '0',
+\t    en1   => '1',
+\t    we0   => '0',
+\t    we1   => we1,
+\t    a0    => cache_hash0,
+\t    a1    => cache_hash1,
+\t    di0   => di0_data,
+\t    di1   => di1_data,
+\t    do0   => open,
+\t    do1   => do1_data);""",
+        """    data_i_w0 : entity work.BlockRam
+        generic map (ADDR_W => icache_hash_bits, DATA_W => 32)
+\tport map (
+\t    clock => clock,
+\t    en0   => '0',
+\t    en1   => '1',
+\t    we0   => '0',
+\t    we1   => iwe1_w(0),
+\t    a0    => ihash0,
+\t    a1    => ihash1,
+\t    di0   => di0_data,
+\t    di1   => di1_data,
+\t    do0   => open,
+\t    do1   => do1_idata_w0);
+
+    data_i_w1 : entity work.BlockRam
+        generic map (ADDR_W => icache_hash_bits, DATA_W => 32)
+\tport map (
+\t    clock => clock,
+\t    en0   => '0',
+\t    en1   => '1',
+\t    we0   => '0',
+\t    we1   => iwe1_w(1),
+\t    a0    => ihash0,
+\t    a1    => ihash1,
+\t    di0   => di0_data,
+\t    di1   => di1_data,
+\t    do0   => open,
+\t    do1   => do1_idata_w1);""")
+
+    sub("""    snoop_hit <= '1' when a0_write1 = '1' and rd0_state = CACHE
+                          and snoop_do(cache_valid) = '1'
+                          and snoop_do(cache_key) = di0_keys(cache_key)
+                 else '0';""",
+        """    -- (IWAYS=2: the store's key gains the index bit that moved into the
+    -- instruction tag; the hit way is latched with snoop_pend so the acked
+    -- invalidate clears the right tag)
+    isnp_w(0) <= '1' when a0_write1 = '1' and rd0_state = CACHE
+                          and isnoop_do_w0(icache_valid) = '1'
+                          and isnoop_do_w0(icache_key)
+                              = (di0_keys(cache_key) & a0_bus1(icache_hash_bits))
+                 else '0';
+    isnp_w(1) <= '1' when a0_write1 = '1' and rd0_state = CACHE
+                          and isnoop_do_w1(icache_valid) = '1'
+                          and isnoop_do_w1(icache_key)
+                              = (di0_keys(cache_key) & a0_bus1(icache_hash_bits))
+                 else '0';
+    snoop_hit <= isnp_w(0) or isnp_w(1);""")
+
+    sub("""    snoop_di <= (others => '0');""",
+        """    snoop_di <= (others => '0');
+    snoop_do <= (others => '0');         -- unused with two instruction ways
+    isnoop_wr_w(0) <= snoop_wr and not snp_way;
+    isnoop_wr_w(1) <= snoop_wr and snp_way;
+
+    -- the instruction side's own index muxes (one bit narrower), hit way,
+    -- victim choice and port-collision gate -- the port-1 FSM reads the
+    -- same cache_hit1 / do1_keys / do1_data it always has
+    ihash0 <= a0_bus(va_icache_hash) when d0_ready_i = '1' else a0_bus1(va_icache_hash);
+    ihash1 <= a1_bus(va_icache_hash) when d1_ready_i = '1' else a1_bus1(va_icache_hash);
+    icollision <= collision;             -- ONE term for the hit suppression
+    ihit_w(0) <= cache_en1 and do1_ikeys_w0(icache_valid) and not icollision
+                 when do1_ikeys_w0(icache_key) = di1_ikeys(icache_key) else '0';
+    ihit_w(1) <= cache_en1 and do1_ikeys_w1(icache_valid) and not icollision
+                 when do1_ikeys_w1(icache_key) = di1_ikeys(icache_key) else '0';
+    dsel1 <= ovr1_way when ovr1 = '1' else imru_do(0);
+    do1_keys <= do1_ikeys_w1 when dsel1 = '1' else do1_ikeys_w0;
+    do1_data <= do1_idata_w1 when dsel1 = '1' else do1_idata_w0;
+    imis1 <= '1' when rd1_state = CACHE and cache_hit1 = '0'
+                      and (ihit_w(0) = '1' or ihit_w(1) = '1') else '0';
+    ivic <= '0' when do1_ikeys_w0(icache_valid) = '0' else
+            '1' when do1_ikeys_w1(icache_valid) = '0' else
+            not imru_do(0);
+    iway1 <= ivic when rd1_state = CACHE else ivic1;
+    iwe1_w(0) <= we1 and not iway1;
+    iwe1_w(1) <= we1 and iway1;
+    di1_ikeys(icache_key) <= tlb_frame1 & a1_bus1(va_idf);
+    di1_ikeys(icache_key'high + 1) <= '0';   -- the D layout's dirty slot
+    di1_ikeys(icache_valid) <= ack_i when rd1_state = READ else '1';
+    di1_ikeys(31 downto icache_valid + 1) <= (others => '0');
+    imru_wa <= a1_bus1(va_icache_hash);
+    imru_we <= '1' when (rd1_state = CACHE and cache_hit1 = '1') or we1 = '1' else '0';
+    imru_di(0) <= dsel1 when cache_hit1 = '1' else iway1;
+
+    iway_latch : process (clock)
+    begin
+        if clock'event and clock = '1' then
+            if snoop_hit = '1' then
+                snp_way <= isnp_w(1);
+            end if;
+            if rd1_state = CACHE then
+                ivic1 <= ivic;
+            end if;
+            -- exactly one corrected cycle per misprediction
+            if imis1 = '1' then
+                ovr1 <= '1'; ovr1_way <= not dsel1;
+            else
+                ovr1 <= '0';
+            end if;
+        end if;
+    end process;""")
+
+    sub("""    cache_hit1 <= cache_en1 and do1_keys(cache_valid) and not collision when do1_keys(cache_key) = di1_keys(cache_key) else '0';""",
+        """    cache_hit1 <= ihit_w(1) when dsel1 = '1' else ihit_w(0);   -- IWAYS=2: the predicted way""")
+
+    sub("""                elsif dsnoop_hit = '1' and cache_en1 = '1'
+                       and do1_keys(cache_dirty) = '0' then""",
+        """                elsif imis1 = '1' then
+                    -- IWAYS=2: the OTHER way holds the line; the override
+                    -- serves it next cycle -- no refill may start now
+                    null;
+                elsif dsnoop_hit = '1' and cache_en1 = '1'
+                       and do1_keys(cache_dirty) = '0' then""")
+
+    # we1's dsnoop-update arm is concurrent with the FSM: during a
+    # mispredicted cycle it must not allocate a line the other way holds
+    # (the store snoop makes that case structurally dead -- a dirty D copy
+    # means any I copy was invalidated -- but the assert deserves a gate,
+    # not an argument)
+    sub("""           dsnoop_hit and cache_en1 when rd1_state = CACHE
+                                         and cache_hit1 = '0'
+                                         and do1_keys(cache_dirty) = '0'
+           else '0';""",
+        """           dsnoop_hit and cache_en1 and not imis1 when rd1_state = CACHE
+                                         and cache_hit1 = '0'
+                                         and do1_keys(cache_dirty) = '0'
+           else '0';""")
+
+    sub("""            assert not (rd0_state = CACHE and hit0_w = "11")
+                report "two-way data cache: a line in BOTH ways" severity failure;""",
+        """            assert not (rd0_state = CACHE and hit0_w = "11")
+                report "two-way data cache: a line in BOTH ways" severity failure;
+            assert not (rd1_state = CACHE and ihit_w = "11")
+                report "two-way instruction cache: a line in BOTH ways" severity failure;""")
+
+    sub("""    collision <= '1' when a0_bus1(va_cache_hash) = a1_bus1(va_cache_hash) and
+        (rd0_state = CACHE or d0_ready1 = '0') else '0';""",
+        """    -- IWAYS=2: the INSTRUCTION side's index slice -- one bit narrower, so
+    -- this is the conservative superset. The refill arms and the hit
+    -- suppression MUST share one term: with the FSM gating on an 11-bit
+    -- compare while the hit was suppressed on 10 bits, a refill could
+    -- allocate a line already valid in the other way -- a duplicate, one
+    -- copy stale. Direct-mapped survived that by overwriting in place.
+    collision <= '1' when a0_bus1(va_icache_hash) = a1_bus1(va_icache_hash) and
+        (rd0_state = CACHE or d0_ready1 = '0') else '0';""")
+
+    # the dsnoop-update write never checked collision (in-place overwrite
+    # made that safe); with two ways it must not allocate on untrusted tags
+    sub("""           dsnoop_hit and cache_en1 and not imis1 when rd1_state = CACHE""",
+        """           dsnoop_hit and cache_en1 and not imis1 and not icollision when rd1_state = CACHE""")
+
+    s = s.replace('-- SPLIT INSTRUCTION/DATA CACHE',
+                  '-- SPLIT INSTRUCTION/DATA CACHE, TWO-WAY INSTRUCTION SIDE (IWAYS=2)', 1)
+
 # PREFETCH=1 (build.sh FETCH=1, direction 8 phase 2 step 1): the port-1
 # variant src/Fetch.vhdl's FetchUnit needs. The core no longer stalls on the
 # fetch side (DataStorage's ready takes the unit's i_ready, not d1_ready), so

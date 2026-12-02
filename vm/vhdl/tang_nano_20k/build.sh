@@ -67,6 +67,14 @@ export NOTLB=${NOTLB:-1}
 [ "${TAKE:-0}" = 1 ] && export FUSE=1
 [ "${FUSE:-0}" = 1 ] && export FETCH=1
 [ "${FETCH:-0}" = 1 ] && export PREFETCH=1
+# IWAYS=2 (step 4): the TWO-WAY instruction cache -- 1024 sets x 2 ways, the
+# same BSRAM as the shipped 2048 x 1 (+1 for LRU). Sized on a DOOM trace:
+# the I side's misses are conflicts and halve. SRAM only until proven;
+# independent of FETCH/FUSE/TAKE (src/mk_datacache_split.py IWAYS).
+if [ "${IWAYS:-1}" = 2 ]; then
+    export IWAYS
+    [ "${1:-}" = --flash ] && { echo "IWAYS=2: SRAM only (direction 8, unproven)"; exit 2; }
+fi
 # DCLEAN: the data cache's CLEAN WALK (since 2026-11-30; the shipped cache only,
 # it needs the one-cycle-store 2-way data side): a store to I/O word 058h
 # completes only once every dirty word is in the SDRAM, so the GPU's blitter can
@@ -206,7 +214,13 @@ if [ -n "${CLK_MHZ:-}" ] || [ -n "${MEMTEST:-}" ] || [ -n "${WRFAKE:-}" ] || [ -
         fi
     fi
     sed 's|add_file -type vhdl src/TangNano20K.vhdl|add_file -type vhdl impl/variant/TangNano20K.vhdl|' kronos20k.tcl > impl/variant/k.tcl
-    [ -n "${CLK_MHZ:-}" ] || PER=19.608
+    # OC_PER: OVERCONSTRAIN cpu_clk's SDC period (ns) while the PLL stays at
+    # the real clock. 2026-12-02, step 4's margin lesson: builds that close
+    # timing at 19.608 with reported Fmax <= ~52.3 hang on real silicon at
+    # the kernel handoff; the ones at >= ~56 run. The tool's model is a few
+    # MHz optimistic on the fetch/cache cone, so a 51.0 image must be BUILT
+    # against ~17.8-18.2 ns to hold its margin in reality.
+    [ -n "${CLK_MHZ:-}" ] || PER=${OC_PER:-19.608}
     if [ "$PER" != 19.608 ] || [ -n "${SDRAM_IO:-}" ]; then   # constrain cpu_clk at the build's period
         sed "s|-name cpu_clk -period 19.608|-name cpu_clk -period $PER|" kronos20k.sdc > impl/variant/k.sdc
         grep -q "cpu_clk -period $PER" impl/variant/k.sdc || { echo "sdc edit failed"; exit 1; }

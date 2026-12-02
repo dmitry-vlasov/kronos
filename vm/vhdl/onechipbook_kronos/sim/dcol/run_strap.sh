@@ -24,7 +24,7 @@ build_run() {   # <tag> ocb | <tag> 20k <dir with the 20K's Kronos/DataStorage/K
         # tag pf: the prefetching fetcher (direction 8 phase 2 step 1) -- the
         # PREFETCH=1 cache, the FetchUnit, and the core's generic flipped
         if [ "$tag" = pf ]; then
-            DWAYS=2 FASTST=1 NOTLB=1 BYTEST=1 PREFETCH=1 python3 $T/src/mk_datacache_split.py 2 $WD/dc.vhdl > /dev/null
+            DWAYS=2 FASTST=1 NOTLB=1 BYTEST=1 PREFETCH=1 IWAYS=2 python3 $T/src/mk_datacache_split.py 2 $WD/dc.vhdl > /dev/null
         else
             DWAYS=2 FASTST=1 NOTLB=1 BYTEST=1 python3 $T/src/mk_datacache_split.py 2 $WD/dc.vhdl > /dev/null
         fi

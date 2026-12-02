@@ -148,5 +148,20 @@ mutc "NEG DCLEAN: way 1's write-back takes way 0's data" "s/dat_o <= do0_data_w1
 # (NOT a control: the wait for the fetch side's refill -- the CPU cannot have
 # issued the store while a refill was on the bus, and ds_ok keeps the fetch
 # side off it during the walk; the test is defensive)
+# ---- THE TWO-WAY INSTRUCTION SIDE (IWAYS=2, direction 8 step 4): the shipped
+# stack plus the split I arrays -- directed, random and byte stores on both RAM
+# models, then four mutations of the I-way logic the random test must catch
+I="DWAYS=2 FASTST=1 NOTLB=1 BYTEST=1 DCLEAN=1 IWAYS=2"
+gen $I                   ; run "IWAYS=2: the directed test (2 ways)"                  0 tb_datacache_split -gWAYS=2 || st=1
+gen $I                   ; run "IWAYS=2: random ops + bursts + byte stores"           0 tb_datacache_rand -gBYTES=true || st=1
+BRAM=gowin gen $I        ; BRAM=gowin run "IWAYS=2, Gowin RAM: random ops + bursts + byte stores" 0 tb_datacache_rand -gBYTES=true || st=1
+muti() {   # as mutf, on the IWAYS=2 cache, on the Gowin-faithful RAM
+    gen $I; grep -q "$(echo "$2" | sed 's|^s/\(.*\)/.*/$|\1|;s/\\//g')" DataCacheFM_split_ut.vhdl || { echo "WRONG $1: pattern not in the cache"; return 1; }
+    sed -i "$2" DataCacheFM_split_ut.vhdl; BRAM=gowin run "$1" some tb_datacache_rand -gBYTES=true
+}
+muti "NEG IWAYS: fetch hit data always from way 0"   "s/do1_data <= do1_idata_w1 when dsel1 = '1' else do1_idata_w0;/do1_data <= do1_idata_w0;/" || st=1
+muti "NEG IWAYS: a fetch hit in way 1 not seen"      "s/ihit_w(1) <= cache_en1 and/ihit_w(1) <= '0' and cache_en1 and/" || st=1
+muti "NEG IWAYS: the store snoop checks way 0 only"  "s/snoop_hit <= isnp_w(0) or isnp_w(1);/snoop_hit <= isnp_w(0);/" || st=1
+muti "NEG IWAYS: the snoop invalidates the wrong way" "s/isnoop_wr_w(0) <= snoop_wr and not snp_way;/isnoop_wr_w(0) <= snoop_wr and snp_way;/" || st=1
 rm -f DataCacheFM_split_ut.vhdl
 exit $st
