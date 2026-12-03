@@ -532,6 +532,36 @@ the build flag, and the microcode stays byte-identical. Confirmed.
    addr_next, I-hit → fetch → stall → rd0_state. 57.86 needs ~62
    reported, so the next clock step is a pipeline stage (the D-cache
    hit decision registered), not another cut.
+4d. **57.86 MHz — FLASHED 2026-12-03 13:39 (27×15/7, build `CLK_MHZ=58
+   TAKE=1 BURST=1 OC_PER=16.1 ./build.sh`, the SAME sources as 54.0):
+   demo1 7662 realtics = 22.96 fps wall (54.0: 8136 = 21.62), dry 51,546
+   (+6.7 %), `-fsum 100` 50/50 in all 13 soak runs (7660–7687 realtics),
+   FULLIMG oracle at CLK=58 healthy (HALT(85h) at 310.2 ms).** No RTL
+   change was needed: pushed against 16.1 ns the unchanged design reports
+   61.82 (TNS −0.31 over 10 endpoints) — +3.96 over the clock, the same
+   margin as the 51.0 TAKE image (55.0) that soaked. THE BREADTH REPORT
+   (build.sh RPT_PATHS=N: the worst path to each of N cpu_clk endpoints)
+   showed what stands above it: of the worst 400 endpoints, 159 were the
+   fetch slots' data enables fed by the I-tag compare (keys_i → d1_vld →
+   land), then load data → ALU (~30), the D-tag → stall cone, and the
+   SDRAM controller's address paths. Three cuts were tried at the 16.1 ns
+   target, all functionally neutral (tb_fetch/dcol/strap identical):
+   (1) slot data written to the first empty slot every cycle, only the
+   count waiting for the landing — removed the 159-endpoint family
+   (230 → 74 endpoints within 0.4 ns) but exposed (2) the COMBINATIONAL
+   cpu_reset (por_ctr compare + 3 flags) reaching stall → every slot,
+   fixed by registering it; (3) the load-use bypass in one mux level
+   (x_alt/x_msel) — moved the bottleneck to D-tag → stall → slot select.
+   Reported 61.82 / 60.21 / 61.22 / 58.59 for base / +1 / +1+2 /
+   +1+2+3: at this target Gowin's placement scatters ±1.5 MHz, so the
+   cuts are not adopted; (1)+(2) are kept as a patch in
+   ~/dev/kronos-backups/2026-12-03-dir8-58mhz/ for the next step.
+   THE FLOOR NOW: the D-cache hit → stall cone feeds every pipeline
+   enable. The next PLL points (60.0, 60.75, 61.7 MHz) need ~64–66
+   reported, which takes stall OFF the late hit decision: a registered
+   hit with replay of the consuming µop (the commit/undo question of
+   §2c), since a plain load bubble costs ~150 cycles per dry loop
+   (≈ −13 %), more than the clock gains.
 5. Folding only after Phase 4's clock, per the roadmap.
 
 Benches at every step: boot sim, run_cache_checks, run_strap, sim/quot,

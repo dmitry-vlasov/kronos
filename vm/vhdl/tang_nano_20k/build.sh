@@ -8,7 +8,10 @@
 # The module is slot-powered on the OneChipBook's carrier and comes up before
 # the host, so only a bitstream whose every bus output is gated by kbus_alive
 # may go into its flash (ROADMAP direction 4, rule for every card bitstream).
-# THE FLASH SINCE 2026-12-03 11:09 holds direction 8's pipelined core at 54.0 MHz
+# THE FLASH SINCE 2026-12-03 13:39 holds direction 8's pipelined core at 57.86 MHz
+# (CLK_MHZ=58 TAKE=1 BURST=1 OC_PER=16.1: reported 61.82, the 13-run soak clean,
+# md5 1f9c7a53..., written by hand like the 54.0 one below).
+# 11:09-13:39 the same day it held the 54.0 MHz image
 # (CLK_MHZ=54 TAKE=1 BURST=1 OC_PER=17.5, ffba67d, md5 6fd4db85..., written by
 # hand with openFPGALoader -f --verify on the user's request: the FETCH guard
 # below still refuses --flash, so a repeat goes the same way).
@@ -138,8 +141,9 @@ if [ -n "${CLK_MHZ:-}" ] || [ -n "${MEMTEST:-}" ] || [ -n "${WRFAKE:-}" ] || [ -
     #   50  27 x 13 / 7 = 50.143   (the default 2026-11-29, until the evening)
     #   506 27 x 15 / 8 = 50.625   (built for the bisection, never needed)
     #   51  27 x 17 / 9 = 51.000   (= the default; accepted for old commands)
-    #   54  27 x 14 / 7 = 54.000   } boot, but the card STOPS within minutes
-    #   58  27 x 15 / 7 = 57.857   } (2026-11-29, ROADMAP dir 4)
+    #   54  27 x 14 / 7 = 54.000   } the OLD core stopped within minutes here
+    #   58  27 x 15 / 7 = 57.857   } (2026-11-29); direction 8's runs both
+    #                                (2026-12-03, built with OC_PER margin)
     # The PLL's phase detector, 27 / (IDIV+1), must stay >= 3 MHz: nothing
     # between 51.0 and 54.0 can be made from 27 MHz.
     case "${CLK_MHZ:-}" in
@@ -238,6 +242,12 @@ if [ -n "${CLK_MHZ:-}" ] || [ -n "${MEMTEST:-}" ] || [ -n "${WRFAKE:-}" ] || [ -
     if [ "$PER" != 19.608 ] || [ -n "${SDRAM_IO:-}" ]; then   # constrain cpu_clk at the build's period
         sed "s|-name cpu_clk -period 19.608|-name cpu_clk -period $PER|" kronos20k.sdc > impl/variant/k.sdc
         grep -q "cpu_clk -period $PER" impl/variant/k.sdc || { echo "sdc edit failed"; exit 1; }
+        if [ -n "${RPT_PATHS:-}" ]; then
+            # RPT_PATHS=N (2026-12-03, phase 4b): a BREADTH report -- the worst
+            # path to each of N cpu_clk endpoints (one per endpoint), in the
+            # timing report beside the default 25/50
+            echo "report_timing -setup -max_paths $RPT_PATHS -max_common_paths 1 -from_clock [get_clocks {cpu_clk}] -to_clock [get_clocks {cpu_clk}]" >> impl/variant/k.sdc
+        fi
         if [ -n "${SDRAM_IO:-}" ]; then
             # SDRAM_IO=1 (2026-11-27): the SDRAM interface's own timing, which
             # the plain .sdc leaves unanalysed -- the device's clock is CLKOUTP
