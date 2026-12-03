@@ -2830,7 +2830,9 @@ doc's Roadmap section.)
    **57.86 MHz FLASHED 2026-12-03 13:39 — THE SAME SOURCES, built
    `CLK_MHZ=58 TAKE=1 BURST=1 OC_PER=16.1` (reported 61.82, +3.96):
    DOOM demo1 22.96 fps wall (from 21.6), dry 51.5 K, the 13-run
-   `-fsum` soak 50/50 every run, the FULLIMG oracle healthy.** The
+   `-fsum` soak 50/50 every run, the FULLIMG oracle healthy; cold start
+   proven the same day: login, dry 51.0–51.5 K, the bus up, DOOM `-fsum`
+   50/50.** The
    breadth report (build.sh RPT_PATHS) and three tried cuts are in
    PIPELINE.md §4.4d; the next clock (60–61.7 MHz) needs the D-hit off
    the stall path — a registered hit with µop replay, not a bubble.
