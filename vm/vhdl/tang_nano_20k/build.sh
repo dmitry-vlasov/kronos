@@ -8,7 +8,11 @@
 # The module is slot-powered on the OneChipBook's carrier and comes up before
 # the host, so only a bitstream whose every bus output is gated by kbus_alive
 # may go into its flash (ROADMAP direction 4, rule for every card bitstream).
-# This one is (51.0 MHz since the 2026-11-29 evening flash, 50.14 that day, 46.29 from 2026-11-27:
+# THE FLASH SINCE 2026-12-03 11:09 holds direction 8's pipelined core at 54.0 MHz
+# (CLK_MHZ=54 TAKE=1 BURST=1 OC_PER=17.5, ffba67d, md5 6fd4db85..., written by
+# hand with openFPGALoader -f --verify on the user's request: the FETCH guard
+# below still refuses --flash, so a repeat goes the same way).
+# Before that: (51.0 MHz since the 2026-11-29 evening flash, 50.14 that day, 46.29 from 2026-11-27:
 # ROADMAP direction 6); it has been in the flash since 2026-10-25, since 2026-11-22
 # with the video return path's console inside (WITH_VIDEO, vm/vhdl/gpu/card),
 # and since 2026-11-23 with the framebuffer scanout (vid_scan, GPU.md 12 2d)

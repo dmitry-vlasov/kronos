@@ -491,7 +491,9 @@ the build flag, and the microcode stays byte-identical. Confirmed.
    RUNS: boot + login first try, the full gate above, and the 13-run
    soak. The 55-reported bar stays the aim for reseeds.
 4c. **PHASE 4 — THE CLOCK: 54.0 MHz ON SILICON 2026-12-03 (27×14/7,
-   build `CLK_MHZ=54 TAKE=1 BURST=1 OC_PER=17.5 ./build.sh`, SRAM-only):
+   build `CLK_MHZ=54 TAKE=1 BURST=1 OC_PER=17.5 ./build.sh`; FLASHED
+   2026-12-03 11:09 by hand, `openFPGALoader -f --verify`, dry ×3 from it
+   47,619–48,543):
    DOOM demo1 2.49 M cycles/frame = 21.69 fps counters / 21.74 wall
    (8090 realtics; from 20.56 at 51.0), dry 47,619–48,543 (+5.9 %),
    `-fsum 100` 50/50 = the host in all 13 soak runs (8110–8160

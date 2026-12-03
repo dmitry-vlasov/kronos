@@ -2815,7 +2815,8 @@ doc's Roadmap section.)
    sim dead-ends at "Loaded OK" by design and had hidden the handoff).
    Details: doc/PIPELINE.md §4.4b.**
    **PHASE 4 — 54.0 MHz LANDED 2026-12-03 (build `CLK_MHZ=54 TAKE=1
-   BURST=1 OC_PER=17.5`, SRAM-only, NOT flashed): DOOM 2.49 M
+   BURST=1 OC_PER=17.5`; FLASHED 2026-12-03 11:09 on the user's request,
+   dry 47.6–48.5 K from the flash): DOOM 2.49 M
    cycles/frame = 21.69 fps (from 20.56), dry 47.6–48.5 K (+5.9 %),
    `-fsum 100` 50/50 in all 13 soak runs.** Three non-behavioural cuts
    in Fetch.vhdl took the D-cache's late `stall` off the fetch unit's
