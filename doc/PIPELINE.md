@@ -697,6 +697,47 @@ the build flag, and the microcode stays byte-identical. Confirmed.
      alone LOSES at the shipped clock (+2.4 % a cycle, -6.4 % of clock).
      Next: stage B, the write buffer (the model's other -3.6 %), and the
      clock back.
+8. **THE DATA CACHE, STAGE B: THE WRITE BUFFER (WBUF=1, on DLINE),
+   2026-12-03 — the model's number on silicon: -6.3 % cycles a frame.**
+   - PRICED: the strict rule (EVERY miss waits while the buffer holds a
+     line) costs 0.16 % against letting clean misses pass (-6.64 vs -6.80 %
+     of the frame) — taken, so the control is one register (wb_hold) and no
+     line comparator enters the miss or fetch-start decisions; copying the
+     victim BEFORE the fill would cost 1.25 % — so it overlaps the fill.
+   - THE DESIGN: a miss over a dirty victim issues its burst at once; during
+     the fill's latency port 0 reads the victim's four words into four
+     registers (a0_bus1(1..0) stepping, word k read in the fill's cycle k, a
+     beat landing at the earliest in cycle k+1); the beats address port 1
+     by their own counter br0; afterwards the buffer drains four writes back
+     to back. While wb_hold no bus cycle starts — data miss, uncached access,
+     snooped store, fetch refill, the clean walk's store — so nobody can read
+     the buffered line's stale memory copy (burst tails included); hits and
+     store hits never wait; a waiting miss does not invalidate its victim.
+   - BENCHES: run_cache_checks.sh 89/89 incl. 8 WBUF mutations (3 caught by
+     the cache's own "a bus cycle started while the buffer held a line"
+     assertion); the random test's I/O checks now count the I/O register's
+     own traffic; run_dcol WBUF=1 all pass; FULLIMG boot = the reference's
+     end (1861 txd edges by 400 ms against 1687: further in the same time).
+   - SILICON (SRAM, DOOM demo1 `-fsum 100` 50/50):
+     | 51.0 MHz | reference | DLINE | DLINE+WBUF |
+     | --- | --- | --- | --- |
+     | realtics | 8621 | 8440 | **8087 (-6.2 %)** |
+     | cycles a frame | 2.693 M | 2.629 M | **2.524 M (-6.3 %)** |
+     | data+fetch waits a frame | 477 K | 431 K | **305 K** |
+     **54.0 MHz (OC_PER 17.0, reported 58.89): 7637 realtics = 23.03 fps —
+     the flashed 57.86 image's 22.96 at 7 % less clock**; dhrystone 47.6 K
+     (the 57.86 image 51.5 K: dry is clock-bound).
+   - THE CLOCK: 57.86 builds report 59.25-60.56 (needs ~61.8); the limiters
+     are the shipped design's own families (keys_i -> fetch, data RAM ->
+     ALU), none of WBUF's logic. At 57.86 WBUF would be ~24.6 fps (+7 %).
+   - THE UNSEEN PATH: two images with >= +6 MHz reported failed on the board
+     (a DLINE+PERF_SPLIT one at 51 corrupted DOOM, a WBUF one at 54 —
+     reported 60.25 — never booted, twice), while +3.96 / +4.89 ones run.
+     kronos20k.sdc constrains NOTHING on the SDRAM pins: the SiP pins have
+     no IOB registers, so the pin-to-capture-register routing is whatever
+     the placement draws, behind a phase chosen empirically per clock. The
+     margin rule cannot see it. Fix candidates: I/O delay constraints (or a
+     max_delay on dq -> capture), or a per-build SDRAM self-test before use.
 
 Benches at every step: boot sim, run_cache_checks, run_strap, sim/quot,
 dhrystone cycle count vs this file's budget; silicon: dry ×8, demo1

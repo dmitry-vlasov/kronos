@@ -19,7 +19,7 @@ MK=${1:-../../src/Kronos.mkas}
 CPU=../../../5.0/cpu; S=..
 python3 mk_dcol_tb.py
 python3 $CPU/mkas.py $MK Microcode_d.vhdl > /dev/null
-DL=; [ "${DLINE:-0}" = 1 ] && DL=_dl
+DL=; [ "${DLINE:-0}" = 1 ] && DL=_dl; [ "${WBUF:-0}" = 1 ] && DL=${DL}_wb
 WD=work${CORE:+_$CORE}$DL; OUT=dcol_out${CORE:+_$CORE}$DL.txt
 rm -rf $WD && mkdir $WD
 G=${GHDL:-ghdl-llvm}; OPT=; [ "$G" = ghdl-llvm ] && OPT=-O2
@@ -35,6 +35,7 @@ if [ "${CORE:-}" = 20k ]; then
     [ "${FUSE:-0}" = 1 ] && PF=1
     [ "${PF:-0}" = 1 ] && export PREFETCH=1
     [ "${DLINE:-0}" = 1 ] && export DLINE DCLEAN=1
+    [ "${WBUF:-0}" = 1 ] && export WBUF
     python3 $T/src/mk_datacache_split.py 2 $WD/dc20k_sim.vhdl > /dev/null
     if [ -n "${CACHE_SED:-}" ]; then sed -i "$CACHE_SED" $WD/dc20k_sim.vhdl; fi
     for f in Kronos DataStorage Decode; do   # the trace writes GHDL cannot resolve, as in ../*_sim.vhdl

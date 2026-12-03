@@ -25,7 +25,7 @@
 #include <string.h>
 
 static int RD0 = 6, WR0 = 3, OV = 2;     /* the as-built constants, refined below */
-typedef struct { int bits, ways, lw, wv, wbuf, wbst; const char *name; int ld; } Cfg;   /* ld: ONE dirty bit a line -- the whole line is written back */
+typedef struct { int bits, ways, lw, wv, wbuf, wbst; const char *name; int ld, strict, cp; } Cfg;   /* strict: EVERY miss waits for the buffer to drain; cp: cycles to copy the victim into the buffer */   /* ld: ONE dirty bit a line -- the whole line is written back */
 typedef struct { unsigned tag; unsigned char dirty, valid, age; } Line;   /* valid/dirty: word masks */
 
 static int last_wr_bank = -1;
@@ -60,18 +60,11 @@ int main(int argc, char **argv) {
     /* BSRAM (2026-12-03): 4096 data words is the most that fits (8 blocks; 8192 = +8, only 4 free) */
     Cfg g[] = {
         { 11, 2, 1, 0, 0, 0, "AS BUILT 2048x2x1 (4096 w)      " },
-        { 11, 2, 1, 0, 1, 0, "  + 1-line write buffer         " },
-        {  9, 2, 4, 0, 0, 0, "512x2x4 line-dirty, 4 single wb ", 1 },
-        {  9, 2, 4, 0, 0, 1, "512x2x4 burst wb                " },
-        {  9, 2, 4, 0, 1, 0, "512x2x4 line-dirty single + wbuf", 1 },
-        {  9, 2, 4, 0, 1, 1, "512x2x4 burst wb + wbuf1        " },
-        {  9, 2, 4, 0, 2, 1, "512x2x4 burst wb + wbuf2        " },
-        { 10, 2, 2, 0, 0, 0, "1024x2x2 line-dirty, 2 single wb", 1 },
-        { 10, 2, 2, 0, 0, 1, "1024x2x2 burst wb               " },
-        { 10, 2, 2, 0, 1, 1, "1024x2x2 burst wb + wbuf1       " },
-        {  8, 4, 4, 0, 0, 1, "256x4x4 burst wb                " },
-        {  9, 4, 2, 0, 0, 1, "512x4x2 burst wb                " },
-        { 10, 2, 4, 0, 0, 1, "(8192 w, does NOT fit) 1024x2x4 " },
+        {  9, 2, 4, 0, 0, 0, "DLINE stage A (single wb)       ", 1 },
+        {  9, 2, 4, 0, 1, 0, "+ wbuf1, clean misses pass      ", 1, 0, 0 },
+        {  9, 2, 4, 0, 1, 0, "+ wbuf1, every miss waits       ", 1, 1, 0 },
+        {  9, 2, 4, 0, 1, 0, "+ wbuf1, pass, copy 5 cycles    ", 1, 0, 5 },
+        {  9, 2, 4, 0, 1, 0, "+ wbuf1, waits, copy 5 cycles   ", 1, 1, 5 },
     };
     int ng = sizeof g / sizeof g[0];
     if (getenv("ONLY")) ng = atoi(getenv("ONLY"));
@@ -120,6 +113,8 @@ int main(int argc, char **argv) {
                     if (wq) { double d = wq_done[wq - 1]; if (d > now) cost += d - now; wq = 0; }
                     cost += OV + sd_wr(x->tag * lw, dw, c.wbst); wbc = 1;
                 }
+                if (c.strict && wq) { double d = wq_done[wq - 1]; if (d > now) cost += d - now; wq = 0; }
+                if (dw && c.wbuf) cost += c.cp;
                 if (need_fill) {
                     if (!c.wbuf && wq) { double d = wq_done[wq - 1]; if (d > now) cost += d - now; wq = 0; }
                     cost += (wbc ? 0 : OV) + sd_rd(la * lw, lw); fills++;

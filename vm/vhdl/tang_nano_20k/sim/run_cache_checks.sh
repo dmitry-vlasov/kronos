@@ -214,6 +214,37 @@ mutl "NEG DLINE: the write-back always reads way 0" \
      "                    dat_o <= do0_data;
                     a0_bus1(1 downto 0) <= a0_bus1(1 downto 0) + 1;" "                    dat_o <= do0_data_w0;
                     a0_bus1(1 downto 0) <= a0_bus1(1 downto 0) + 1;" || st=1
+# ---- THE WRITE BUFFER (WBUF=1, data cache stage B, 2026-12-03): a dirty victim
+# is copied into a one-line buffer during the fill and drained after it; while
+# the buffer holds a line nothing else starts a bus cycle. The I/O checks count
+# the I/O register's own traffic (a drain may precede an I/O access). Eight
+# mutations: three are caught by the cache's own "a bus cycle started while the
+# buffer held a line" assertion, five by wrong data.
+WB="$L WBUF=1"
+gen $WB                  ; run "WBUF: the directed test (2 ways)"                      0 tb_datacache_split -gWAYS=2 || st=1
+gen $WB                  ; run "WBUF: random ops + bursts, word stores"                0 tb_datacache_rand -gLINE=true || st=1
+gen $WB                  ; run "WBUF: random ops + bursts + byte stores + cleans"      0 tb_datacache_rand -gLINE=true -gBYTES=true -gCLEAN=true || st=1
+BRAM=gowin gen $WB       ; BRAM=gowin run "WBUF, Gowin RAM: random ops + byte stores + cleans" 0 tb_datacache_rand -gLINE=true -gBYTES=true -gCLEAN=true || st=1
+mutw() {   # as mutl, on the WBUF cache
+    gen $WB; grep -qF "$2" DataCacheFM_split_ut.vhdl || { echo "WRONG $1: pattern not in the cache"; return 1; }
+    python3 -c "import sys; p='DataCacheFM_split_ut.vhdl'; s=open(p).read(); assert s.count(sys.argv[1]) == 1; open(p,'w').write(s.replace(sys.argv[1], sys.argv[2]))" "$2" "$3"
+    BRAM=gowin run "$1" some tb_datacache_rand -gLINE=true -gBYTES=true -gCLEAN=true
+}
+mutw "NEG WBUF: the drain sends every word to word 0" \
+     "adr_o <= wb_key & wb_set & conv_std_logic_vector(dr_k + 1, 2);" "adr_o <= wb_key & wb_set & \"00\";" || st=1
+mutw "NEG WBUF: the drain's words out of order" "wb_cur <= wb1 when dr_k = 0 else" "wb_cur <= wb2 when dr_k = 0 else" || st=1
+mutw "NEG WBUF: a miss does not wait for the buffer" \
+     "                elsif wb_hold = '1' then
+                    -- WBUF: the buffer holds a line -- no bus cycle starts" "                elsif false then
+                    -- WBUF: the buffer holds a line -- no bus cycle starts" || st=1
+mutw "NEG WBUF: the fetch side does not wait" "elsif rd or wr or wb_hold = '1' or collision" "elsif rd or wr or collision" || st=1
+mutw "NEG WBUF: the copy never presents word 3" "if cp_k < 3 then a0_bus1(1 downto 0)" "if cp_k < 2 then a0_bus1(1 downto 0)" || st=1
+mutw "NEG WBUF: a waiting miss invalidates its victim" "               and (cache_hit0 or not wb_hold)) when" "               ) when" || st=1
+mutw "NEG WBUF: the fill's beats address port 1 by a0_bus1" \
+     "    p1_a0 <= a0_bus1(cache_hash_bits - 1 downto dline_bits) & br0 when rdl0 = '1' else" \
+     "    p1_a0 <= a0_bus1(cache_hash_bits - 1 downto dline_bits) & a0_bus1(1 downto 0) when rdl0 = '1' else" || st=1
+mutw "NEG WBUF: the drain starts while the fill is on the bus" \
+     "                elsif not rd and not wr and rd0_state /= READ and rd0_state /= WRITE" "                elsif not wr and rd0_state /= WRITE" || st=1
 # ---- BURST REFILLS (BURST=1, direction 8, the SDRAM refill path): NO ROWS
 # HERE, deliberately. BURST implies PREFETCH, and a PREFETCH cache speaks the
 # stall-free port-1 protocol (accept without stall, delivery strobed by

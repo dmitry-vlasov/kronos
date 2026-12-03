@@ -2854,6 +2854,13 @@ doc's Roadmap section.)
    realtics)**, but 57.86 builds report only 53-56 MHz, so it is NOT
    shippable alone. Next: stage B, a one-line write buffer (model: -6.8 %
    total), and recovering the clock.
+   **STAGE B, THE WRITE BUFFER (PIPELINE.md §8, build.sh DLINE=1 WBUF=1,
+   SRAM only), 2026-12-03:** DOOM 50/50, **-6.3 % cycles a frame at 51
+   (8621 -> 8087 realtics)** = the model; at 54.0 MHz 23.03 fps = the flashed
+   57.86 image (22.96) on less clock. 57.86 builds reach only 59.3-60.6 (needs
+   ~61.8). Two images with >= +6 MHz reported failed on silicon: the SDRAM pin
+   paths are UNCONSTRAINED in kronos20k.sdc — constrain them (or self-test
+   each build) before trusting any new netlist; then the clock (≈24.6 fps).
    `PIPE=1` beside
    the old core, ghdl-llvm -O2 only; gates in order: boot to shell →
    run_cache_checks.sh 16/16 → run_strap.sh → sim/quot 209 → dhrystone vs

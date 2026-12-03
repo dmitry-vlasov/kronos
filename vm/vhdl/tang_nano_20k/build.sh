@@ -94,6 +94,14 @@ if [ "${DLINE:-0}" = 1 ]; then
     export DLINE
     [ "${1:-}" = --flash ] && { echo "DLINE=1: SRAM only (direction 8, unproven)"; exit 2; }
 fi
+# WBUF=1 (stage B, 2026-12-03): the 4-word lines' one-line WRITE BUFFER -- the
+# dirty victim is copied out during the fill and drained after it (model:
+# -6.6 % of the frame with the lines). Needs DLINE=1; SRAM only until proven.
+if [ "${WBUF:-0}" = 1 ]; then
+    [ "${DLINE:-0}" = 1 ] || { echo "WBUF=1 needs DLINE=1"; exit 2; }
+    export WBUF
+    [ "${1:-}" = --flash ] && { echo "WBUF=1: SRAM only (direction 8, unproven)"; exit 2; }
+fi
 if [ "${IWAYS:-1}" = 2 ]; then
     export IWAYS
     [ "${1:-}" = --flash ] && { echo "IWAYS=2: SRAM only (direction 8, unproven)"; exit 2; }

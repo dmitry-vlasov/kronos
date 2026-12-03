@@ -2094,6 +2094,197 @@ if os.environ.get('DLINE', '0') == '1':
                 report "DLINE: a load hit neither ready nor mispredicted" severity failure;""")
 
 
+# WBUF=1 (direction 8, data cache stage B, 2026-12-03): A ONE-LINE WRITE
+# BUFFER behind the 4-word lines (needs DLINE=1).
+#
+# WHY. On silicon DLINE's write-back -- four single writes IN FRONT of the
+# refill -- ate most of its gain (model -79 K D-wait cycles a frame, silicon
+# -46 K). vm/int/tools/cachemodel_dline.c: parking the dirty victim and filling
+# first takes the lines from -3.2 % to -6.6 % of the frame, even under the
+# strict rule below (-6.8 % if clean misses could pass the buffer: 0.16 % is not
+# worth a line comparator in the miss decision).
+#
+# THE DESIGN.
+#   a miss over a DIRTY victim issues its burst fill AT ONCE, exactly as over a
+#     clean one; while the first beat is on its way the victim's four words are
+#     read through port 0 into wbuf (stepped by a0_bus1(1..0), cp_k), so the
+#     copy costs nothing. Word k is read in the fill's cycle k, its beat cannot
+#     land before cycle k+1 (a beat is acked at the earliest the cycle after the
+#     request is seen). The fill's beats therefore address port 1 with their
+#     own counter, br0.
+#   the buffer drains on its own, four writes back to back, whenever the bus is
+#     free.
+#   THE STRICT RULE: while the buffer holds a line (wb_hold, from the copy's
+#     start to the last write's ack) NOTHING ELSE STARTS A BUS CYCLE -- no data
+#     miss, no uncached access, no snooped store, no fetch refill (the clean walk
+#     starts from a store, which waits too). Hits and store hits never wait.
+#     Coherence is then free: nobody can read the buffered line's stale memory
+#     copy, a burst tail included, and the clean walk finds the buffer empty.
+#     And the control is REGISTERS ONLY (wb_hold) -- the miss decision and the
+#     fetch side's start decision are the cone that cost MHz twice already.
+#   a waiting miss must not invalidate its victim (the copy needs the dirty
+#     victim's tag); only a miss that proceeds writes the tag in CACHE.
+if os.environ.get('WBUF', '0') == '1':
+    assert os.environ.get('DLINE') == '1', 'WBUF=1 is the 4-word lines\' write buffer: needs DLINE=1'
+    s = s.replace('4-WORD DATA LINES (DLINE=1)', '4-WORD DATA LINES (DLINE=1), WRITE BUFFER (WBUF=1)', 1)
+
+    sub("""    signal lastb   : std_logic;           -- the fill's final beat""",
+        """    signal lastb   : std_logic;           -- the fill's final beat
+    -- ---- THE WRITE BUFFER (WBUF=1, see mk_datacache_split.py) -------------
+    -- (four plain words: an array type of 32-bit vectors makes every `&` of two
+    -- vectors ambiguous under std_logic_unsigned)
+    signal wb0, wb1, wb2, wb3 : std_logic_vector(31 downto 0);   -- the parked victim line
+    signal wb_cur  : std_logic_vector(31 downto 0);   -- word dr_k + 1 / word 0
+    signal wb_key  : std_logic_vector(cache_key);
+    signal wb_set  : std_logic_vector(va_dset);
+    signal wb_hold : std_logic := '0';        -- the buffer is in use: nobody else starts a bus cycle
+    signal wb_full : std_logic := '0';        -- ...and holds the whole line (the copy is done)
+    signal cp_on   : std_logic := '0';        -- the copy runs (during the fill)
+    signal cp_k    : integer range 0 to 4 := 0;
+    signal dr_iss  : std_logic := '0';        -- a buffered word is on the bus
+    signal dr_k    : integer range 0 to 3 := 0;
+    signal br0     : std_logic_vector(1 downto 0) := "00";   -- the fill's beat
+    signal p1_a0   : std_logic_vector(va_cache_hash);         -- port 1's address while the data side is busy""")
+
+    # the fill's beats: br0, not a0_bus1(1..0) (that steps the copy on port 0)
+    sub("""    lastb <= '1' when a0_bus1(1 downto 0) = "11" else '0';""",
+        """    lastb <= '1' when br0 = "11" else '0';
+    wb_cur <= wb1 when dr_k = 0 else wb2 when dr_k = 1 else wb3;   -- the drain's next word
+    p1_a0 <= a0_bus1(cache_hash_bits - 1 downto dline_bits) & br0 when rdl0 = '1' else
+             a0_bus1(va_cache_hash);""")
+    m = re.search(r"    p1_adr   <= a0_bus1\(va_cache_hash\) when p1_d = '1' else", s)
+    assert m and s.count(m.group(0)) == 1
+    s = s.replace(m.group(0), "    p1_adr   <= p1_a0 when p1_d = '1' else")
+    sub("""                                           and (a0_write1 = '0' or a0_bus1(1 downto 0) /= tgt_w) else""",
+        """                                           and (a0_write1 = '0' or br0 /= tgt_w) else""")
+
+    # a miss's tag write only when it proceeds (store hits are not held)
+    sub("""               and not (snoop_hit and not cache_hit0)) when rd0_state = CACHE else""",
+        """               and not (snoop_hit and not cache_hit0)
+               and (cache_hit0 or not wb_hold)) when rd0_state = CACHE else""")
+
+    # CACHE: a store hit completes; anything else waits for the buffer
+    sub("""                elsif snoop_hit = '1' then
+                    -- DLINE: a snooped store goes THROUGH to memory, so that the""",
+        """                elsif cache_hit0 = '1' and snoop_hit = '0' then
+                    -- WBUF: a store that hit off the fast path never waits
+                    rd0_state <= IDLE;
+                    do0_rg_error <= '0';
+                elsif wb_hold = '1' then
+                    -- WBUF: the buffer holds a line -- no bus cycle starts
+                    null;
+                elsif snoop_hit = '1' then
+                    -- DLINE: a snooped store goes THROUGH to memory, so that the""")
+    sub("""                    if do0_keys(cache_valid) = '1' and do0_keys(cache_dirty) = '1' then
+                        rd0_state <= FLUSH;
+                        fl_n <= 0; fl_iss <= '0'; fl_ok <= '0'; fl_cln <= '0';
+                    else
+                        rd0_state <= READ;
+                        ae_l0 := true;
+                        rd := true;
+                        rdl0 <= '1';
+                    end if;""",
+        """                    -- WBUF: the fill goes out at once; a dirty victim is
+                    -- copied into the buffer meanwhile
+                    rd0_state <= READ;
+                    ae_l0 := true;
+                    rd := true;
+                    rdl0 <= '1';
+                    br0 <= "00";
+                    if do0_keys(cache_valid) = '1' and do0_keys(cache_dirty) = '1' then
+                        cp_on <= '1'; cp_k <= 0; wb_hold <= '1';
+                        wb_key <= do0_keys(cache_key);
+                        wb_set <= a0_bus1(va_dset);
+                    end if;""")
+
+    # the beats count on br0
+    sub("""                    if a0_bus1(1 downto 0) = tgt_w then
+                        do0_rg_data <= dat_i;
+                        do0_rg_error <= err_i;
+                    end if;
+                    if lastb = '1' then
+                        rd0_state <= IDLE;
+                        rdl0 <= '0';
+                        a0_bus1(1 downto 0) <= tgt_w;
+                    else
+                        rd := true;
+                        a0_bus1(1 downto 0) <= a0_bus1(1 downto 0) + 1;
+                    end if;""",
+        """                    if br0 = tgt_w then
+                        do0_rg_data <= dat_i;
+                        do0_rg_error <= err_i;
+                    end if;
+                    if lastb = '1' then
+                        rd0_state <= IDLE;
+                        rdl0 <= '0';
+                        a0_bus1(1 downto 0) <= tgt_w;
+                    else
+                        rd := true;
+                        br0 <= br0 + 1;
+                    end if;""")
+
+    # the fetch side waits for the buffer too
+    m = re.search(r"            elsif rd or wr or collision = '1' or ds_ok = '0' then", s)
+    assert m and s.count(m.group(0)) == 1
+    s = s.replace(m.group(0), "            elsif rd or wr or wb_hold = '1' or collision = '1' or ds_ok = '0' then")
+
+    # the copy and the drain, after both port FSMs (they see rd/wr)
+    sub("""            -- synthesis translate_off
+            assert not (rd and wr) severity failure;""",
+        """            -- WBUF: the copy -- the victim's words through port 0, a0_bus1(1..0)
+            -- presenting word cp_k (its data the next cycle)
+            if reset = '1' then
+                cp_on <= '0';
+            elsif cp_on = '1' then
+                case cp_k is
+                    when 1 => wb0 <= do0_data;
+                    when 2 => wb1 <= do0_data;
+                    when 3 => wb2 <= do0_data;
+                    when 4 => wb3 <= do0_data;
+                    when others => null;
+                end case;
+                if cp_k < 3 then a0_bus1(1 downto 0) <= a0_bus1(1 downto 0) + 1; end if;
+                if cp_k = 4 then
+                    cp_on <= '0'; wb_full <= '1';
+                else
+                    cp_k <= cp_k + 1;
+                end if;
+            end if;
+            -- WBUF: the drain -- whenever the bus is free, the four words back to back
+            if reset = '1' then
+                wb_full <= '0'; wb_hold <= '0'; dr_iss <= '0';
+            elsif wb_full = '1' then
+                if dr_iss = '1' then
+                    if ack_any = '0' then
+                        wr := true;
+                    elsif dr_k = 3 then
+                        dr_iss <= '0'; wb_full <= '0'; wb_hold <= '0';
+                    else
+                        wr := true;
+                        dr_k <= dr_k + 1;
+                        adr_o <= wb_key & wb_set & conv_std_logic_vector(dr_k + 1, 2);
+                        dat_o <= wb_cur;
+                    end if;
+                elsif not rd and not wr and rd0_state /= READ and rd0_state /= WRITE
+                      and rd0_state /= FLUSH and rd1_state /= READ and rd1_state /= FLUSH then
+                    dr_iss <= '1';
+                    dr_k <= 0;
+                    wr := true;
+                    adr_o <= wb_key & wb_set & "00";
+                    dat_o <= wb0;
+                end if;
+            end if;
+
+            -- synthesis translate_off
+            assert not (rd and wr) severity failure;
+            assert not (rd0_state = READ and rdl0 = '1' and ack_any = '1' and cp_on = '1'
+                        and cp_k <= conv_integer(br0))
+                report "WBUF: a fill beat overtook the copy of its word" severity failure;
+            assert not (wb_hold = '1' and (rd0_state = WRITE or rd0_state = FLUSH or
+                        (rd0_state = READ and rdl0 = '0') or rd1_state = READ or rd1_state = FLUSH))
+                report "WBUF: a bus cycle started while the buffer held a line" severity failure;""")
+
+
 # SPY=1 (a debugging aid, simulation only): print every port-0 access as the
 # CPU sees it complete -- "P0 R adr data" / "P0 W adr data lane" -- so two caches
 # can be diffed on the core's own stream (capture, don't infer: the first

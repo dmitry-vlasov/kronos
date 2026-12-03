@@ -83,6 +83,10 @@ architecture test of tb_datacache_rand is
     signal bus_reads, bus_writes : integer := 0;
     signal last_wr_adr, last_wr_dat : std_logic_vector(31 downto 0) := (others => '0');
     signal last_rd_dat : std_logic_vector(31 downto 0) := (others => '0');
+    -- the I/O register's own traffic: the I/O checks count these, not all bus
+    -- cycles (a write buffer, WBUF=1, may drain before an I/O access starts)
+    signal io_reads, io_writes : integer := 0;
+    signal io_wr_dat, io_rd_dat : std_logic_vector(31 downto 0) := (others => '0');
 
     -- memory folded to 8192 words: the low 9 bits (each pool set is distinct
     -- there) and bits 19..16 (the tags)
@@ -199,9 +203,11 @@ begin
                         mem(a) <= dat_o;
                         last_wr_adr <= adr_o; last_wr_dat <= dat_o;
                         bus_writes <= bus_writes + 1;
+                        if adr_o = IOREG then io_writes <= io_writes + 1; io_wr_dat <= dat_o; end if;
                     else
                         dat_i <= mem(a);
                         last_rd_dat <= mem(a);
+                        if adr_o = IOREG then io_reads <= io_reads + 1; io_rd_dat <= mem(a); end if;
                         if beat = 0 then bus_reads <= bus_reads + 1; end if;   -- a burst is one read
                     end if;
                     ack_i <= '1';
@@ -369,30 +375,30 @@ begin
                     nburst := nburst + 1;
                 end if;
             elsif op < 95 and BYTES and (r / 700000) mod 2 = 1 then -- I/O byte store: read, merge, write
-                w0 := bus_writes; r0 := bus_reads;
+                w0 := io_writes; r0 := io_reads;
                 wv := conv_std_logic_vector(rnd mod 65536, 16) & conv_std_logic_vector(rnd mod 65536, 16);
                 lane := rnd mod 4;
                 access0(IOREG, true, wv, v, true, lane);
                 tick;
-                if bus_reads /= r0 + 1 or bus_writes /= w0 + 1 or last_wr_adr /= IOREG
-                   or last_wr_dat /= bmerge(last_rd_dat, wv, lane) then
+                if io_reads /= r0 + 1 or io_writes /= w0 + 1
+                   or io_wr_dat /= bmerge(io_rd_dat, wv, lane) then
                     fail("op " & integer'image(n) & " I/O byte store not read, merged and written once: wrote "
-                         & hexs(last_wr_dat) & " over " & hexs(last_rd_dat) & " lane " & integer'image(lane));
+                         & hexs(io_wr_dat) & " over " & hexs(io_rd_dat) & " lane " & integer'image(lane));
                 end if;
                 nio := nio + 1; nbyte := nbyte + 1;
             elsif op < 95 then                                      -- I/O store: through, at once
-                w0 := bus_writes;
+                w0 := io_writes;
                 wv := conv_std_logic_vector(rnd mod 65536, 32);
                 access0(IOREG, true, wv, v);
                 tick;
-                if bus_writes /= w0 + 1 or last_wr_adr /= IOREG or last_wr_dat /= wv then
+                if io_writes /= w0 + 1 or last_wr_adr /= IOREG or io_wr_dat /= wv then
                     fail("op " & integer'image(n) & " I/O store not written through once");
                 end if;
                 nio := nio + 1;
             else                                                    -- I/O load: from the bus
-                w0 := bus_reads;
+                w0 := io_reads;
                 access0(IOREG, false, x"00000000", v);
-                if bus_reads /= w0 + 1 then
+                if io_reads /= w0 + 1 then
                     fail("op " & integer'image(n) & " I/O load not from the bus");
                 end if;
                 nio := nio + 1;
