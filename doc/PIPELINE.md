@@ -758,6 +758,19 @@ the build flag, and the microcode stays byte-identical. Confirmed.
    cpu_clk is declared asynchronous: a placement-sensitive crossing is
    invisible to the report) — the card's own console tells, after a power
    cycle; the DLINE+PERF_SPLIT corruption was CPU-side.
+   **ANSWERED after the power cycle (the card's own console, /dev/ttyUSB2):
+   the 54 MHz WBUF image (OC_PER 16.6) loads the kernel and the CPU dies —
+   `6912KB memory / Loaded OK / osScheduler: illegal process 00000090 /
+   cause: [4Ch]`.** Rebuilt from the same sources it reproduces its Fmax
+   exactly (60.247; the twin 58.885, the DLINE one 57.150), and all three
+   are clean on SETUP and on HOLD (TNS 0; the worst hold paths are the
+   same video register -> BSRAM writes at +0.074 ns in good and bad alike).
+   So a placement of correct RTL fails on silicon with +6 MHz reported and
+   no hold, I/O or CDC explanation: the remaining suspects are paths whose
+   real delay Gowin's model underrates (BSRAMs first — the two-writer RAM of
+   2026-11-29 is the precedent) or BSRAM same-cycle collisions a placement
+   makes real. The report cannot certify a new netlist: the gate stays
+   silicon — boot, DOOM 50/50, soak — for every image.
 
 Benches at every step: boot sim, run_cache_checks, run_strap, sim/quot,
 dhrystone cycle count vs this file's budget; silicon: dry ×8, demo1

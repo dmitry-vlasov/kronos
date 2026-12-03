@@ -2865,6 +2865,9 @@ doc's Roadmap section.)
    move ~1 ns between placements and do NOT separate the good images from
    the bad — not the cause; no constraints added.** Next diagnostic: the
    card's own console on the image that never booted (OS or bus node?).
+   **ANSWERED: the CPU dies (`osScheduler: illegal process`, trap 4Ch) on a
+   placement that is clean on setup (+6.25) AND hold — the report cannot
+   certify a new netlist; every image is gated on silicon.**
    `PIPE=1` beside
    the old core, ghdl-llvm -O2 only; gates in order: boot to shell →
    run_cache_checks.sh 16/16 → run_strap.sh → sim/quot 209 → dhrystone vs
