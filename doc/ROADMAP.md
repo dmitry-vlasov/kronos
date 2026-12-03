@@ -2861,6 +2861,10 @@ doc's Roadmap section.)
    ~61.8). Two images with >= +6 MHz reported failed on silicon: the SDRAM pin
    paths are UNCONSTRAINED in kronos20k.sdc — constrain them (or self-test
    each build) before trusting any new netlist; then the clock (≈24.6 fps).
+   **MEASURED (PIPELINE.md §9, build.sh SDRAM_RPT=1): the SDRAM pin routes
+   move ~1 ns between placements and do NOT separate the good images from
+   the bad — not the cause; no constraints added.** Next diagnostic: the
+   card's own console on the image that never booted (OS or bus node?).
    `PIPE=1` beside
    the old core, ghdl-llvm -O2 only; gates in order: boot to shell →
    run_cache_checks.sh 16/16 → run_strap.sh → sim/quot 209 → dhrystone vs

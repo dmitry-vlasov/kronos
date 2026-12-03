@@ -738,6 +738,26 @@ the build flag, and the microcode stays byte-identical. Confirmed.
      the placement draws, behind a phase chosen empirically per clock. The
      margin rule cannot see it. Fix candidates: I/O delay constraints (or a
      max_delay on dq -> capture), or a per-build SDRAM self-test before use.
+9. **THE SDRAM PIN PATHS, MEASURED (2026-12-03) — NOT the explanation.**
+   build.sh SDRAM_RPT=1 adds loose max/min delays (40 / 0 ns) on every SDRAM
+   pin path plus report_timing for them. Even those PERTURB the placement
+   (the flashed config rebuilt with them reports 60.59, not 61.82), so the
+   tested images themselves cannot be measured; four rebuilt configs give:
+   | config (board result of the original) | dq -> capture reg | outputs, max |
+   | --- | --- | --- |
+   | flashed 57.86 (good) | 1.94-3.14 ns | 11.08 ns |
+   | WBUF 54 OC 17.0 (good) | 1.67-3.18 ns | 10.38 ns |
+   | WBUF 54 OC 16.6 (never booted) | 1.79-2.92 ns | 9.99 ns |
+   | DLINE+PERF_SPLIT 51 (corrupted DOOM) | 1.94-2.84 ns | 11.27 ns |
+   The routes move by about 1 ns between placements and do not separate
+   good from bad; the window has ~10 ns (at 50 MHz phases 135-315 all
+   booted). A hand model needing >= 4.9 ns on dq is contradicted by working
+   2 ns routes (board/package delays unknown). Constraining these paths
+   would cost placement and fix nothing shown. Open: whether the 54 MHz
+   image that "never booted" had a dead OS or a dead BUS NODE (bclk <->
+   cpu_clk is declared asynchronous: a placement-sensitive crossing is
+   invisible to the report) — the card's own console tells, after a power
+   cycle; the DLINE+PERF_SPLIT corruption was CPU-side.
 
 Benches at every step: boot sim, run_cache_checks, run_strap, sim/quot,
 dhrystone cycle count vs this file's budget; silicon: dry ×8, demo1

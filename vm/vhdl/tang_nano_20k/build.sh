@@ -273,6 +273,26 @@ if [ -n "${CLK_MHZ:-}" ] || [ -n "${MEMTEST:-}" ] || [ -n "${WRFAKE:-}" ] || [ -
             # timing report beside the default 25/50
             echo "report_timing -setup -max_paths $RPT_PATHS -max_common_paths 1 -from_clock [get_clocks {cpu_clk}] -to_clock [get_clocks {cpu_clk}]" >> impl/variant/k.sdc
         fi
+        if [ -n "${SDRAM_RPT:-}" ]; then
+            # SDRAM_RPT=1 (2026-12-03): REPORT the SDRAM pin paths' delays
+            # without constraining them -- a loose max/min delay makes the
+            # tool analyse each (pin -> capture register, register -> pin),
+            # and report_timing lists them. The SiP pins have no IOB
+            # registers, so these routes are whatever the placement draws:
+            # the capture window's hold side wants the dq route LONG, the
+            # device's setup side wants the outputs SHORT (PIPELINE.md §9).
+            OUTP="O_sdram_cke O_sdram_cs_n O_sdram_cas_n O_sdram_ras_n O_sdram_wen_n O_sdram_dqm[*] O_sdram_addr[*] O_sdram_ba[*] IO_sdram_dq[*]"
+            cat >> impl/variant/k.sdc <<SDC
+set_max_delay -from [get_ports {IO_sdram_dq[*]}] 40
+set_min_delay -from [get_ports {IO_sdram_dq[*]}] 0
+set_max_delay -to [get_ports {$OUTP}] 40
+set_min_delay -to [get_ports {$OUTP}] 0
+report_timing -setup -max_paths 64 -max_common_paths 1 -from [get_ports {IO_sdram_dq[*]}]
+report_timing -hold -max_paths 64 -max_common_paths 1 -from [get_ports {IO_sdram_dq[*]}]
+report_timing -setup -max_paths 96 -max_common_paths 1 -to [get_ports {$OUTP}]
+report_timing -hold -max_paths 96 -max_common_paths 1 -to [get_ports {$OUTP}]
+SDC
+        fi
         if [ -n "${SDRAM_IO:-}" ]; then
             # SDRAM_IO=1 (2026-11-27): the SDRAM interface's own timing, which
             # the plain .sdc leaves unanalysed -- the device's clock is CLKOUTP
