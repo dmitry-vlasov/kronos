@@ -42,8 +42,10 @@ export NOTLB=${NOTLB:-1}
 # always asks, the top's wiring is unconditional.
 [ "${BURST:-0}" = 1 ] && { FETCH=1; export BURST; }
 [ "${FETCH:-0}" = 1 ] && export PREFETCH=1
+# DLINE=1 (direction 8 cycle cuts): the 4-word data lines (src/mk_datacache_split.py)
+[ "${DLINE:-0}" = 1 ] && export DLINE || unset DLINE
 # write-then-rename: parallel runs regenerate the same file
-CF=DataCacheFM_split_sim_$BLK${ICACHE_OFF:+_icoff}${DWAYS:+_w$DWAYS}${FASTST:+_f}${NOTLB:+_nt}${BYTEST:+_b$BYTEST}${DCLEAN:+_cl$DCLEAN}${PREFETCH:+_pf}${IWAYS:+_iw$IWAYS}${BURST:+_bu}.vhdl
+CF=DataCacheFM_split_sim_$BLK${ICACHE_OFF:+_icoff}${DWAYS:+_w$DWAYS}${FASTST:+_f}${NOTLB:+_nt}${BYTEST:+_b$BYTEST}${DCLEAN:+_cl$DCLEAN}${PREFETCH:+_pf}${IWAYS:+_iw$IWAYS}${BURST:+_bu}${DLINE:+_dl}.vhdl
 python3 ../src/mk_datacache_split.py $BLK $CF.$$ >/dev/null
 mv $CF.$$ $CF
 READER=$S/sd_reader_turbo.vhdl; [ "${TURBO:-1}" = 0 ] && READER=$SRC/sd_reader.vhdl
@@ -70,7 +72,7 @@ elif [ -n "${PART:-}" ]; then
 fi
 
 G=${GHDL:-ghdl}; OPT=; [ "$G" = ghdl-llvm ] && OPT=-O2
-WB=work_boot_$BLK${PART:+p}${FULLIMG:+F}${HOST:+h}${ICACHE_OFF:+_icoff}${CLK:+_c$CLK}${DWAYS:+_w$DWAYS}${FASTST:+_f}${NOTLB:+_nt}${BYTEST:+_b$BYTEST}${DCLEAN:+_cl$DCLEAN}${PREFETCH:+_pf}${FUSE:+_fu}${TAKE:+_tk}${IWAYS:+_iw$IWAYS}${BURST:+_bu}${GOWINRAM:+_gr}${GHDL:+_${GHDL#ghdl-}}; rm -rf $WB && mkdir $WB
+WB=work_boot_$BLK${PART:+p}${FULLIMG:+F}${HOST:+h}${ICACHE_OFF:+_icoff}${CLK:+_c$CLK}${DWAYS:+_w$DWAYS}${FASTST:+_f}${NOTLB:+_nt}${BYTEST:+_b$BYTEST}${DCLEAN:+_cl$DCLEAN}${PREFETCH:+_pf}${FUSE:+_fu}${TAKE:+_tk}${IWAYS:+_iw$IWAYS}${BURST:+_bu}${DLINE:+_dl}${GOWINRAM:+_gr}${GHDL:+_${GHDL#ghdl-}}; rm -rf $WB && mkdir $WB
 W="--workdir=$WB"; STD="--std=93 -fsynopsys -fexplicit -frelaxed $OPT"
 STD0="--std=93 -fsynopsys -frelaxed $OPT"
 # GOWINRAM=1: the cache's block RAMs as Gowin BSRAM behaves (sim/BlockRam_gowin_sim.vhdl:

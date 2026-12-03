@@ -85,6 +85,15 @@ export NOTLB=${NOTLB:-1}
 # same BSRAM as the shipped 2048 x 1 (+1 for LRU). Sized on a DOOM trace:
 # the I side's misses are conflicts and halve. SRAM only until proven;
 # independent of FETCH/FUSE/TAKE (src/mk_datacache_split.py IWAYS).
+# DLINE=1 (direction 8 cycle cuts, 2026-12-03): FOUR-WORD DATA LINES -- 512
+# sets x 2 ways x 4 words (the same 4096 words), a miss filled by one 4-beat
+# SDRAM burst, a dirty victim written back word by word. Priced on the DOOM
+# trace (vm/int/tools/cachemodel_dline.c): D fills 37 K -> 17 K, write-backs
+# 18 K -> 6 K a frame, ~-3 % of the frame. SRAM only until proven on silicon.
+if [ "${DLINE:-0}" = 1 ]; then
+    export DLINE
+    [ "${1:-}" = --flash ] && { echo "DLINE=1: SRAM only (direction 8, unproven)"; exit 2; }
+fi
 if [ "${IWAYS:-1}" = 2 ]; then
     export IWAYS
     [ "${1:-}" = --flash ] && { echo "IWAYS=2: SRAM only (direction 8, unproven)"; exit 2; }

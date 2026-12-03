@@ -78,6 +78,7 @@ architecture test of tb_datacache_split is
     signal dat_o : std_logic_vector(31 downto 0);
     signal we_o, cyc_o, stb_o, lock_o : std_logic;
     signal ack_i : std_logic := '0';
+    signal bl_o  : std_logic_vector(1 downto 0);
     signal err_i : std_logic := '0';
 
     signal a0_bus  : std_logic_vector(31 downto 0) := (others => '0');
@@ -187,7 +188,7 @@ begin
         port map (
             adr_o => adr_o, dat_i => dat_i, dat_o => dat_o,
             we_o => we_o, cyc_o => cyc_o, stb_o => stb_o, lock_o => lock_o,
-            ack_i => ack_i, err_i => err_i,
+            ack_i => ack_i, err_i => err_i, bl_o => bl_o,
             a0_bus => a0_bus, a0_read => a0_read, a0_write => a0_write,
             a0_wtlb => a0_wtlb, a0_wbase => a0_wbase,
             d0_in => d0_in, d0_out => d0_out,
@@ -196,13 +197,21 @@ begin
             d1_out => d1_out, d1_error => d1_error, d1_ready => d1_ready,
             stall => stall, clock => clk, reset => reset);
 
+    -- (a read with bl_o /= 0 is a BURST, as the SDRAM controller answers it:
+    -- bl_o + 1 sequential words, one ack a cycle -- the 4-word data lines,
+    -- DLINE=1; a burst counts as one bus read)
     memory : process (clk)
         variable a : integer;
+        variable beat, blen : integer := 0;
     begin
         if rising_edge(clk) then
             ack_i <= '0';
-            if cyc_o = '1' and stb_o = '1' and ack_i = '0' then
-                a := idx(adr_o);
+            if cyc_o = '1' and stb_o = '1' and (ack_i = '0' or beat > 0) then
+                if beat = 0 then
+                    blen := 0;
+                    if we_o = '0' and bl_o /= "UU" then blen := conv_integer(unsigned(bl_o)); end if;
+                end if;
+                a := idx(adr_o) + beat;
                 if we_o = '1' then
                     mem(a)      <= dat_o;
                     last_wr_adr <= adr_o;
@@ -210,9 +219,10 @@ begin
                     bus_writes  <= bus_writes + 1;
                 else
                     dat_i     <= mem(a);
-                    bus_reads <= bus_reads + 1;
+                    if beat = 0 then bus_reads <= bus_reads + 1; end if;
                 end if;
                 ack_i <= '1';
+                if beat < blen then beat := beat + 1; else beat := 0; end if;
             end if;
         end if;
     end process;

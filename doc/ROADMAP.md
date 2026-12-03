@@ -2847,6 +2847,13 @@ doc's Roadmap section.)
    DOOM's frame = **15.6 % D-cache waits** (9.7 % in the drawers), fetch
    waits 2.3 % (long jumps 0.02 % — JLBC is not a lever), fall_backs 2.4 %.
    Next: the data side's misses and their latency.
+   **DATA CACHE STAGE A (PIPELINE.md §7), 2026-12-03: 4-WORD LINES
+   (build.sh DLINE=1, SRAM only)** — 512 sets x 2 ways x 4 words, burst
+   fills, word-by-word write-back. Correct on silicon (DOOM 50/50 at 46.29
+   and twice at 51.0); **-2.4 % cycles a frame at 51 (8621 -> 8440
+   realtics)**, but 57.86 builds report only 53-56 MHz, so it is NOT
+   shippable alone. Next: stage B, a one-line write buffer (model: -6.8 %
+   total), and recovering the clock.
    `PIPE=1` beside
    the old core, ghdl-llvm -O2 only; gates in order: boot to shell →
    run_cache_checks.sh 16/16 → run_strap.sh → sim/quot 209 → dhrystone vs

@@ -9,13 +9,18 @@
 # (DWAYS/FASTST/NOTLB/BYTEST as build.sh builds it; BYTEST=0 = no byte stores, so the
 # drawers must take their read-merge-write loops) on the Gowin RAM model; CACHE_SED=
 # a sed expression applied to that cache (a mutation: a negative control).
+# DLINE=1 (CORE=20k, 2026-12-03): the 4-word data lines -- the shipped data side
+# plus DCLEAN, and a private copy of tb_dcol whose memory answers the core's bl_o
+# bursts as the SDRAM controller does (the OneChipBook core has no bl_o port, so
+# the shared bench cannot map it).
 set -e
 cd "$(dirname "$0")"
 MK=${1:-../../src/Kronos.mkas}
 CPU=../../../5.0/cpu; S=..
 python3 mk_dcol_tb.py
 python3 $CPU/mkas.py $MK Microcode_d.vhdl > /dev/null
-WD=work${CORE:+_$CORE}; OUT=dcol_out${CORE:+_$CORE}.txt
+DL=; [ "${DLINE:-0}" = 1 ] && DL=_dl
+WD=work${CORE:+_$CORE}$DL; OUT=dcol_out${CORE:+_$CORE}$DL.txt
 rm -rf $WD && mkdir $WD
 G=${GHDL:-ghdl-llvm}; OPT=; [ "$G" = ghdl-llvm ] && OPT=-O2
 STD="--std=93 -fsynopsys -fexplicit -frelaxed $OPT"; STD0="--std=93 -fsynopsys -frelaxed $OPT"
@@ -29,6 +34,7 @@ if [ "${CORE:-}" = 20k ]; then
     [ "${TAKE:-0}" = 1 ] && FUSE=1
     [ "${FUSE:-0}" = 1 ] && PF=1
     [ "${PF:-0}" = 1 ] && export PREFETCH=1
+    [ "${DLINE:-0}" = 1 ] && export DLINE DCLEAN=1
     python3 $T/src/mk_datacache_split.py 2 $WD/dc20k_sim.vhdl > /dev/null
     if [ -n "${CACHE_SED:-}" ]; then sed -i "$CACHE_SED" $WD/dc20k_sim.vhdl; fi
     for f in Kronos DataStorage Decode; do   # the trace writes GHDL cannot resolve, as in ../*_sim.vhdl
@@ -58,7 +64,38 @@ else
                   ../../src/DataCacheFM.vhdl $S/DataStorage_ocb_sim.vhdl $S/Kronos_sim.vhdl
 fi
 $G -a $STD $W dcol_mem.vhdl
-$G -a $STD $W tb_dcol.vhdl
+TB=tb_dcol.vhdl
+if [ "${CORE:-}" = 20k ] && [ "${DLINE:-0}" = 1 ]; then
+    TB=$WD/tb_dcol_bl.vhdl
+    python3 - tb_dcol.vhdl $TB <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+def sub(a, b):
+    global s
+    assert s.count(a) == 1, a
+    s = s.replace(a, b)
+sub("    signal we, stb, cyc, ack : std_logic := '0';",
+    "    signal we, stb, cyc, ack : std_logic := '0';\n    signal bl : std_logic_vector(1 downto 0);")
+sub("ack_i => ack, err_i => '0', lock_o => lock);", "ack_i => ack, err_i => '0', lock_o => lock, bl_o => bl);")
+sub("        variable a : integer;\n        variable ln : line;",
+    "        variable a : integer;\n        variable ln : line;\n        variable beat, blen : integer := 0;")
+sub("            if stb = '1' and cyc = '1' and ack = '0' then\n                a := to_integer(unsigned(adr(14 downto 0)));",
+    "            if stb = '1' and cyc = '1' and (ack = '0' or beat > 0) then\n"
+    "                if beat = 0 then blen := 0; if we = '0' then blen := to_integer(unsigned(bl)); end if; end if;\n"
+    "                a := to_integer(unsigned(adr(14 downto 0))) + beat;")
+sub("                di <= mem(a);\n                ack <= '1';",
+    "                di <= mem(a);\n                ack <= '1';\n"
+    "                if beat < blen then beat := beat + 1; else beat := 0; end if;")
+# the core clocks its cache a DELTA after clk (it is passed through the
+# hierarchy): a word that changes every cycle, as a burst's does, would be
+# sampled one beat late -- so the memory's outputs settle 1 ns after the edge
+sub("            ack <= '0';\n", "            ack <= '0' after 1 ns;\n")
+sub("                di <= mem(a);\n", "                di <= mem(a) after 1 ns;\n")
+sub("                ack <= '1';\n", "                ack <= '1' after 1 ns;\n")
+open(sys.argv[2], 'w').write(s)
+PY
+fi
+$G -a $STD $W $TB
 case $G in
     ghdl|ghdl-mcode) $G -e $STD $W tb_dcol; RUN="$G -r $STD $W tb_dcol" ;;
     *)               $G -e $STD $W -o $WD/tb_dcol tb_dcol; RUN="$WD/tb_dcol" ;;

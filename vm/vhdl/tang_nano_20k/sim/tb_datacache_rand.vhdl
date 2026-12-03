@@ -36,11 +36,19 @@ use ieee.std_logic_unsigned.all;
 -- memory must hold the last value stored to EVERY pool word, and a second clean
 -- at once must write nothing but its own register. One pool set (5E1h) is in
 -- the upper half of the 2048 sets, so a walk that stops halfway is caught.
+-- LINE (2026-12-03, for the 4-word data lines, DLINE=1): the memory answers a
+-- read with bl_o /= 0 as the SDRAM controller does -- bl_o + 1 sequential words,
+-- one ack a cycle, the request held through the last -- and the pool puts two
+-- words in one line (1B8h, 1BBh), covers every word offset (1B8h 0, 3E1h 1,
+-- 2C6h 2, 1BBh 3: a write-back that gets its FIRST word wrong is seen only at
+-- offset 0), keeps every line's neighbours apart in the folded memory (the
+-- default pool's 0C7h line would fold onto 2C4h), and moves the I/O register
+-- into the 1B8h line's set, where an I/O access touching a tag is seen.
 -- ===========================================================================
 
 entity tb_datacache_rand is
     generic (N_OPS : integer := 4000; SEED : integer := 20261128; BURSTS : boolean := true;
-             BYTES : boolean := false; CLEAN : boolean := false);
+             BYTES : boolean := false; CLEAN : boolean := false; LINE : boolean := false);
 end tb_datacache_rand;
 
 architecture test of tb_datacache_rand is
@@ -56,6 +64,7 @@ architecture test of tb_datacache_rand is
     signal we_o, cyc_o, stb_o, lock_o : std_logic;
     signal ack_i : std_logic := '0';
     signal err_i : std_logic := '0';
+    signal bl_o  : std_logic_vector(1 downto 0);
 
     signal a0_bus  : std_logic_vector(31 downto 0) := (others => '0');
     signal a0_read, a0_write, a0_wtlb, a0_wbase : std_logic := '0';
@@ -100,9 +109,19 @@ architecture test of tb_datacache_rand is
     begin
         if CLEAN then return 16#5E1#; else return 16#3E1#; end if;
     end function;
-    constant SETS : sets_t := (16#1BB#, 16#2C4#, 16#0C7#, set3);
+    function sets_of return sets_t is
+    begin
+        if LINE then return (16#1B8#, 16#1BB#, 16#2C6#, set3); end if;
+        return (16#1BB#, 16#2C4#, 16#0C7#, set3);
+    end function;
+    constant SETS : sets_t := sets_of;
     constant NTAG : integer := 6;
-    constant IOREG : std_logic_vector(31 downto 0) := x"FFFFF017";
+    function ioreg_of return std_logic_vector is
+    begin
+        if LINE then return x"FFFFF1BA"; end if;     -- the 1B8h line's set
+        return x"FFFFF017";
+    end function;
+    constant IOREG : std_logic_vector(31 downto 0) := ioreg_of;
     constant CLEANREG : std_logic_vector(31 downto 0) := x"FFFFF058";
 
     function pool(k : integer) return std_logic_vector is     -- k in 0 .. 4*NTAG-1
@@ -144,7 +163,7 @@ begin
         port map (
             adr_o => adr_o, dat_i => dat_i, dat_o => dat_o,
             we_o => we_o, cyc_o => cyc_o, stb_o => stb_o, lock_o => lock_o,
-            ack_i => ack_i, err_i => err_i,
+            ack_i => ack_i, err_i => err_i, bl_o => bl_o,
             a0_bus => a0_bus, a0_read => a0_read, a0_write => a0_write,
             a0_wtlb => a0_wtlb, a0_wbase => a0_wbase,
             a0_byte => a0_byte, a0_lane => a0_lane, bw_ok => bw_ok,
@@ -159,20 +178,23 @@ begin
         variable a : integer;
         variable busy : boolean := false;
         variable wait_n : integer := 0;
+        variable beat, blen : integer := 0;     -- a burst read: the beat, the words - 1
         variable lf : std_logic_vector(15 downto 0) := x"ACE1";
     begin
         if rising_edge(clk) then
             ack_i <= '0';
-            if cyc_o = '1' and stb_o = '1' and ack_i = '0' then
+            if cyc_o = '1' and stb_o = '1' and (ack_i = '0' or beat > 0) then
                 if not busy then
                     busy := true;
                     lf := lf(14 downto 0) & (lf(15) xor lf(13) xor lf(12) xor lf(10));
                     wait_n := conv_integer(unsigned(lf(2 downto 0))) mod 5;
+                    beat := 0; blen := 0;
+                    if we_o = '0' and bl_o /= "UU" then blen := conv_integer(unsigned(bl_o)); end if;
                 end if;
                 if wait_n > 0 then
                     wait_n := wait_n - 1;
                 else
-                    a := idx(adr_o);
+                    a := idx(adr_o) + beat;
                     if we_o = '1' then
                         mem(a) <= dat_o;
                         last_wr_adr <= adr_o; last_wr_dat <= dat_o;
@@ -180,10 +202,10 @@ begin
                     else
                         dat_i <= mem(a);
                         last_rd_dat <= mem(a);
-                        bus_reads <= bus_reads + 1;
+                        if beat = 0 then bus_reads <= bus_reads + 1; end if;   -- a burst is one read
                     end if;
                     ack_i <= '1';
-                    busy := false;
+                    if beat < blen then beat := beat + 1; else beat := 0; busy := false; end if;
                 end if;
             end if;
         end if;

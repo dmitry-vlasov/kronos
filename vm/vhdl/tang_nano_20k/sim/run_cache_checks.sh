@@ -163,6 +163,57 @@ muti "NEG IWAYS: fetch hit data always from way 0"   "s/do1_data <= do1_idata_w1
 muti "NEG IWAYS: a fetch hit in way 1 not seen"      "s/ihit_w(1) <= cache_en1 and/ihit_w(1) <= '0' and cache_en1 and/" || st=1
 muti "NEG IWAYS: the store snoop checks way 0 only"  "s/snoop_hit <= isnp_w(0) or isnp_w(1);/snoop_hit <= isnp_w(0);/" || st=1
 muti "NEG IWAYS: the snoop invalidates the wrong way" "s/isnoop_wr_w(0) <= snoop_wr and not snp_way;/isnoop_wr_w(0) <= snoop_wr and snp_way;/" || st=1
+# ---- FOUR-WORD DATA LINES (DLINE=1, direction 8 cycle cuts, 2026-12-03): the
+# shipped stack with 512 data sets x 4-word lines -- a miss fills its line by one
+# 4-beat burst, a dirty victim goes out word by word. Both benches' memories
+# answer bl_o bursts; the random test's LINE pool covers every word offset and
+# puts the I/O register in a pool set. Then twelve mutations it must catch.
+L="DWAYS=2 FASTST=1 NOTLB=1 BYTEST=1 DCLEAN=1 DLINE=1"
+gen $L                   ; run "DLINE: the directed test (2 ways)"                     0 tb_datacache_split -gWAYS=2 || st=1
+gen $L                   ; run "DLINE: random ops + bursts, word stores"               0 tb_datacache_rand -gLINE=true || st=1
+gen $L                   ; run "DLINE: random ops + bursts + byte stores + cleans"     0 tb_datacache_rand -gLINE=true -gBYTES=true -gCLEAN=true || st=1
+BRAM=gowin gen $L        ; BRAM=gowin run "DLINE, Gowin RAM: random ops + byte stores + cleans" 0 tb_datacache_rand -gLINE=true -gBYTES=true -gCLEAN=true || st=1
+mutl() {   # as mutc, on the DLINE cache, under the LINE test with byte stores and cleans
+    gen $L; grep -qF "$2" DataCacheFM_split_ut.vhdl || { echo "WRONG $1: pattern not in the cache"; return 1; }
+    python3 -c "import sys; p='DataCacheFM_split_ut.vhdl'; s=open(p).read(); assert s.count(sys.argv[1]) == 1; open(p,'w').write(s.replace(sys.argv[1], sys.argv[2]))" "$2" "$3"
+    BRAM=gowin run "$1" some tb_datacache_rand -gLINE=true -gBYTES=true -gCLEAN=true
+}
+mutl "NEG DLINE: no burst ask (every beat the line's first word)" \
+     "bl_o    <= \"11\" when rd0_state = READ and rdl0 = '1' else" "bl_o    <= \"00\" when rd0_state = READ and rdl0 = '1' else" || st=1
+mutl "NEG DLINE: a store merged into the wrong beat" \
+     "and (a0_write1 = '0' or a0_bus1(1 downto 0) /= tgt_w) else" "and (a0_write1 = '0' or a0_bus1(1 downto 0) = tgt_w) else" || st=1
+mutl "NEG DLINE: the write-back sends every word to word 0" \
+     "adr_o <= vkey & a0_bus1(cache_hash_bits - 1 downto 0);" "adr_o <= vkey & a0_bus1(cache_hash_bits - 1 downto 2) & \"00\";" || st=1
+mutl "NEG DLINE: the write-back issues before the RAM read settles" \
+     "                elsif fl_ok = '1' and rd1_state /= READ and rd1_state /= FLUSH then" "                elsif rd1_state /= READ and rd1_state /= FLUSH then" || st=1
+mutl "NEG DLINE: a store's fill left clean" \
+     "a0_write1 when rd0_state = READ else di0_keys(cache_valid);" "'0' when rd0_state = READ else di0_keys(cache_valid);" || st=1
+mutl "NEG DLINE: a snooped store that hit invalidates its line (the 1-word rule)" \
+     "                             ack_i when rd0_state = READ else
+                             -- DLINE" "                             ack_i when rd0_state = READ else
+                             '0' when snoop_hit = '1' else
+                             -- DLINE" || st=1
+mutl "NEG DLINE: a dirty victim never written back" \
+     "if do0_keys(cache_valid) = '1' and do0_keys(cache_dirty) = '1' then" "if false then" || st=1
+mutl "NEG DLINE: the walk stops at set 255" \
+     "elsif a0_bus1(va_dset) = CLN_LAST(va_dset) then" "elsif a0_bus1(9 downto 2) = CLN_LAST(9 downto 2) then" || st=1
+mutl "NEG DLINE: a load takes the last beat's word" \
+     "                    if a0_bus1(1 downto 0) = tgt_w then" "                    if lastb = '1' then" || st=1
+mutl "NEG DLINE: a non-cacheable access invalidates the victim" \
+     "mispred0 and cache_en0
+               and not (snoop_hit" "mispred0
+               and not (snoop_hit" || st=1
+mutl "NEG DLINE: a snooped miss invalidates the victim" \
+     "and cache_en0
+               and not (snoop_hit and not cache_hit0)) when" "and cache_en0
+               ) when" || st=1
+# (NOT a control: leaving a0_bus1(1..0) at the last beat after the fill instead
+# of putting the wanted word back -- the next access re-latches a0_bus1 before
+# anything reads it; only the fetch side's collision term sees it, for a cycle)
+mutl "NEG DLINE: the write-back always reads way 0" \
+     "                    dat_o <= do0_data;
+                    a0_bus1(1 downto 0) <= a0_bus1(1 downto 0) + 1;" "                    dat_o <= do0_data_w0;
+                    a0_bus1(1 downto 0) <= a0_bus1(1 downto 0) + 1;" || st=1
 # ---- BURST REFILLS (BURST=1, direction 8, the SDRAM refill path): NO ROWS
 # HERE, deliberately. BURST implies PREFETCH, and a PREFETCH cache speaks the
 # stall-free port-1 protocol (accept without stall, delivery strobed by

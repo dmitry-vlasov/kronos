@@ -641,6 +641,62 @@ the build flag, and the microcode stays byte-identical. Confirmed.
      0.3 %. Not built. THE LEVER IS THE DATA CACHE: 15.6 % of the frame,
      62 % of it inside the drawers — misses × latency on one-word lines
      (no spatial refill), dirty write-backs in front of refills.
+7. **THE DATA CACHE, STAGE A: FOUR-WORD LINES (DLINE=1), 2026-12-03 —
+   correct on silicon, -2.4 % cycles a frame, but it costs the clock.**
+   - PRICED FIRST (vm/int/tools/cachemodel_dline.c on doom_take.trace, 94
+     frames; the as-built row calibrated to 380 K D-wait cycles a frame
+     against silicon's 391 K with read 6 / write 3 / FSM 2): 8192 data
+     words do NOT fit (+8 data BSRAM against -2 tags, 4 free), so 4096
+     words: 512 sets x 2 ways x 4-word lines — fills 37.3 K -> 17.1 K,
+     write-backs 18.3 K -> 6.3 K a frame; -3.2 % of the frame with the
+     write-back as four single writes, **-6.8 % with a one-line write
+     buffer** (a write burst adds only 0.1 % once the buffer hides it);
+     write-validate is worth 0.5 % (not built).
+   - THE DESIGN (src/mk_datacache_split.py DLINE=1, needs the shipped data
+     side): the data arrays keep 2048 words a way at a(10..0); tags and
+     MRU shrink to 512 sets at a(10..2), tag format unchanged (BSRAM 92 ->
+     90 %). A miss invalidates the victim's tag in CACHE (key latched),
+     writes a dirty victim back word by word (FLUSH), fills the line by
+     ONE 4-beat burst (bl_o = "11"), each beat through port 1 with a
+     store merged into its word; the tag on the last beat, dirty for a
+     store. The words are stepped by rewriting a0_bus1(1..0) — already the
+     RAMs' address while busy — so no mux lands on a RAM address. A
+     snooped store that hits is absorbed AND written through (the 1-word
+     rule — invalidate — would lose the line's other dirty words); a
+     snooped miss and every non-cacheable access leave the tags alone.
+     The clean walk steps 512 sets through the same FLUSH.
+   - BENCHES: both cache benches' memories answer bl_o bursts; the random
+     test's LINE pool covers all four word offsets and puts the I/O
+     register in a pool set (two controls were invisible without that);
+     run_cache_checks.sh 77/77 with 12 DLINE mutations caught (two noted
+     as equivalent, not controls); run_dcol.sh DLINE=1 (a private bench
+     copy answering bursts — and driving its outputs 1 ns after the edge:
+     the 20K core clocks its cache a DELTA after clk, so a word changing
+     every cycle was sampled one beat late, a bench-only failure found by
+     the new SPY=1 port-0 stream); FULLIMG boot = the reference's end.
+   - TWO BUGS ONLY THE FULL CORE SHOWED: (1) a third mux on the data RAMs'
+     outputs (the victim way, vic0) cost ~5 MHz in every placement —
+     dropped: sel0 IS the victim once CACHE has invalidated it (a proven
+     equivalence); (2) the FLUSH-entry CACHE cycle put nothing on the bus
+     while ds_ok was still high, so the prefetcher started a refill BESIDE
+     the write-back (the FULLIMG boot's rd-and-wr assert) — the first
+     word now waits for a fetch refill to end (a register test in FLUSH;
+     holding the fetch side off in CACHE instead cost 4.6 MHz).
+   - SILICON (SRAM, DOOM demo1 `-fsum 100`): 46.29 MHz 50/50, 9216
+     realtics; **51.0 MHz 50/50 twice, 8440 realtics vs the same sources'
+     8621 (-2.1 %); per frame 2.693 M -> 2.629 M cycles, SDRAM busy 435 K
+     -> 390 K, data+fetch waits 477 K -> 431 K** (the model said -79 K
+     D-wait, silicon -46 K: whole dirty lines go out as four single
+     writes in front of the refill). dhrystone 45.0 K = parity. A
+     PERF_SPLIT=1 DLINE image at 51 (reported 57.15) corrupted DOOM after
+     200 / 600 frames in two runs — a placement draw; the plain one
+     (57.27) is clean: soak before trusting any DLINE image.
+   - THE COST: five 57.86 builds of the final sources report 53.2-56.1
+     MHz (the shipped sources: 61.82) — the load->bypass->ALU and
+     adr_o->SDRAM families, no DLINE logic on them: placement. So stage A
+     alone LOSES at the shipped clock (+2.4 % a cycle, -6.4 % of clock).
+     Next: stage B, the write buffer (the model's other -3.6 %), and the
+     clock back.
 
 Benches at every step: boot sim, run_cache_checks, run_strap, sim/quot,
 dhrystone cycle count vs this file's budget; silicon: dry ×8, demo1

@@ -1772,5 +1772,373 @@ if os.environ.get('BURST', '0') == '1':
             if rd1_state = READ and ack_any = '1' then""")
 
 
+# DLINE=1 (direction 8 cycle cuts, 2026-12-03): FOUR-WORD DATA LINES.
+#
+# WHY. The stall split (doc/PIPELINE.md 6) put DOOM's stall pool at 15.6 % of
+# the frame in D-cache waits -- the data side's SDRAM transactions, one word
+# each. vm/int/tools/cachemodel_dline.c, calibrated against silicon (380 K
+# modelled vs 391 K measured D-wait cycles a frame), prices 512 sets x 2 ways x
+# 4-word lines at the SAME 4096 words (8192 does not fit the BSRAM): fills
+# 37.3 K -> 17.1 K, write-backs 18.3 K -> 6.3 K a frame, -3.2 % of the frame
+# with the write-back as four single writes (as here), -6.8 % once a write
+# buffer hides it.
+#
+# THE GEOMETRY. The data arrays keep their 2048 words a way at the same index
+# a(10..0); only the tags and the MRU bits shrink to 512 sets at a(10..2). The
+# tag keeps its format (key = address bits above 10: bit 11 is now stored
+# redundantly), so the hit compare, the snoop and the dsnoop are unchanged.
+#
+# NO NEW MUX ON A RAM ADDRESS. The words of a line are stepped by rewriting
+# a0_bus1(1 downto 0) -- which already IS the data RAMs' address while the
+# data side is busy (cache_hash0 on port 0, p1_adr on port 1) -- and the
+# access's own word is kept in tgt_w and put back when the fill ends. The
+# address paths into the RAMs are the 57.86 MHz critical cone.
+#
+# THE RULES.
+#   any cacheable MISS: the tag is invalidated in CACHE (the victim's key is
+#     latched in vkey); a DIRTY victim is written back word by word (FLUSH),
+#     then the line is filled by ONE 4-beat burst (bl_o = "11"); each beat is
+#     written through port 1, a store merged into its word (byte stores too),
+#     and the tag is written on the last beat -- dirty when it was a store.
+#     A store miss is a fill now: a 4-word line cannot be allocated around
+#     one word.
+#   a SNOOPED store (the fetch side holds its word): written THROUGH; when it
+#     also hit the data side it is absorbed there as well and the line stays
+#     valid -- invalidating it, as the 1-word cache did, would lose the line's
+#     other dirty words. A snooped miss allocates nothing (a byte one is the
+#     read-merge-write).
+#   non-cacheable accesses never touch the tags (the 1-word cache invalidated
+#     the victim way, and flushed it first when dirty).
+#   the CLEAN WALK steps the 512 sets and writes a dirty line back through the
+#     same word-by-word FLUSH.
+if os.environ.get('DLINE', '0') == '1':
+    assert (os.environ.get('DWAYS') == '2' and os.environ.get('FASTST') == '1' and
+            os.environ.get('BYTEST') == '1' and os.environ.get('DCLEAN') == '1'), \
+        'DLINE=1 is built on the shipped data side: DWAYS=2 FASTST=1 BYTEST=1 DCLEAN=1'
+    import re
+    s = s.replace('-- SPLIT INSTRUCTION/DATA CACHE', '-- SPLIT INSTRUCTION/DATA CACHE, 4-WORD DATA LINES (DLINE=1)', 1)
+
+    sub("""    signal rr      : std_logic := '0';   -- round-robin""",
+        """    signal rr      : std_logic := '0';   -- round-robin
+    -- ---- FOUR-WORD DATA LINES (DLINE=1, see mk_datacache_split.py) ----------
+    -- the data side's SET is a(10..2): its tags and MRU bits; its data stays a
+    -- word array at a(10..0), the words of a line stepped through a0_bus1(1..0)
+    constant dline_bits : integer := 2;
+    subtype va_dset is integer range cache_hash_bits - 1 downto dline_bits;
+    signal vkey    : std_logic_vector(cache_key);            -- the victim line's key
+    signal tgt_w   : std_logic_vector(1 downto 0) := "00";   -- the word the access wants
+    signal rdl0    : std_logic := '0';   -- a line fill is on the bus
+    signal fl_n    : integer range 0 to 3 := 0;   -- the write-back word on the bus
+    signal fl_iss  : std_logic := '0';   -- ...is issued
+    signal fl_ok   : std_logic := '0';   -- the RAMs show the word at a0_bus1(1..0)
+    signal fl_cln  : std_logic := '0';   -- the write-back is the clean walk's
+    signal lastb   : std_logic;           -- the fill's final beat""")
+
+    # the tag and MRU arrays: 512 sets
+    for blk in ('keys_d0', 'keys_d1', 'mru_d'):
+        m = re.search(r'    %s : entity work\.BlockRam\n.*?\);\n' % blk, s, re.S)
+        assert m, blk
+        b = m.group(0)
+        b2 = b.replace('ADDR_W => cache_hash_bits,', 'ADDR_W => cache_hash_bits - dline_bits,')
+        b2 = b2.replace('a0    => cache_hash0,', 'a0    => cache_hash0(va_dset),')
+        b2 = b2.replace('a1    => p1_adr,', 'a1    => p1_adr(va_dset),')
+        b2 = b2.replace('a1    => cache_hash1,', 'a1    => cache_hash1(va_dset),')
+        assert b2.count('va_dset') == 2 and 'dline_bits' in b2, blk
+        s = s.replace(b, b2)
+
+    # the victim's word for the write-back; the fill's last beat
+    sub("""    do0_data <= do0_data_w1 when sel0 = '1' else do0_data_w0;""",
+        """    do0_data <= do0_data_w1 when sel0 = '1' else do0_data_w0;
+    -- DLINE: the write-back reads do0_data, the way sel0 selects. That IS the
+    -- victim: CACHE has invalidated its tag, and a miss's set holds no copy of
+    -- the new key, so sel0 falls to vic_c -- the first invalid way, the victim
+    -- (a valid way 0 was not chosen over an invalid one). In the clean walk the
+    -- key is the cleaned way's, so sel0 is the way that hits. A third mux on the
+    -- data RAMs' outputs (the CPU's load cone) cost ~5 MHz: none is added.
+    lastb <= '1' when a0_bus1(1 downto 0) = "11" else '0';""")
+
+    # the tag write: in CACHE only for a cacheable access that is not a
+    # snooped miss; in READ on the line's last beat
+    m = re.search(r"    we0key <= \(not d0_ready_i and not mispred0( and not rd1_owns)?\) when rd0_state = CACHE else we0;", s)
+    assert m
+    s = s.replace(m.group(0),
+        "    we0key <= (not d0_ready_i and not mispred0%s and cache_en0\n"
+        "               and not (snoop_hit and not cache_hit0)) when rd0_state = CACHE else\n"
+        "              we0 and lastb;                -- DLINE: the line's tag on its last beat" % (m.group(1) or ''))
+
+    sub("""    di0_keys(cache_valid) <= '1' when rd0_state = CLN_WB else       -- DCLEAN: still valid...
+                             ack_i when rd0_state = READ else
+                             '0' when snoop_hit = '1' else
+                             '0' when bst1 = '1' and cache_hit0 = '0' else   -- BYTEST: fills first
+                             tlb_hit0 and cache_en0 and a0_write1;""",
+        """    di0_keys(cache_valid) <= '1' when fl_cln = '1' else             -- DCLEAN: still valid...
+                             ack_i when rd0_state = READ else
+                             -- DLINE: a store HIT (snooped too) keeps its line;
+                             -- a miss invalidates the victim until the fill
+                             tlb_hit0 and cache_en0 and a0_write1 and cache_hit0;""")
+    sub("""    di0_keys(cache_dirty) <= '0' when rd0_state = CLN_WB else     -- DCLEAN: ...and clean
+                             bst1 when rd0_state = READ else di0_keys(cache_valid);   -- BYTEST: a filled byte store is dirty""",
+        """    di0_keys(cache_dirty) <= '0' when fl_cln = '1' else            -- DCLEAN: ...and clean
+                             a0_write1 when rd0_state = READ else di0_keys(cache_valid);   -- DLINE: a filled store is dirty""")
+
+    sub("""    absorb0 <= '0' when snoop_hit = '1' or snoop_pend = '1' else
+               '1' when store_ok0 = '1' and
+                        ((rd0_state = CACHE and (cache_hit0 = '1' or
+                                                 (do0_keys(cache_dirty) = '0' and bst1 = '0')))
+                         or (rd0_state = FLUSH and ack_any = '1' and bst1 = '0'))
+               else '0';""",
+        """    -- DLINE: only a HIT is absorbed in CACHE (a snooped one as well -- it is
+    -- also written through); a miss's store is merged into its fill
+    absorb0 <= '1' when store_ok0 = '1' and rd0_state = CACHE and cache_hit0 = '1' else '0';""")
+
+    # the fill's beats: memory's word, the store merged into the wanted one
+    sub("""        di0_data(8 * j + 7 downto 8 * j) <=
+            d0_in1(7 downto 0) when bst1 = '1' and a0_lane1 = conv_std_logic_vector(j, 2) else
+            dat_i(8 * j + 7 downto 8 * j) when rd0_state = READ else
+            d0_in1(8 * j + 7 downto 8 * j);""",
+        """        di0_data(8 * j + 7 downto 8 * j) <=
+            dat_i(8 * j + 7 downto 8 * j) when rd0_state = READ
+                                           and (a0_write1 = '0' or a0_bus1(1 downto 0) /= tgt_w) else
+            d0_in1(7 downto 0) when bst1 = '1' and a0_lane1 = conv_std_logic_vector(j, 2) else
+            dat_i(8 * j + 7 downto 8 * j) when rd0_state = READ and bst1 = '1' else
+            d0_in1(8 * j + 7 downto 8 * j);""")
+
+    # the burst ask
+    m = re.search(r'    bl_o    <= (.*);\n', s)
+    assert m
+    s = s.replace(m.group(0), '    bl_o    <= "11" when rd0_state = READ and rdl0 = \'1\' else   -- DLINE: the line fill\n'
+                              '               %s;\n' % m.group(1))
+
+    # the clean walk's write-back is the FLUSH's
+    sub("""    cln_wk(0) <= '1' when rd0_state = CLN_WB and ack_any = '1' and cln_way = '0' else '0';
+    cln_wk(1) <= '1' when rd0_state = CLN_WB and ack_any = '1' and cln_way = '1' else '0';""",
+        """    cln_wk(0) <= '1' when rd0_state = FLUSH and fl_cln = '1' and fl_iss = '1' and fl_n = 3
+                          and ack_any = '1' and cln_way = '0' else '0';
+    cln_wk(1) <= '1' when rd0_state = FLUSH and fl_cln = '1' and fl_iss = '1' and fl_n = 3
+                          and ack_any = '1' and cln_way = '1' else '0';""")
+
+    sub("""        variable de_o1 : boolean;""",
+        """        variable de_o1 : boolean;
+        variable ae_l0 : boolean;""")
+    sub("""            ae_o1 := false;
+""",
+        """            ae_o1 := false;
+            ae_l0 := false;
+""")
+    sub("""            if ae_o1 then
+                adr_o <= do1_keys(cache_key) & a1_bus1(va_cache_hash);
+            end if;""",
+        """            if ae_o1 then
+                adr_o <= do1_keys(cache_key) & a1_bus1(va_cache_hash);
+            end if;
+            if ae_l0 then
+                adr_o <= tlb_frame0 & a0_bus1(page_offs_bits - 1 downto dline_bits) & "00";
+            end if;""")
+
+    # ---- the port-0 state machine: a miss, the write-back, the fill
+    a = s.index("""                -- cache_hit0 = '0' is now REQUIRED here.""")
+    b = s.index("""            elsif rd0_state = READ then""")
+    s = s[:a] + """                elsif snoop_hit = '1' then
+                    -- DLINE: a snooped store goes THROUGH to memory, so that the
+                    -- fetch side's refill finds it; when it hit here, absorb0
+                    -- has put it in its line as well (the line stays valid: its
+                    -- other words may be dirty). A miss allocates nothing.
+                    if bst1 = '1' and cache_hit0 = '0' then
+                        rd0_state <= READ;            -- rmw0: memory's word, merged, back
+                        ae_a0 := true;
+                        rd := true;
+                    else
+                        rd0_state <= WRITE;
+                        ae_a0 := true;
+                        de_in := true;
+                        wr := true;
+                    end if;
+                elsif cache_hit0 = '1' then
+                    -- a store that hit off the fast path: absorbed in this
+                    -- cycle (absorb0, the tag dirty)
+                    rd0_state <= IDLE;
+                    do0_rg_error <= '0';
+                elsif cache_en0 = '1' then
+                    -- DLINE: a miss brings its whole line, a store's included
+                    -- (the fill merges it); a dirty victim goes out first
+                    tgt_w <= a0_bus1(1 downto 0);
+                    a0_bus1(1 downto 0) <= "00";
+                    vkey <= do0_keys(cache_key);
+                    if do0_keys(cache_valid) = '1' and do0_keys(cache_dirty) = '1' then
+                        rd0_state <= FLUSH;
+                        fl_n <= 0; fl_iss <= '0'; fl_ok <= '0'; fl_cln <= '0';
+                    else
+                        rd0_state <= READ;
+                        ae_l0 := true;
+                        rd := true;
+                        rdl0 <= '1';
+                    end if;
+                elsif a0_write1 = '1' and bst1 = '1' then
+                    rd0_state <= READ;                -- rmw0: not cacheable
+                    ae_a0 := true;
+                    rd := true;
+                elsif a0_write1 = '1' then
+                    rd0_state <= WRITE;
+                    ae_a0 := true;
+                    de_in := true;
+                    wr := true;
+                else
+                    rd0_state <= READ;
+                    ae_a0 := true;
+                    rd := true;
+                end if;
+            elsif rd0_state = FLUSH then
+                -- DLINE: the victim line goes out word by word. a0_bus1(1..0)
+                -- is the word the data RAMs read (fl_ok: it is on their outputs
+                -- now), fl_n the word on the bus; the next word is read while
+                -- the current one is written, and goes out on its ack.
+                if fl_iss = '1' and ack_any = '0' then
+                    wr := true;
+                    fl_ok <= '1';
+                elsif fl_iss = '1' and fl_n = 3 then
+                    -- the line is in memory (a0_bus1(1..0) is back at 0)
+                    fl_iss <= '0';
+                    if fl_cln = '1' then
+                        rd0_state <= CLN_WAIT;        -- (cln_wk writes the clean tag now)
+                        fl_cln <= '0';
+                    else
+                        rd0_state <= READ;
+                        ae_l0 := true;
+                        rd := true;
+                        rdl0 <= '1';
+                    end if;
+                elsif fl_ok = '1' and rd1_state /= READ and rd1_state /= FLUSH then
+                    -- (the CACHE cycle that chose FLUSH put nothing on the bus while
+                    -- ds_ok was still high, so the fetch side may have started a
+                    -- refill in it: the first word waits for that to end. Checked
+                    -- here, on a register, not by holding the fetch side off in
+                    -- CACHE -- that put the miss compare into the fetch side's start
+                    -- decision and cost 4.6 MHz. Later words cannot meet a refill:
+                    -- ds_ok is low from the first FLUSH cycle on.)
+                    if fl_iss = '1' then fl_n <= fl_n + 1; end if;
+                    fl_iss <= '1';
+                    wr := true;
+                    adr_o <= vkey & a0_bus1(cache_hash_bits - 1 downto 0);
+                    dat_o <= do0_data;
+                    a0_bus1(1 downto 0) <= a0_bus1(1 downto 0) + 1;
+                    fl_ok <= '0';
+                else
+                    -- (the first word's read, or an ack before the next one's)
+                    if fl_iss = '1' then fl_n <= fl_n + 1; end if;
+                    fl_iss <= '0';
+                    fl_ok <= '1';
+                end if;
+""" + s[b:]
+
+    sub("""                elsif rmw0 = '1' and err_i = '0' then
+                    -- BYTEST: not cached (or snooped): memory's word with the
+                    -- byte merged in, back to memory (a snooped one invalidates
+                    -- the instruction line on this write's ack)
+                    rd0_state <= WRITE;
+                    ae_a0 := true;
+                    de_rmw := true;
+                    wr := true;
+                else""",
+        """                elsif rmw0 = '1' and err_i = '0' then
+                    -- BYTEST: not cached (or snooped): memory's word with the
+                    -- byte merged in, back to memory (a snooped one invalidates
+                    -- the instruction line on this write's ack)
+                    rd0_state <= WRITE;
+                    ae_a0 := true;
+                    de_rmw := true;
+                    wr := true;
+                elsif rdl0 = '1' then
+                    -- DLINE: a beat of the line fill (we0 writes it through port
+                    -- 1 at a0_bus1); the wanted word is the CPU's, and the last
+                    -- beat writes the tag and puts the wanted word back
+                    if a0_bus1(1 downto 0) = tgt_w then
+                        do0_rg_data <= dat_i;
+                        do0_rg_error <= err_i;
+                    end if;
+                    if lastb = '1' then
+                        rd0_state <= IDLE;
+                        rdl0 <= '0';
+                        a0_bus1(1 downto 0) <= tgt_w;
+                    else
+                        rd := true;
+                        a0_bus1(1 downto 0) <= a0_bus1(1 downto 0) + 1;
+                    end if;
+                else""")
+
+    # the clean walk: 512 sets, a dirty line through FLUSH
+    for w in ('0', '1'):
+        sub("""                elsif cln_d(%s) = '1' then
+                    rd0_state <= CLN_WB; cln_way <= '%s'; wr := true;
+                    adr_o <= do0_keys_w%s(cache_key) & a0_bus1(va_cache_hash);
+                    dat_o <= do0_data_w%s;
+                    a0_bus1(va_cache_key) <= do0_keys_w%s(cache_key)""" % (w, w, w, w, w),
+            """                elsif cln_d(%s) = '1' then
+                    -- DLINE: the line goes out through FLUSH
+                    rd0_state <= FLUSH; cln_way <= '%s'; vic0 <= '%s'; fl_cln <= '1';
+                    fl_n <= 0; fl_iss <= '0'; fl_ok <= '0';
+                    vkey <= do0_keys_w%s(cache_key);
+                    a0_bus1(va_cache_key) <= do0_keys_w%s(cache_key)""" % (w, w, w, w, w))
+    sub("""                elsif a0_bus1(va_cache_hash) = CLN_LAST then""",
+        """                elsif a0_bus1(va_dset) = CLN_LAST(va_dset) then""")
+    sub("""                    a0_bus1(va_cache_hash) <= a0_bus1(va_cache_hash) + 1;
+                    rd0_state <= CLN_WAIT;""",
+        """                    a0_bus1(va_dset) <= a0_bus1(va_dset) + 1;
+                    rd0_state <= CLN_WAIT;""")
+
+    # the 1-word write-back is gone; nothing may reach it
+    sub("""            assert not (rd and wr) severity failure;""",
+        """            assert not (rd and wr) severity failure;
+            assert rd0_state /= CLN_WB report "DLINE: the 1-word clean write-back reached" severity failure;
+            assert not (rd0_state = CACHE and d0_ready_i = '0' and mispred0 = '0' and cache_hit0 = '1'
+                        and a0_write1 = '0' and tlb_hit0 = '1')
+                report "DLINE: a load hit neither ready nor mispredicted" severity failure;""")
+
+
+# SPY=1 (a debugging aid, simulation only): print every port-0 access as the
+# CPU sees it complete -- "P0 R adr data" / "P0 W adr data lane" -- so two caches
+# can be diffed on the core's own stream (capture, don't infer: the first
+# divergence names the access, the bus streams of two geometries never match).
+if os.environ.get('SPY', '0') == '1':
+    sub("""end architecture Variant1;""",
+        """    -- synthesis translate_off
+    spy0 : process (clock)
+        variable pend : boolean := false;
+        variable padr, pdat : std_logic_vector(31 downto 0);
+        variable pwr, pby : std_logic;
+        variable plane : std_logic_vector(1 downto 0);
+        variable ln : line;
+        variable dbg_n : integer := 0;
+    begin
+        if rising_edge(clock) then
+            if pend and d0_ready_i = '1' then
+                write(ln, string'("P0 "));
+                if pwr = '1' then write(ln, string'("W ")); else write(ln, string'("R ")); end if;
+                hwrite(ln, padr); write(ln, string'(" "));
+                if pwr = '1' then hwrite(ln, pdat);
+                elsif rd0_state = CACHE and ovr = '0' then hwrite(ln, do0_data_fast);   -- (d0_out, an out port)
+                else hwrite(ln, do0_rg_data); end if;
+                if pwr = '1' and pby = '1' then write(ln, string'(" b")); write(ln, conv_integer(plane)); end if;
+                writeline(output, ln);
+                pend := false;
+            end if;
+            if ack_any = '1' and dbg_n < 400 then   -- the first bus beats too
+                write(ln, string'("BUS st0=")); write(ln, STATE_TYPE'image(rd0_state));
+                write(ln, string'(" st1=")); write(ln, STATE_TYPE'image(rd1_state));
+                write(ln, string'(" a0b1=")); hwrite(ln, a0_bus1); write(ln, string'(" dat_i="));
+                hwrite(ln, dat_i); write(ln, string'(" en0=")); write(ln, std_logic'image(cache_en0));
+                write(ln, string'(" rmw0=")); write(ln, std_logic'image(rmw0));
+                writeline(output, ln);
+                dbg_n := dbg_n + 1;
+            end if;
+            if a0_stb = '1' then
+                pend := true; padr := a0_bus; pwr := a0_write; pdat := d0_in;
+                pby := a0_byte; plane := a0_lane;
+            end if;
+        end if;
+    end process;
+    -- synthesis translate_on
+end architecture Variant1;""")
+
+
 open(OUT, 'w').write(s)
 print('wrote %s (%d lines)' % (OUT, len(s.split('\n'))))
