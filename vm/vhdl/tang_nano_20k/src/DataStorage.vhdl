@@ -108,7 +108,8 @@ entity DataStorage is
         clean_ok  : out std_logic;                              -- ...which this cache has
         -- DEBUG (2026-11-29, the 54 MHz hang): outputs only
         dbg_pc  : out std_logic_vector(23 downto 0);            -- the fetch PC
-        dbg_dc  : out std_logic_vector(7 downto 0));            -- the cache's two port states
+        dbg_dc  : out std_logic_vector(7 downto 0);             -- the cache's two port states
+        dbg_rdy : out std_logic_vector(1 downto 0));            -- perf banks 2/3: d0_ready & the fetch's ready
 
 end DataStorage;
 
@@ -243,6 +244,7 @@ begin
             dbg_st   => dbg_dc);
 
     dbg_pc <= pc_out;
+    dbg_rdy <= d0_ready & i_ready_s;   -- perf_ctr banks 2/3 (the stall split): read by the top through a register
 
     g_fetch0 : if PREFETCH = 0 generate
         i_cache : entity work.InstructionFetch

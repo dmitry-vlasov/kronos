@@ -2841,6 +2841,12 @@ doc's Roadmap section.)
    more — the miss start, the load→ALU bypass and the fetch's next
    request are just as long, so the replay design alone buys nothing; not
    built. 57.86 stays the clock.**
+   **CYCLE CUTS (PIPELINE.md §6), 2026-12-03: THE STALL SPLIT.** perf_ctr
+   bank 1's "ISTALL" was D-misses + fetch waits together (ready_s is
+   DataStorage's ready); new banks 2/3 (build.sh PERF_SPLIT=1) split them:
+   DOOM's frame = **15.6 % D-cache waits** (9.7 % in the drawers), fetch
+   waits 2.3 % (long jumps 0.02 % — JLBC is not a lever), fall_backs 2.4 %.
+   Next: the data side's misses and their latency.
    `PIPE=1` beside
    the old core, ghdl-llvm -O2 only; gates in order: boot to shell →
    run_cache_checks.sh 16/16 → run_strap.sh → sim/quot 209 → dhrystone vs

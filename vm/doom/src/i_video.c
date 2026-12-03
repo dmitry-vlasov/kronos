@@ -62,6 +62,10 @@ static unsigned	framesum (byte *p, int n);	// defined last (see gpu_palette)
 // words 050h-057h. Bank 1 (CTL bit 2; direction 8 phase 0): 1 instructions
 // retired, 2 D-stall clocks, 3 I-stall clocks, 4 way mispredicts, 5 drawer
 // clocks (SYS 10h-17h), 6 all stalled clocks, 7 stalled drawer clocks.
+// Banks 2/3 (CTL bits 3..2 = 2, 3; 2026-12-03, perf_ctr.vhdl's header): D-wait
+// and fetch-wait clocks, the fetch waits by the executing instruction's class
+// (long jump, short jump, call, RTN, SYS); fetch-wait events, their SDRAM
+// clocks, and the dispatch counts of the five classes.
 #define PERF		((volatile int *) 0xFFFFF050)
 
 static int	gpu;		// -gpu: the frames go to the 20K's GPU
@@ -146,6 +150,12 @@ void I_FinishUpdate (void)
 		PERF[4], PERF[5], PERF[6], PERF[7]);
 	PERF[0] = 4;	// bank 1: the CPU-path counters (direction 8 phase 0)
 	printf ("Q %d %u %u %u %u %u %u %u\n", frames, PERF[1], PERF[2], PERF[3],
+		PERF[4], PERF[5], PERF[6], PERF[7]);
+	PERF[0] = 8;	// bank 2: the stall split (D wait, fetch wait by class)
+	printf ("R %d %u %u %u %u %u %u %u\n", frames, PERF[1], PERF[2], PERF[3],
+		PERF[4], PERF[5], PERF[6], PERF[7]);
+	PERF[0] = 12;	// bank 3: fetch-wait events, SDRAM share, dispatch counts
+	printf ("T %d %u %u %u %u %u %u %u\n", frames, PERF[1], PERF[2], PERF[3],
 		PERF[4], PERF[5], PERF[6], PERF[7]);
 	PERF[0] = 3;	// clear + run (and back to bank 0)
     }

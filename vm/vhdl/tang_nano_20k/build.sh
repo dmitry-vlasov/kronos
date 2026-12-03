@@ -130,7 +130,7 @@ rm -f "$FS"
 # in reset and src/mem_bist.vhdl sweeps the SDRAM for ever, one console line per
 # pass (same q. 6). SRAM only (--sram); never put it in the flash.
 TCL=kronos20k.tcl
-if [ -n "${CLK_MHZ:-}" ] || [ -n "${MEMTEST:-}" ] || [ -n "${WRFAKE:-}" ] || [ -n "${SDRAM_IO:-}" ] || [ -n "${PSDA:-}" ] || [ -n "${CAPADJ:-}" ] || [ -n "${HANG_REPORT:-}" ] || [ -n "${VPSDA:-}" ] || [ "${FETCH:-0}" = 1 ]; then
+if [ -n "${CLK_MHZ:-}" ] || [ -n "${MEMTEST:-}" ] || [ -n "${WRFAKE:-}" ] || [ -n "${SDRAM_IO:-}" ] || [ -n "${PSDA:-}" ] || [ -n "${CAPADJ:-}" ] || [ -n "${HANG_REPORT:-}" ] || [ -n "${VPSDA:-}" ] || [ -n "${PERF_SPLIT:-}" ] || [ "${FETCH:-0}" = 1 ]; then
     # CLK_MHZ = another CPU clock, from a copy of the top level. Every variant
     # sets all four PLL numbers and CLK_HZ through patterns that match ANY
     # value, so the next change of the default cannot break them (2026-11-29).
@@ -208,6 +208,14 @@ if [ -n "${CLK_MHZ:-}" ] || [ -n "${MEMTEST:-}" ] || [ -n "${WRFAKE:-}" ] || [ -
         [ "${1:-}" = --flash ] && { echo "HANG_REPORT: SRAM only"; exit 2; }
         sed -i 's/HANG_REPORT  : boolean := false/HANG_REPORT  : boolean := true/' impl/variant/TangNano20K.vhdl
         grep -q 'HANG_REPORT  : boolean := true' impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
+    fi
+    if [ -n "${PERF_SPLIT:-}" ]; then
+        # PERF_SPLIT=1 (2026-12-03): perf_ctr banks 2/3 -- the stall split (D wait,
+        # fetch wait by instruction class; src/perf_ctr.vhdl, DOOM -perf R/T lines).
+        # A measurement build: it costs placement (91 % logic), so SRAM only.
+        [ "${1:-}" = --flash ] && { echo "PERF_SPLIT: SRAM only"; exit 2; }
+        sed -i 's/PERF_SPLIT   : boolean := false/PERF_SPLIT   : boolean := true/' impl/variant/TangNano20K.vhdl
+        grep -q 'PERF_SPLIT   : boolean := true' impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
     fi
     if [ -n "${MEMTEST:-}" ]; then
         [ "${1:-}" = --flash ] && { echo "MEMTEST: SRAM only"; exit 2; }

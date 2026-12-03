@@ -595,6 +595,53 @@ the build flag, and the microcode stays byte-identical. Confirmed.
    measurement of what lies beneath it.
 5. Folding only after Phase 4's clock, per the roadmap.
 
+6. **CYCLE CUTS (after the clock): THE STALL SPLIT, 2026-12-03 — the
+   "I-side stall pool" was the D-SIDE all along.** The user's start was
+   JLBC (taken 94.7 % in DOOM, long, unhinted). Measured first:
+   - THE MISLABEL. perf_ctr bank 1's DSTALL/ISTALL came from dbg_cpu's
+     ready_d/ready_s, read as "data"/"instruction". ready_d is DECODE's
+     ready (low only on a fall_back), ready_s is DataStorage's: the
+     D-cache's d0_ready AND the fetch unit's i_ready AND the S check.
+     So "DSTALL" = fall_back clocks and "ISTALL" = D-misses + fetch waits
+     together. Phase 0's "86 % of DOOM's stall time is the I-side", step
+     4's I-pool experiment (IWAYS=2: a wash) and step 3's "the remaining
+     target misses sit behind the long jumps" all stood on that reading.
+   - THE INSTRUMENT. perf_ctr banks 2/3 (CTL bits 3..2): D-wait and
+     fetch-wait clocks taken separately (DataStorage's new dbg_rdy =
+     d0_ready & i_ready), the fetch waits split by the class of the
+     instruction executing (the last unstalled dispatch's µaddress
+     7xxh: long jump, short jump, call, RTN, SYS), fetch-wait events and
+     their SDRAM clocks, the five classes' dispatch counts. Behind the
+     top's PERF_SPLIT generic (build.sh PERF_SPLIT=1, SRAM only): off,
+     the build is IDENTICAL to before (17,142 LUTs, 61.820 MHz, the same
+     report); on, it costs placement (91 % logic: a 57.86 build reported
+     57.72, a 54.0 one 57.27 and HUNG on the board — the margin rule —
+     so the measurement ran at 51.0, reported 58.72). DOOM prints bank 2
+     as `R` lines and bank 3 as `T` lines under `-perf N`;
+     sim/run_perf_checks.sh covers all four banks.
+   - THE NUMBERS (DOOM demo1, 51.0 MHz, `-perf 500`, 9 steady windows,
+     `-fsum 100` 50/50 = the host; per frame of 2,507,057 cycles):
+     | | cycles | share |
+     | --- | --- | --- |
+     | all stalls | 509,924 | 20.3 % |
+     | **D-cache waits** | **391,376** | **15.6 %** |
+     | …inside the drawer microcode (all its stalls) | 242,027 | 9.7 % |
+     | fetch waits | 58,022 | 2.3 % |
+     | …after a long jump (2,841 dispatched) | 524 | 0.02 % |
+     | …after a short jump (41,103) | 23,728 | 0.95 % |
+     | …after a call / RTN (4,238 each) | 4,664 / 2,977 | 0.19 / 0.12 % |
+     | …after SYS (3,096) | 0 | 0 |
+     | …other (sequential) | 26,129 | 1.04 % |
+     | fall_back clocks | 60,581 | 2.4 % |
+     DWAIT + FWAIT = bank 1's ISTALL to 0.01 %. SDRAM: 57.6 K reads and
+     19.8 K writes a frame, busy 16.4 %.
+   - VERDICT ON JLBC: its fetch waits are 524 cycles a frame — nothing.
+     The only JLBC prize left is µwords (a taken long jump runs ~8, a
+     committed short one 3): ~1,660 taken long jumps × ~5 ≈ 8 K cycles =
+     0.3 %. Not built. THE LEVER IS THE DATA CACHE: 15.6 % of the frame,
+     62 % of it inside the drawers — misses × latency on one-word lines
+     (no spatial refill), dirty write-backs in front of refills.
+
 Benches at every step: boot sim, run_cache_checks, run_strap, sim/quot,
 dhrystone cycle count vs this file's budget; silicon: dry ×8, demo1
 checksums + `-perf` splits, the 95-minute soak before any adoption.

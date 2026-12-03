@@ -65,7 +65,8 @@ entity Kronos is
             -- DEBUG (2026-11-29, the 54 MHz hang): outputs only, open where unused
             dbg_cpu  : out std_logic_vector(31 downto 0);   -- uadr int_act int_vec idle1 stall ready_d ready_s trap int_en ireq i_read cmd_end trap_mem trap_sh
             dbg_pc   : out std_logic_vector(31 downto 0);   -- the fetch PC (24) and the opcode byte
-            dbg_dc   : out std_logic_vector(7 downto 0));   -- the cache's port states
+            dbg_dc   : out std_logic_vector(7 downto 0);    -- the cache's port states
+            dbg_rdy  : out std_logic_vector(1 downto 0));   -- d0_ready & the fetch's ready (perf banks 2/3)
 
 end Kronos;
 
@@ -257,7 +258,8 @@ begin
             clean_req => clean_req,
             clean_ok => clean_ok,
             dbg_pc  => dbg_pc24,
-            dbg_dc  => dbg_dc);
+            dbg_dc  => dbg_dc,
+            dbg_rdy => dbg_rdy);
 
     command_decoder : entity work.Decode
         generic map (NINT => NINT, FUSE => FUSE, TAKE => TAKE)

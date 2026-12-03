@@ -113,6 +113,9 @@ entity TangNano20K is
         -- CPU's state after disk_report's line. Debug only (build.sh HANG_REPORT=1):
         -- off, the debug ports drive nothing and the image is the shipped one
         HANG_REPORT  : boolean := false;
+        -- PERF_SPLIT (build.sh PERF_SPLIT=1, 2026-12-03): perf_ctr banks 2/3, the stall
+        -- split (src/perf_ctr.vhdl). Off = the events are constant '0' and vanish.
+        PERF_SPLIT   : boolean := false;
         -- SIM ONLY (run_boot_sim.sh TRI=1): print every dispatched
         -- instruction's PC and opcode between TRI_FROM/TRI_TO (ms of sim
         -- time) -- "TRI <pc> <op>" lines on stdout, for diffing two cores'
@@ -340,6 +343,13 @@ architecture Behaviour of TangNano20K is
     signal ev_draw, ev_stall, ev_draws, mispred1      : std_logic := '0';
     signal dbg_cpu1 : std_logic_vector(31 downto 0) := (others => '0');
     signal dbg_dc1  : std_logic_vector(7 downto 0)  := (others => '0');
+    -- perf_ctr banks 2/3 (the stall split, 2026-12-03): the two readinesses and
+    -- the class of the executing instruction (the last unstalled dispatch)
+    signal dbg_rdy, dbg_rdy1 : std_logic_vector(1 downto 0) := "11";
+    signal last_cls : std_logic_vector(2 downto 0) := "000";   -- 1 LJ 2 SJ 3 CL 4 RT 5 SY
+    signal ev_dwait, ev_fwait, ev_fw_lj, ev_fw_sj, ev_fw_cl, ev_fw_rt, ev_fw_sy : std_logic := '0';
+    signal ev_fw_ev, ev_fw_mem, ev_n_lj, ev_n_sj, ev_n_cl, ev_n_rt, ev_n_sy     : std_logic := '0';
+    signal fwait1 : std_logic := '0';
     signal sclk_rdata : std_logic_vector(31 downto 0);
     signal sclk_year  : integer range 0 to 4095;
     signal sclk_month : integer range 0 to 15;
@@ -585,7 +595,7 @@ begin
             we_o => cpu_we, stb_o => cpu_stb, cyc_o => cpu_cyc,
             ack_i => cpu_ack, err_i => cpu_err, lock_o => cpu_lock,
             clean_req => cpu_clean, clean_ok => cpu_clean_ok,
-            dbg_cpu => dbg_cpu, dbg_pc => dbg_pc, dbg_dc => dbg_dc);
+            dbg_cpu => dbg_cpu, dbg_pc => dbg_pc, dbg_dc => dbg_dc, dbg_rdy => dbg_rdy);
 
     -- ------------------------------------------------ interrupts
     -- Line 0 = console receive (level, clears on RBUF read) -> trap 0Ch;
@@ -801,7 +811,69 @@ begin
         end if;
     end process;
 
+    -- BANKS 2/3 (perf_ctr.vhdl's header): the stall split. All inputs are the
+    -- pipelined copies (dbg_cpu1, dbg_dc1, dbg_rdy1), so the events stay
+    -- aligned with each other. A dispatch = cmd_end on an unstalled clock; its
+    -- µaddress is 111 & opcode (interrupt/error vectors classify as 0).
+    g_split : if PERF_SPLIT generate
+    perf_ev3 : process (clk)
+        variable op   : std_logic_vector(7 downto 0);
+        variable cls  : std_logic_vector(2 downto 0);
+        variable disp, fw : std_logic;
+    begin
+        if rising_edge(clk) then
+            op := dbg_cpu1(28 downto 21);
+            cls := "000";
+            if dbg_cpu1(31 downto 29) = "111" then
+                case op is
+                    when x"18" | x"19" | x"1C" | x"1D" => cls := "001";
+                    when x"1A" | x"1B" | x"1E" | x"1F" => cls := "010";
+                    when x"CC" | x"CD" | x"CE" | x"CF" | x"F7" => cls := "011";
+                    when x"CA" => cls := "100";
+                    when x"FC" => cls := "101";
+                    when others =>
+                        if op(7 downto 4) = x"D" then cls := "011"; end if;
+                end case;
+            end if;
+            disp := dbg_cpu1(2) and not dbg_cpu1(15);
+            if disp = '1' then
+                last_cls <= cls;
+            end if;
+            ev_n_lj <= '0'; ev_n_sj <= '0'; ev_n_cl <= '0'; ev_n_rt <= '0'; ev_n_sy <= '0';
+            if disp = '1' then
+                case cls is
+                    when "001" => ev_n_lj <= '1';
+                    when "010" => ev_n_sj <= '1';
+                    when "011" => ev_n_cl <= '1';
+                    when "100" => ev_n_rt <= '1';
+                    when "101" => ev_n_sy <= '1';
+                    when others => null;
+                end case;
+            end if;
+            fw := dbg_cpu1(15) and dbg_rdy1(1) and not dbg_rdy1(0);
+            ev_dwait <= dbg_cpu1(15) and not dbg_rdy1(1);
+            ev_fwait <= fw;
+            fwait1   <= fw;
+            ev_fw_ev <= fw and not fwait1;
+            if dbg_dc1(5 downto 3) = "100" then ev_fw_mem <= fw; else ev_fw_mem <= '0'; end if;
+            ev_fw_lj <= '0'; ev_fw_sj <= '0'; ev_fw_cl <= '0'; ev_fw_rt <= '0'; ev_fw_sy <= '0';
+            if fw = '1' then
+                case last_cls is
+                    when "001" => ev_fw_lj <= '1';
+                    when "010" => ev_fw_sj <= '1';
+                    when "011" => ev_fw_cl <= '1';
+                    when "100" => ev_fw_rt <= '1';
+                    when "101" => ev_fw_sy <= '1';
+                    when others => null;
+                end case;
+            end if;
+            dbg_rdy1 <= dbg_rdy;
+        end if;
+    end process;
+    end generate g_split;
+
     perf : entity work.perf_ctr
+        generic map (BANKS => 2 + 2 * boolean'pos(PERF_SPLIT))
         port map (clk => clk, reset => reset, stb => perf_stb, we => cpu_we,
                   adr => cpu_adr(2 downto 0), dat_i => cpu_dat_o, dat_o => perf_rdata,
                   ev_rd => ev_cpu_rd, ev_wr => ev_cpu_wr, ev_busy => cpu_stb_mem,
@@ -810,7 +882,13 @@ begin
                   ev_instr => ev_instr, ev_dstall => ev_dstall,
                   ev_istall => ev_istall, ev_mispred => ev_mispred,
                   ev_draw => ev_draw, ev_stall => ev_stall,
-                  ev_draws => ev_draws);
+                  ev_draws => ev_draws,
+                  ev_dwait => ev_dwait, ev_fwait => ev_fwait, ev_fw_lj => ev_fw_lj,
+                  ev_fw_sj => ev_fw_sj, ev_fw_cl => ev_fw_cl, ev_fw_rt => ev_fw_rt,
+                  ev_fw_sy => ev_fw_sy,
+                  ev_fw_ev => ev_fw_ev, ev_fw_mem => ev_fw_mem, ev_n_lj => ev_n_lj,
+                  ev_n_sj => ev_n_sj, ev_n_cl => ev_n_cl, ev_n_rt => ev_n_rt,
+                  ev_n_sy => ev_n_sy);
 
     sclk : entity work.soft_clock
         port map (clk => clk, reset => reset, stb => sclk_stb, we => cpu_we,

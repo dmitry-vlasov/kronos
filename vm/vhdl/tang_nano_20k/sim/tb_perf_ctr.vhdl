@@ -15,8 +15,10 @@ architecture sim of tb_perf_ctr is
     signal stb, we : std_logic := '0';
     signal adr : std_logic_vector(2 downto 0) := "000";
     signal dat_i, dat_o : std_logic_vector(31 downto 0) := (others => '0');
-    signal ev : std_logic_vector(1 to 6) := (others => '0');   -- rd wr busy rowmiss idle access
-    signal ev2 : std_logic_vector(7 to 13) := (others => '0');  -- bank 1: instr dstall istall mispred draw stall draws
+    -- 1..6 bank 0: rd wr busy rowmiss idle access; 7..13 bank 1: instr dstall
+    -- istall mispred draw stall draws; 14..20 bank 2: dwait fwait fw_lj fw_sj
+    -- fw_cl fw_rt fw_sy; 21..27 bank 3: fw_ev fw_mem n_lj n_sj n_cl n_rt n_sy
+    signal ev : std_logic_vector(1 to 27) := (others => '0');
     signal done : boolean := false;
     signal errors : integer := 0;
 begin
@@ -27,12 +29,18 @@ begin
                   dat_i => dat_i, dat_o => dat_o,
                   ev_rd => ev(1), ev_wr => ev(2), ev_busy => ev(3), ev_rowmiss => ev(4),
                   ev_idle => ev(5), ev_access => ev(6),
-                  ev_instr => ev2(7), ev_dstall => ev2(8), ev_istall => ev2(9),
-                  ev_mispred => ev2(10), ev_draw => ev2(11), ev_stall => ev2(12),
-                  ev_draws => ev2(13));
+                  ev_instr => ev(7), ev_dstall => ev(8), ev_istall => ev(9),
+                  ev_mispred => ev(10), ev_draw => ev(11), ev_stall => ev(12),
+                  ev_draws => ev(13),
+                  ev_dwait => ev(14), ev_fwait => ev(15), ev_fw_lj => ev(16),
+                  ev_fw_sj => ev(17), ev_fw_cl => ev(18), ev_fw_rt => ev(19),
+                  ev_fw_sy => ev(20),
+                  ev_fw_ev => ev(21), ev_fw_mem => ev(22), ev_n_lj => ev(23),
+                  ev_n_sj => ev(24), ev_n_cl => ev(25), ev_n_rt => ev(26),
+                  ev_n_sy => ev(27));
 
     process
-        type cnt_t is array (1 to 13) of integer;
+        type cnt_t is array (1 to 27) of integer;
         variable want : cnt_t := (others => 0);
         variable win : integer;
         variable e : integer := 0;
@@ -60,18 +68,17 @@ begin
         procedure events(k : integer; count : boolean) is
         begin
             for c in 0 to k - 1 loop
-                for j in 1 to 13 loop
+                for j in 1 to 27 loop
                     if (c + j) mod (j + 1) = 0 then
-                        if j <= 6 then ev(j) <= '1'; else ev2(j) <= '1'; end if;
+                        ev(j) <= '1';
                         if count then want(j) := want(j) + 1; end if;
                     else
-                        if j <= 6 then ev(j) <= '0'; else ev2(j) <= '0'; end if;
+                        ev(j) <= '0';
                     end if;
                 end loop;
                 wait until rising_edge(clk);
             end loop;
             ev <= (others => '0');
-            ev2 <= (others => '0');
         end procedure;
     begin
         wait until rising_edge(clk); wait until rising_edge(clk);
@@ -99,6 +106,12 @@ begin
         wr(0, 4);                               -- stopped, read bank 1
         check(0, 4, "bank 1 flag");
         for j in 7 to 13 loop check(j - 6, want(j), "bank1 event " & integer'image(j)); end loop;
+        wr(0, 8);                               -- bank 2
+        check(0, 8, "bank 2 flag");
+        for j in 14 to 20 loop check(j - 13, want(j), "bank2 event " & integer'image(j)); end loop;
+        wr(0, 12);                              -- bank 3
+        check(0, 12, "bank 3 flag");
+        for j in 21 to 27 loop check(j - 20, want(j), "bank3 event " & integer'image(j)); end loop;
         wr(0, 0);                               -- back to bank 0
 
         events(12, false);                      -- stopped again: unchanged
@@ -117,6 +130,8 @@ begin
         for r in 1 to 7 loop check(r, 0, "cleared"); end loop;
         wr(0, 6);                               -- bank 1 is cleared too
         for r in 1 to 7 loop check(r, 0, "bank1 cleared"); end loop;
+        wr(0, 14);                              -- and bank 3
+        for r in 1 to 7 loop check(r, 0, "bank3 cleared"); end loop;
         wr(0, 0);
 
         if e = 0 then report "perf_ctr: ALL PASS" severity note;
