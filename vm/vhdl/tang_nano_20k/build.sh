@@ -227,7 +227,10 @@ if [ -n "${CLK_MHZ:-}" ] || [ -n "${MEMTEST:-}" ] || [ -n "${WRFAKE:-}" ] || [ -
     # the kernel handoff; the ones at >= ~56 run. The tool's model is a few
     # MHz optimistic on the fetch/cache cone, so a 51.0 image must be BUILT
     # against ~17.8-18.2 ns to hold its margin in reality.
-    [ -n "${CLK_MHZ:-}" ] || PER=${OC_PER:-19.608}
+    # (2026-12-03, phase 4: OC_PER now also overrides a CLK_MHZ row's period,
+    # so a 54.0 image can be built against ~17 ns)
+    [ -n "${CLK_MHZ:-}" ] || PER=19.608
+    PER=${OC_PER:-$PER}
     if [ "$PER" != 19.608 ] || [ -n "${SDRAM_IO:-}" ]; then   # constrain cpu_clk at the build's period
         sed "s|-name cpu_clk -period 19.608|-name cpu_clk -period $PER|" kronos20k.sdc > impl/variant/k.sdc
         grep -q "cpu_clk -period $PER" impl/variant/k.sdc || { echo "sdc edit failed"; exit 1; }

@@ -2814,6 +2814,17 @@ doc's Roadmap section.)
    xd1 behind the MBR, so the kernel loads drivers in GHDL — the PART
    sim dead-ends at "Loaded OK" by design and had hidden the handoff).
    Details: doc/PIPELINE.md §4.4b.**
+   **PHASE 4 — 54.0 MHz LANDED 2026-12-03 (build `CLK_MHZ=54 TAKE=1
+   BURST=1 OC_PER=17.5`, SRAM-only, NOT flashed): DOOM 2.49 M
+   cycles/frame = 21.69 fps (from 20.56), dry 47.6–48.5 K (+5.9 %),
+   `-fsum 100` 50/50 in all 13 soak runs.** Three non-behavioural cuts
+   in Fetch.vhdl took the D-cache's late `stall` off the fetch unit's
+   address pins and slot muxes (stall now picks between two precomputed
+   outcomes last); the image reports 59.00 TNS 0, +5 over its clock,
+   which meets the margin rule. 57.86 would need ~62 reported; the remaining
+   paths are spread over load-use, the landing bypass and the I-hit →
+   stall loop, so the next step up is a registered D-cache hit stage,
+   not more cuts. Details: doc/PIPELINE.md §4.4c.
    `PIPE=1` beside
    the old core, ghdl-llvm -O2 only; gates in order: boot to shell →
    run_cache_checks.sh 16/16 → run_strap.sh → sim/quot 209 → dhrystone vs

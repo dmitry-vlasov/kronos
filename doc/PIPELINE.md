@@ -490,6 +490,46 @@ the build flag, and the microcode stays byte-identical. Confirmed.
    adopted image is OC_PER=18.0, reported 54.78 (TNS −0.7 over 4), which
    RUNS: boot + login first try, the full gate above, and the 13-run
    soak. The 55-reported bar stays the aim for reseeds.
+4c. **PHASE 4 — THE CLOCK: 54.0 MHz ON SILICON 2026-12-03 (27×14/7,
+   build `CLK_MHZ=54 TAKE=1 BURST=1 OC_PER=17.5 ./build.sh`, SRAM-only):
+   DOOM demo1 2.49 M cycles/frame = 21.69 fps counters / 21.74 wall
+   (8090 realtics; from 20.56 at 51.0), dry 47,619–48,543 (+5.9 %),
+   `-fsum 100` 50/50 = the host in all 13 soak runs (8110–8160
+   realtics).** The legal grid from 27 MHz (IDIV+1 ≤ 9) has nothing
+   between 51.0 and 54.0, and the next point, 57.86, failed on the
+   un-pipelined core. Under the margin rule a 54.0 image must report
+   ≥ ~58; the burst build reported 53–55.8, its top 50 paths one cone:
+   **the D-cache hit/way decision** (keys_d1/mru_d BSRAM → tag compare
+   → hit_sel0 → cache_ready0 → `stall`, arriving ~13.5 ns in) fanning
+   out through the fetch unit. Three cuts in Fetch.vhdl, none
+   behavioural (tb_fetch counts identical after each, the FULLIMG
+   oracle cycle-identical at 51.0: 333.31 / 342.52 ms):
+   (1) the ADDRESS select loses its stall term — `golive_s` (no stall)
+   picks a_bus/a_blen, only the request pulse `golive_c = golive_s and
+   not stall` sees stall; a stalled cycle presents no request, so the
+   index read the cache does at the stall-free address is discarded.
+   This took stall off the port-1 index mux and the I-tag/I-data RAM
+   address pins.
+   (2) the SLOT UPDATE computes both outcomes from early signals — the
+   running one (redir_run/adopt_run/shift_run → nsdat/nserr/ncnt) and
+   the stalled one (reset or a landing word only → ssdat/sserr/scnt) —
+   and stall picks between them in the LAST mux, instead of gating
+   redirect/adopt/shift at the top of a deep chain.
+   (3) the side engine's landing word writes sdat3/serr3 unconditionally
+   (only sval stays gated by adopt/kills): safe because `i_ok3 = sval
+   and sarm`, Decode commits only on i_ok3, and the adopt path reads
+   sdat3 only under sval = '1'.
+   Result: the 51.0 image reports 58.12, the 54.0 image 59.00 TNS 0
+   (OC_PER=17.5 = the SDC at 57.1 MHz), +5 over its real clock. The
+   FULLIMG oracle at CLK=54 is healthy (316.3 / 325.4 ms), dcol
+   12308/12308, strap ALL PASS. On the board: boot + login first try,
+   dry ×8, DOOM `-perf`, then the 13-run checksummed soak (~95 min),
+   all clean. build.sh: OC_PER now also overrides a CLK_MHZ row's
+   period. What is left at 54 is ~59–60 reported and no longer one cone:
+   load-use (mru_d → z_bus → ALU), I-data → landing bypass → Decode →
+   addr_next, I-hit → fetch → stall → rd0_state. 57.86 needs ~62
+   reported, so the next clock step is a pipeline stage (the D-cache
+   hit decision registered), not another cut.
 5. Folding only after Phase 4's clock, per the roadmap.
 
 Benches at every step: boot sim, run_cache_checks, run_strap, sim/quot,

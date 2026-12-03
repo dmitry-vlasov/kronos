@@ -163,6 +163,7 @@ architecture Behaviour of FetchUnit is
     signal bypass   : std_logic;                 -- serving d_bus as it lands
     signal cur_dat  : std_logic_vector(31 downto 0);
     signal golive_c : std_logic;                 -- redirect-cycle request
+    signal golive_s : std_logic;                 -- ...its address select (no stall)
     signal blen_r   : std_logic_vector(1 downto 0) := "00";  -- the next ask
     -- the side slot (step 3)
     signal htgt     : std_logic_vector(23 downto 0);  -- the hinted target pc
@@ -263,23 +264,31 @@ begin
     -- (step 3 adds: no live request while the side slot owns the port, and
     -- none at all when the redirect ADOPTS the side word -- the target is
     -- already here or already in flight)
-    golive_c <= '1' when reset = '0' and stall = '0' and trap = '0'
+    -- PHASE 4 (2026-12-03): the ADDRESS select carries no stall term. The
+    -- D-cache's hit decision drives stall, and through golive_c it reached
+    -- the port-1 index mux and the I-tag/I-data RAM address pins (the
+    -- worst-path family of the burst build). When golive_s holds, fl_req
+    -- and sa_req are 0, so a stalled cycle presents no request and the
+    -- cache's index read at a1_bus is discarded; only the request pulse
+    -- needs stall.
+    golive_s <= '1' when reset = '0' and trap = '0'
                      and (write_pc1 = '1' or pc_jmp_ok = '1')
                      and fl_req = '0' and d_ready = '1'
                      and sa_req = '0' and sa_fly = '0'
                      and not (pc_jmp_ok = '1' and jmp_hit = '1' and sval = '1')
                      else '0';
+    golive_c <= golive_s and not stall;
     -- the port arm uses a redirect-only copy of pc_new: in a golive cycle
     -- (write_pc1/pc_jmp_ok) the full pc_new equals it, and the full mux's
     -- i_read2 term would drag the whole fuse/tag path onto the address pins
     pc_red <= pc_inp(23 downto 0) when write_pc1 = '1' else pc_jmp;
     a_bus  <= sa_adr when sa_req = '1' else
-              fill_a when golive_c = '0' else f + pc_red(23 downto 2);
+              fill_a when golive_s = '0' else f + pc_red(23 downto 2);
     a_read <= fl_req or sa_req or golive_c;
     -- the ask: a redirect restarts with an empty buffer (4 words), the side
     -- slot takes one, a registered raise asks for what the buffer can hold
     a_blen <= "00" when sa_req = '1' else
-              "11" when golive_c = '1' else blen_r;
+              "11" when golive_s = '1' else blen_r;
 
     process (clock)
         variable redirect : boolean;
@@ -290,40 +299,49 @@ begin
         variable rcap     : boolean;   -- a RAS hint captures this edge
         variable kills    : boolean;   -- the side slot goes stale this edge
         variable adopt    : boolean;   -- this redirect restarts ON the side word
+        -- PHASE 4: the stall-free "running" versions, and the slots' two
+        -- outcomes (stall picks between them last -- see the buffer)
+        variable redir_run, adopt_run, shift_run : boolean;
+        variable nsdat, ssdat : buf_t;
+        variable nserr, sserr : std_logic_vector(3 downto 0);
+        variable ncnt, scnt   : integer range 0 to 4;
         variable t24      : std_logic_vector(23 downto 0);
     begin
         if clock'event and clock = '1' then
             land     := fl_wait = '1' and d_vld = '1';     -- NOT stall-gated
             sland    := sa_fly = '1' and d_vld = '1';      -- (single-word ask:
                                                            -- d_last rides along)
+            redir_run := reset = '1' or trap = '1' or write_pc1 = '1'
+                         or pc_jmp_ok = '1' or i_take = '1';
+            -- a short jump's own redirect restarting exactly at the hinted
+            -- target adopts the side word -- landed, landing, or still in
+            -- flight -- instead of flushing and re-requesting it (write_pc1
+            -- redirects never adopt: see the header)
+            adopt_run := pc_jmp_ok = '1'
+                         and trap = '0' and reset = '0' and jmp_hit = '1'
+                         and (sval = '1' or (sa_fly = '1' and sa_skip = '0'));
+            -- a word shifts out when its last byte is consumed: byte 3 by a
+            -- plain read, bytes 2+3 or 3+next.0 by a fused double read
+            -- (i_read2 is only raised when i_ok2 proved both bytes served)
+            shift_run := not redir_run and
+                         ((i_read2 = '1' and pc(1) = '1')
+                          or (i_read2 = '0' and i_read = '1'
+                              and (s0_ok = '1' or bypass = '1')
+                              and pc(1 downto 0) = "11"));
             redirect := reset = '1';
             shift    := false;
             hcap     := false;
             rcap     := false;
             adopt    := false;
             if stall = '0' then
-                redirect := reset = '1' or trap = '1' or write_pc1 = '1'
-                            or pc_jmp_ok = '1' or i_take = '1';
-                -- a short jump's own redirect restarting exactly at the
-                -- hinted target adopts the side word -- landed, landing, or
-                -- still in flight -- instead of flushing and re-requesting
-                -- it (write_pc1 redirects never adopt: see the header)
-                adopt := pc_jmp_ok = '1'
-                         and trap = '0' and reset = '0' and jmp_hit = '1'
-                         and (sval = '1' or (sa_fly = '1' and sa_skip = '0'));
+                redirect := redir_run;
+                adopt    := adopt_run;
                 -- the hint captures (dispatch cycles only, never redirects)
                 hcap := i_hint = '1' and ok2r_i = '1' and reset = '0'
                         and trap = '0' and write_pc1 = '0' and pc_jmp_ok = '0';
                 rcap := i_hras = '1' and ras_cnt /= 0 and reset = '0'
                         and trap = '0' and write_pc1 = '0' and pc_jmp_ok = '0';
-                -- a word shifts out when its last byte is consumed: byte 3 by
-                -- a plain read, bytes 2+3 or 3+next.0 by a fused double read
-                -- (i_read2 is only raised when i_ok2 proved both bytes served)
-                shift := not redirect and
-                         ((i_read2 = '1' and pc(1) = '1')
-                          or (i_read2 = '0' and i_read = '1'
-                              and (s0_ok = '1' or bypass = '1')
-                              and pc(1 downto 0) = "11"));
+                shift := shift_run;
                 -- the byte server, InstructionFetch's rules verbatim
                 write_pc1 <= write_pc;
                 write_f1  <= write_f;
@@ -459,42 +477,61 @@ begin
             -- word or commits onto it; consuming a word's last byte shifts it
             -- out; a landed fill joins at the tail (both can happen in the
             -- same cycle -- the later assignment wins)
-            if redirect then
-                if stall = '0' and i_take = '1' then
-                    sdat(0) <= sdat3; serr(0) <= serr3;
+            -- PHASE 4 (2026-12-03): the stall arrives ~13.5 ns into the
+            -- cycle (the D-cache's hit decision); gating redirect/shift on
+            -- it put 3-4 more LUT levels in front of the slots' enables.
+            -- Both outcomes are now built from early signals and stall
+            -- picks between them LAST. Same behaviour as the gated form:
+            -- stalled, only reset and a landing word act.
+            nsdat := sdat; nserr := serr; ncnt := cnt;      -- running
+            if redir_run then
+                if i_take = '1' then
+                    nsdat(0) := sdat3; nserr(0) := serr3;
                     if htgt(1 downto 0) = "11" then
-                        cnt <= 0;    -- the committed byte was the word's last
+                        ncnt := 0;   -- the committed byte was the word's last
                     else
-                        cnt <= 1;
+                        ncnt := 1;
                     end if;
-                elsif adopt then
+                elsif adopt_run then
                     if sval = '1' then
-                        sdat(0) <= sdat3;  serr(0) <= serr3;  cnt <= 1;
+                        nsdat(0) := sdat3;  nserr(0) := serr3;  ncnt := 1;
                     elsif sland then
-                        sdat(0) <= d_bus;  serr(0) <= d_error; cnt <= 1;
+                        nsdat(0) := d_bus;  nserr(0) := d_error; ncnt := 1;
                     else
-                        cnt <= 0;    -- in flight: it lands as the stream's fill
+                        ncnt := 0;   -- in flight: it lands as the stream's fill
                     end if;
                 else
-                    cnt <= 0;
+                    ncnt := 0;
                 end if;
-            elsif shift then
+            elsif shift_run then
                 for i in 0 to 2 loop
-                    sdat(i) <= sdat(i + 1);
-                    serr(i) <= serr(i + 1);
+                    nsdat(i) := sdat(i + 1);
+                    nserr(i) := serr(i + 1);
                 end loop;
                 if land and fl_skip = '0' then
                     if cnt = 0 then
                         null;      -- the bypassed word's last byte: it dies consumed
                     else
-                        sdat(cnt - 1) <= d_bus; serr(cnt - 1) <= d_error;
+                        nsdat(cnt - 1) := d_bus; nserr(cnt - 1) := d_error;
                     end if;
                 elsif cnt /= 0 then
-                    cnt <= cnt - 1;
+                    ncnt := cnt - 1;
                 end if;
             elsif land and fl_skip = '0' then
-                sdat(cnt) <= d_bus; serr(cnt) <= d_error;
-                cnt <= cnt + 1;
+                nsdat(cnt) := d_bus; nserr(cnt) := d_error;
+                ncnt := cnt + 1;
+            end if;
+            ssdat := sdat; sserr := serr; scnt := cnt;      -- stalled
+            if reset = '1' then
+                scnt := 0;
+            elsif land and fl_skip = '0' then
+                ssdat(cnt) := d_bus; sserr(cnt) := d_error;
+                scnt := cnt + 1;
+            end if;
+            if stall = '0' then
+                sdat <= nsdat; serr <= nserr; cnt <= ncnt;
+            else
+                sdat <= ssdat; serr <= sserr; cnt <= scnt;
             end if;
 
             -- the fill engine
@@ -574,10 +611,16 @@ begin
                     sa_fly <= '0';
                     if sa_skip = '1' then
                         sa_skip <= '0';              -- an orphan: drop it
-                    elsif adopt or kills then
-                        null;   -- adopted into slot 0 above, or gone stale
                     else
-                        sdat3 <= d_bus; serr3 <= d_error; sval <= '1';
+                        -- PHASE 4: the DATA loads on any live landing --
+                        -- adopt/kills carry stall, and only sval makes the
+                        -- word visible (i_ok3 = sval and sarm; the adopt
+                        -- path reads sdat3 only under sval = '1', i.e. the
+                        -- value from an EARLIER landing)
+                        sdat3 <= d_bus; serr3 <= d_error;
+                        if not (adopt or kills) then
+                            sval <= '1';
+                        end if;
                     end if;
                 elsif kills and not adopt then
                     if sa_req = '1' then
