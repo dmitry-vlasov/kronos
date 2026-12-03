@@ -1373,6 +1373,99 @@ if os.environ.get('IWAYS', '1') == '2':
     s = s.replace('-- SPLIT INSTRUCTION/DATA CACHE',
                   '-- SPLIT INSTRUCTION/DATA CACHE, TWO-WAY INSTRUCTION SIDE (IWAYS=2)', 1)
 
+
+# ---------------------------------------------------- port-1 delivery strobes
+# (2026-12-02, the SDRAM refill path.) The fetch unit now lands words on an
+# explicit per-word strobe instead of inferring one word per request from
+# d1_ready: d1_vld marks each cycle d1_out carries a word of the CURRENT
+# port-1 request, d1_last its final word. A miss's word is served from
+# do1_rg_data the cycle AFTER its ack -- the OLD landing timing. (Serving
+# dat_i LIVE on the ack cycle was tried 2026-12-02 and cost ~6 MHz: it
+# chains the top's dat_i address mux into Decode's dispatch cone.)
+# The BURST variant below delivers blen+1 words on a miss, one a cycle.
+sub("""	d1_out  : out std_logic_vector(31 downto 0);""",
+    """	d1_out  : out std_logic_vector(31 downto 0);
+        -- the per-word delivery strobes and the burst request (see the
+        -- generator); a1_blen asks for a burst on a port-1 refill, bl_o
+        -- carries it to the bus, clamped to the SDRAM row
+        a1_blen : in std_logic_vector(1 downto 0) := "00";
+        bl_o    : out std_logic_vector(1 downto 0);
+        d1_vld  : out std_logic;
+        d1_last : out std_logic;""")
+
+sub("""    d1_out <= do1_data when rd1_state = CACHE else do1_rg_data;""",
+    """    d1_out <= do1_data when rd1_state = CACHE else do1_rg_data;
+    bl_o    <= "00";
+    d1_vld  <= '1' when (rd1_state = CACHE and cache_ready1 = '1')
+                        or rg1_vld = '1' else '0';
+    d1_last <= '1' when (rd1_state = CACHE and cache_ready1 = '1')
+                        or (rg1_vld = '1' and rg1_last = '1') else '0';""")
+
+sub("""    signal ack_any     : std_logic;""",
+    """    signal ack_any     : std_logic;
+    -- the registered delivery strobes: a refill word is served from
+    -- do1_rg_data the cycle AFTER its ack, so dat_i never reaches the
+    -- fetch combinationally
+    signal rg1_vld     : std_logic := '0';
+    signal rg1_last    : std_logic := '0';""")
+
+# the defaults sit AHEAD of the rd1 FSM so its serve arms can override
+# them: EVERY completed port-1 read must strobe d1_vld exactly once --
+# including the serves with no bus cycle (the dsnoop hit and the TLB-miss
+# error), which the old level protocol (d1_ready = '1' at IDLE) covered for
+# free. Missing those strobes desynced the fetch at the kernel handoff,
+# where freshly-loaded driver code is still dirty in the data cache
+# (found on silicon 2026-12-03: a one-byte stream slip at a fused literal).
+sub("""            if reset = '1' then
+                rd1_state <= IDLE;
+                do1_rg_error <= '0';
+            elsif rd1_state = IDLE then""",
+    """            rg1_vld <= '0'; rg1_last <= '0';
+            if reset = '1' then
+                rd1_state <= IDLE;
+                do1_rg_error <= '0';
+            elsif rd1_state = IDLE then""")
+
+sub("""                elsif tlb_hit1 = '0' then
+                    do1_rg_error <= '1';
+                    rd1_state <= IDLE;""",
+    """                elsif tlb_hit1 = '0' then
+                    do1_rg_error <= '1';
+                    rd1_state <= IDLE;
+                    rg1_vld <= '1'; rg1_last <= '1';""")
+
+sub("""                    rd1_state <= IDLE;
+                    do1_rg_data <= dsnoop_data;
+                    do1_rg_error <= '0';""",
+    """                    rd1_state <= IDLE;
+                    do1_rg_data <= dsnoop_data;
+                    do1_rg_error <= '0';
+                    rg1_vld <= '1'; rg1_last <= '1';""")
+
+sub("""            elsif rd1_state = READ then
+                if ack_any = '0' then
+                    rd := true;
+                else
+                    rd1_state <= IDLE;
+                    do1_rg_data <= dat_i;
+                    do1_rg_error <= err_i;
+                end if;
+            end if;""",
+    """            elsif rd1_state = READ then
+                if ack_any = '0' then
+                    rd := true;
+                else
+                    rd1_state <= IDLE;
+                    do1_rg_data <= dat_i;
+                    do1_rg_error <= err_i;
+                end if;
+            end if;
+            -- the refill strobe, one cycle behind the ack
+            if rd1_state = READ and ack_any = '1' then
+                rg1_vld <= '1';
+                rg1_last <= '1';
+            end if;""")
+
 # PREFETCH=1 (build.sh FETCH=1, direction 8 phase 2 step 1): the port-1
 # variant src/Fetch.vhdl's FetchUnit needs. The core no longer stalls on the
 # fetch side (DataStorage's ready takes the unit's i_ready, not d1_ready), so
@@ -1445,6 +1538,239 @@ if os.environ.get('PREFETCH'):
             -- the fetch unit's slots, never from the array mid-refill, so the
             -- lockstep assert `we1 = '0' or stall = '1'` is retired here.)""")
     s = s.replace('-- SPLIT INSTRUCTION/DATA CACHE', '-- SPLIT INSTRUCTION/DATA CACHE, PREFETCH PORT 1 (PREFETCH=1)', 1)
+
+# BURST=1 (build.sh BURST=1, needs PREFETCH): the port-1 refill asks the
+# SDRAM for a1_blen+1 sequential words in one transaction (the controller's
+# wb burst), forwards each on d1_vld as it arrives, and allocates only the
+# REQUESTED word in the instruction cache -- the tail lands in the fetch
+# unit's slots, whose staleness window is the accepted relaxation of
+# PIPELINE.md 4.1. One row opening instead of up to four: the DOOM trace
+# prices refill transactions at -65 % (doc/PIPELINE.md step 4/5).
+if os.environ.get('BURST', '0') == '1':
+    assert os.environ.get('PREFETCH'), 'BURST=1 rides the prefetching fetcher'
+    sub("""    signal ack_any     : std_logic;""",
+        """    signal ack_any     : std_logic;
+    -- the burst refill: the latched ask, the clamped count still to ack
+    -- after the current one, and "the next ack is beat 0" (the only beat
+    -- allocated into the cache)
+    signal a1_blen1    : std_logic_vector(1 downto 0) := "00";
+    signal br1_len     : integer range 0 to 3 := 0;
+    signal br1_cnt     : integer range 0 to 3 := 0;
+    signal br1_fst     : std_logic := '0';""")
+
+    sub("""            if a1_read = '1' then
+                -- PREFETCH: latched on the request pulse, stall-free; the
+                -- pulse discipline keeps it still until the word lands
+                a1_bus1 <= a1_bus;
+            end if;""",
+        """            if a1_read = '1' then
+                -- PREFETCH: latched on the request pulse, stall-free; the
+                -- pulse discipline keeps it still until the word lands
+                a1_bus1 <= a1_bus;
+                a1_blen1 <= a1_blen;
+            end if;""")
+
+    sub("""                    ae_o1 := true;
+                    de_o1 := true;
+                    wr := true;
+                else
+                    rd1_state <= READ;
+                    ae_a1 := true;
+                    rd := true;
+                end if;""",
+        """                    ae_o1 := true;
+                    de_o1 := true;
+                    wr := true;
+                else
+                    rd1_state <= READ;
+                    ae_a1 := true;
+                    rd := true;
+                    -- the burst ask, clamped to the SDRAM row's end and to
+                    -- cacheable targets (an uncacheable fetch never bursts)
+                    v_bl := conv_integer(a1_blen1);
+                    if cache_en1 = '0' then
+                        v_bl := 0;
+                    elsif conv_integer(a1_bus1(7 downto 0)) + v_bl > 255 then
+                        v_bl := 255 - conv_integer(a1_bus1(7 downto 0));
+                    end if;
+                    br1_len <= v_bl;
+                    br1_cnt <= v_bl;
+                    br1_fst <= '1';
+                end if;""")
+
+    sub("""            elsif rd1_state = FLUSH then
+                if ack_any = '0' then
+                    wr := true;
+                else
+                    rd1_state <= READ;
+                    ae_a1 := true;
+                    rd := true;
+                end if;""",
+        """            elsif rd1_state = FLUSH then
+                if ack_any = '0' then
+                    wr := true;
+                else
+                    rd1_state <= READ;
+                    ae_a1 := true;
+                    rd := true;
+                    br1_len <= 0; br1_cnt <= 0; br1_fst <= '1';
+                end if;""")
+
+    sub("""            elsif rd1_state = READ then
+                if ack_any = '0' then
+                    rd := true;
+                else
+                    rd1_state <= IDLE;
+                    do1_rg_data <= dat_i;
+                    do1_rg_error <= err_i;
+                end if;
+            end if;""",
+        """            elsif rd1_state = READ then
+                if ack_any = '0' then
+                    rd := true;
+                elsif br1_cnt /= 0 then
+                    -- a burst beat: EVERY beat lands in do1_rg_data (the
+                    -- fetch reads it on the registered strobe); the request
+                    -- stays on the bus until the final ack
+                    rd := true;
+                    br1_cnt <= br1_cnt - 1;
+                    br1_fst <= '0';
+                    do1_rg_data <= dat_i;
+                    do1_rg_error <= err_i;
+                else
+                    rd1_state <= IDLE;
+                    do1_rg_data <= dat_i;
+                    do1_rg_error <= err_i;
+                end if;
+            end if;""")
+
+    # the clamp variable in the port FSM's process
+    sub("""        variable de_o1 : boolean;""",
+        """        variable de_o1 : boolean;
+        variable v_bl  : integer range 0 to 3;""")
+
+    # the bus sees the clamped ask while the refill runs
+    sub("""    bl_o    <= "00";""",
+        """    bl_o    <= conv_std_logic_vector(br1_len, 2) when rd1_state = READ else "00";""")
+
+    # only beat 0 allocates into the instruction cache
+    sub("""    we1 <= ack_any and cache_en1 when rd1_state = READ else""",
+        """    we1 <= ack_any and cache_en1 and br1_fst when rd1_state = READ else""")
+
+    # the registered strobe marks the final beat only, and the TAIL is
+    # delivered only once the coherence scan has proven it (see below);
+    # beat 0 always delivers, and carries d1_last when the tail is dropped
+    sub("""            if rd1_state = READ and ack_any = '1' then
+                rg1_vld <= '1';
+                rg1_last <= '1';
+            end if;""",
+        """            if rd1_state = READ and ack_any = '1' then
+                if br1_fst = '1' then
+                    -- the delivery decision FREEZES with the first word:
+                    -- a tail_ok that rises later must not reopen a run
+                    -- whose first strobe already carried d1_last
+                    rg1_vld <= '1';
+                    run_live <= tail_ok;
+                    if br1_cnt = 0 or tail_ok = '0' then rg1_last <= '1'; end if;
+                elsif run_live = '1' then
+                    rg1_vld <= '1';
+                    if br1_cnt = 0 then rg1_last <= '1'; end if;
+                end if;
+            end if;""")
+
+    # ---- THE TAIL-COHERENCE SCAN (2026-12-03). A burst's tail words come
+    # straight from the SDRAM, which BYPASSES the per-word dsnoop guarantee:
+    # a word DIRTY in the data cache has a STALE memory copy, and the kernel
+    # jumps into freshly-loaded driver code in exactly that state (found on
+    # silicon: the handoff dies while plain TAKE boots). While the SDRAM
+    # opens the row, the data side's snoop port -- when free -- walks the
+    # tail addresses through the EXISTING dirty-hit comparators; only if
+    # every tail word misses the dirty lines is the tail delivered.
+    # Pessimistic by construction: a busy snoop port, a verdict that would
+    # arrive too late, anything incomplete -> the tail is dropped, the run
+    # ends at its first word, and the fetch's re-ask is served by the
+    # normal dsnoop-hit arm. The scan stays in-page (the row clamp), so
+    # tlb_frame1 holds for every scanned address.
+    sub("""    signal br1_fst     : std_logic := '0';""",
+        """    signal br1_fst     : std_logic := '0';
+    -- the tail-coherence scan (see the generator)
+    signal sc_lo       : std_logic_vector(11 downto 0) := (others => '0');
+    signal sc_lo_q     : std_logic_vector(11 downto 0) := (others => '0');
+    signal sc_run      : std_logic := '0';   -- issuing scan lookups
+    signal sc_cmp      : std_logic := '0';   -- a scan verdict is on ds_hit
+    signal sc_left     : integer range 0 to 3 := 0;
+    signal tail_ok     : std_logic := '0';   -- every tail word proven clean
+    signal run_live    : std_logic := '0';   -- ...and the decision, frozen at beat 0
+    signal ds_cmpk     : std_logic_vector(cache_key);""")
+
+    sub("""    p1_adr   <= a0_bus1(va_cache_hash) when p1_d = '1' else a1_bus1(va_cache_hash);""",
+        """    p1_adr   <= a0_bus1(va_cache_hash) when p1_d = '1' else
+                sc_lo(va_cache_hash) when sc_run = '1' else a1_bus1(va_cache_hash);""")
+
+    sub("""                            and ds_keys_w0(cache_key) = di1_keys(cache_key) else '0';""",
+        """                            and ds_keys_w0(cache_key) = ds_cmpk else '0';""")
+    sub("""                            and ds_keys_w1(cache_key) = di1_keys(cache_key) else '0';""",
+        """                            and ds_keys_w1(cache_key) = ds_cmpk else '0';""")
+    sub("""    dsnoop_hit  <= (ds_hit_w(0) or ds_hit_w(1)) and ds_ok;   -- FASTST: only a valid look""",
+        """    dsnoop_hit  <= (ds_hit_w(0) or ds_hit_w(1)) and ds_ok;   -- FASTST: only a valid look
+    -- the scanned word's key while its tags are on the port, the request's else
+    ds_cmpk     <= tlb_frame1 & sc_lo_q(va_df) when sc_cmp = '1'
+                   else di1_keys(cache_key);""")
+
+    sub("""            elsif p1_d = '0' and a1_read = '0' then   -- PREFETCH: the latch moves on the pulse""",
+        """            elsif p1_d = '0' and a1_read = '0' and sc_run = '0' then
+                -- PREFETCH: the latch moves on the pulse (BURST: a scan
+                -- cycle reads the scanned word's tags, not a1_bus1's)""")
+
+    sub("""                    br1_len <= v_bl;
+                    br1_cnt <= v_bl;
+                    br1_fst <= '1';""",
+        """                    br1_len <= v_bl;
+                    br1_cnt <= v_bl;
+                    br1_fst <= '1';
+                    -- the tail-coherence scan starts with the refill
+                    tail_ok <= '0';
+                    sc_cmp  <= '0';
+                    if v_bl /= 0 then
+                        sc_run <= '1';
+                        sc_left <= v_bl;
+                        sc_lo <= a1_bus1(11 downto 0) + 1;
+                    else
+                        sc_run <= '0';
+                    end if;""")
+
+    sub("""                    br1_len <= 0; br1_cnt <= 0; br1_fst <= '1';""",
+        """                    br1_len <= 0; br1_cnt <= 0; br1_fst <= '1';
+                    sc_run <= '0'; sc_cmp <= '0'; tail_ok <= '0';""")
+
+    sub("""            -- the refill strobe, one cycle behind the ack
+            if rd1_state = READ and ack_any = '1' then""",
+        """            -- the tail scan: one lookup per free snoop-port cycle,
+            -- verdicts one cycle behind; a dirty hit or a lost port
+            -- cycle leaves tail_ok low and the tail is dropped
+            if rd1_state = READ then
+                if sc_cmp = '1' and (ds_hit_w(0) = '1' or ds_hit_w(1) = '1') then
+                    sc_run <= '0'; sc_cmp <= '0';        -- a dirty tail word
+                elsif sc_run = '1' then
+                    if p1_d = '1' then
+                        sc_run <= '0'; sc_cmp <= '0';    -- the port was taken
+                    elsif sc_left /= 0 then
+                        sc_lo_q <= sc_lo;
+                        sc_lo <= sc_lo + 1;
+                        sc_left <= sc_left - 1;
+                        sc_cmp <= '1';
+                    else
+                        -- the last verdict read clean at THIS edge
+                        sc_run <= '0'; sc_cmp <= '0';
+                        tail_ok <= '1';
+                    end if;
+                elsif sc_cmp = '1' then
+                    sc_cmp <= '0';
+                end if;
+            end if;
+            -- the refill strobe, one cycle behind the ack
+            if rd1_state = READ and ack_any = '1' then""")
+
 
 open(OUT, 'w').write(s)
 print('wrote %s (%d lines)' % (OUT, len(s.split('\n'))))

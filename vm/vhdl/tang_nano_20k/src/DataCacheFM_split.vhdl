@@ -118,6 +118,13 @@ entity DataCache is
 	a1_bus  : in std_logic_vector(31 downto 0);
 	a1_read : in std_logic;
 	d1_out  : out std_logic_vector(31 downto 0);
+        -- the per-word delivery strobes and the burst request (see the
+        -- generator); a1_blen asks for a burst on a port-1 refill, bl_o
+        -- carries it to the bus, clamped to the SDRAM row
+        a1_blen : in std_logic_vector(1 downto 0) := "00";
+        bl_o    : out std_logic_vector(1 downto 0);
+        d1_vld  : out std_logic;
+        d1_last : out std_logic;
 	d1_error: out std_logic;
 	d1_ready: out std_logic;
         -- Clock
@@ -278,6 +285,11 @@ architecture Variant1 of DataCache is
     signal we0dat      : std_logic;
     signal we1         : std_logic;
     signal ack_any     : std_logic;
+    -- the registered delivery strobes: a refill word is served from
+    -- do1_rg_data the cycle AFTER its ack, so dat_i never reaches the
+    -- fetch combinationally
+    signal rg1_vld     : std_logic := '0';
+    signal rg1_last    : std_logic := '0';
     signal collision   : std_logic;
     signal d0_ready1   : std_logic;
     signal tlb_data0   : std_logic_vector(63 downto 0);
@@ -780,6 +792,11 @@ begin
     -- (ovr: the corrected word is in do0_rg_data; the select is registered)
     d0_out <= do0_data_fast when rd0_state = CACHE and ovr = '0' else do0_rg_data;
     d1_out <= do1_data when rd1_state = CACHE else do1_rg_data;
+    bl_o    <= "00";
+    d1_vld  <= '1' when (rd1_state = CACHE and cache_ready1 = '1')
+                        or rg1_vld = '1' else '0';
+    d1_last <= '1' when (rd1_state = CACHE and cache_ready1 = '1')
+                        or (rg1_vld = '1' and rg1_last = '1') else '0';
     d0_error <= do0_rg_error;
     d1_error <= do1_rg_error;
 
@@ -1025,6 +1042,7 @@ begin
                 end if;
             end if;
 
+            rg1_vld <= '0'; rg1_last <= '0';
             if reset = '1' then
                 rd1_state <= IDLE;
                 do1_rg_error <= '0';
@@ -1043,6 +1061,7 @@ begin
                 elsif tlb_hit1 = '0' then
                     do1_rg_error <= '1';
                     rd1_state <= IDLE;
+                    rg1_vld <= '1'; rg1_last <= '1';
                 elsif rd or wr or collision = '1' or ds_ok = '0' then
                     -- (FASTST: an instruction miss waits for a valid dsnoop)
                     null;
@@ -1054,6 +1073,7 @@ begin
                     rd1_state <= IDLE;
                     do1_rg_data <= dsnoop_data;
                     do1_rg_error <= '0';
+                    rg1_vld <= '1'; rg1_last <= '1';
                 elsif do1_keys(cache_dirty) = '1' and cache_en1 = '1' then
                     rd1_state <= FLUSH;
                     ae_o1 := true;
@@ -1080,6 +1100,11 @@ begin
                     do1_rg_data <= dat_i;
                     do1_rg_error <= err_i;
                 end if;
+            end if;
+            -- the refill strobe, one cycle behind the ack
+            if rd1_state = READ and ack_any = '1' then
+                rg1_vld <= '1';
+                rg1_last <= '1';
             end if;
 
             -- synthesis translate_off

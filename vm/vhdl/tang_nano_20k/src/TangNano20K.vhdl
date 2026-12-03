@@ -285,6 +285,8 @@ architecture Behaviour of TangNano20K is
     signal io_rdata, io_q : std_logic_vector(31 downto 0);
 
     signal mem_adr   : std_logic_vector(ADDR_BITS-1 downto 0);
+    signal cpu_bl    : std_logic_vector(1 downto 0);   -- the cache's burst ask
+    signal mem_blen  : std_logic_vector(1 downto 0);
     signal mem_dat_i, mem_dat_o : std_logic_vector(31 downto 0);
     signal mem_we, mem_stb, mem_cyc, mem_ack, mem_ready : std_logic;
     signal granted_dma : std_logic := '0';
@@ -579,7 +581,7 @@ begin
         port map (
             rs_mode => "01", halt => '0', halted => cpu_halted, idle => cpu_idle,
             ireq => cpu_ireq, clk_i => clk, rst_i => cpu_reset,
-            adr_o => cpu_adr, dat_i => cpu_dat_i, dat_o => cpu_dat_o,
+            adr_o => cpu_adr, bl_o => cpu_bl, dat_i => cpu_dat_i, dat_o => cpu_dat_o,
             we_o => cpu_we, stb_o => cpu_stb, cyc_o => cpu_cyc,
             ack_i => cpu_ack, err_i => cpu_err, lock_o => cpu_lock,
             clean_req => cpu_clean, clean_ok => cpu_clean_ok,
@@ -730,13 +732,16 @@ begin
     mem_cyc   <= mt_stbm when MEMTEST else
                  dma_stb when granted_dma = '1' else cpu_stb_mem;
     dma_ack   <= mem_ack and granted_dma;
+    -- burst reads reach the SDRAM only from the CPU's cache; the disk DMA
+    -- and the memtest stay single-word
+    mem_blen  <= "00" when MEMTEST or granted_dma = '1' else cpu_bl;
 
     mem : entity work.sdram20k
         generic map (CLK_HZ => CLK_HZ, ADDR_BITS => ADDR_BITS,
                      T_INIT_US => SDRAM_INIT_US, CAP_ADJ => SDRAM_CAP_ADJ)
         port map (
             clk => clk, reset => reset,
-            wb_adr => mem_adr, wb_dat_i => mem_dat_i, wb_dat_o => mem_dat_o,
+            wb_adr => mem_adr, wb_blen => mem_blen, wb_dat_i => mem_dat_i, wb_dat_o => mem_dat_o,
             wb_we => mem_we, wb_stb => mem_stb, wb_cyc => mem_cyc,
             wb_ack => mem_ack, ready => mem_ready,
             stat_req => sd_st_req, stat_hit => sd_st_hit,

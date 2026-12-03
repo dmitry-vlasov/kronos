@@ -27,6 +27,7 @@ entity tb_sdram20k is
         WRA_CTRL    : integer := 8;         -- the controller's T_WRA_NS (the model: 7.5 ns)
         RAS_CTRL    : integer := 42;        -- the controller's T_RAS_NS (the model: 42 ns)
         RCD_CTRL    : integer := 18;        -- the controller's T_RCD_NS (the model: 18 ns)
+        BR_EARLY    : boolean := false;     -- the burst negative control
         N_OPS       : integer := 20000
     );
 end tb_sdram20k;
@@ -38,6 +39,7 @@ architecture tb of tb_sdram20k is
     signal adr : std_logic_vector(20 downto 0) := (others => '0');
     signal di, do : std_logic_vector(31 downto 0) := (others => '0');
     signal we, stb, ack, ready : std_logic := '0';
+    signal blen : std_logic_vector(1 downto 0) := "00";
     signal sreq, shit : std_logic;
     -- the line port
     signal ln_req, ln_ack, ln_vld, ln_done : std_logic := '0';
@@ -67,9 +69,10 @@ begin
     ctl : entity work.sdram20k
         generic map (CLK_HZ => CLK_HZ_CTRL, CAP_ADJ => CAP_ADJ,
                      AUTO_PRE => AUTO_PRE, BANK_XOR => BANK_XOR, AP_ADJ => AP_ADJ,
-                     T_WRA_NS => WRA_CTRL, T_RAS_NS => RAS_CTRL, T_RCD_NS => RCD_CTRL)
+                     T_WRA_NS => WRA_CTRL, T_RAS_NS => RAS_CTRL, T_RCD_NS => RCD_CTRL,
+                     BR_EARLY => BR_EARLY)
         port map (clk => clk, reset => reset,
-                  wb_adr => adr, wb_dat_i => di, wb_dat_o => do, wb_we => we,
+                  wb_adr => adr, wb_blen => blen, wb_dat_i => di, wb_dat_o => do, wb_we => we,
                   wb_stb => stb, wb_cyc => stb, wb_ack => ack, ready => ready,
                   stat_req => sreq, stat_hit => shit,
             ln_req => ln_req, ln_adr => ln_adr, ln_len => ln_len, ln_ack => ln_ack,
@@ -136,6 +139,8 @@ begin
         type wp_t is array (0 to WP_N - 1) of std_logic_vector(31 downto 0);
         variable wps     : wp_t;
         variable wp_start, wp_len, wp_total, wp_words_err : natural := 0;
+        variable br_start, br_n, br_total, br_errors : natural := 0;
+        variable k : natural;
         variable wv      : std_logic_vector(31 downto 0);
         variable wm      : std_logic_vector(3 downto 0);
 
@@ -255,6 +260,55 @@ begin
         end loop;
         report "LINE PORT: " & integer'image(ln_total) & " words in 60 runs, " & integer'image(ln_errors)
              & " wrong words; the wb word after a run came back within " & integer'image(ln_cycles / 60) & " cycles on average";
+
+        -- ---- wb BURST READS (2026-12-02, the SDRAM refill path): runs of
+        -- 2..4 words through the LN_BASE region (its pattern is known),
+        -- offsets including the row-boundary clamp, singles and writes in
+        -- between so the runs start from closed banks, foreign rows and
+        -- rows the line port left open alike
+        br_total := 0; br_errors := 0;
+        for n in 1 to 400 loop
+            r := rnd;
+            br_start := r mod 1020;
+            br_n := 2 + (r / 2048) mod 3;              -- 2..4 words asked
+            wadr := to_unsigned(LN_BASE + br_start, 21);
+            -- the controller clamps the run at the row end: expect fewer acks
+            if 255 - to_integer(wadr(7 downto 0)) + 1 < br_n then
+                br_n := 255 - to_integer(wadr(7 downto 0)) + 1;
+            end if;
+            adr <= std_logic_vector(wadr);
+            blen <= std_logic_vector(to_unsigned(2 + (r / 2048) mod 3 - 1, 2));
+            we <= '0'; stb <= '1';
+            for i in 0 to br_n - 1 loop
+                wait until rising_edge(clk) and ack = '1';
+                k := br_start + i;
+                if do /= std_logic_vector(to_unsigned(k, 16) & to_unsigned((k * 40503 + 12345) mod 65536, 16)) then
+                    br_errors := br_errors + 1;
+                    if br_errors <= 8 then
+                        report "BURST word " & integer'image(i) & " of a run from "
+                             & integer'image(br_start) & ": " & to_hstring(do) severity error;
+                    end if;
+                end if;
+            end loop;
+            blen <= "00"; stb <= '0';
+            br_total := br_total + br_n;
+            -- break the rows now and then: a write, or a single elsewhere
+            if (r / 16) mod 3 = 0 then
+                slot := (r / 64) mod SH;
+                shadow(slot) := std_logic_vector(to_unsigned(rnd, 16) & to_unsigned(rnd, 16));
+                adr <= std_logic_vector(slot_adr(slot)); di <= shadow(slot);
+                we <= '1'; stb <= '1';
+                wait until rising_edge(clk) and ack = '1';
+                stb <= '0'; we <= '0';
+            elsif (r / 16) mod 3 = 1 then
+                for i in 1 to 1 + (r / 256) mod 30 loop
+                    wait until rising_edge(clk);        -- refreshes land here
+                end loop;
+            end if;
+        end loop;
+        errors := errors + br_errors;
+        report "BURSTS: " & integer'image(br_total) & " words in 400 runs, "
+             & integer'image(br_errors) & " wrong";
 
         -- ---- the write port: fill the region through wb, overwrite runs of it
         -- through the port (byte masks, pauses, wb traffic between runs), then

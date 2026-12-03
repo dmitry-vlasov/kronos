@@ -67,6 +67,17 @@ use ieee.numeric_std.all;
 -- words (the Kronos bus has no byte lanes), so DQM is held low after init --
 -- except for the write port's byte enables (wr_msk, the blitter's edges and
 -- transparent pixels), which raise DQM lanes together with one WRITE's data.
+--
+-- BURST READS (2026-12-02, direction 8: the SDRAM refill path). wb_blen asks
+-- for blen+1 SEQUENTIAL words in one transaction: one row opening, then
+-- back-to-back CAS-pipelined READs like the line port's, the LAST one
+-- carrying the auto-precharge. The acks come back one per cycle, data with
+-- each; after the last ack the S_GAP rule holds as before. The requester
+-- must keep the request up through the final ack and must clamp blen so the
+-- run stays inside one row (col + blen <= 255); the controller clamps too.
+-- Writes ignore wb_blen. Measured want: the fetch side's refills -- a DOOM
+-- trace says a 4-word group per I-miss cuts refill transactions 65 % and
+-- controller cycles 48 % (vm/int/tools + doc/PIPELINE.md step 4/5).
 -- ============================================================================
 
 entity sdram20k is
@@ -92,12 +103,16 @@ entity sdram20k is
         -- TEST HOOK ONLY: added to the capture cycle. The negative control in
         -- sim/run_sdram_checks.sh sets it to +1/-1 and must see the strict
         -- model's 'X' come back as a data mismatch.
-        CAP_ADJ   : integer := 0
+        CAP_ADJ   : integer := 0;
+        -- TEST HOOK ONLY: a burst's beat 0 carries the auto-precharge, so the
+        -- strict model must flag the later beats reading a precharging bank
+        BR_EARLY  : boolean := false
     );
     port (
         clk      : in  std_logic;
         reset    : in  std_logic;
         wb_adr   : in  std_logic_vector(ADDR_BITS-1 downto 0);
+        wb_blen  : in  std_logic_vector(1 downto 0) := "00";  -- burst reads: words - 1
         wb_dat_i : in  std_logic_vector(31 downto 0);
         wb_dat_o : out std_logic_vector(31 downto 0);
         wb_we    : in  std_logic;
@@ -221,6 +236,7 @@ architecture rtl of sdram20k is
 
     type state_t is (S_RESET, S_INIT_WAIT, S_INIT_PRE, S_INIT_REF, S_INIT_MRS,
                      S_IDLE, S_PRE, S_ACT, S_READ, S_GAP,
+                     S_BRD,
                      S_REF_PRE, S_REF,
                      S_LN_ACT, S_LN_RUN, S_LN_END,
                      S_WR_ACT, S_WR_RUN);
@@ -268,6 +284,14 @@ architecture rtl of sdram20k is
     signal r_row   : std_logic_vector(10 downto 0) := (others => '0');
     signal r_bank  : integer range 0 to 3 := 0;
     signal r_col   : std_logic_vector(7 downto 0) := (others => '0');
+
+    -- the wb burst read: beats left to issue, the issue/last marks and their
+    -- CAS pipeline (the line port's rp/lp technique, separate registers)
+    signal br_left : unsigned(1 downto 0) := "00";
+    signal br_len  : unsigned(1 downto 0) := "00";   -- the request's clamped blen
+    signal br_hit  : std_logic := '0';   -- the burst rode another port's row
+    signal brq, brl : std_logic_vector(3 downto 0) := (others => '0');
+    signal br_issue, br_lastw, br_cap, br_last : std_logic := '0';
 
     signal dq_out  : std_logic_vector(31 downto 0) := (others => '0');
     signal dq_oe   : std_logic := '0';
@@ -328,30 +352,52 @@ begin
     -- control "failed" on an elaboration error instead of on wrong data)
     cap_mark  <= ln_issue when C_CAP = 1 else rp(imax(C_CAP - 2, 0));
     last_mark <= ln_lastw when C_CAP = 1 else lp(imax(C_CAP - 2, 0));
+    br_cap    <= br_issue when C_CAP = 1 else brq(imax(C_CAP - 2, 0));
+    br_last   <= br_lastw when C_CAP = 1 else brl(imax(C_CAP - 2, 0));
 
     process (clk)
         variable row  : std_logic_vector(10 downto 0);
         variable bank : integer range 0 to 3;
         variable col  : std_logic_vector(7 downto 0);
+        variable blen : unsigned(1 downto 0);
 
-        -- issue the column command for the latched request
+        -- issue the column command for the latched request. A read with
+        -- br_len > 0 issues beat 0 here WITHOUT auto-precharge and lets
+        -- S_BRD stream the rest; the LAST beat carries the A10.
         procedure column(we : std_logic) is
         begin
-            if AUTO_PRE then
-                a_r <= "100" & r_col;       -- A10 = 1: auto-precharge
-                row_open(r_bank) <= '0';
-                if we = '1' then ap_wait(r_bank) <= C_APW - 1 + AP_ADJ;
-                else             ap_wait(r_bank) <= C_APR - 1 + AP_ADJ; end if;
-            else
-                a_r <= "000" & r_col;       -- A10 = 0: keep the row open
-            end if;
             ba_r <= std_logic_vector(to_unsigned(r_bank, 2));
             if we = '1' then
+                if AUTO_PRE then
+                    a_r <= "100" & r_col;
+                    row_open(r_bank) <= '0';
+                    ap_wait(r_bank) <= C_APW - 1 + AP_ADJ;
+                else
+                    a_r <= "000" & r_col;
+                end if;
                 cmd <= CMD_WRITE; dq_out <= r_dat; dq_oe <= '1';
                 pre_wait <= after_write;
                 ack_r <= '1'; state <= S_GAP;
-            else
+            elsif br_len = 0 then
+                if AUTO_PRE then
+                    a_r <= "100" & r_col;
+                    row_open(r_bank) <= '0';
+                    ap_wait(r_bank) <= C_APR - 1 + AP_ADJ;
+                else
+                    a_r <= "000" & r_col;
+                end if;
                 cmd <= CMD_READ; delay <= C_CAP - 1; state <= S_READ;
+            else
+                if BR_EARLY then
+                    a_r <= "100" & r_col;   -- the negative control's early A10
+                else
+                    a_r <= "000" & r_col;   -- beat 0: the row stays open
+                end if;
+                cmd <= CMD_READ;
+                br_issue <= '1';
+                r_col <= std_logic_vector(unsigned(r_col) + 1);
+                br_left <= br_len;
+                state <= S_BRD;
             end if;
         end procedure;
     begin
@@ -375,6 +421,13 @@ begin
             if cap_mark = '1' then
                 ln_dat_r <= sd_dq; ln_vld_r <= '1';
                 if last_mark = '1' then ln_done_r <= '1'; end if;
+            end if;
+            -- the wb burst's CAS pipeline: one ack with data per beat
+            brq <= brq(2 downto 0) & br_issue;
+            brl <= brl(2 downto 0) & br_lastw;
+            br_issue <= '0'; br_lastw <= '0';
+            if br_cap = '1' then
+                rdat <= sd_dq; ack_r <= '1';
             end if;
 
             if state = S_RESET or state = S_INIT_WAIT or state = S_INIT_PRE
@@ -439,6 +492,16 @@ begin
                         row  := wb_adr(20 downto 10);
                         bank := bank_of(wb_adr);
                         col  := wb_adr(7 downto 0);
+                        -- the burst length, clamped so the run stays in the
+                        -- row (the requester already clamps; this is belt)
+                        blen := unsigned(wb_blen);
+                        if wb_we = '1' then
+                            blen := "00";
+                        elsif unsigned(col) > 255 - 3 then
+                            if resize(blen, 9) > 255 - resize(unsigned(col), 9) then
+                                blen := resize(255 - unsigned(col), 2);
+                            end if;
+                        end if;
                         if ref_due = '1' then
                             state <= S_REF_PRE;
                         elsif ln_req = '1' then
@@ -456,26 +519,43 @@ begin
                             r_we <= wb_we; r_dat <= wb_dat_i;
                             r_row <= row; r_bank <= bank; r_col <= col;
                             st_req <= '1';
+                            br_len <= blen; br_hit <= '0';
                             if row_open(bank) = '1' and open_row(bank) = row then
                                 -- row hit (a row the line or write port left open):
                                 -- the column command goes out NOW
                                 st_hit <= '1';
-                                if AUTO_PRE then
-                                    a_r <= "100" & col;
-                                    row_open(bank) <= '0';
-                                    if wb_we = '1' then ap_wait(bank) <= C_APW_H - 1 + AP_ADJ;
-                                    else                ap_wait(bank) <= C_APR_H - 1 + AP_ADJ; end if;
-                                else
-                                    a_r <= "000" & col;
-                                end if;
                                 ba_r <= std_logic_vector(to_unsigned(bank, 2));
                                 if wb_we = '1' then
+                                    if AUTO_PRE then
+                                        a_r <= "100" & col;
+                                        row_open(bank) <= '0';
+                                        ap_wait(bank) <= C_APW_H - 1 + AP_ADJ;
+                                    else
+                                        a_r <= "000" & col;
+                                    end if;
                                     cmd <= CMD_WRITE; dq_out <= wb_dat_i;
                                     dq_oe <= '1'; pre_wait <= after_write;
                                     ack_r <= '1'; state <= S_GAP;
-                                else
+                                elsif blen = 0 then
+                                    if AUTO_PRE then
+                                        a_r <= "100" & col;
+                                        row_open(bank) <= '0';
+                                        ap_wait(bank) <= C_APR_H - 1 + AP_ADJ;
+                                    else
+                                        a_r <= "000" & col;
+                                    end if;
                                     cmd <= CMD_READ; delay <= C_CAP - 1;
                                     state <= S_READ;
+                                else
+                                    -- a burst into a row another port opened:
+                                    -- beat 0 keeps it open, S_BRD streams the
+                                    -- rest, the last beat precharges (_H guard)
+                                    a_r <= "000" & col;
+                                    cmd <= CMD_READ;
+                                    br_issue <= '1'; br_hit <= '1';
+                                    r_col <= std_logic_vector(unsigned(col) + 1);
+                                    br_left <= blen;
+                                    state <= S_BRD;
                                 end if;
                             elsif row_open(bank) = '1' then
                                 st_hit <= '0';
@@ -530,6 +610,34 @@ begin
                         -- request is not visible at this edge: take nothing
                         -- (see the header)
                         state <= S_IDLE;
+
+                    -- the wb burst: stream the remaining beats back to back;
+                    -- the LAST beat carries the auto-precharge, and its ap
+                    -- guard uses the _H bound when the row was another
+                    -- port's (its ACTIVE time unknown)
+                    when S_BRD =>
+                        if br_left > 0 then
+                            cmd <= CMD_READ;
+                            ba_r <= std_logic_vector(to_unsigned(r_bank, 2));
+                            if br_left = 1 and AUTO_PRE then
+                                a_r <= "100" & r_col;
+                                row_open(r_bank) <= '0';
+                                if br_hit = '1' then
+                                    ap_wait(r_bank) <= C_APR_H - 1 + AP_ADJ;
+                                else
+                                    ap_wait(r_bank) <= C_APR - 1 + AP_ADJ;
+                                end if;
+                            else
+                                a_r <= "000" & r_col;
+                            end if;
+                            br_issue <= '1';
+                            if br_left = 1 then br_lastw <= '1'; end if;
+                            r_col <= std_logic_vector(unsigned(r_col) + 1);
+                            br_left <= br_left - 1;
+                        end if;
+                        if br_last = '1' then
+                            state <= S_GAP;
+                        end if;
 
                     -- ---- the line port ---------------------------------
                     -- open the row of the word at ln_cur (precharge first if

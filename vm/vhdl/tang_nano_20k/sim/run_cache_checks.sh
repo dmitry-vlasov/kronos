@@ -163,5 +163,15 @@ muti "NEG IWAYS: fetch hit data always from way 0"   "s/do1_data <= do1_idata_w1
 muti "NEG IWAYS: a fetch hit in way 1 not seen"      "s/ihit_w(1) <= cache_en1 and/ihit_w(1) <= '0' and cache_en1 and/" || st=1
 muti "NEG IWAYS: the store snoop checks way 0 only"  "s/snoop_hit <= isnp_w(0) or isnp_w(1);/snoop_hit <= isnp_w(0);/" || st=1
 muti "NEG IWAYS: the snoop invalidates the wrong way" "s/isnoop_wr_w(0) <= snoop_wr and not snp_way;/isnoop_wr_w(0) <= snoop_wr and snp_way;/" || st=1
+# ---- BURST REFILLS (BURST=1, direction 8, the SDRAM refill path): NO ROWS
+# HERE, deliberately. BURST implies PREFETCH, and a PREFETCH cache speaks the
+# stall-free port-1 protocol (accept without stall, delivery strobed by
+# cache_ready1/d1_vld; d1_ready is no longer '1' at idle) -- both benches
+# above gate their stall on the classic level d1_ready, so they wedge against
+# ANY pf cache (tried 2026-12-02). The pf/BURST port is proven elsewhere:
+# tb_fetch (the fetch protocol, bursts, redirect orphans), run_sdram_checks.sh
+# (the controller's burst reads), run_strap.sh's pf core and run_dcol.sh
+# PF/TAKE=1 (full-core sims at blen = 0), and the PART boot sim with BURST=1
+# (the real cache + controller + fetch booting the OS).
 rm -f DataCacheFM_split_ut.vhdl
 exit $st

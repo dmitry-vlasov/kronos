@@ -6,3 +6,5 @@ sim/xd0.dec
 sim/DataCacheFM_split_sim*.vhdl
 sim/xd0p.dec
 sim/sd_reader_turbo_part.vhdl
+sim/xd0full.dec
+sim/sd_reader_turbo_full.vhdl

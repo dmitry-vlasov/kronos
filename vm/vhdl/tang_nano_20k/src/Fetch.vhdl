@@ -112,10 +112,18 @@ entity FetchUnit is
         i_hras  : in  std_logic := '0';  -- RTN dispatches: hint the RAS top
         i_rpush : in  std_logic := '0';  -- cl_m executes: push pc
 	a_bus	: out std_logic_vector(31 downto 0);
+        a_blen  : out std_logic_vector(1 downto 0);   -- burst ask: words - 1
 	a_read	: out std_logic;
 	d_bus	: in  std_logic_vector(31 downto 0);
 	d_error	: in  std_logic;
         d_ready : in  std_logic;
+        -- the per-word delivery strobes (2026-12-02, the SDRAM refill path):
+        -- d_vld marks each cycle d_bus carries a word of the current
+        -- request, d_last its final word -- a stream request now asks for
+        -- up to 4 sequential words in ONE transaction (one SDRAM row
+        -- opening instead of four), and the slots fill one per cycle
+        d_vld   : in  std_logic := '0';
+        d_last  : in  std_logic := '0';
         stall   : in  std_logic;
         trap    : in  std_logic;
 	clock	: in  std_logic;
@@ -155,6 +163,7 @@ architecture Behaviour of FetchUnit is
     signal bypass   : std_logic;                 -- serving d_bus as it lands
     signal cur_dat  : std_logic_vector(31 downto 0);
     signal golive_c : std_logic;                 -- redirect-cycle request
+    signal blen_r   : std_logic_vector(1 downto 0) := "00";  -- the next ask
     -- the side slot (step 3)
     signal htgt     : std_logic_vector(23 downto 0);  -- the hinted target pc
     signal sa_adr   : std_logic_vector(31 downto 0);  -- its word on the port
@@ -188,7 +197,7 @@ begin
     -- cycle it lands the byte is served straight off d_bus -- a redirect
     -- then costs what it did in lockstep, the delay slots absorb the rest
     s0_ok   <= '1' when cnt /= 0 else '0';
-    bypass  <= '1' when fl_wait = '1' and d_ready = '1' and fl_skip = '0'
+    bypass  <= '1' when fl_wait = '1' and d_vld = '1' and fl_skip = '0'
                         and s0_ok = '0' and stream_ok = '1' else '0';
     cur_dat <= sdat(0) when s0_ok = '1' else d_bus;
 
@@ -267,6 +276,10 @@ begin
     a_bus  <= sa_adr when sa_req = '1' else
               fill_a when golive_c = '0' else f + pc_red(23 downto 2);
     a_read <= fl_req or sa_req or golive_c;
+    -- the ask: a redirect restarts with an empty buffer (4 words), the side
+    -- slot takes one, a registered raise asks for what the buffer can hold
+    a_blen <= "00" when sa_req = '1' else
+              "11" when golive_c = '1' else blen_r;
 
     process (clock)
         variable redirect : boolean;
@@ -280,8 +293,9 @@ begin
         variable t24      : std_logic_vector(23 downto 0);
     begin
         if clock'event and clock = '1' then
-            land     := fl_wait = '1' and d_ready = '1';   -- NOT stall-gated
-            sland    := sa_fly = '1' and d_ready = '1';
+            land     := fl_wait = '1' and d_vld = '1';     -- NOT stall-gated
+            sland    := sa_fly = '1' and d_vld = '1';      -- (single-word ask:
+                                                           -- d_last rides along)
             redirect := reset = '1';
             shift    := false;
             hcap     := false;
@@ -488,10 +502,17 @@ begin
                 fl_req <= '0'; fl_wait <= '0'; fl_skip <= '0';
             else
                 if land then
-                    fl_wait <= '0';
-                    if fl_skip = '1' then
-                        fl_skip <= '0';
-                    elsif not redirect then
+                    -- one word per d_vld; the run holds the flight until
+                    -- its FINAL word (a burst delivers up to 4)
+                    if d_last = '1' then
+                        fl_wait <= '0';
+                        if fl_skip = '1' then fl_skip <= '0'; end if;
+                    elsif redirect then
+                        -- a redirect in a mid-burst beat's cycle: the run
+                        -- stays in flight, its remaining beats are orphans
+                        fl_skip <= '1';
+                    end if;
+                    if fl_skip = '0' and not redirect then
                         fill_a <= fill_a + 1;
                     end if;
                 elsif redirect and fl_req = '1' then
@@ -514,14 +535,23 @@ begin
                     -- (fill_a was aimed at it above; the landing +1s it)
                     fl_wait <= '1';
                 end if;
-                if land and not redirect and stream_ok = '1'
+                if land and d_last = '1' and d_ready = '1'
+                      and not redirect and stream_ok = '1'
                       and (cnt < 3 or shift)
                       and not hcap and not rcap and hpend = '0' then
-                    -- back to back: the next word's request leaves on the
-                    -- capture's heel (the port goes idle this edge), one
-                    -- word every 2 cycles while the buffer wants more
+                    -- (d_ready: a SQUASHED burst ends early while the bus
+                    -- still drains -- the port is only free when it says so)
+                    -- back to back: the next request leaves on the run's
+                    -- heel (the port goes idle this edge), asking for what
+                    -- the buffer can still hold (conservative: shifts since
+                    -- the raise only make MORE room)
                     fl_req <= '1';
-                elsif redirect or land or fl_req = '1' then
+                    if cnt >= 3 then
+                        blen_r <= "00";
+                    else
+                        blen_r <= conv_std_logic_vector(3 - (cnt + 1), 2);
+                    end if;
+                elsif redirect or (land and d_last = '1') or fl_req = '1' then
                     fl_req <= '0';
                 elsif fl_wait = '0' and d_ready = '1' and stream_ok = '1'
                       and cnt < 4 and sa_req = '0' and sa_fly = '0'
@@ -529,6 +559,7 @@ begin
                     -- d_ready high = the port is free to accept at this edge
                     -- (a waiting hint outranks stream lookahead)
                     fl_req <= '1';
+                    blen_r <= conv_std_logic_vector(3 - cnt, 2);
                 end if;
             end if;
 

@@ -66,6 +66,13 @@ export NOTLB=${NOTLB:-1}
 # unit's side slot and RAS) and implies FUSE=1.
 [ "${TAKE:-0}" = 1 ] && export FUSE=1
 [ "${FUSE:-0}" = 1 ] && export FETCH=1
+# BURST=1 (the SDRAM refill path, after step 4): a fetch miss asks the port
+# for up to 3 more words (the cache's bl_o) and the controller CAS-pipelines
+# the whole run into one row cycle; the tail lands in the fetch unit's slots,
+# not the I-cache. A cache-generation flag only (src/mk_datacache_split.py
+# BURST) -- the fetch always asks, the top's wiring is unconditional. Implies
+# FETCH=1, and through it the SRAM-only rule.
+[ "${BURST:-0}" = 1 ] && { export BURST; export FETCH=1; }
 [ "${FETCH:-0}" = 1 ] && export PREFETCH=1
 # IWAYS=2 (step 4): the TWO-WAY instruction cache -- 1024 sets x 2 ways, the
 # same BSRAM as the shipped 2048 x 1 (+1 for LRU). Sized on a DOOM trace:

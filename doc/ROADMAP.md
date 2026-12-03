@@ -2803,6 +2803,17 @@ doc's Roadmap section.)
    run_cache_checks.sh rows + 4 mutation controls; the collision-term
    lesson (refill gate and hit suppression must share one term, or a
    2-way cache allocates duplicates) is written into the generator.**
+   **THE REFILL PATH LANDED 2026-12-03 (build.sh BURST=1, SRAM-only):
+   4-word CAS-pipelined fetch refills, one row opening instead of four
+   — demo1 2.48 M cycles/frame = 20.56 fps (from 2.53 M / 20.2), dry at
+   parity, `-fsum 100` 50/50, the 13-run soak clean. Four silicon-only
+   bugs (ack-less serves missing the new delivery strobe; burst tails
+   bypassing the per-word dsnoop coherence → the tail-coherence scan;
+   d1_last-vs-port-idle; the frozen squash decision) were reproduced
+   and fixed in the NEW FULLIMG boot sim (gen_full_sim.py: the real
+   xd1 behind the MBR, so the kernel loads drivers in GHDL — the PART
+   sim dead-ends at "Loaded OK" by design and had hidden the handoff).
+   Details: doc/PIPELINE.md §4.4b.**
    `PIPE=1` beside
    the old core, ghdl-llvm -O2 only; gates in order: boot to shell →
    run_cache_checks.sh 16/16 → run_strap.sh → sim/quot 209 → dhrystone vs

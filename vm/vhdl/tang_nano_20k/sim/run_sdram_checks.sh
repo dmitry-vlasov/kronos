@@ -35,4 +35,9 @@ run "NEG: auto-precharge guard one cycle short, 46.286 MHz" fail $F46 -gAP_ADJ=-
 run "NEG: no write recovery before auto-precharge, 46.286 MHz" fail $F46 -gWRA_CTRL=0 -gN_OPS=2000 || st=1
 run "NEG: controller told tRAS 30 ns, 50.143 MHz (a read's precharge too early)" fail -gCLK_PS=19943 -gCLK_HZ_CTRL=50142857 -gRAS_CTRL=30 -gN_OPS=2000 || st=1
 run "NEG: controller told tRCD 17 ns, 57.857 MHz (a column 1 clock = 17.3 ns after ACTIVE)" fail -gCLK_PS=17284 -gCLK_HZ_CTRL=57857142 -gRCD_CTRL=17 -gN_OPS=2000 || st=1
+# the wb burst reads (2026-12-02): every positive run above already streams
+# 400 bursts through the model; this control proves the model would catch a
+# burst whose FIRST beat carried the auto-precharge (the later beats then
+# read a precharging bank)
+run "NEG: a burst's beat 0 auto-precharges, 51.000 MHz" fail -gCLK_PS=19608 -gCLK_HZ_CTRL=51000000 -gBR_EARLY=true -gN_OPS=2000 || st=1
 exit $st

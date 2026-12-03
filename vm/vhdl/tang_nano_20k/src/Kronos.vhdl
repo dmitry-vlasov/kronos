@@ -48,6 +48,7 @@ entity Kronos is
             clk_i    : in std_logic;
 	    rst_i    : in std_logic;
             adr_o    : out std_logic_vector(address_size - 1 downto 0);
+            bl_o     : out std_logic_vector(1 downto 0);  -- burst reads: words - 1
 	    dat_i    : in std_logic_vector(31 downto 0);
 	    dat_o    : out std_logic_vector(31 downto 0);
             we_o     : out std_logic;
@@ -199,6 +200,7 @@ begin
             address_size => address_size, NINT => NINT, PREFETCH => PREFETCH)
     	port map (
 	    adr_o   => adr_o,
+            bl_o    => bl_o,
 	    dat_i   => dat_i,
             dat_o   => dat_o,
 	    we_o    => we_o,

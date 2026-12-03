@@ -36,13 +36,30 @@ export NOTLB=${NOTLB:-1}
 # branch commits + target hints and implies FUSE=1, as build.sh TAKE=1.
 [ "${TAKE:-0}" = 1 ] && FUSE=1
 [ "${FUSE:-0}" = 1 ] && FETCH=1
+# BURST=1 (the SDRAM refill path): the cache asks up to 4 words per fetch
+# miss and the controller CAS-pipelines them; implies FETCH=1 (the tail
+# lands in the fetch's slots). A cache-generation flag only -- the fetch
+# always asks, the top's wiring is unconditional.
+[ "${BURST:-0}" = 1 ] && { FETCH=1; export BURST; }
 [ "${FETCH:-0}" = 1 ] && export PREFETCH=1
 # write-then-rename: parallel runs regenerate the same file
-CF=DataCacheFM_split_sim_$BLK${ICACHE_OFF:+_icoff}${DWAYS:+_w$DWAYS}${FASTST:+_f}${NOTLB:+_nt}${BYTEST:+_b$BYTEST}${DCLEAN:+_cl$DCLEAN}${PREFETCH:+_pf}${IWAYS:+_iw$IWAYS}.vhdl
+CF=DataCacheFM_split_sim_$BLK${ICACHE_OFF:+_icoff}${DWAYS:+_w$DWAYS}${FASTST:+_f}${NOTLB:+_nt}${BYTEST:+_b$BYTEST}${DCLEAN:+_cl$DCLEAN}${PREFETCH:+_pf}${IWAYS:+_iw$IWAYS}${BURST:+_bu}.vhdl
 python3 ../src/mk_datacache_split.py $BLK $CF.$$ >/dev/null
 mv $CF.$$ $CF
 READER=$S/sd_reader_turbo.vhdl; [ "${TURBO:-1}" = 0 ] && READER=$SRC/sd_reader.vhdl
-if [ -n "${PART:-}" ]; then
+# FULLIMG=1 (2026-12-02): the PART layout plus the REAL xd1 behind it (P2 ->
+# the system volume), so the kernel can mount root and load drivers -- the
+# phase where the refill-path images died on silicon while every PART run
+# dead-ends by design right after "Loaded OK".
+if [ -n "${FULLIMG:-}" ]; then
+    [ -f xd0full.dec ] || python3 $S/gen_full_sim.py xd0full.dec
+    sed -e 's/constant SECTORS : integer := 1580;/constant SECTORS : integer := 43324;/' \
+        -e 's/load_img("xd0.dec")/load_img("xd0full.dec")/' $S/sd_reader_turbo.vhdl > sd_reader_turbo_full.vhdl.$$
+    mv sd_reader_turbo_full.vhdl.$$ sd_reader_turbo_full.vhdl
+    grep -q 'load_img("xd0full.dec")' sd_reader_turbo_full.vhdl && grep -q ':= 43324;' sd_reader_turbo_full.vhdl \
+        || { echo "could not patch the turbo reader (full)"; exit 1; }
+    READER=sd_reader_turbo_full.vhdl
+elif [ -n "${PART:-}" ]; then
     [ -f xd0p.dec ] || python3 $S/gen_part_sim.py xd0p.dec
     sed -e 's/constant SECTORS : integer := 1580;/constant SECTORS : integer := 1644;/' \
         -e 's/load_img("xd0.dec")/load_img("xd0p.dec")/' $S/sd_reader_turbo.vhdl > sd_reader_turbo_part.vhdl.$$
@@ -53,7 +70,7 @@ if [ -n "${PART:-}" ]; then
 fi
 
 G=${GHDL:-ghdl}; OPT=; [ "$G" = ghdl-llvm ] && OPT=-O2
-WB=work_boot_$BLK${PART:+p}${HOST:+h}${ICACHE_OFF:+_icoff}${CLK:+_c$CLK}${DWAYS:+_w$DWAYS}${FASTST:+_f}${NOTLB:+_nt}${BYTEST:+_b$BYTEST}${DCLEAN:+_cl$DCLEAN}${PREFETCH:+_pf}${FUSE:+_fu}${TAKE:+_tk}${IWAYS:+_iw$IWAYS}${GOWINRAM:+_gr}${GHDL:+_${GHDL#ghdl-}}; rm -rf $WB && mkdir $WB
+WB=work_boot_$BLK${PART:+p}${FULLIMG:+F}${HOST:+h}${ICACHE_OFF:+_icoff}${CLK:+_c$CLK}${DWAYS:+_w$DWAYS}${FASTST:+_f}${NOTLB:+_nt}${BYTEST:+_b$BYTEST}${DCLEAN:+_cl$DCLEAN}${PREFETCH:+_pf}${FUSE:+_fu}${TAKE:+_tk}${IWAYS:+_iw$IWAYS}${BURST:+_bu}${GOWINRAM:+_gr}${GHDL:+_${GHDL#ghdl-}}; rm -rf $WB && mkdir $WB
 W="--workdir=$WB"; STD="--std=93 -fsynopsys -fexplicit -frelaxed $OPT"
 STD0="--std=93 -fsynopsys -frelaxed $OPT"
 # GOWINRAM=1: the cache's block RAMs as Gowin BSRAM behaves (sim/BlockRam_gowin_sim.vhdl:

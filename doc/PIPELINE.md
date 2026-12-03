@@ -440,6 +440,56 @@ the build flag, and the microcode stays byte-identical. Confirmed.
      is the refill path itself — burst/open-row reads, critical-word
      first — i.e. the memory controller, not the cache. IWAYS=2 stays
      in the generator behind its flag, correct and documented, OFF.
+4b. **THE SDRAM REFILL PATH (step 4's lever) — ON SILICON 2026-12-03:
+   demo1 2.48 M cycles/frame = 20.56 fps counters / 20.44 wall (step 3/4:
+   2.53 M = 20.2), dry 44.6–45.5 K (parity), `-fsum 100` 50/50 = the host,
+   stalls 21.5 → 20.4 % of the frame. build.sh BURST=1 (implies FETCH,
+   SRAM-only).** One SDRAM row opening now serves up to 4 sequential fetch
+   words instead of four openings: the controller (sdram20k.vhdl) grew
+   CAS-pipelined burst reads behind `wb_blen` (ack per beat, A10 rides the
+   last, both requester and controller clamp at the row end; the strict
+   model + a new BR_EARLY negative verify every clock), the cache asks on
+   a fetch miss (`a1_blen`, latched beside `a1_bus1`) and streams the tail
+   into the FETCH UNIT'S SLOTS — only the requested word allocates, so the
+   I-cache's dsnoop invariant is untouched — and the fetch asks for what
+   its buffer can hold (golive "11", registered raises 3−cnt).
+   THE FOUR BUGS SILICON FOUND (every bench was green; the kernel handoff
+   on the board, then a new FULLIMG boot sim — gen_full_sim.py puts the
+   REAL xd1 behind the MBR so the kernel mounts root and loads drivers in
+   GHDL — reproduced and named them):
+   (a) d1_vld, registered one cycle behind the ack (serving dat_i live had
+   chained the top's dat_i mux into Decode's dispatch cone: Fmax −6 MHz),
+   missed the two ACK-LESS serves — the dsnoop hit and the TLB-miss error
+   — which the old level protocol (d1_ready = '1' at IDLE) covered for
+   free. Freshly-loaded driver code is dirty in the D-cache, so the
+   handoff dsnoop-hits constantly: the fetch never landed the word and
+   resynced skewed. Every serve arm now strobes.
+   (b) Burst TAILS bypassed the per-word dsnoop coherence entirely —
+   stale memory copies of dirty words delivered as code. The fix is the
+   TAIL-COHERENCE SCAN: while the SDRAM opens the row, the data side's
+   snoop port (when free) walks the tail addresses through the existing
+   dirty-hit comparators; any dirty hit, any lost port cycle, any verdict
+   that would arrive late → the run is cut at its first word (d1_last
+   early) and the fetch's re-ask is served by the normal dsnoop-hit arm.
+   (c) The early d1_last broke the fetch's "last ⇒ port idle" assumption:
+   its back-to-back raise now also requires d_ready = '1' (a squashed
+   burst still drains its bus beats).
+   (d) The squash decision FREEZES with the first beat (run_live): a scan
+   verdict landing after beat 0 carried d1_last must not reopen the run.
+   Also fixed on the way: a redirect landing in a mid-burst beat's cycle
+   never set fl_skip (a shadowed elsif — tb_fetch caught the orphan beat
+   being served as the new stream's word).
+   THE LESSON (capture-dont-infer, again): dcol, strap, tb_fetch, the
+   cache suite and the PART boot all stayed green through (a)–(d). The
+   PART image dead-ends at "Loaded OK" BY DESIGN, so nothing simulated
+   past the handoff until FULLIMG; and the classic cache benches speak
+   the pre-PREFETCH port-1 protocol, so no pf/BURST cache can run under
+   them at all (documented in run_cache_checks.sh). FULLIMG is now the
+   oracle for anything touching the fetch path.
+   Margin: the scan costs ~1 MHz of the placement lottery's center — the
+   adopted image is OC_PER=18.0, reported 54.78 (TNS −0.7 over 4), which
+   RUNS: boot + login first try, the full gate above, and the 13-run
+   soak. The 55-reported bar stays the aim for reseeds.
 5. Folding only after Phase 4's clock, per the roadmap.
 
 Benches at every step: boot sim, run_cache_checks, run_strap, sim/quot,

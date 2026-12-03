@@ -53,10 +53,13 @@ architecture tb of tb_fetch is
     signal ncommit  : integer := 0;                   -- taken commits done
     signal cycles   : integer := 0;                   -- free-running counter
     signal a_bus    : std_logic_vector(31 downto 0);
+    signal a_blen   : std_logic_vector(1 downto 0);
     signal a_read   : std_logic;
     signal d_bus    : std_logic_vector(31 downto 0);
     signal d_error  : std_logic := '0';
     signal d_ready  : std_logic;
+    signal d_vld    : std_logic := '0';
+    signal d_last   : std_logic := '0';
     signal stall    : std_logic;
     signal trap     : std_logic := '0';
     signal d_stall  : std_logic := '0';       -- the D side's share of stall
@@ -84,6 +87,8 @@ architecture tb of tb_fetch is
     signal p_pend   : boolean := false;       -- a request is in flight
     signal p_adr    : std_logic_vector(31 downto 0);
     signal p_data   : std_logic_vector(31 downto 0);
+    signal p_blen   : integer range 0 to 3 := 0;   -- words - 1 of the run
+    signal p_beat   : integer range 0 to 3 := 0;   -- the word being served
     signal p_fault  : boolean := false;       -- protocol violation seen
     signal misses   : integer := 0;
     -- the miss script: every 3rd word misses 5 cycles, every 7th 9 cycles
@@ -130,6 +135,12 @@ begin
                 write(ln, d_ready);
                 write(ln, string'(" ibus="));
                 write(ln, conv_integer(i_bus));
+                write(ln, string'(" bl="));
+                write(ln, conv_integer(a_blen));
+                write(ln, string'(" vld="));
+                write(ln, d_vld);
+                write(ln, string'(" lst="));
+                write(ln, d_last);
                 writeline(output, ln);
             end if;
         end if;
@@ -159,14 +170,20 @@ begin
             i_err3 => i_err3, i_take => i_take,
             i_hint => i_hint, i_hdir => i_hdir, i_hras => i_hras,
             i_rpush => i_rpush,
-            a_bus => a_bus, a_read => a_read,
+            a_bus => a_bus, a_blen => a_blen, a_read => a_read,
             d_bus => d_bus, d_error => d_error, d_ready => d_ready,
+            d_vld => d_vld, d_last => d_last,
             stall => stall, trap => trap, clock => clock, reset => reset);
 
-    -- THE PORT MODEL. d_ready = '1' exactly when no transaction is running
-    -- (IDLE) or a hit is being served; the data of address A is on d_bus in
-    -- the first d_ready cycle after A's request cycle.
-    d_ready <= '0' when p_pend and p_busy > 0 else '1';
+    -- THE PORT MODEL. d_ready = '1' exactly when a request can be accepted
+    -- at the next edge: the port is idle, or the run's final word is being
+    -- served (back to back). d_vld strobes once per served word (data on
+    -- d_bus that whole cycle), d_last marks the run's final word; a hit's
+    -- first word shows the cycle after its request, a miss's after its
+    -- scripted latency, later beats back to back.
+    d_ready <= '1' when (not p_pend) or (p_busy = 0 and p_beat = p_blen) else '0';
+    d_vld   <= '1' when p_pend and p_busy = 0 else '0';
+    d_last  <= '1' when p_pend and p_busy = 0 and p_beat = p_blen else '0';
     d_bus   <= p_data;
 
     port_model : process (clock)
@@ -175,30 +192,35 @@ begin
     begin
         if clock'event and clock = '1' then
             if reset = '1' then
-                p_pend <= false; p_busy <= 0; p_fault <= false;
+                p_pend <= false; p_busy <= 0; p_beat <= 0; p_fault <= false;
             else
-                -- land / serve
+                -- land / serve: the first word after its latency, then one
+                -- beat per cycle until p_blen
                 if p_pend then
                     if p_busy > 0 then
                         p_busy <= p_busy - 1;
                         if p_busy = 1 then
                             w := conv_integer(p_adr(8 downto 0)) - FBASE;
-                            p_data <= IMG(w);       -- lands: next cycle ready
+                            p_data <= IMG(w);       -- lands: next cycle vld
                         end if;
-                        -- the address must hold while a miss runs: the real
-                        -- cache latches it, but a moving a_bus with a_read
-                        -- up would re-latch and corrupt the refill
                         if a_read = '1' and a_bus /= p_adr then
                             p_fault <= true;
                             assert false report "a_bus moved mid-miss" severity failure;
                         end if;
+                    elsif p_beat < p_blen then
+                        -- the run's next word, back to back (the row is open)
+                        w := conv_integer(p_adr(8 downto 0)) - FBASE + p_beat + 1;
+                        p_data <= IMG(w);
+                        p_beat <= p_beat + 1;
                     else
-                        p_pend <= false;            -- served this cycle
+                        p_pend <= false;            -- final word served this cycle
                     end if;
                 end if;
                 -- accept (stall-free, like the PREFETCH cache)
-                if a_read = '1' and (not p_pend or p_busy = 0) then
+                if a_read = '1' and (not p_pend or (p_busy = 0 and p_beat = p_blen)) then
                     p_adr <= a_bus;
+                    p_blen <= conv_integer(a_blen);
+                    p_beat <= 0;
                     m := miss_len(a_bus);
                     if m = 0 then
                         w := conv_integer(a_bus(8 downto 0)) - FBASE;
@@ -208,7 +230,7 @@ begin
                         p_pend <= true; p_busy <= m;
                         misses <= misses + 1;
                     end if;
-                elsif a_read = '1' and p_pend and p_busy > 0 then
+                elsif a_read = '1' and p_pend then
                     p_fault <= true;
                     assert false report "request while the port is busy" severity failure;
                 end if;

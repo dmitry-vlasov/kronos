@@ -45,6 +45,7 @@ entity DataStorage is
     port (
         -- Wishbone interface
 	adr_o   : out std_logic_vector(address_size - 1 downto 0);
+        bl_o    : out std_logic_vector(1 downto 0);     -- burst reads: words - 1
 	dat_i   : in std_logic_vector(31 downto 0);
 	dat_o   : out std_logic_vector(31 downto 0);
 	we_o    : out std_logic;
@@ -158,6 +159,9 @@ architecture Behaviour of DataStorage is
     signal d1_out   : std_logic_vector(31 downto 0);
     signal d1_error : std_logic;
     signal d1_ready : std_logic;
+    signal d1_vld   : std_logic;                      -- BURST: per-word strobes
+    signal d1_last  : std_logic;
+    signal a1_blen  : std_logic_vector(1 downto 0);   -- the fetch's burst ask
     signal i_ready_s: std_logic;                       -- PREFETCH (see `ready`)
 
     signal x_bus0   : std_logic_vector(31 downto 0);
@@ -223,6 +227,10 @@ begin
 	    d0_error => d0_error,
             d0_ready => d0_ready,
 	    a1_bus   => a1_bus,
+            a1_blen  => a1_blen,
+            bl_o     => bl_o,
+            d1_vld   => d1_vld,
+            d1_last  => d1_last,
 	    a1_read  => a1_read,
 	    d1_out   => d1_out,
 	    d1_error => d1_error,
@@ -259,6 +267,7 @@ begin
 	        clock   => clock,
 	        reset   => reset);
         i_ready_s <= d1_ready;   -- lockstep: the port's state stalls the core
+        a1_blen <= "00";         -- BURST: the lockstep fetcher never bursts
         i_bus2 <= (others => '0');   -- IMM8 FUSE: no second lane in lockstep
         i_ok2  <= '0';
         i_err2 <= '0';
@@ -298,10 +307,13 @@ begin
                 i_hras  => i_hras,                    -- BRANCH COMMITS
                 i_rpush => i_rpush,                   -- BRANCH COMMITS
 	        a_bus   => a1_bus,
+                a_blen  => a1_blen,                   -- BURST
 	        a_read  => a1_read,
 	        d_bus   => d1_out,
 	        d_error => d1_error,
                 d_ready => d1_ready,
+                d_vld   => d1_vld,                    -- BURST
+                d_last  => d1_last,                   -- BURST
                 stall   => stall,
                 trap    => trap,
 	        clock   => clock,
