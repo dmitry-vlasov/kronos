@@ -562,6 +562,37 @@ the build flag, and the microcode stays byte-identical. Confirmed.
    hit with replay of the consuming µop (the commit/undo question of
    §2c), since a plain load bubble costs ~150 cycles per dry loop
    (≈ −13 %), more than the clock gains.
+4e. **THE REGISTERED-HIT PROBE (2026-12-03): taking both hits off
+   `stall` buys NOTHING — the next clock is not one cone away.** Before
+   building the registered D-hit + µop replay of 4d, a timing-only probe:
+   DataStorage's `ready` made from one-cycle-late REGISTERED copies of
+   d0_ready and the fetch's i_ready (functionally wrong — the ceiling a
+   perfect replay design could reach), on top of 4d's cuts (1)+(2).
+   Finding on the way: `stall` has TWO late heads, not one — besides the
+   D-tag compare, the I-tag compare reaches it through the fetch's
+   landing bypass (keys_i → we1 → cnt → i_ready → ready_s), and in the
+   57.86 report that I-side head had more endpoints than the D-side.
+   Result at the base's 16.1 ns target: **57.76 reported (TNS −58 over
+   120)**, against 61.82 for the unprobed sources (15.2 ns: 57.55, TNS
+   −376). With stall registered, the paths that were hiding behind it
+   are just as long:
+   - D-tag → the miss start (`adr_o`, `dat_o`, do1_rg_data): 47 endpoints
+     below zero — the cache's own FSM still decides on the live hit;
+   - load data → z_bus → bypass → ALU (−1.14 ns): the zero-bubble
+     load-use path, pure data, no hit in it — a register here IS the load
+     bubble (≈ −13 % on dry);
+   - I-tag → the fetch's next request (a1_read → a1_bus) → cache_hash1 →
+     the I-tag RAM's read-during-write forwarding compare (−1.21 ns);
+   - I-data → Decode's addr_next / the ROM address.
+   So the registered hit + replay is NECESSARY but nowhere near
+   SUFFICIENT for 60–61.7 MHz: at least four more cuts are needed, one of
+   which (load → ALU) has no known cost-free form — and the whole prize
+   is +3.7 % to +6.6 % of clock. Not built. Probe patch, both reports and
+   the report tools (fam.py, tpaths.py) are in
+   ~/dev/kronos-backups/2026-12-03-dir8-58mhz/. Lesson: probe the
+   CEILING (cheap, one build) before designing the cut — 4d's "the floor
+   is the D-hit cone" was a reading of the top of the report, not a
+   measurement of what lies beneath it.
 5. Folding only after Phase 4's clock, per the roadmap.
 
 Benches at every step: boot sim, run_cache_checks, run_strap, sim/quot,

@@ -2836,6 +2836,11 @@ doc's Roadmap section.)
    breadth report (build.sh RPT_PATHS) and three tried cuts are in
    PIPELINE.md §4.4d; the next clock (60–61.7 MHz) needs the D-hit off
    the stall path — a registered hit with µop replay, not a bubble.
+   **PROBED 2026-12-03 (PIPELINE.md §4.4e): with both hits (D AND the
+   I-side landing) registered off `stall` the image reports 57.76, not
+   more — the miss start, the load→ALU bypass and the fetch's next
+   request are just as long, so the replay design alone buys nothing; not
+   built. 57.86 stays the clock.**
    `PIPE=1` beside
    the old core, ghdl-llvm -O2 only; gates in order: boot to shell →
    run_cache_checks.sh 16/16 → run_strap.sh → sim/quot 209 → dhrystone vs
