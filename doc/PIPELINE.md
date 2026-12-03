@@ -771,6 +771,17 @@ the build flag, and the microcode stays byte-identical. Confirmed.
    2026-11-29 is the precedent) or BSRAM same-cycle collisions a placement
    makes real. The report cannot certify a new netlist: the gate stays
    silicon — boot, DOOM 50/50, soak — for every image.
+10. **THE 57.86 PLACEMENT SEARCH FOR DLINE+WBUF (2026-12-03/04) — no
+   placement.** 18 builds (OC_PER 15.6-16.5, place_option 0/1/2 — 2 is
+   the same as 1 — route_option 1/2): reported 58.0-61.52, mean ~59.8; none
+   reaches the ~61.8 the margin rule wants (the shipped sources' lucky draw
+   is 61.82). The best (OC_PER 15.8, 61.52) HUNG on the board after
+   "6912KB memory". The netlist's distribution sits ~2 MHz under the
+   shipped one's, so more draws will not find it; the clock needs logic
+   off the critical families (keys_i -> fetch, data RAM -> ALU, adr_o ->
+   SDRAM). Cheapest first candidate: fold wb_hold into the registered
+   ds_ok instead of the fetch side's start decision. List and logs:
+   ~/dev/kronos-backups/2026-12-03-dir8-dline/placement_search_58.txt.
 
 Benches at every step: boot sim, run_cache_checks, run_strap, sim/quot,
 dhrystone cycle count vs this file's budget; silicon: dry ×8, demo1

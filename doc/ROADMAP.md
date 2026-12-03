@@ -2868,6 +2868,9 @@ doc's Roadmap section.)
    **ANSWERED: the CPU dies (`osScheduler: illegal process`, trap 4Ch) on a
    placement that is clean on setup (+6.25) AND hold — the report cannot
    certify a new netlist; every image is gated on silicon.**
+   **57.86 PLACEMENT SEARCH (§10): 18 DLINE+WBUF builds report 58.0-61.52,
+   none >= ~61.8; the best hung on the board. WBUF needs logic taken off the
+   critical families before it can ship at 57.86.**
    `PIPE=1` beside
    the old core, ghdl-llvm -O2 only; gates in order: boot to shell →
    run_cache_checks.sh 16/16 → run_strap.sh → sim/quot 209 → dhrystone vs
