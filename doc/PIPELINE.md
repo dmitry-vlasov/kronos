@@ -881,6 +881,35 @@ the build flag, and the microcode stays byte-identical. Confirmed.
      moved clock), doomboard.sh/doomrun.py (login + demo1 fsum, Ctrl-]
      after silence), hrdec.py (the HNG line).
 
+14. **REAL Fmax MEASURED, SEVEN IMAGES (2026-12-04).** Each image rebuilt with
+   only the PLL changed (same placement; the console at MHZ x 1e6 / 1004
+   baud via termios2), demo1 `-fsum 100` 50/50 = pass:
+   | image | design | reported | passes | fails | report error |
+   |---|---|---|---|---|---|
+   | A | base + FM (the flash) | 61.35 | 60.0 | 60.75 | 0.6-1.35 |
+   | d4f | DLINE+WBUF+FM | 60.42 | **58.5** | 59.4 | 1.0-1.9 |
+   | c9a | base+FM+NOBYP | 57.49 | 54.0 | 57.0 | 0.5-3.5 |
+   | b8c / b8d / b8b / b8a | DLINE+WBUF+FM+NOBYP | 59.08 / 60.50 / 61.00 / 61.14 | 54.0 | 57.0 | 2.1-7.1 |
+   - **d4f (OC 16.3, no NOBYP) is the first write-buffer image that runs
+     at 57.86**: 50/50, 7165 realtics vs ~7945 for the flash image (one
+     run; ~10 %). The WBUF images that hung (r1a, wb_54_166) were bad
+     placements of the same kind of netlist, not a broken design.
+   - Without NOBYP the report is 0.6-1.9 MHz optimistic (the old margin
+     rule holds). Every NOBYP image is real-limited to 54-57 whatever it
+     reports — NOBYP does not pay on silicon.
+   - **The fit** (RPT_PATHS=3000 reports of the same placements, one extra
+     delay per path class that explains all 14 runs): 3 of 3935 classes
+     fit; the best = paths through the port-1 refill FSM's `rg1_vld`
+     logic, +1.34..1.48 ns. In the NOBYP images its worst path is the
+     D-tag compare (keys_d BSRAM -> hit_sel0) -> the rd1/refill logic ->
+     adr_o / do1_rg_data (16.2-16.9 ns needed); in A and d4f that logic
+     is reached only from registers (15.2-15.5). A candidate, not proven:
+     3 fits in 3935 can be chance — test it by prediction on new draws.
+   - Data, scripts, reports: ~/dev/kronos-backups/2026-12-04-real-fmax/.
+     The BL616 bridge re-enumerates now and then (its ttyUSB number
+     moves): conport.sh finds the console by interface; a run that loses
+     the port is VOID, not FAIL.
+
 Benches at every step: boot sim, run_cache_checks, run_strap, sim/quot,
 dhrystone cycle count vs this file's budget; silicon: dry ×8, demo1
 checksums + `-perf` splits, the 95-minute soak before any adoption.

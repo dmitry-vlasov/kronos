@@ -2909,6 +2909,11 @@ doc's Roadmap section.)
    wb_54_166), not 2-3: the margin rule is netlist-dependent. WBUF at
    57.86 needs a netlist that is really faster, or the mis-modelled path
    class found (calibrate real Fmax per image with build_pll.sh).**
+   **REAL Fmax MEASURED (§14): flash A 60.0-60.75 (rep 61.35); d4f
+   (DLINE+WBUF, rep 60.42) 58.5-59.4 — A WBUF IMAGE THAT RUNS AT 57.86,
+   demo1 50/50, ~10 % fewer realtics (one run); every NOBYP image 54-57
+   whatever it reports (57.5-61.1). Next: soak d4f at 57.86 (candidate
+   flash), drop NOBYP, test the rg1_vld fit by prediction.**
    `PIPE=1` beside
    the old core, ghdl-llvm -O2 only; gates in order: boot to shell →
    run_cache_checks.sh 16/16 → run_strap.sh → sim/quot 209 → dhrystone vs
