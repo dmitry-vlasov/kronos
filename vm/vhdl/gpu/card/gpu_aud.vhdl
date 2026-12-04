@@ -32,6 +32,9 @@
 --      and the next one starts as soon as it is (one line can wait; the host
 --      hears one sample twice). The voices read the SDRAM: the CPU cleans its
 --      cache first (I/O 058h). They advance only while the mixer is the source.
+--      The FM synthesizer's sample (gpu_fm.vhdl, DOOM's music: 18 OPL-style
+--      two-operator channels, computed once a line beside the voices) goes
+--      into the same sum, a line late.
 -- Source 0 sends no marker at all: the host holds its last sample.
 --
 -- Registers (word offsets in the block; the top maps them at I/O 120h-13Fh):
@@ -52,6 +55,16 @@
 --  11  VSTEP  w    bytes per line, 16.16, at most 3FFFFh (11,025 Hz = 3A5Ch)
 --  12  VVOL   w    bits 7..0 left, 15..8 right
 --  13  VCTL   r/w  bit 0 on (the mixer clears it at a one-shot's end), bit 1 loop
+--  14  FMW    w    an FM register: bits 16..8 the register (bank 1 = bit 16:
+--                  channels 9-17), bits 7..0 its value (gpu_fm.vhdl)
+--  15  FMCTL  r/w  bits 7..0 the FM volume (64 = x1, after reset), bit 8 (w) =
+--                  silence every operator; r: bits 31..16 late FM samples
+--                  (saturating; a write clears them)
+--  16  FMQ    w    a TIMED FM register write: bits 16..0 as FMW, bits 31..17 the
+--                  lines to wait first (after the write queued before it): DOOM's
+--                  sequencer queues the music ~0.2 s ahead, the notes keep time
+--  17  FMQS   r    bits 10..0 the queued writes not yet made (512 + the head)
+--             w    bit 0: flush the queue
 -- One block RAM write per register write: VSTART writes the start word and a
 -- restart flag, the mixer puts the position there when it next loads the voice.
 library ieee;
@@ -142,7 +155,12 @@ architecture rtl of gpu_aud is
     signal prod_l, prod_r : signed(17 downto 0) := (others => '0');
     signal acc_l, acc_r : signed(20 downto 0) := (others => '0');
     signal mix_l, mix_r : signed(15 downto 0) := (others => '0');
-    signal fx_l, fx_r : signed(15 downto 0) := (others => '0');       -- the FIFO's sample of this mix
+    signal fx_l, fx_r : signed(16 downto 0) := (others => '0');       -- the FIFO's + FM's sample of this mix
+    signal fm_go, fm_wstb, fm_cstb, fm_qstb, fm_qcstb : std_logic := '0';
+    signal fm_qcnt  : std_logic_vector(10 downto 0);
+    signal fm_l, fm_r : signed(15 downto 0);
+    signal fm_vol   : std_logic_vector(7 downto 0);
+    signal fm_late  : std_logic_vector(15 downto 0);
     signal pending  : std_logic := '0';
     signal late     : unsigned(15 downto 0) := (others => '0');
     signal ln_req_r : std_logic := '0';
@@ -167,6 +185,18 @@ begin
         port map (wclk => clk, we => vr_we, waddr => vr_wa, wdata => vr_wd,
                   rclk => clk, raddr => vr_ra, rdata => vr_q);
 
+    -- the FM synthesizer (DOOM's music): a sample a line, beside the voices
+    fm_wstb <= reg_stb and reg_we when reg_adr = "01110" else '0';
+    fm_cstb <= reg_stb and reg_we when reg_adr = "01111" else '0';
+    fm_qstb <= reg_stb and reg_we when reg_adr = "10000" else '0';
+    fm_qcstb <= reg_stb and reg_we when reg_adr = "10001" else '0';
+    fm : entity work.gpu_fm
+        port map (clk => clk, reset => reset, w_stb => fm_wstb, w_dat => reg_dat_i(16 downto 0),
+                  c_stb => fm_cstb, c_dat => reg_dat_i(8 downto 0),
+                  q_stb => fm_qstb, q_dat => reg_dat_i, qc_stb => fm_qcstb, qc_dat => reg_dat_i(0),
+                  q_cnt => fm_qcnt, a_stb => open, a_dat => open, go => fm_go,
+                  out_l => fm_l, out_r => fm_r, vol_o => fm_vol, late_o => fm_late);
+
     process (clk)
         variable sum : unsigned(16 downto 0);
         variable ph  : unsigned(7 downto 0);
@@ -186,6 +216,7 @@ begin
         if rising_edge(clk) then
             f_we <= '0';
             vr_we <= '0';
+            fm_go <= '0';
             line_s <= line_s(1 downto 0) & line_tog;
             wp_1 <= wr_ptr; wp_2 <= wp_1; wp_3 <= wp_2;      -- "not empty" lags a write by three clocks (BSRAM latency)
             if f_we = '1' then wr_ptr <= wr_ptr + 1; end if;
@@ -209,7 +240,7 @@ begin
                     when M_IDLE =>
                         if pending = '1' then
                             pending <= '0'; mv <= "000"; acc_l <= (others => '0'); acc_r <= (others => '0');
-                            fx_l <= strm_l; fx_r <= strm_r;
+                            fx_l <= resize(strm_l, 17) + fm_l; fx_r <= resize(strm_r, 17) + fm_r;
                             mst <= M_LOAD;
                         end if;
                     when M_LOAD =>
@@ -329,6 +360,7 @@ begin
                     sum := ('0' & sacc) + sstep;
                     sacc <= sum(15 downto 0);
                     if actl(1 downto 0) = "11" then             -- the mixer's line
+                        fm_go <= '1';
                         if mst /= M_IDLE or pending = '1' then
                             if late /= x"FFFF" then late <= late + 1; end if;
                         end if;
@@ -374,6 +406,8 @@ begin
                 when "00110" => reg_dat_o <= std_logic_vector(late) & x"00" & v_on;
                 when "01000" => reg_dat_o <= x"0000000" & '0' & std_logic_vector(vsel);
                 when "01101" => reg_dat_o <= x"0000000" & "00" & v_loop(to_integer(vsel)) & v_on(to_integer(vsel));
+                when "01111" => reg_dat_o <= fm_late & x"00" & fm_vol;
+                when "10001" => reg_dat_o <= x"00000" & '0' & fm_qcnt;
                 when others  => reg_dat_o <= (others => '0');
             end case;
         end if;

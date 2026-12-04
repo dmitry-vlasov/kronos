@@ -1839,6 +1839,15 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   the laptop's speakers (`vm/doom/src/i_sound.c` on the mixer; direction 6's
   log has the details): demo1 traced identical to the host, ~1 % of the frame
   rate. **Step 2e is complete.** Music needs a synthesizer — open.
+- 2026-12-04 — **MUSIC: the card's FM SYNTHESIZER** (`gpu/card/gpu_fm.vhdl`,
+  GPU.md 8): 18 OPL-style 2-operator channels (two OPL2 banks, OPL3 pan),
+  one sample a line computed serially from one block RAM, plus a 512-entry
+  TIMED write queue (FMQ) so the notes keep time whatever DOOM's frame rate.
+  Spec `fm_model.py`, benches `run_fm_sim.sh` (every sample compared).
+  Cost ~1,070 LUT + 236 ALU, logic 94 %; at 57.86 MHz the best of eight draws
+  reported 61.35 (0.5 under the margin rule) and passed on silicon: the
+  13-run soak 13 x 50/50 with music, **FLASHED**, cold start heard
+  (`~/dev/kronos-backups/2026-12-04-fm/`). DOOM's side is in direction 6.
 
 **Brief for the GPU session (step 2, written 2026-10-26 for a fresh
 `/direction 4`).** Read BUS.md §9a (the design: all video made in the 20K,
@@ -2573,6 +2582,14 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   chaingun's first shot would have been an I_Error). The first build trapped:
   helpers placed before the I_ entry points renumbered them for the card's
   old modules (the README's closing note). Music: open.
+- 2026-12-04 — **DOOM HAS MUSIC** (`i_sound.c` on the card's FM synthesizer,
+  direction 4 / GPU.md 8): the MUS sequencer and Chocolate Doom's DMX OPL
+  voice logic, the GENMIDI patches loaded as they are, register writes queued
+  ~0.2 s ahead in the card's timed queue (`I_MusicPoll` from `I_GetTime`);
+  music x4 louder than the first cut (the user: too quiet beside the effects;
+  `-fmvol N`), `-nomusic`. demo1 with music 7,922-7,974 realtics against
+  7,672 without (~3.5 %), 13 x 50/50 frame sums = the host; in the flash.
+  `vm/doom/fmtest/run.sh SONG` renders a song to WAV on the PC.
 
 ---
 

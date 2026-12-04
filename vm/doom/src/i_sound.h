@@ -92,6 +92,8 @@ I_UpdateSoundParams
 //
 void I_InitMusic(void);
 void I_ShutdownMusic(void);
+// Kronos: keeps the card's music queue filled (called by I_GetTime)
+void I_MusicPoll(void);
 // Volume.
 void I_SetMusicVolume(int volume);
 // PAUSE game handling.

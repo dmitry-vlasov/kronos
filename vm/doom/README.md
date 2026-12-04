@@ -54,7 +54,10 @@ Options added by the port:
   With `-gpu` the SOUND EFFECTS play too (`i_sound.c`, since 2026-12-01):
   the card's 8-voice mixer reads each DMX lump where W_CacheLumpNum put it
   and the samples reach the OneChipBook's speakers inside the video stream
-  (doc/GPU.md 8). `-nosound` (or `-nosfx`) keeps it silent. No music.
+  (doc/GPU.md 8). `-nosound` (or `-nosfx`) keeps it silent.
+  The MUSIC plays on the card's FM synthesizer (since 2026-12-04):
+  `-nomusic` turns it off, `-fmvol N` sets its level (FMCTL: 64 = x1,
+  default 255).
 
 ### Playing on the 20K
 
@@ -227,6 +230,21 @@ VM log's `.err` file.
   9,161 with -nosound** (about 1 %); gunshots and doors heard on the
   laptop's speakers. The first build put its helpers before the I_ entry
   points and trapped (TRAP 4Ch): see the note at the end.
+- **2026-12-04: MUSIC.** The card got an FM synthesizer (`gpu_fm.vhdl`,
+  GPU.md 8: 18 OPL-style 2-operator channels, two OPL2 banks + OPL3 pan, and
+  a timed write queue). `i_sound.c` loads GENMIDI and plays the MUS lumps
+  with the DMX voice logic ported from Chocolate Doom's `i_oplmusic.c`
+  (voice allocation and replacement, double voices, fixed-pitch and
+  percussion instruments, vol_map, the frequency curve scaled x 49716/48363
+  for the card's 48,363 Hz rate). The writes go into the card's queue with
+  their delay in lines (a MUS tick = 345 63/140 lines), ~0.2 s ahead, so the
+  notes keep time whatever the frame rate; `I_MusicPoll` (exported after
+  I_QrySongPlaying -- the numbering rule below) tops it up from `I_GetTime`.
+  The level is x4 the first cut's (the user: too quiet beside the effects).
+  demo1 with music 7,922-7,974 realtics, 7,672 without (~3.5 %), the frame
+  sums identical to the host 13 times out of 13. Off the board:
+  `fmtest/run.sh [SONG [SECONDS [VOLUME]]]` runs this file's sequencer on
+  the PC through the FM model and writes `fmtest/work/SONG.wav`.
 - **Next:**
   - play it at the OneChipBook through kterm with `-gpu` (the user's
     hands): the key release times, the mouse's sensitivity and sense;
@@ -238,8 +256,6 @@ VM log's `.err` file.
     codes into characters in hardware (ps2_keyboard.vhdl), so the releases
     are lost before the OS; a register with the key states (or scan codes
     through kterm) would remove the made-up releases;
-  - music: MUS needs a synthesizer (sampled instruments on spare voices,
-    or an FM core on the card) -- a decision for later;
   - run on the OneChipBook host.
 
 A trap met on the way: a Kronos module's procedures are numbered in the

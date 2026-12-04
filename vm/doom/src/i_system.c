@@ -56,7 +56,10 @@ int I_GetTime (void)
 {
     static long basetime = 0;
 #ifdef kronos
-    long t = k_systime (2);
+    long t;
+
+    I_MusicPoll ();			// the music's queue, also through the wipes (i_sound.c)
+    t = k_systime (2);
 
     if (!basetime)
 	basetime = t;

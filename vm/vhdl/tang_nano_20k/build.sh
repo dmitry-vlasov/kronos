@@ -8,7 +8,13 @@
 # The module is slot-powered on the OneChipBook's carrier and comes up before
 # the host, so only a bitstream whose every bus output is gated by kbus_alive
 # may go into its flash (ROADMAP direction 4, rule for every card bitstream).
-# THE FLASH SINCE 2026-12-03 13:39 holds direction 8's pipelined core at 57.86 MHz
+# THE FLASH SINCE 2026-12-04 holds the 57.86 MHz core WITH THE FM SYNTHESIZER
+# (DOOM's music, vm/vhdl/gpu/card/gpu_fm.vhdl; CLK_MHZ=58 TAKE=1 BURST=1
+# OC_PER=15.8: reported 61.35, 0.5 under the margin rule, accepted on silicon --
+# the 13-run soak 13 x 50/50 with music, 7922-7974 realtics, cold start heard;
+# md5 8e88b189...,
+# ~/dev/kronos-backups/2026-12-04-fm/, written by hand with -f --verify).
+# 2026-12-03 13:39 .. 12-04 it held direction 8's pipelined core at 57.86 MHz
 # (CLK_MHZ=58 TAKE=1 BURST=1 OC_PER=16.1: reported 61.82, the 13-run soak clean,
 # md5 1f9c7a53..., written by hand like the 54.0 one below).
 # 11:09-13:39 the same day it held the 54.0 MHz image

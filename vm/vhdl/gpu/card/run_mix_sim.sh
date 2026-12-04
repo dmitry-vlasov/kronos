@@ -6,7 +6,7 @@ set -e
 cd "$(dirname "$0")"
 GHDL=${GHDL:-ghdl-llvm}; W=work/mix; STD="--std=08 -fsynopsys -frelaxed -O2"
 mkdir -p $W
-$GHDL -a $STD --workdir=$W ../../kbus/rtl/kbus_dpram.vhdl gpu_arb.vhdl gpu_aud.vhdl tb_mix.vhdl
+$GHDL -a $STD --workdir=$W ../../kbus/rtl/kbus_dpram.vhdl gpu_arb.vhdl gpu_fm.vhdl gpu_aud.vhdl tb_mix.vhdl
 $GHDL -e $STD --workdir=$W -o $W/tb_mix tb_mix
 (cd $W && ./tb_mix --ieee-asserts=disable-at-0 --stop-time=300ms 2>&1 | grep -E "PASS|FAIL|records|error|bound|range" | sed -E 's/.*\(report note\): //')
 python3 mix_model.py $W/mix_out.txt

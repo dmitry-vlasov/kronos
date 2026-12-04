@@ -614,9 +614,42 @@ a second, with a 136-clock sync pulse per line in which VD carries nothing.
   `card/mix_model.py`; a hogged port must count late mixes and recover; three
   mutations (byte lane, loop fraction, restart) are each caught. Cosmetic: in
   source 3 an unused FIFO counts an underrun every line (SSTAT saturates).
+- **Music — the FM synthesizer** (`card/gpu_fm.vhdl`, on silicon and in the
+  card's flash 2026-12-04): **DOOM's music plays.** An OPL-style engine: 18
+  two-operator channels programmed through two OPL2 register banks (the OPL3's
+  layout, with its left/right bits in C0h), so the GENMIDI patches in DOOM's
+  WAD load as they are; waveforms 0-3, KSL, tremolo, vibrato, feedback, the
+  envelope with ymfm's rate patterns and exponential attack; no rhythm mode,
+  timers or 4-operator modes. One sample a line, computed serially (~850
+  clocks of the ~1,050 a line): the registers and every operator's state in
+  ONE block RAM, the log-sin and exponent tables in one ROM. Its output joins
+  the mixer's sum. Registers (I/O 12Eh-131h, gpu_aud 14-17): `FMW` a register
+  write, `FMCTL` the volume (64 = x1) + clear + late samples, `FMQ` a **timed**
+  write (bits 31..17 the lines to wait after the write before it), `FMQS` the
+  queue's count / flush. The queue (512 entries, one BSRAM) is what makes the
+  notes keep time: DOOM's frame rate wanders, so its sequencer runs ~0.2 s
+  ahead and every note lands on its own line, whatever the CPU is doing.
+  *DOOM* (`vm/doom/src/i_sound.c`): the MUS sequencer (140 Hz = 345 63/140
+  lines a tick) and the DMX voice logic ported from Chocolate Doom's
+  `i_oplmusic.c` (voice allocation and replacement, double voices, the
+  percussion channel, vol_map, the frequency curve scaled to 48,363 Hz);
+  `I_MusicPoll` tops the queue up from `I_GetTime`; the music volume is x4
+  (`-fmvol N` overrides it, after the user found it too quiet next to the
+  effects), `-nomusic` turns it off.
+  *Spec and benches*: `card/fm_model.py` is the spec; `card/run_fm_sim.sh` =
+  `tb_fm` (random stimulus over both banks, retriggers, blocked addresses,
+  writes while it runs — every sample compared with the model) + `tb_fmq`
+  (the queue's schedule); mutations caught. `vm/doom/fmtest/run.sh SONG` runs
+  i_sound.c's sequencer on the PC through the model and writes a WAV
+  (E1M1's bass E2 at -3 cents).
+  *Cost*: ~1,070 LUT + 236 ALU + 751 FF, 3 DSP, 3 BSRAM; logic 94 %. At 57.86
+  MHz eight placement draws reported 56.9-61.35 MHz (the margin rule asks
+  61.86); the best (OC_PER 15.8, 61.35) passed on silicon and is flashed: the
+  13-run soak 13 x 50/50 with music, DOOM demo1 7,922-7,974 realtics (7,672
+  without music: ~3.5 %), cold start heard.
 - **Not done**: MP3 — a large RTL job, and a Kronos core cannot decode it in
-  software either. PCM and ADPCM only. Music (DOOM's MUS) needs a synthesizer:
-  sample instruments on more voices, or an FM core — a decision for later.
+  software either. PCM and ADPCM only. The FM engine has no rhythm mode,
+  timers or 4-operator voices (DOOM uses none of them).
 - **The fallback** (the first design, not built): a first-order sigma-delta on
   20K pad 56, RC filter, DC block and attenuator on the carrier into slot
   contact 49 = the laptop's SOUND_L, mono. Only worth building if sound must
@@ -868,8 +901,8 @@ lines, then the probe pair (step 2b).
   `snd` on the host (48,363 samples a second, 0 rejected); (2) 8 voices from
   the SDRAM; (3) DOOM's sound calls. **(0) and (1) DONE on silicon 2026-11-30
   / 12-01, in both flashes; (2) DONE 2026-12-01, in the card's flash;
-  (3) DONE 2026-12-01: DOOM's sound effects** (section 8). Music (MUS) is
-  not part of 2e: it needs a synthesizer.
+  (3) DONE 2026-12-01: DOOM's sound effects** (section 8). **Music (MUS):
+  DONE 2026-12-04 on the card's FM synthesizer** (section 8, in the flash).
 - Later: IGD480 mode (`ADDR_BITS` 22), the text overlay, the 2-tap scaler if
   needed, column/span drawers if DOOM's renderer needs the card (direction 6).
 
