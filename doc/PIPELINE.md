@@ -782,6 +782,30 @@ the build flag, and the microcode stays byte-identical. Confirmed.
    SDRAM). Cheapest first candidate: fold wb_hold into the registered
    ds_ok instead of the fetch side's start decision. List and logs:
    ~/dev/kronos-backups/2026-12-03-dir8-dline/placement_search_58.txt.
+11. **THE ds_ok FOLD (2026-12-04) — correct, and no MHz.** wb_hold left the
+   fetch side's start decision and joined ds_ok's set condition (ds_ok rises
+   only the cycle after a cycle with the buffer empty). Exact: wb_hold is
+   set only from CACHE, where p1_d already drops ds_ok, so ds_ok = '1'
+   implies wb_hold = '0' (a new assertion; the fetch-side mutation now
+   removes the term from ds_ok and is caught). run_cache_checks 89/89,
+   FULLIMG boot sim at 58 healthy (HALT(85h) after "Can't mount /dev/xd2"),
+   dcol 12308/12308. 119 LUTs fewer.
+   - **The control** (the 1344137 card sources, no FM synthesizer, same
+     OC_PERs as rounds 1-3): 59.03 / 60.66 / 60.16 / 59.92 / 59.08 / 60.32
+     (mean 59.86) against 61.52 / 60.81 / 59.44 / 60.15 / 60.40 / 60.56
+     (60.48) — inside the placement noise; the fold buys nothing.
+   - **With the FM synthesizer** (the tree since 476f58e, 92 % logic):
+     53.05-60.42; none near the 61.35 the flashed FM image runs on.
+   - **The breadth report** (RPT_PATHS=400, tp_dsok_nofm_58_16{1,9}.txt):
+     the worst keys_i -> sdat chain is the shipped core's chain — I-tag
+     compare carry chain -> fetch cnt -> dbg_cpu1 (stall) -> cpu/n8 ->
+     stk_w -> sdat — at most one LUT longer; the data-line logic is not on
+     it. The shipped core had 175 endpoints within 0.5 ns, these have 400+.
+     DLINE+WBUF uses LESS logic (18935 with FM) than the flashed FM image
+     (19305), so it is not area either: the gap is routing/placement of the
+     same cone, and the silicon failures at +6 MHz reported (§9) stay
+     unexplained by the report. Cutting that cone is the shipped core's
+     next timing step, not WBUF's.
 
 Benches at every step: boot sim, run_cache_checks, run_strap, sim/quot,
 dhrystone cycle count vs this file's budget; silicon: dry ×8, demo1

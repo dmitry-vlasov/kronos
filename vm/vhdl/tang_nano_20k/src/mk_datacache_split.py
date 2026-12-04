@@ -2223,10 +2223,16 @@ if os.environ.get('WBUF', '0') == '1':
                         br0 <= br0 + 1;
                     end if;""")
 
-    # the fetch side waits for the buffer too
-    m = re.search(r"            elsif rd or wr or collision = '1' or ds_ok = '0' then", s)
+    # the fetch side waits for the buffer too -- through ds_ok, a register it
+    # already waits on: ds_ok rises only the cycle after a cycle with wb_hold
+    # low. Exact: wb_hold is set only from CACHE (p1_d high, so ds_ok is low
+    # the next cycle), hence ds_ok = '1' implies wb_hold = '0' in the same
+    # cycle. (The first build put wb_hold into the fetch side's start
+    # decision itself -- the cone that cost MHz before; 57.86 placements
+    # topped out at 61.52 reported, 1344137.)
+    m = re.search(r"(            elsif p1_d = '0' and [^\n]*?)( then(?:   --[^\n]*)?\n(?:[^\n]*--[^\n]*\n)*                ds_ok <= '1';)", s)
     assert m and s.count(m.group(0)) == 1
-    s = s.replace(m.group(0), "            elsif rd or wr or wb_hold = '1' or collision = '1' or ds_ok = '0' then")
+    s = s.replace(m.group(0), m.group(1) + " and wb_hold = '0'" + m.group(2))
 
     # the copy and the drain, after both port FSMs (they see rd/wr)
     sub("""            -- synthesis translate_off
@@ -2282,7 +2288,9 @@ if os.environ.get('WBUF', '0') == '1':
                 report "WBUF: a fill beat overtook the copy of its word" severity failure;
             assert not (wb_hold = '1' and (rd0_state = WRITE or rd0_state = FLUSH or
                         (rd0_state = READ and rdl0 = '0') or rd1_state = READ or rd1_state = FLUSH))
-                report "WBUF: a bus cycle started while the buffer held a line" severity failure;""")
+                report "WBUF: a bus cycle started while the buffer held a line" severity failure;
+            assert not (wb_hold = '1' and ds_ok = '1')
+                report "WBUF: ds_ok high while the buffer held a line" severity failure;""")
 
 
 # SPY=1 (a debugging aid, simulation only): print every port-0 access as the

@@ -237,7 +237,7 @@ mutw "NEG WBUF: a miss does not wait for the buffer" \
      "                elsif wb_hold = '1' then
                     -- WBUF: the buffer holds a line -- no bus cycle starts" "                elsif false then
                     -- WBUF: the buffer holds a line -- no bus cycle starts" || st=1
-mutw "NEG WBUF: the fetch side does not wait" "elsif rd or wr or wb_hold = '1' or collision" "elsif rd or wr or collision" || st=1
+mutw "NEG WBUF: the fetch side does not wait (ds_ok ignores the buffer)" "a1_read = '1') and wb_hold = '0' then" "a1_read = '1') then" || st=1
 mutw "NEG WBUF: the copy never presents word 3" "if cp_k < 3 then a0_bus1(1 downto 0)" "if cp_k < 2 then a0_bus1(1 downto 0)" || st=1
 mutw "NEG WBUF: a waiting miss invalidates its victim" "               and (cache_hit0 or not wb_hold)) when" "               ) when" || st=1
 mutw "NEG WBUF: the fill's beats address port 1 by a0_bus1" \

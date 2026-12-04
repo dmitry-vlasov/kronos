@@ -2889,6 +2889,13 @@ doc's Roadmap section.)
    **57.86 PLACEMENT SEARCH (§10): 18 DLINE+WBUF builds report 58.0-61.52,
    none >= ~61.8; the best hung on the board. WBUF needs logic taken off the
    critical families before it can ship at 57.86.**
+   **ds_ok FOLD (§11, 2026-12-04): wb_hold out of the fetch start, into the
+   registered ds_ok — benches all pass, but the like-for-like control (no
+   FM) reports 59.03-60.66 vs 59.44-61.52 before: no gain. The breadth
+   report shows the SAME critical cone as the shipped core (I-tag compare →
+   fetch cnt → stall → stk_w → sdat), no deeper, and less logic than the
+   flashed FM image. With the FM synthesizer in (92 % logic) the draws fall
+   to 53.05-60.42. WBUF at 57.86 is not a logic-depth problem: open.**
    `PIPE=1` beside
    the old core, ghdl-llvm -O2 only; gates in order: boot to shell →
    run_cache_checks.sh 16/16 → run_strap.sh → sim/quot 209 → dhrystone vs
