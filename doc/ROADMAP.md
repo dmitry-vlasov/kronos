@@ -1846,7 +1846,8 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   Spec `fm_model.py`, benches `run_fm_sim.sh` (every sample compared).
   Cost ~1,070 LUT + 236 ALU, logic 94 %; at 57.86 MHz the best of eight draws
   reported 61.35 (0.5 under the margin rule) and passed on silicon: the
-  13-run soak 13 x 50/50 with music, **FLASHED**, cold start heard
+  13-run soak 13 x 50/50 with music, **FLASHED**, cold start heard and
+  checked (demo1 -fsum 100 50/50, 7,945 realtics)
   (`~/dev/kronos-backups/2026-12-04-fm/`). DOOM's side is in direction 6.
 
 **Brief for the GPU session (step 2, written 2026-10-26 for a fresh

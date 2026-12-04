@@ -646,7 +646,8 @@ a second, with a 136-clock sync pulse per line in which VD carries nothing.
   MHz eight placement draws reported 56.9-61.35 MHz (the margin rule asks
   61.86); the best (OC_PER 15.8, 61.35) passed on silicon and is flashed: the
   13-run soak 13 x 50/50 with music, DOOM demo1 7,922-7,974 realtics (7,672
-  without music: ~3.5 %), cold start heard.
+  without music: ~3.5 %); cold start: heard, and demo1 -fsum 100 after it
+  50/50 (7,945 realtics).
 - **Not done**: MP3 — a large RTL job, and a Kronos core cannot decode it in
   software either. PCM and ADPCM only. The FM engine has no rhythm mode,
   timers or 4-operator voices (DOOM uses none of them).

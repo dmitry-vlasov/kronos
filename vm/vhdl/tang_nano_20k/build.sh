@@ -11,7 +11,8 @@
 # THE FLASH SINCE 2026-12-04 holds the 57.86 MHz core WITH THE FM SYNTHESIZER
 # (DOOM's music, vm/vhdl/gpu/card/gpu_fm.vhdl; CLK_MHZ=58 TAKE=1 BURST=1
 # OC_PER=15.8: reported 61.35, 0.5 under the margin rule, accepted on silicon --
-# the 13-run soak 13 x 50/50 with music, 7922-7974 realtics, cold start heard;
+# the 13-run soak 13 x 50/50 with music, 7922-7974 realtics; cold start: heard,
+# and demo1 -fsum 100 after it 50/50 (7945 realtics);
 # md5 8e88b189...,
 # ~/dev/kronos-backups/2026-12-04-fm/, written by hand with -f --verify).
 # 2026-12-03 13:39 .. 12-04 it held direction 8's pipelined core at 57.86 MHz
