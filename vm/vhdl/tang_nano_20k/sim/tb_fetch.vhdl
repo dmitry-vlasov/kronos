@@ -17,6 +17,7 @@ use ieee.std_logic_textio.all;
 use std.textio.all;
 
 entity tb_fetch is
+    generic (NOBYP : integer := 0);   -- run_fetch_checks.sh runs both
 end tb_fetch;
 
 architecture tb of tb_fetch is
@@ -157,6 +158,7 @@ begin
     end process;
 
     dut : entity work.FetchUnit
+        generic map (NOBYP => NOBYP)
         port map (
             pc_inp => pc_inp, pc_out => pc_out,
             write_pc => write_pc, write_f => write_f,

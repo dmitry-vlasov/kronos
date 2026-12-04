@@ -806,6 +806,29 @@ the build flag, and the microcode stays byte-identical. Confirmed.
      same cone, and the silicon failures at +6 MHz reported (§9) stay
      unexplained by the report. Cutting that cone is the shipped core's
      next timing step, not WBUF's.
+12. **THE STALL-CONE CUT, NOBYP (2026-12-04) — a real timing cut, and the
+   WBUF images still hang.** build.sh NOBYP=1 (SRAM only; Fetch.vhdl
+   generic NOBYP via the top's PREFETCH = 2): the fetcher's i_ready no
+   longer counts the landing bypass, so the I-tag compare (d1_vld) leaves
+   the core's stall; a word that lands into an empty buffer is consumed
+   from slot 0 one cycle later. run_fetch_checks both modes PASS; FULLIMG
+   boot at 58 healthy, HALT(85h) at 304.6 ms vs 301.5 ms (≈ +1 % cycles).
+   - **DLINE+WBUF+FM** (the tree, 92 % logic), 57.86 draws: 57.84 / 61.14 /
+     58.83 / 61.00 / 59.08 / 60.50 against 53.05-60.42 without the cut —
+     the keys_i -> sdat family is gone from the report. The ceiling probe
+     (both readies registered, §4e's patch) came out WORSE: 54.6-57.7.
+   - **On silicon the best (61.14, nobyp58_p7b_oc161.fs) HUNG after
+     "6912KB memory"** — exactly where the 61.52 WBUF image hung — while
+     the flashed FM image (reported 61.35), loaded the same way in the
+     same session, booted to `username:`. Three DLINE/WBUF placements now
+     fail on silicon at reported clocks the base core runs at (and one at
+     54 MHz with +6.25): **the WBUF failure at speed is NOT this cone and
+     not the report's business** — something the data-line traffic does
+     breaks on silicon at >= 54 MHz in some placements. Next: capture it
+     (the card console, hang_report), not more cuts.
+   - **Base+FM+NOBYP** (the flash image's sources plus the cut, 94 %
+     logic): 55.64-57.49 — worse; with the I head gone the D-tag head
+     (keys_d1 -> sdat/pc_jmp) leads. NOBYP does not help the shipped core.
 
 Benches at every step: boot sim, run_cache_checks, run_strap, sim/quot,
 dhrystone cycle count vs this file's budget; silicon: dry ×8, demo1

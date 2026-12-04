@@ -255,6 +255,14 @@ if [ -n "${CLK_MHZ:-}" ] || [ -n "${MEMTEST:-}" ] || [ -n "${WRFAKE:-}" ] || [ -
             sed -i 's/FUSE         : integer := 0;/FUSE         : integer := 1;/' impl/variant/TangNano20K.vhdl
             grep -q 'FUSE         : integer := 1;' impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
         fi
+        if [ "${NOBYP:-0}" = 1 ]; then
+            # NOBYP=1 (direction 8, 2026-12-04): the fetcher's i_ready without
+            # the landing bypass (Fetch.vhdl generic NOBYP, via PREFETCH = 2) --
+            # takes the I-tag compare off the core's stall; SRAM only
+            [ "${1:-}" = --flash ] && { echo "NOBYP: SRAM only (direction 8, unproven)"; exit 2; }
+            sed -i 's/PREFETCH     : integer := 1;/PREFETCH     : integer := 2;/' impl/variant/TangNano20K.vhdl
+            grep -q 'PREFETCH     : integer := 2;' impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
+        fi
         if [ "${TAKE:-0}" = 1 ]; then
             sed -i 's/TAKE         : integer := 0;/TAKE         : integer := 1;/' impl/variant/TangNano20K.vhdl
             grep -q 'TAKE         : integer := 1;' impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }

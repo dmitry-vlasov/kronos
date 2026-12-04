@@ -2896,6 +2896,11 @@ doc's Roadmap section.)
    fetch cnt → stall → stk_w → sdat), no deeper, and less logic than the
    flashed FM image. With the FM synthesizer in (92 % logic) the draws fall
    to 53.05-60.42. WBUF at 57.86 is not a logic-depth problem: open.**
+   **NOBYP (§12): i_ready without the landing bypass takes the I-tag off
+   stall (≈ +1 % cycles) and lifts the WBUF+FM draws to 57.8-61.14 — but
+   the 61.14 image HUNG on the board where the FM flash image booted:
+   the WBUF failure at speed is silicon-only, not the cone. Capture it
+   next. NOBYP does not help the base core (55.6-57.5, the D head leads).**
    `PIPE=1` beside
    the old core, ghdl-llvm -O2 only; gates in order: boot to shell →
    run_cache_checks.sh 16/16 → run_strap.sh → sim/quot 209 → dhrystone vs

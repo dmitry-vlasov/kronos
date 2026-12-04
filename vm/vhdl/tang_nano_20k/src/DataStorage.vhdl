@@ -41,6 +41,8 @@ entity DataStorage is
         -- whose OWN readiness replaces d1_ready in `ready`, so the core runs
         -- while the fetch side refills. Needs the PREFETCH=1 cache (stall-free
         -- port-1 acceptance). 0 = 5.0/cpu's InstructionFetch, as always.
+        -- PREFETCH = 2 (build.sh NOBYP=1): the same fetcher with NOBYP = 1
+        -- (i_ready without the landing bypass, see Fetch.vhdl).
         PREFETCH     : integer := 0);
     port (
         -- Wishbone interface
@@ -281,6 +283,7 @@ begin
 
     g_fetch1 : if PREFETCH /= 0 generate
         i_cache : entity work.FetchUnit
+            generic map (NOBYP => PREFETCH / 2)
             port map (
 	        pc_inp  => z_bus,
                 pc_out  => pc_out,

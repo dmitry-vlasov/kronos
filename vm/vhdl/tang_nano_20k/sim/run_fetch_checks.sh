@@ -16,3 +16,5 @@ case $G in
     *)               $G -e $STD $W -o $WB/tb_fetch tb_fetch; RUN="$WB/tb_fetch" ;;
 esac
 $RUN --stop-time=300us
+echo "--- NOBYP=1 (i_ready without the landing bypass)"
+$RUN --stop-time=300us -gNOBYP=1

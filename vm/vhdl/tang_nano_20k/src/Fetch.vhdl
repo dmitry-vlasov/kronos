@@ -82,6 +82,13 @@ use ieee.std_logic_arith.all;
 use ieee.std_logic_unsigned.all;
 
 entity FetchUnit is
+    generic (
+        -- NOBYP = 1 (build.sh NOBYP=1, direction 8, 2026-12-04): i_ready
+        -- without the landing bypass -- the I-tag compare (d_vld) no longer
+        -- reaches the core's stall; a landing word is consumed from slot 0
+        -- one cycle later. The byte is still served off d_bus in that cycle
+        -- (cur_dat), only i_ready waits. 0 = the shipped behaviour.
+        NOBYP : integer := 0);
     port (
 	pc_inp	: in  std_logic_vector(31 downto 0);
 	pc_out	: out std_logic_vector(23 downto 0);
@@ -246,7 +253,8 @@ begin
     i_err3 <= serr3;
 
     need    <= i_read or dec_pc or inc_pc;
-    i_ready <= (s0_ok or bypass) when need = '1' else '1';
+    i_ready <= (s0_ok or bypass) when need = '1' and NOBYP = 0 else
+               s0_ok when need = '1' else '1';
     i_error <= not stream_ok or (s0_ok and serr(0)) or (bypass and d_error);
 
     pc_new <=
