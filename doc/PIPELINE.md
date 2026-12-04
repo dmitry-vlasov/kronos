@@ -891,8 +891,9 @@ the build flag, and the microcode stays byte-identical. Confirmed.
    | c9a | base+FM+NOBYP | 57.49 | 54.0 | 57.0 | 0.5-3.5 |
    | b8c / b8d / b8b / b8a | DLINE+WBUF+FM+NOBYP | 59.08 / 60.50 / 61.00 / 61.14 | 54.0 | 57.0 | 2.1-7.1 |
    - **d4f (OC 16.3, no NOBYP) is the first write-buffer image that runs
-     at 57.86**: 50/50, 7165 realtics vs ~7945 for the flash image (one
-     run; ~10 %). The WBUF images that hung (r1a, wb_54_166) were bad
+     at 57.86**: 50/50, 7165 realtics (one run). (The ~7945 compared here
+     first was another mode; like for like the flash image does 7667 —
+     §15: +7.0 %, not 10 %.) The WBUF images that hung (r1a, wb_54_166) were bad
      placements of the same kind of netlist, not a broken design.
    - Without NOBYP the report is 0.6-1.9 MHz optimistic (the old margin
      rule holds). Every NOBYP image is real-limited to 54-57 whatever it
@@ -909,6 +910,24 @@ the build flag, and the microcode stays byte-identical. Confirmed.
      The BL616 bridge re-enumerates now and then (its ttyUSB number
      moves): conport.sh finds the console by interface; a run that loses
      the port is VOID, not FAIL.
+
+15. **d4f SOAKED AT 57.86 (2026-12-04) — clean, +7 % DOOM, a flash
+   candidate.** d4f = `CLK_MHZ=58 TAKE=1 BURST=1 OC_PER=16.3 DLINE=1
+   WBUF=1` from the tree (reported 60.42; real 58.5 passes, 59.4 fails,
+   §14), md5 4934e04f. One boot: 8 x dry, then 13 x demo1 `-fsum 100`:
+   **13/13 x 50/50**, realtics 7161-7226. The flash image measured the
+   same way, and both in the played mode (`-gpu`: the panel, 8-voice
+   effects, FM music; its frame sums equal between the two images):
+   | | dry | DOOM headless | DOOM -gpu + music |
+   |---|---|---|---|
+   | flash (base + FM) | 51,416 | 22.94 fps (7667) | 17.50 fps (10054) |
+   | d4f (DLINE+WBUF+FM) | 51,417 | **24.55 fps** (7166) | **18.84 fps** (9336) |
+   | | +0.0 % | **+7.0 %** | **+7.7 %** |
+   dry lives in the cache — the lines and the buffer do not touch it;
+   DOOM gets the -6.3 % cycles/frame measured at 51 (§8). NOT flashed:
+   the user's call. Margin: real 58.5-59.4 at 57.86 = +0.6..1.5 MHz,
+   the flash image's own is +2.1..2.9 (60.0-60.75) — thinner. Logs,
+   image: ~/dev/kronos-backups/2026-12-04-d4f-soak/.
 
 Benches at every step: boot sim, run_cache_checks, run_strap, sim/quot,
 dhrystone cycle count vs this file's budget; silicon: dry ×8, demo1
