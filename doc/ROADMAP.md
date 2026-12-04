@@ -2916,8 +2916,9 @@ doc's Roadmap section.)
    flash), drop NOBYP, test the rg1_vld fit by prediction.**
    **d4f SOAKED (§15): 13/13 x 50/50 at 57.86; DOOM 24.55 vs 22.94 fps
    headless (+7.0 %), 18.84 vs 17.50 with the GPU + music (+7.7 %), dry
-   unchanged. A flash candidate (md5 4934e04f) — real margin +0.6..1.5
-   MHz vs the flash image's +2.1..2.9; not flashed.**
+   unchanged. md5 4934e04f — real margin +0.6..1.5 MHz vs the old flash
+   image's +2.1..2.9. FLASHED 2026-12-04 evening, COLD START PROVEN (login,
+   dry, demo1 fsum 50/50 headless + -gpu, host kbusd 0 given up).**
    `PIPE=1` beside
    the old core, ghdl-llvm -O2 only; gates in order: boot to shell →
    run_cache_checks.sh 16/16 → run_strap.sh → sim/quot 209 → dhrystone vs

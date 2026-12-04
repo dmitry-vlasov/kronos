@@ -925,7 +925,10 @@ the build flag, and the microcode stays byte-identical. Confirmed.
    | | +0.0 % | **+7.0 %** | **+7.7 %** |
    dry lives in the cache — the lines and the buffer do not touch it;
    DOOM gets the -6.3 % cycles/frame measured at 51 (§8). NOT flashed:
-   the user's call. Margin: real 58.5-59.4 at 57.86 = +0.6..1.5 MHz,
+   the user's call — **FLASHED the same evening on the user's request
+   (openFPGALoader -f --verify), COLD START PROVEN after a power cycle:
+   login, dry 51.0-51.5K, demo1 -fsum 100 50/50 in 7221 realtics, -gpu
+   50/50 in 9313, the host's kbusd 0 given up / 0 errors.** Margin: real 58.5-59.4 at 57.86 = +0.6..1.5 MHz,
    the flash image's own is +2.1..2.9 (60.0-60.75) — thinner. Logs,
    image: ~/dev/kronos-backups/2026-12-04-d4f-soak/.
 

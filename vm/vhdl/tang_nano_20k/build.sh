@@ -8,7 +8,16 @@
 # The module is slot-powered on the OneChipBook's carrier and comes up before
 # the host, so only a bitstream whose every bus output is gated by kbus_alive
 # may go into its flash (ROADMAP direction 4, rule for every card bitstream).
-# THE FLASH SINCE 2026-12-04 holds the 57.86 MHz core WITH THE FM SYNTHESIZER
+# THE FLASH SINCE 2026-12-04 evening holds the 57.86 MHz core with FOUR-WORD
+# DATA LINES AND THE WRITE BUFFER (doc/PIPELINE.md §7-§8, §14-§15; CLK_MHZ=58
+# TAKE=1 BURST=1 OC_PER=16.3 DLINE=1 WBUF=1, 7f5f42f's tree: reported 60.42,
+# REAL Fmax 58.5-59.4 measured by PLL-only rebuilds; the 13-run soak 13 x 50/50,
+# DOOM 24.55 fps headless / 18.84 with the GPU + music (+7.0 / +7.7 %), dry
+# 51.4K; cold start: login, dry 51.0-51.5K, demo1 -fsum 100 50/50 (7221
+# realtics), -gpu 50/50 (9313), host kbusd 0 given up; md5 4934e04f...,
+# ~/dev/kronos-backups/2026-12-04-d4f-soak/, written by hand with -f --verify:
+# the guards below still refuse --flash for DLINE/WBUF).
+# Before it, the same day: the 57.86 MHz core WITH THE FM SYNTHESIZER
 # (DOOM's music, vm/vhdl/gpu/card/gpu_fm.vhdl; CLK_MHZ=58 TAKE=1 BURST=1
 # OC_PER=15.8: reported 61.35, 0.5 under the margin rule, accepted on silicon --
 # the 13-run soak 13 x 50/50 with music, 7922-7974 realtics; cold start: heard,
