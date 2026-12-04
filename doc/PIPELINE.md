@@ -829,6 +829,57 @@ the build flag, and the microcode stays byte-identical. Confirmed.
    - **Base+FM+NOBYP** (the flash image's sources plus the cut, 94 %
      logic): 55.64-57.49 — worse; with the I head gone the D-tag head
      (keys_d1 -> sdat/pc_jmp) leads. NOBYP does not help the shipped core.
+   - **CORRECTED BY §13: the hang IS timing** — the same placement runs at
+     a lower clock. "Not the report's business" above was wrong.
+
+13. **THE HANG CAPTURED (2026-12-04): THE SAME PLACEMENT RUNS AT A LOWER
+   CLOCK — the WBUF failure is TIMING, and Gowin's report is optimistic by
+   more than 4 MHz on these netlists.**
+   - **The disk counters first** (no rebuild: disk_report's Ctrl-] line).
+     The hung image stops issuing disk ops at op 0Ah inside the boot
+     loader (`o=000A f=0001 l=00005987`; a healthy boot passes op 0Eh at
+     the same LBA and prints `Loaded OK` at ~op 40h; `f=0001` is normal, the
+     power-up phase). The 54 MHz WBUF image (+6.25 reported) and the 61.52
+     one die at RANDOM points from run to run: boot loader, op 4Eh after
+     `Loaded OK`, or `osScheduler: illegal process`, trap 4Ch (E-stack) in
+     osFileSystem. Random corruption, not a logic dead end.
+   - **Sim ruled out the RAM model**: FULLIMG boot at 58 with GOWINRAM=1
+     (the BSRAM's held output on a same-port write, the silicon behaviour)
+     — DLINE+WBUF+NOBYP HALT(85h) at 304 ms, the base at 310 ms: healthy.
+     (Every earlier FULLIMG run of the prefetch configs used the default
+     new-data model; the unit benches cover Gowin RAM only without
+     PREFETCH.) The synthesis netlist has no latches.
+   - **HANG_REPORT debug builds** at 57.86 with FM report only 52.0-54.5
+     (the debug logic on a 92 % chip); at 54.0 without FM 57.0-58.4: all
+     four placements boot and run demo1 `-fsum 100` 50/50. The debug logic
+     moves the placement; none of them reproduced the hang.
+   - **THE DECISIVE TEST — same netlist, slower PLL.** Gowin builds are
+     deterministic: the same sources and options give the same bitstream
+     except its `Created Time` line (also why a rebuilt flash image has
+     another md5). Changing ONLY the PLL's IDIV/FBDIV (CLK_HZ, BAUD_DIV
+     and every derived constant kept) keeps the placement — 5 bitstream
+     lines differ — while changing BAUD_DIV alone moves it. So the hung
+     b8a/p7b placement (DLINE+WBUF+NOBYP+FM, OC 16.1, reported 61.14):
+     | clock | result |
+     |---|---|
+     | 57.86 | hangs in the boot loader, 3/3 |
+     | 57.0 (27 x 19 / 9) | passes `Loaded OK`, then stops, 3/3 |
+     | 54.0 | boots; demo1 `-fsum 100` 50/50 |
+     At 54 the console runs at 57600 x 54/57.86 = 53760 baud: the host
+     sets it with termios2 BOTHER, which the 20K's BL616 bridge honours.
+   - **So:** the failure is frequency-dependent on a fixed placement —
+     plain timing. The real Fmax of b8a is about 56-57 MHz against a
+     reported 61.14: the model is off by more than 4 MHz here and by more
+     than 6 MHz for wb_54_166 (reported 60.25, fails at 54), against
+     2-3 MHz for the base core. A uniform BSRAM clock-to-out penalty does
+     not separate good from bad in the 400-path reports (b0 vs b8a); the
+     mis-modelled paths may lie below the reports' cut. **The margin rule
+     is netlist-dependent: DLINE+WBUF needs more than +4.**
+   - Tools (in ~/dev/kronos-backups/2026-12-03-dir8-dline/hang/):
+     build_pll.sh (an image's placement at another PLL setting = a real-
+     Fmax bracket), pokeboot.sh/poke.py (Ctrl-] during a boot, BAUD= for a
+     moved clock), doomboard.sh/doomrun.py (login + demo1 fsum, Ctrl-]
+     after silence), hrdec.py (the HNG line).
 
 Benches at every step: boot sim, run_cache_checks, run_strap, sim/quot,
 dhrystone cycle count vs this file's budget; silicon: dry ×8, demo1

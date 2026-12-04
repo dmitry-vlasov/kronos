@@ -2901,6 +2901,14 @@ doc's Roadmap section.)
    the 61.14 image HUNG on the board where the FM flash image booted:
    the WBUF failure at speed is silicon-only, not the cone. Capture it
    next. NOBYP does not help the base core (55.6-57.5, the D head leads).**
+   **HANG CAPTURED (§13, 2026-12-04): IT IS TIMING. The hung placement
+   rebuilt with only the PLL changed (same bitstream but the PLL bits)
+   hangs 3/3 at 57.86, passes `Loaded OK` at 57.0, and runs demo1 fsum
+   50/50 at 54.0 — the real Fmax is ~56-57 against a reported 61.14.
+   Gowin's model is off by > 4 MHz on DLINE/WBUF netlists (> 6 for
+   wb_54_166), not 2-3: the margin rule is netlist-dependent. WBUF at
+   57.86 needs a netlist that is really faster, or the mis-modelled path
+   class found (calibrate real Fmax per image with build_pll.sh).**
    `PIPE=1` beside
    the old core, ghdl-llvm -O2 only; gates in order: boot to shell →
    run_cache_checks.sh 16/16 → run_strap.sh → sim/quot 209 → dhrystone vs
