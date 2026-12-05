@@ -968,6 +968,27 @@ the build flag, and the microcode stays byte-identical. Confirmed.
      (60.0 / 60.75 at real margin), and each lands under the same noise.
    - Tools: ~/dev/kronos-backups/2026-12-05-clock-probe/ (probe.sh, wb.sh,
      top.py = the report's worst path per start->end class, results.txt).
+   - **MRUX IS A NOISE TWIN:** its builds have EXACTLY d4f's LUT and FF
+     counts (18935 / 7554) — synthesis folds the five copies and the moved
+     mux back into the same logic. Its draws (mean 57.3 vs 58.9) are what
+     renamed signals alone do to the placement: **the means of five draws
+     differ by ~1.6 MHz from noise alone.**
+   - **DLYISS = the delayed miss issue, tried and LOST.** Port 0's CACHE
+     cycle only records its bus cycle (iss_k: read / write / line fill, the
+     victim's key + dirty bit); a new ISSUE state puts it on the bus from
+     registers and does the miss's tag write and the buffer copy there; a
+     fetch refill started in the deciding cycle sends ISSUE back to CACHE
+     (nothing committed, the snoop re-decided). Sim-clean: FULLIMG CLK=58
+     HALT(85h) at 302.9 ms on both RAM models, no assert. The keys_d ->
+     adr_o family left the top — and the wall did not move: five draws
+     **52.8 / 55.0 / 55.3 / 56.3 / 57.8 (mean 55.3)**, the top again
+     mru_d -> z_bus (18.1 ns), keys_d1 -> the fetcher, adr_o -> the FM
+     trigger / io_q. +77 LUTs on a 92 % chip. Taking ONE family out does
+     not show through; the probe's +4 needs every D family out, and the
+     biggest is the load word used in its own cycle (a bubble on every
+     load). **Verdict: the clock lever is closed at 57.86 on this chip.**
+     The code (MRUX, DLYISS, the sim names) is in the backup's
+     mrux_dlyiss_sim.diff, not in the tree.
 
 Benches at every step: boot sim, run_cache_checks, run_strap, sim/quot,
 dhrystone cycle count vs this file's budget; silicon: dry ×8, demo1
