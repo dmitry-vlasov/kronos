@@ -2,7 +2,7 @@
 
 Written 2026-09-19 as the design sketch of direction 2 (`doc/ROADMAP.md`):
 requirements, the pin budget, three candidate designs, a recommendation; the
-decisions of §12 were taken that day. **Built:** `vm/vhdl/kbus/` (engine,
+decisions of §12 were taken that day. **Built:** `fpga/kbus/` (engine,
 arbiter, register layer, `kbus_alive`, the host's `kbus_txfill`). On silicon
 since 2026-10-25: the OneChipBook (node 0) and the Tang Nano 20K on the
 internal-slot carrier (node 1) both run Excelsior and talk through `kbusd`.
@@ -437,7 +437,7 @@ CRC-16/CCITT over header and payload. Maximum packet = 4 + 1020 + 2 = 1026
 bytes ≈ 80 µs of bus at 12.9 MHz — that bounds everybody's waiting time, and
 header + payload = 256 words is exactly two M4K (§12, decision 2).
 
-The cycle numbers below are those of the model in `vm/vhdl/kbus/` (2026-09-19),
+The cycle numbers below are those of the model in `fpga/kbus/` (2026-09-19),
 where every input is registered on the rising edge and every output launched
 on the falling edge. That makes the round trip "I emit a byte → the other side
 reacts → I can act on it" **4 cycles — exactly one word**, and the protocol is
@@ -514,7 +514,7 @@ priority in the arbiter are left for when audio underruns say they are needed.
 The **same register model on every node**, so one Modula-2 driver serves all
 four machines; only the amount of buffering behind it differs.
 
-As built in `vm/vhdl/kbus/rtl/kbus_regs.vhdl` (2026-09-19), ten registers (nine
+As built in `fpga/kbus/rtl/kbus_regs.vhdl` (2026-09-19), ten registers (nine
 until TXABT, 2026-10-25) and a data window, plus the host's two of
 `kbus_txfill`:
 
@@ -556,7 +556,7 @@ On the host (in `OneChipBook.vhdl` since 2026-09-19, behind the generic
 | pins | §5b as wired on the internal carrier (`kronos_onechip.qsf` xb_*: VLD# on 175 since 2026-10-24, GNT3# on 156 since 2026-11-22), weak pull-ups on; proven by the beacon (2026-10-24) and walking-zero (2026-11-22, 28/28) checks |
 
 - **Host endpoint — measured, and it is NOT 350–400 LE.** Quartus 11.0, the
-  host's node alone on the EP1C12 (`vm/vhdl/kbus/fit/fit_host.sh`): **867 LE
+  host's node alone on the EP1C12 (`fpga/kbus/fit/fit_host.sh`): **867 LE
   with no buffers** (engine 514, registers 287, arbiter 64), **865 LE + 2 M4K
   with a receive buffer**, 1053 LE + 4 M4K with both buffers. Against 763 LE
   and 0 M4K free it does not fit as the FPGA stands. Two things follow:
@@ -640,7 +640,7 @@ built; 1 = IP (kbusd + kbnet, software, node N = 10.0.0.(N+1)); 2 and 4 = the
 20K's GPU DMA (hardware, `gpu_dma`); 3 = gpud; 5 = the console terminal (+
 kterm's mouse and screen words); 6 = the clock; 7 = the palette; 16.. =
 tests. The trace buffer below is not built (the passive sniffer
-`vm/vhdl/kbus/boards/sniff/` is a separate bitstream).*
+`fpga/kbus/boards/sniff/` is a separate bitstream).*
 
 | channel | served by | |
 |---|---|---|
@@ -782,7 +782,7 @@ once; direction 4 owns the work.
 
 ## 10. Order of work
 
-1. ~~BFM + GHDL testbench~~ — **DONE 2026-09-19, `vm/vhdl/kbus/`**
+1. ~~BFM + GHDL testbench~~ — **DONE 2026-09-19, `fpga/kbus/`**
    (`bash sim/run_kbus.sh`, ~40 s then; ~7 min today with the later benches): the protocol engine and the arbiter as
    synthesizable VHDL-93, three nodes on modelled wires, 18 scenarios covering
    every failure path of §6, under four delay/skew sets and a 1500-packet
@@ -806,7 +806,7 @@ once; direction 4 owns the work.
    the 9K `card1` bench was confirmed alive on silicon the same day (its
    report line at 115200, counters zero with no partner). On 2026-10-24 the
    user chose to go straight to the slot: the 20K is soldered on the internal
-   carrier, wiring per §5b, self-test `boards/wirecheck/`.* `vm/vhdl/kbus/boards/build_bench.sh <board>
+   carrier, wiring per §5b, self-test `boards/wirecheck/`.* `fpga/kbus/boards/build_bench.sh <board>
    <role> [slow]` builds a CPU-less bench node (bus node + exerciser + serial
    report) for the Tang Nano 20K, the 9K and the Primer 25K, as master or as
    card 1 / 2, at ~13 MHz or ~1 MHz; all three build and close timing

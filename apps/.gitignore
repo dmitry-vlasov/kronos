@@ -1,0 +1,4 @@
+# build products of the programs here (mk_*.py, push_*.sh, build scripts)
+out/
+bcad/stage/
+bcad/out.log

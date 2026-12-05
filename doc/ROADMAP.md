@@ -9,7 +9,7 @@ document already say — those are linked.
 
 Companion documents: `doc/KRONOS-EXCELSIOR-HANDBOOK.md` (how the OS and the
 board fit together), `doc/MIGRATION-RUNBOOK.md` (what was done to the board and
-how, 2026-09-07..13), `vm/vhdl/onechipbook_kronos/doc/ONECHIPBOOK_PINOUT.md`
+how, 2026-09-07..13), `fpga/onechipbook/doc/ONECHIPBOOK_PINOUT.md`
 (every connector and FPGA pin of the OneChipBook), the memory directory
 `~/.claude/projects/-home-dmitry-dev-kronos/memory/` (index `MEMORY.md`).
 
@@ -28,7 +28,7 @@ how, 2026-09-07..13), `vm/vhdl/onechipbook_kronos/doc/ONECHIPBOOK_PINOUT.md`
 - Both kinds of session follow the same rules: commit messages end with
   the `Co-Authored-By:` attribution line the session's instructions give; the board is
   **power-cycled** after a kernel change, never `boo`-ed over UART; anything
-  deployed to the board goes over UART with `vm/uart/pushcod.sh` (kernel and
+  deployed to the board goes over UART with `tools/uart/pushcod.sh` (kernel and
   userland loop in runbook step 2.5); code is verified in the emulator
   (`vm/int`) before the board whenever the emulator can model it; every RTL
   change is simulated with GHDL before flashing; the working directory for
@@ -144,7 +144,7 @@ a zero UDP checksum, bmv is not in the FPGA microcode, five 1991 TCP bugs).
   `io2lp`), so interrupts are blind for a whole 4 KB transfer, ~170 ms at
   SD_CLK_DIV=64 = ~1960 bytes at 115200. No affordable FIFO covers that; the
   fixes would be an interruptible/DMA io2, a faster SD clock, or flow control.
-- **Tools on the board** (`/usr1/c2`, sources in `os_util/`): `net`,
+- **Tools on the board** (`/usr1/c2`, sources in `drivers/onechipbook/`): `net`,
   `slstat [-c]` (NETslip counters via a private `doio` op `_stats`=2 + the
   FPGA registers), `esprst [-q]`, `slregs [-r]` (RCSR/XCSR peek). Compile
   recipe: stage the `.m` on a volume, one `vmdrive` boot of copies of
@@ -230,8 +230,8 @@ a zero UDP checksum, bmv is not in the FPGA microcode, five 1991 TCP bugs).
    (full HTTP, 2026-09-19). Next: the C socket bridge (q. 6).
 
 **Files.** `excelsior/src/sys/net/{ip,udp,tcp,netKernel}.m`,
-`vm/vhdl/onechipbook_kronos/os_util/{NETslip,slnet,ipping,ntp,slstat,esprst,slregs}.m`
-+ `net.@`, `vm/vhdl/onechipbook_kronos/src/{OneChipBook,dl11_console,esp_reset}.vhdl`,
+`drivers/onechipbook/{NETslip,slnet,ipping,ntp,slstat,esprst,slregs}.m`
++ `net.@`, `fpga/onechipbook/src/{OneChipBook,dl11_console,esp_reset}.vhdl`,
 `sim/{run_esp_checks.sh,tb_dl11_fifo,tb_esp_reset}.vhdl`,
 `vm/int/tools/{slippeer.py,mkoverlay.sh,worldbuild.sh,overlays/net/}`,
 `doc/MIGRATION-RUNBOOK.md` steps 2.4-2.6.
@@ -373,12 +373,12 @@ directions 3, 4, 5 and 7 hangs off it.
 
 **Where we are (2026-12-05).** **The bus carries the whole two-machine
 system.** `doc/BUS.md` is the design (all user decisions taken, §12); the RTL
-and its self-checking GHDL benches are in `vm/vhdl/kbus/` (`sim/run_kbus.sh`).
+and its self-checking GHDL benches are in `fpga/kbus/` (`sim/run_kbus.sh`).
 Host node 0 + arbiter (BCLK 12.9 MHz) is in the host's EPCS with a receive
 buffer and a 256-word transmit buffer that a DMA engine fills from a staging
 window with SDRAM bursts (a DOOM frame over the bus in 9 ms; ee247ca). The
 20K is node 1, running Excelsior (no bench exerciser in the loop since
-2026-10-25). On the Kronos side (`vm/vhdl/kbus/kronos/`, README there)
+2026-10-25). On the Kronos side (`drivers/bus/`, README there)
 **`kbusd`** runs on both machines: `/dev/kbo0` (write = send; one write may
 carry many packets), `/dev/kbi0` (read = next message; interrupt-driven
 receive ring, duplicate filter), `kbi1` (channel 5's own ring), `kbusd stat`
@@ -396,15 +396,15 @@ errors, recovered by the retry), q. 3 (a second card).
   Blaster). The 20K's flash = the d4f Kronos image
   (`~/dev/kronos-backups/2026-12-04-d4f-soak/kronos20k_d4f_58_oc163.fs`, md5
   4934e04f; rebuilt by `CLK_MHZ=58 TAKE=1 BURST=1 OC_PER=16.3 DLINE=1 WBUF=1
-  ./build.sh` in `vm/vhdl/tang_nano_20k/`); test images go to SRAM with
-  `vm/vhdl/tang_nano_20k/load20k.sh`. `kbusd.cod` and the bus tools live in
+  ./build.sh` in `fpga/tang20k/`); test images go to SRAM with
+  `fpga/tang20k/load20k.sh`. `kbusd.cod` and the bus tools live in
   `/usr1/c2` on the host and `/usr1/kb` on the 20K; the card's rc.@ starts
   `kbusd`, `gpud` and TT2KB; the host's `/usr1/rc.@` starts `kbusd`.
-- A session can drive the console itself: `vm/uart/sercmd.py` with
+- A session can drive the console itself: `tools/uart/sercmd.py` with
   `PORT=$(ls /dev/serial/by-id/usb-Silicon_Labs_CP2102*-if00-port0)`, 57600
   (log in as guest; `ps` / `kill` swap the driver without a reboot). Push
-  with `vm/uart/pushcod.sh` (GAP=0.0006, picocom closed). Build Modula-2 with
-  `vm/vhdl/kbus/kronos/build_kronos.sh OUTDIR x.m ...` (emulator + mx against
+  with `tools/uart/pushcod.sh` (GAP=0.0006, picocom closed). Build Modula-2 with
+  `drivers/bus/build_kronos.sh OUTDIR x.m ...` (emulator + mx against
   `~/dev/kronos-migration/world` copies; refuses empty output).
 - The user does the physical steps (power, USB, flashing the host with the
   Blaster); ask before anything that needs hands.
@@ -465,11 +465,11 @@ errors, recovered by the retry), q. 3 (a second card).
 3. ~~IP over the bus~~ — DONE 2026-10-25 (direction 5: `kb0` in `kbusd`).
 4. Second card (9K or 25K): resistors, REQ2#, arbitration under contention.
 
-**Files.** `doc/BUS.md`; `vm/vhdl/kbus/{rtl,sim,boards,kronos}/`
+**Files.** `doc/BUS.md`; `fpga/kbus/{rtl,sim,boards,kronos}/`
 (`boards/build_bench.sh` card bitstreams, `boards/ocb/` host bench,
 `boards/{wirecheck,walk,sniff,bclkcount}/` bring-up tools);
-`vm/vhdl/onechipbook_kronos/src/{OneChipBook,OneChipBookTop}.vhdl` (node,
-`WITH_KBUS`), `kronos_onechip.qsf`; `vm/uart/{pushcod.sh,sercmd.py}`.
+`fpga/onechipbook/src/{OneChipBook,OneChipBookTop}.vhdl` (node,
+`WITH_KBUS`), `kronos_onechip.qsf`; `tools/uart/{pushcod.sh,sercmd.py}`.
 **Memories.** `interprocessor-bus-design` (the dated details),
 `fpga-hardware-inventory`, `tang9k-card-design` (power chain),
 `quartus-pof-not-automatic`, `capture-dont-infer`.
@@ -557,7 +557,7 @@ errors, recovered by the retry), q. 3 (a second card).
 - 2026-09-19 — The user rejected the 640x480 graphics mode of the video
   return path: **the Kronos keeps the panel's full 1024x768**. BUS.md §9a
   now has one wire format and the scaler-compatibility unknown is gone.
-- 2026-09-19 — **First step 2 DONE: the bus model, `vm/vhdl/kbus/`**
+- 2026-09-19 — **First step 2 DONE: the bus model, `fpga/kbus/`**
   (`bash sim/run_kbus.sh`, ~40 s, GHDL --std=93). `kbus_engine` (one node's
   protocol engine: word streams in/out, one attempt per packet, every
   timeout) + `kbus_arbiter` (round robin, one packet per grant, watchdog),
@@ -646,7 +646,7 @@ errors, recovered by the retry), q. 3 (a second card).
   `tb_kbus_exer`: two bench tops (one master on the slow clock) + a CPU node
   on one set of wires, ~290 packets, no error; the exerciser notices a
   falsified word with a good CRC. `run_kbus.sh` = 40 checks (22 mutants), all
-  as expected. **Real builds: `vm/vhdl/kbus/boards/build_bench.sh <board>
+  as expected. **Real builds: `fpga/kbus/boards/build_bench.sh <board>
   <role> [slow]` makes bitstreams for the Tang Nano 20K, 9K and Primer 25K
   (Gowin V1.9.9.03 gw_sh); all three build, ~1750 LUT (9 % / 21 % / 8 %), bus
   clock domain >= 57 MHz against 13.** Pins in `boards/*.cst` (20K = BUS.md
@@ -711,7 +711,7 @@ errors, recovered by the retry), q. 3 (a second card).
   packets with the 20K in both directions, zero errors.** Host bitstream =
   the everyday Kronos + `WITH_KBUS` (11,197 LE, 28.3 MHz, BCLK 12.9 MHz); the
   20K = the bench exerciser at 100 packets/s; on the Kronos `kbtest`
-  (`vm/vhdl/kbus/kronos/kbtest.m`, Modula-2, compiled with mx in the
+  (`drivers/bus/kbtest.m`, Modula-2, compiled with mx in the
   emulator against the board's world): **sent 1000 ok, 0 given up, 21
   retries; received all of the 20K's packets good, 0 bad / wrong / dup**,
   every word checked against kbus_pattern. Two lessons on the way: (1) the
@@ -768,7 +768,7 @@ errors, recovered by the retry), q. 3 (a second card).
   T_STALL 64 -> ~1024 BCLK for the unbuffered host transmitter and the abort
   reason in STAT.** Also fixed: `pushcod.sh` refuses directories and empty
   files (an emulator stopped too early had left a 0-byte .cod that "pushed
-  OK"); `vm/vhdl/kbus/kronos/build_kronos.sh` compiles in the emulator and
+  OK"); `drivers/bus/build_kronos.sh` compiles in the emulator and
   refuses missing/empty outputs. (The host's ERRCNT counters are 4 bits
   wide, CNT_W => 4: `0F` = saturated.)
 - 2026-10-25 — **Step 1 DONE on silicon: T_STALL 64 -> 1024 BCLK and the
@@ -845,7 +845,7 @@ unchanged since 2026-10-24; and the video return path + console wire of
 GPU.md 10 (PCLK, HS, VS, VD0-7, CON_TX), hand-wired on 2026-11-22 after the
 carrier PCB could not be ordered (CON_TX on contact 7 → pad 25, VD6 → pad 26
 as adopted; `GNT3#` moved to contact 21). The walking-zero pair
-(`vm/vhdl/kbus/boards/walk/`) passes 28/28; the
+(`fpga/kbus/boards/walk/`) passes 28/28; the
 `expansion_beacon_epcs4.pof` / `boards/wirecheck/` pair remains the
 bus-only self-test for a newly mated carrier. Contacts 9-14 stay reserved for
 card JTAG (BUS.md §4; not wired). The external slot (25K) has no table yet.
@@ -927,13 +927,13 @@ is a second Excelsior machine on the bus, booting from its own flash with the
 host**: the write-back cache
 done properly (q. 6, 22.9K dhrystones, flashed 2026-10-26), UART pushes in
 one boot (`pushcod.sh`), the k20 volume with the bus tools and the probes
-of `vm/uart/m2/`. **Step 1 of this direction is complete; step 2 (GPU v1)
+of `tools/uart/m2/`. **Step 1 of this direction is complete; step 2 (GPU v1)
 is under way since 2026-10-26: the design is `doc/GPU.md` (the brief at the
 end of this section is its origin), the probe pair of 2b is built and
-simulated (`vm/vhdl/gpu/probe/`) and waits for the wires of 2a.** The 20K is soldered
+simulated (`fpga/gpu/probe/`) and waits for the wires of 2a.** The 20K is soldered
 onto the internal-slot carrier (HDMI connector removed for height, so its
 picture can reach a screen only through the return path of BUS.md §9a),
-slot-powered, node 1 of the bus. **It runs Excelsior since 2026-10-25**: `vm/vhdl/tang_nano_20k/` = the 9K PSRAM machine
+slot-powered, node 1 of the bus. **It runs Excelsior since 2026-10-25**: `fpga/tang20k/` = the 9K PSRAM machine
 (split I/D cache, 30.857 MHz) with a new 32-bit controller for the
 in-package SDRAM (`src/sdram20k.vhdl`, open rows, CL2, clock out at 180°) and
 `kbus_node` + `kbus_alive` beside the CPU at the host's addresses; boots the
@@ -952,7 +952,7 @@ needs no floating point; audio = 8-voice MAC mixer with SFX uploaded once
 (now on the 20K); NOT CPU math offload over the bus. The 200→240 scaler
 became the 320x200 → 1024x768 rational scaler of GPU.md 4.
 
-**Rule for every card bitstream:** use `kbus_alive` (`vm/vhdl/kbus/rtl/`) so
+**Rule for every card bitstream:** use `kbus_alive` (`fpga/kbus/rtl/`) so
 the card drives nothing until BCLK runs (BUS.md §5). A bitstream that does
 that — every bus output gated by `kbus_alive` (with the 2026-10-25 power-up
 fix) — may live in a card's flash (user's decision 2026-10-25); anything
@@ -967,7 +967,7 @@ DDT, BBLT, DCH, CLP, DLN, CRC, ARC, TRF, CRF); a second copy is in
 `users/misc/uprog2.6ws2/`. Our core (`vm/vhdl/5.0/cpu`, "Kronos 5.0 (vhdl)",
 2008) never had them: BMG, ped's VG/Menu and the games' videoGames run on the
 FPGA through SOFTWARE replacements of those CODE procedures
-(`vm/vhdl/gpu/kronos/bmg/mk_bmg.py`, `ped/mk_vg.py`, games), proven against the
+(`apps/bmg/mk_bmg.py`, `ped/mk_vg.py`, games), proven against the
 VM's C++ models (`vm/int/src/VM.cpp`), which reimplement the same routines.
 **Estimate:** the core's microcode ROM is 2,048 x 40 bits with ~680 words
 free; the full set does not fit and would need a 4,096-word ROM (12-bit
@@ -1060,8 +1060,8 @@ has no VM model.
      dhrystones) of rx3-transfer + cat; then look at what the loader /
      osFiles wait on after a task that used Keyboard exits (rx3 =
      key.ready/key.wait/key.read).
-   * Tools for it (in the repo): `vm/uart/rxstress.py` (no-write console
-     stress, ends rx3 with ^C), `vm/uart/rx3send.py` with DEBUG=1 (shows the
+   * Tools for it (in the repo): `tools/uart/rxstress.py` (no-write console
+     stress, ends rx3 with ^C), `tools/uart/rx3send.py` with DEBUG=1 (shows the
      board's replies), Ctrl-] on the 20K console (`sercmd.py "\x1d"`) =
      hardware disk report, `build.sh CLK_MHZ=27 | CACHE_TOP=0`; reproducer =
      a 120 KB rx3 transfer (CONTENT_FILE of random hex, GAP=0.0006) then
@@ -1082,8 +1082,8 @@ has no VM model.
    variant and the `CACHE=noi` build (data cached, fetches not) are built and
    wait for a power cycle (the 20K's UART died again). The VM (7.5 MB, same
    volumes) is clean. UART-free reproducer compiled: `/usr1/kb/wtest.cod`
-   (vm/uart/m2/wtest.m: rx3's create/write/flush/close loop, no keyboard) —
-   to be pushed with `vm/uart/push20k_staged.sh` (three boots: rx3, unhex,
+   (tools/uart/m2/wtest.m: rx3's create/write/flush/close loop, no keyboard) —
+   to be pushed with `tools/uart/push20k_staged.sh` (three boots: rx3, unhex,
    csum, because each write may damage the next program). `CACHE=off`
    (nothing cached) does not boot past `Loaded OK` on silicon; its GHDL boot
    sim was still running at the end of the session.
@@ -1153,16 +1153,16 @@ the 8-voice mixer, DOOM's effects) **and FM music 2026-12-04** (the log); the
 contact-49 RC network is not needed. (4) 25K bring-up: the 9K port again, then the bus slave on the
 external slot.
 
-**Files/Memories.** `doc/GPU.md` (the design, 2026-10-26), `vm/vhdl/gpu/`
+**Files/Memories.** `doc/GPU.md` (the design, 2026-10-26), `fpga/gpu/`
 (the GPU's RTL; `probe/` = the 2b probe pair with its GHDL testbench and
-builds), `vm/vhdl/tang_nano_20k/` (the machine: `build.sh`
+builds), `fpga/tang20k/` (the machine: `build.sh`
 knobs, `load20k.sh`, `console.py`, `sim/run_cache_checks.sh`,
 `sim/run_boot_sim.sh`, `src/mem_bist.vhdl`, `src/disk_report.vhdl`),
-`vm/uart/` (`trial20k.py`, `push20k_staged.sh`, `pushcod.sh`, `m2/` probes),
+`tools/uart/` (`trial20k.py`, `push20k_staged.sh`, `pushcod.sh`, `m2/` probes),
 `vm/vhdl/tang_nano_9k/` (branch `tang-nano-9k-psram`), `vm/vhdl/5.0/board/TangNano9K`,
-`vm/vhdl/kbus/` (node, alive gate, `boards/tangnano20k.cst` = the carrier's
-pins), `vm/vhdl/gpu/card/vga_console.vhdl` (the console, on the card since
-fb18f4a) + `vm/vhdl/onechipbook_kronos/src/vga_probe.vhdl` (the host's
+`fpga/kbus/` (node, alive gate, `boards/tangnano20k.cst` = the carrier's
+pins), `fpga/gpu/card/vga_console.vhdl` (the console, on the card since
+fb18f4a) + `fpga/onechipbook/src/vga_probe.vhdl` (the host's
 105-LE VGA probe), `doc/BUS.md` §5b/§9a;
 `tang9k-psram-port`, `tang-nano-9k`, `tang9k-card-design`,
 `fpga-hardware-inventory`, `vhdl-sim` (Gowin 2-cycle BSRAM latency).
@@ -1236,9 +1236,9 @@ fb18f4a) + `vm/vhdl/onechipbook_kronos/src/vga_probe.vhdl` (the host's
   the damage is memory content, the SDRAM alone is clean.** First, the
   harness: `rx3send.py` had been broken by the previous session's DEBUG edit
   (it exited after the first retry, every time) — fixed; new
-  `vm/uart/trial20k.py` (one open port for a whole trial: rx3 transfer, shell
+  `tools/uart/trial20k.py` (one open port for a whole trial: rx3 transfer, shell
   commands, `cat` with hang detection, Ctrl-] report) and
-  `tang_nano_20k/load20k.sh` (SRAM load + `sys` login, verified, retried).
+  `tang20k/load20k.sh` (SRAM load + `sys` login, verified, retried).
   On silicon, fresh boot each: 120 KB transfer on the flash build → rx3
   `TRAP(4Ch)` at the first `go` 4/4; a **100-byte** transfer (one chunk,
   console idle during the write) → the same TRAP 3/3 when the file exists,
@@ -1266,9 +1266,9 @@ fb18f4a) + `vm/vhdl/onechipbook_kronos/src/vga_probe.vhdl` (the host's
   ack cycle, stb held, as the cache drives it) is sim-clean and built; its
   silicon run printed `MT .` and then the 20K's UART died (USBDEVFS_RESET
   did not revive it) — **needs the power cycle**. Ready for after it:
-  `fs/memtest_tight.fs`, `fs/noi.fs`, and `wtest.cod` (vm/uart/m2/wtest.m,
+  `fs/memtest_tight.fs`, `fs/noi.fs`, and `wtest.cod` (tools/uart/m2/wtest.m,
   compiled with mx in the VM where it runs clean) pushed by
-  `vm/uart/push20k_staged.sh`. Next: (1) tight BIST on silicon; (2)
+  `tools/uart/push20k_staged.sh`. Next: (1) tight BIST on silicon; (2)
   `CACHE=noi`: if it boots and `rx3 → cat` is clean, the I-cache coherence
   is the bug; (3) `wtest n=20` then `cat`: the trigger without the UART;
   (4) the `CACHE=off` GHDL boot sim (if it reaches the login screen, the
@@ -1276,8 +1276,8 @@ fb18f4a) + `vm/vhdl/onechipbook_kronos/src/vga_probe.vhdl` (the host's
 - 2026-10-26, after the power cycle — **q. 6: not the UART, not the card,
   not the write, not the SDRAM: the data cache, and which program ran
   before.** Every step on silicon, fresh boot each, with the one-port harness
-  (`vm/uart/trial20k.py`), programs pushed in three boots
-  (`vm/uart/push20k_staged.sh`), sources in `vm/uart/m2/`. (1) Tight BIST
+  (`tools/uart/trial20k.py`), programs pushed in three boots
+  (`tools/uart/push20k_staged.sh`), sources in `tools/uart/m2/`. (1) Tight BIST
   (next request in the ack cycle, as the cache drives it): 102 passes, 0
   errors — the SDRAM path is clean. (2) `CACHE=noi` (fetches uncached, data
   cached) stops after `Loaded OK` exactly like `CACHE=off`: op count 0x4E,
@@ -1430,7 +1430,7 @@ fb18f4a) + `vm/vhdl/onechipbook_kronos/src/vga_probe.vhdl` (the host's
   6912 KB); the full-resolution scanout's 47 MB/s on the 30.857 MHz 32-bit
   SDRAM is the risk to measure first. Host numbers from the current fit:
   51/52 M4Ks, console 21 (text RAM 13 + font 8), cache 10, microcode 18 —
-  the console's move frees 20 net. **The probe pair** (`vm/vhdl/gpu/probe/`,
+  the console's move frees 20 net. **The probe pair** (`fpga/gpu/probe/`,
   GPU.md 12 step 2b): `vid_probe_20k` = rPLL 27 x 12/5 = 64.8 MHz, PCLK out
   on CLKOUTP at 180 degrees so the host samples mid-bit, 1344x806 totals,
   four self-predicting worst-case bands (00/FF, 55/AA, walking one, LFSR);
@@ -1467,10 +1467,10 @@ fb18f4a) + `vm/vhdl/onechipbook_kronos/src/vga_probe.vhdl` (the host's
   (`kronos_onechip_kbus2_epcs4.pof`) was flashed back into the host's EPCS
   right after.
 - 2026-11-22 (late) — **Step 2c DONE ON SILICON: the console lives on the
-  card.** `vga_console` + `font_rom` moved to `vm/vhdl/gpu/card/` (`con_rx`
+  card.** `vga_console` + `font_rom` moved to `fpga/gpu/card/` (`con_rx`
   on CON_TX, `vid_console` packs indexes; in the 20K's Kronos build under
   `WITH_VIDEO`, second PLL at 202.5 degrees; in the module's FLASH since
-  tonight). Host: `vm/vhdl/gpu/host/video_in.vhdl` — input registers on
+  tonight). Host: `fpga/gpu/host/video_in.vhdl` — input registers on
   PCLK, palette M4K (RGB332 at power-on), registers 0x040-0x043, presence
   detector, fallback bars; **10,391 LEs / 32 M4Ks** (from 11,279 / 51), timing
   closed; in the host's EPCS (`output_files/kronos_onechip.pof`, backup
@@ -1493,7 +1493,7 @@ fb18f4a) + `vm/vhdl/onechipbook_kronos/src/vga_probe.vhdl` (the host's
   frames; CPU word fill 363 k words/s (0.54 s a screen — the blitter's case).
   **In the module's flash since 2026-11-23**
   (`~/dev/kronos-backups/2026-11-23-gpu-2d/`). Test
-  tool: `vm/vhdl/gpu/kronos/gputest.m` (built with kbus/kronos/build_kronos.sh,
+  tool: `drivers/gpu/gputest.m` (built with drivers/bus/build_kronos.sh,
   pushed with pushcod.sh to the 20K's /usr1/c2). **Next: the second half —
   `gpud` + channels 2/3, the node's DMA, the blitter and text drawer, the
   host's VIRQ; then dhrystone with the scanout live.**
@@ -1590,7 +1590,7 @@ fb18f4a) + `vm/vhdl/onechipbook_kronos/src/vga_probe.vhdl` (the host's
   (86 %), worst setup slack 2.74 ns. GHDL: `gpu/host/run_host_sim.sh` 19
   checks ALL PASS, the OCB model boots its loader with the five-line core,
   the 20K boot sim with the re-synced forks. `vsync.m` (host, in
-  `gpu/kronos/`): an interrupt coroutine on vector 14h counting the
+  `drivers/gpu/`): an interrupt coroutine on vector 14h counting the
   interrupts over n frames. The JTAG load failed (error 87): the Blaster
   is on the AS header, so the host has no volatile test path; the EPCS was
   programmed with `quartus_pgm -m AS` (silicon ID 0x12, checksum
@@ -1709,7 +1709,7 @@ fb18f4a) + `vm/vhdl/onechipbook_kronos/src/vga_probe.vhdl` (the host's
   the module was not the v5 image: its /profile.@ had no `/usr1/rc` line and
   /usr1 no rc.@, hence the by-hand start after every power cycle since the
   22nd. Installed over the UART (pushcod to /usr1, `cp` on the card's console,
-  old profile = /profile.bak; `vm/vhdl/kbus/kronos/boot/README.md`): rc.@ =
+  old profile = /profile.bak; `drivers/bus/boot/README.md`): rc.@ =
   `kbusd &; delay 2; gpud &` (gpud HALTs without /dev/kbi0). Proven by a cold
   reload from the flash: the boot console prints both start lines before
   `username:`, and the host's `gpush status` answers at once. kbnet/pingd stay
@@ -1794,7 +1794,7 @@ fb18f4a) + `vm/vhdl/onechipbook_kronos/src/vga_probe.vhdl` (the host's
   SHIFT+1..SHIFT+360 — a `+1` in vid_scan once the first picture confirms.
 
 - 2026-11-24 (19:22) — **the SOFTWARE BMG: the first IGD480 picture drawn by
-  the original stack.** Decision: option (b). `vm/vhdl/gpu/kronos/bmg/`
+  the original stack.** Decision: option (b). `apps/bmg/`
   (README): `mk_bmg.py` derives `BMG.m` from the original source with only
   the microcode wrappers replaced by Modula-2 (gbblt/bmv/dch/in_rect/_vline/
   _line/_clip/_circ/_circf/_trif as the VM does them; `arc` dot by dot);
@@ -1811,7 +1811,7 @@ fb18f4a) + `vm/vhdl/onechipbook_kronos/src/vga_probe.vhdl` (the host's
   the +1), then the original drawing programs (fed, wnd, PCX) and step 6.
 
 - 2026-11-24 (21:30) — **`ped`, the 1989 PCB editor, built for the card**
-  (`vm/vhdl/gpu/kronos/ped/`, README): 28 modules compiled in the VM in 90 s
+  (`apps/ped/`, README): 28 modules compiled in the VM in 90 s
   (pedMouse patched for `fs.root()`, cdsHash dropped), the stub mouse driver
   `busmouse` (`mou0`, MOUSEqq's protocol, no events yet — step 6 feeds it
   over the bus) installed on the card with `/dev/mou0`, the .cod set and
@@ -1819,7 +1819,7 @@ fb18f4a) + `vm/vhdl/onechipbook_kronos/src/vga_probe.vhdl` (the host's
   `cd /usr1/ped; ped`, the panel is the screen. Not yet started.
 
 - 2026-11-25 — **the original software on the card.** The 1988 games
-  (`vm/vhdl/gpu/kronos/games/`: tetris, xonix, chess, lr, udav on rebuilt
+  (`apps/games/`: tetris, xonix, chess, lr, udav on rebuilt
   1987-88 libraries) on a software `videoGames` + the LabtamVDU framebuffer;
   ped's VG/Menu without the graphics microcode (`ped/mk_vg.py`); **a
   microcode bug fixed in the core** (QUOT SHRQ/ANDQ: x DIV 2^k by a constant
@@ -1864,7 +1864,7 @@ fb18f4a) + `vm/vhdl/onechipbook_kronos/src/vga_probe.vhdl` (the host's
   `gpu/card/run_mix_sim.sh` (line-by-line model, mutations caught). Next:
   (3) DOOM's I_StartSound / I_UpdateSoundParams on the voices.
 - 2026-12-01 (night) — **SOUND step 2e (3): DOOM'S SOUND EFFECTS** play on
-  the laptop's speakers (`vm/doom/src/i_sound.c` on the mixer; direction 6's
+  the laptop's speakers (`apps/doom/src/i_sound.c` on the mixer; direction 6's
   log has the details): demo1 traced identical to the host, ~1 % of the frame
   rate. **Step 2e is complete.** Music needs a synthesizer — open.
 - 2026-12-04 — **MUSIC: the card's FM SYNTHESIZER** (`gpu/card/gpu_fm.vhdl`,
@@ -1939,7 +1939,7 @@ that have none, and the tools to flash a card's bitstream from the Kronos
 itself.
 
 **Where we are (2026-12-05).** **All the drivers are user-space programs, on
-both machines, with no kernel change.** `kbusd` (`vm/vhdl/kbus/kronos/kbusd.m`,
+both machines, with no kernel change.** `kbusd` (`drivers/bus/kbusd.m`,
 started with `kbusd &` by the rc.@ scripts) is the bus driver: `/dev/kbo0`
 (write = send to the node/channel in word 0; one write is split into
 255-word packets), `/dev/kbi0` (read = next message, header + payload;
@@ -1947,8 +1947,8 @@ READY / WAIT work), `kbi1` (channel 5), interrupt line 3 (vector 13h), the
 netdrv link `kb0` (IP on channel 1), the card's clock on channel 6, DOOM's
 palette on channel 7; `kbusd stat` prints counters. Message format: the
 header comment of `kbusd.m`. `kbnet` + `pingd` = IP over the bus (ping 10/10
-both ways, 2026-10-25). On the card (`vm/vhdl/gpu/kronos/`,
-`vm/vhdl/kbus/kronos/`): `gpud` (the framebuffer / blitter / text service),
+both ways, 2026-10-25). On the card (`drivers/gpu/`,
+`drivers/bus/`): `gpud` (the framebuffer / blitter / text service),
 the 1990 IGD480 driver unmodified with BMG in software (ped, bCAD, the 1988
 games), `busmouse` (`/dev/mou0`, fed by the host's USB mouse through
 `kterm`), TT2KB + SIOkbus (the host's console logs into the card), `snd`
@@ -1988,7 +1988,7 @@ disk layout (q. 5). How to drive the board from a session: direction 2,
    `/usr1/games`, `/usr1/labtam`. Goal: a transparent layout (e.g.
    `/usr1/c/{knr,opt,ansi}` or named toolchain dirs, `/usr1/bin` for tools,
    `/usr1/apps/<name>`, the drivers in one place, test leftovers removed),
-   with the PATH/profiles, the rc.@ scripts and the push tools (`vm/uart`)
+   with the PATH/profiles, the rc.@ scripts and the push tools (`tools/uart`)
    updated. Decoupled from the repository restructure.
 
 **First steps.** (1) ~~Host bus driver~~ — `kbusd` done (devices first,
@@ -1999,7 +1999,7 @@ interface settles. (4) ~~A user program that writes a test pattern into the
 GPU window~~ — DONE 2026-11-23 (`gputest`, `gpush`). (5) Remote disk.
 (6) The disk layout of q. 5.
 
-**Files/Memories.** `vm/vhdl/kbus/kronos/` (kbusd, kbdtest, kbtest,
+**Files/Memories.** `drivers/bus/` (kbusd, kbdtest, kbtest,
 README, build_kronos.sh), `excelsior/src/sys/{os,net}/`, `doc/sys1..sys4.doc`,
 `doc/KRONOS-EXCELSIOR-HANDBOOK.md` §2; `excelsior-handbook-and-worlds`,
 `modula-def-time-version-keys` (rebuild rules), `world-rebuild-closure`.
@@ -2140,9 +2140,9 @@ not DOOM-specific; (2) Wolf3D — a new engine, a trivial music path;
 next flagship. Bonus demo: DOOM/Heretic netplay between the OneChipBook and
 the 20K over the interprocessor bus (if the host renders fast enough).
 
-**Files/Memories.** `vm/doom/` (the port: `build.sh`, `hostbuild.sh` = the
+**Files/Memories.** `apps/doom/` (the port: `build.sh`, `hostbuild.sh` = the
 host model, `README.md` incl. "Playing", `fmtest/`),
-`vm/pcc-host/{ANSI-FRONTEND,OPTIMIZATION,MX-STUDY}.md`,
+`toolchain/pcc/{ANSI-FRONTEND,OPTIMIZATION,MX-STUDY}.md`,
 `~/dev/DOOM/linuxdoom-1.10`; `doom-port`, `microcode-doom-drawers`,
 `ansi-c-frontend-plan`, `ansi-next-steps`,
 `kronos-pointer-punning`, `pcc-codegen-optimization`, `tang9k-card-design`,
@@ -2151,7 +2151,7 @@ host model, `README.md` incl. "Playing", `fmtest/`),
 **Status log.**
 - 2026-09-14 — Direction opened.
 - 2026-11-26 — **DOOM RUNS ON THE KRONOS (in the VM): the shareware demo1
-  plays and renders.** `vm/doom/` (README in the commit messages, memory
+  plays and renders.** `apps/doom/` (README in the commit messages, memory
   `doom-port`): linuxdoom-1.10 imported pristine (80b2a73), then ported --
   build.sh = cpp -> pcc **-q** -> aopt -> asm -> clink, 64 modules, 369 KB.
   Open question 1 answered differently than expected: the obstacle was not
@@ -2193,7 +2193,7 @@ host model, `README.md` incl. "Playing", `fmtest/`),
   drawers (speed), a 35 Hz I_GetTime from the OS timer, keyboard input over
   the bus (kterm already feeds the card).
 - 2026-11-27 (evening) — **THE PROFILE** (`KRONOS_PROF` in vm/int: every
-  instruction counted by module and PC; `vm/doom/prof.py` maps them to the
+  instruction counted by module and PC; `apps/doom/prof.py` maps them to the
   functions through the .cod procedure tables and the .a order). demo1, the
   20K's binaries: **2.235 M instructions a frame** (the 20K's 7.25 M cycles a
   frame = 3.24 cycles an instruction). **The two pixel loops are 62 %**:
@@ -2245,7 +2245,7 @@ host model, `README.md` incl. "Playing", `fmtest/`),
   the blocks live in a new module, k_draw.c, so r_draw's exported variables
   keep their offsets). The VM has the same sub-ops (FC 10h/11h,
   bounds-checked) and pcc's assembler knows `sys n`. Order of proof: GHDL
-  (`onechipbook_kronos/sim/dcol`, 11 cases against the VM's semantics, ALL
+  (`onechipbook/sim/dcol`, 11 cases against the VM's semantics, ALL
   PASS; the old ROM fails), then the VM (demo1: 100/100 frame sums and
   143/143 trace samples identical, and with `-cdraw` = the C loops), then the
   20K boot sim, then the board. The bitstream (`kronos20k_dcol.fs`, the
@@ -2364,7 +2364,7 @@ host model, `README.md` incl. "Playing", `fmtest/`),
   OS's millisecond clock (Time.sys_time, the 50 Hz tick) and I_StartTic reads
   the task's keyboard (Keyboard) and pointing device (CPD = busmouse, fed by
   kterm with the host's USB mouse) -- the three system modules called
-  straight from C through link stubs (vm/doom/kstub/: the procedures in the
+  straight from C through link stubs (apps/doom/kstub/: the procedures in the
   .d's order, pcc's `modula` protocol, clink's -1 import key; the stubs go
   in as a library, so none becomes a .cod). A terminal gives characters:
   each is a key press, the release is made up when they stop (570 ms before
@@ -2608,7 +2608,7 @@ host model, `README.md` incl. "Playing", `fmtest/`),
   with half its stores byte stores, both RAM models, a cache without byte stores
   under it, 8 mutations caught; a 9th, the snooped read-merge-write's READ
   allocating, is EQUIVALENT -- its fill merges too -- and is recorded as not a
-  control); **onechipbook_kronos/sim/dcol/run_dcol.sh CORE=20k** runs the drawer
+  control); **onechipbook/sim/dcol/run_dcol.sh CORE=20k** runs the drawer
   bench on the 20K core (the 20K forks, its cache, the Gowin RAM model): ALL
   PASS, column 20.5 -> 18.5 and span 25.2 -> 22.2 cycles a pixel against
   BYTEST=0 (which takes the old loops and passes too), the whole-word mutation
@@ -2630,7 +2630,7 @@ host model, `README.md` incl. "Playing", `fmtest/`),
   stalls (s_hold), the second checks the latched word -- the same stall then
   trap, one cycle later. The microcode loads S from memory in one line only
   (restore_regs: every process switch), so it costs a cycle a TRANSFER /
-  interrupt. New bench **onechipbook_kronos/sim/dcol/run_strap.sh**: four
+  interrupt. New bench **onechipbook/sim/dcol/run_strap.sh**: four
   processes -- an S loaded AT its limit, one loaded over it (from a cache HIT),
   an ALU-sourced S over it (ENTR) -- through trap vector 3Fh, on the
   OneChipBook's core, the 20K's core as committed and the new one: marks in
@@ -2675,7 +2675,7 @@ host model, `README.md` incl. "Playing", `fmtest/`),
   outside the arena` -- a raw 0 written to the card node's TXHDR, i.e. DOOM
   writing through a wild pointer into the I/O page. That W_Init failure hit the
   FIRST demo1 after a fresh boot twice at 51 MHz today (the soak's 13 on one
-  boot all passed); cause open. Tools in vm/vhdl/kbus/kronos: kbsnap, pcat (a
+  boot all passed); cause open. Tools in drivers/bus: kbsnap, pcat (a
   paced cat: a plain cat over kterm loses most of a long file), memtest
   (`once=FLAG`: a boot hook armed for one boot), kbpeek. build.sh's clock
   variants are a table (27/30/46/50/506/51/54/58, patterns matching any value);
@@ -2690,7 +2690,7 @@ host model, `README.md` incl. "Playing", `fmtest/`),
   143/143 + 100/100 identical, and that first demo1 after the boot passed.
 
 - 2026-12-01 — **DOOM HAS SOUND** (`i_sound.c` on the 20K's 8-voice mixer,
-  GPU.md 8 step 2e (3); vm/doom/README.md): a voice points at the DMX lump in
+  GPU.md 8 step 2e (3); apps/doom/README.md): a voice points at the DMX lump in
   memory, DOOM's pitch and stereo separation map to its step and volumes,
   lumps stay resident only while playing. demo1 with sound: `-trace 35`
   identical to the host on all 143 samples, 9,245 / 9,266 realtics against
@@ -2705,7 +2705,7 @@ host model, `README.md` incl. "Playing", `fmtest/`),
   music x4 louder than the first cut (the user: too quiet beside the effects;
   `-fmvol N`), `-nomusic`. demo1 with music 7,922-7,974 realtics against
   7,672 without (~3.5 %), 13 x 50/50 frame sums = the host; in the flash.
-  `vm/doom/fmtest/run.sh SONG` renders a song to WAV on the PC.
+  `apps/doom/fmtest/run.sh SONG` renders a song to WAV on the PC.
 - 2026-12-04 — **The games after DOOM listed** (the block "After DOOM — the
   next 80s-90s games" above): Heretic/Hexen first, then Wolf3D, NetHack in
   parallel, Star Control II or Quake as the next flagship. Not started.
@@ -2889,7 +2889,7 @@ doc's Roadmap section.)
    (`pperf run` / `pperf`; bracket tightly by TYPE-AHEAD in one sercmd
    line, or the shell's busy poll pollutes the window — idle counts 0
    because the 20K's shell never executes the idle instruction), DOOM's
-   `-perf N` now prints a `Q` line (bank 1), `vm/doom/perfsum2.py` splits
+   `-perf N` now prints a `Q` line (bank 1), `apps/doom/perfsum2.py` splits
    the frame. The bitstream (Fmax 61.6 MHz, logic 78%) is SRAM-only, NOT
    in the flash; reload it after a power cycle before trusting `pperf`.
 2. **Phase 1 — paper design. DONE 2026-12-01, same day as phase 0: the
@@ -3121,9 +3121,9 @@ don't infer.
 
 **How to pick it up.** The full record is `doc/PIPELINE.md`. The flash image
 (d4f) is rebuilt with `CLK_MHZ=58 TAKE=1 BURST=1 OC_PER=16.3 DLINE=1 WBUF=1
-./build.sh` in `vm/vhdl/tang_nano_20k/` (reports 60.42 MHz; Gowin is
+./build.sh` in `fpga/tang20k/` (reports 60.42 MHz; Gowin is
 deterministic; md5 4934e04f, image + soak logs in
-`~/dev/kronos-backups/2026-12-04-d4f-soak/`). Core: `vm/vhdl/tang_nano_20k/src/` (Kronos.vhdl,
+`~/dev/kronos-backups/2026-12-04-d4f-soak/`). Core: `fpga/tang20k/src/` (Kronos.vhdl,
 Decode.vhdl + the OCB's shared Microcode.vhdl/Kronos.mkas,
 DataCacheFM_split.vhdl, perf_ctr.vhdl); build `build.sh`, load `load20k.sh`
 (SRAM), console = card serial or `kterm` from the host. Timing:

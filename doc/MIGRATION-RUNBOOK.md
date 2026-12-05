@@ -11,7 +11,7 @@ Conventions used throughout:
   directory of your choice (`export W=~/dev/kronos-migration; mkdir -p $W` —
   the directory the roadmap and the sessions use).
   Run everything from `$R`.
-- `mkxd` means `python3 $R/vm/vhdl/onechipbook_kronos/mkxd.py`.
+- `mkxd` means `python3 $R/fpga/onechipbook/mkxd.py`.
 - The emulator boots from the **second** image, writes to every image it is
   given, and is driven by `vm/int/tools/vmdrive.py`, which logs in as `sys`
   when `KUSER=sys`, answers the OS's `?` and `password:` prompts when
@@ -76,7 +76,7 @@ partitions out of the image and runs `mkxd info` on the Excelsior ones:
 
 ```
 lsblk -o NAME,SIZE,TYPE,FSTYPE,LABEL        # find the card: 4 partitions, one FAT16 labelled KRONOS
-sudo bash vm/vhdl/onechipbook_kronos/tools/backup_card.sh /dev/sdX
+sudo bash fpga/onechipbook/tools/backup_card.sh /dev/sdX
 #   -> ~/dev/kronos-backups/<date>/card/{card.img, card.img.sha256, partitions.txt,
 #      p1_xd0.dsk, p2_xd1.dsk, p3_xd2.dsk, p4_fat.img, p*_info.txt}
 sudo blockdev --getsz /dev/sdX2              # must print 41680 (= 21340160 bytes / 512, the xd1 image)
@@ -147,8 +147,8 @@ the new system volume, then harvest.
 
 ```
 mkdir -p $W/stage/bridge $W/stage/u
-cp vm/pcc-host/bridge/{k_run.d,c_run.d,k_run.m,c_run.m} $W/stage/bridge/
-cp vm/vhdl/onechipbook_kronos/os_util/{sleeptime,sleep,rtcset}.m vm/uart/{rx,rx2,rx3}.m $W/stage/u/
+cp toolchain/pcc/bridge/{k_run.d,c_run.d,k_run.m,c_run.m} $W/stage/bridge/
+cp drivers/onechipbook/{sleeptime,sleep,rtcset}.m tools/uart/{rx,rx2,rx3}.m $W/stage/u/
 mkxd create $W/stage.dsk --size-mb 8 --label stage
 mkxd import $W/stage.dsk $W/stage
 ```
@@ -183,11 +183,11 @@ error lines. `MSDOS.cod` lands directly in `/bin` of the new system volume
 mkxd export $W/stage.dsk /bridge $W/out/bridge --raw
 mkxd export $W/stage.dsk /u      $W/out/u      --raw
 ls -l $W/out/bridge/*.cod $W/out/u/*.cod
-cp $W/out/bridge/{k_run,c_run}.{cod,sym} vm/pcc-host/bridge/bin/      # the repo's bridge, for future host-built volumes
-bash vm/pcc-host/crts/build_ansi.sh                                     # refreshes crts/build3 with the new bridge
+cp $W/out/bridge/{k_run,c_run}.{cod,sym} toolchain/pcc/bridge/bin/      # the repo's bridge, for future host-built volumes
+bash toolchain/pcc/crts/build_ansi.sh                                     # refreshes crts/build3 with the new bridge
 ```
 
-The new `k_run.cod`/`c_run.cod` differ from `vm/pcc-host/bridge/bin` in
+The new `k_run.cod`/`c_run.cod` differ from `toolchain/pcc/bridge/bin` in
 28/40 bytes (times and import keys) — expected.
 
 ### 1.5 Update the pulled ctool volume
@@ -205,7 +205,7 @@ done
 mkxd ls $W/board_xd2.dsk -l --md5 | grep -E '/(k_run|c_run|rx3|sleeptime|rtcset)\.cod'   # dated today
 ```
 
-Programs from `os_util` that the loop reports as "no new build" (`slping`,
+Programs from `drivers/onechipbook` that the loop reports as "no new build" (`slping`,
 `slecho`, `slsend`, `NETslip`) belong to step 2; leave them, they simply
 will not load until then.
 
@@ -231,7 +231,7 @@ in 1.4 and `put` it as in 1.5.
 
 ```
 lsblk -o NAME,SIZE,TYPE,FSTYPE,LABEL                  # the card must be listed; its name can change between insertions
-sudo bash vm/vhdl/onechipbook_kronos/tools/write_card.sh /dev/sdX $W/world/xd1.dsk $W/board_xd2.dsk
+sudo bash fpga/onechipbook/tools/write_card.sh /dev/sdX $W/world/xd1.dsk $W/board_xd2.dsk
 ```
 
 `write_card.sh` refuses a target that is not a block device of exactly the
@@ -247,7 +247,7 @@ write it entirely — the FAT partition's contents are lost, copy them off
 first.
 
 ```
-python3 vm/vhdl/onechipbook_kronos/mkcard.py --xd0 excelsior/xd/xd0.dsk \
+python3 fpga/onechipbook/mkcard.py --xd0 excelsior/xd/xd0.dsk \
     --xd1 $W/world/xd1.dsk --xd2 $W/board_xd2.dsk --card-mb 1024 --out $W/card.img
 sudo dd if=$W/card.img of=/dev/sdX bs=4M status=progress conv=fsync
 ```
@@ -279,14 +279,14 @@ kc                              -- the 126-wide layout; F10 exits
 ```
 
 Done on the board 2026-09-12 (driven over the serial console with
-`vm/uart/bcmd.py`): `dt` 2016, the config file and `dt` again, `sleeptime 0`,
+`tools/uart/bcmd.py`): `dt` 2016, the config file and `dt` again, `sleeptime 0`,
 `qtest`/`csum` (`/c2`), `anstest`/`hello3` (`/c3`), `strtest` (`/c`),
 `metamath exit` (`/mm`, full heap), `kmm3` (`/mmx`), the FAT mount and
 release. All as expected; the FAT partition was empty because nothing had
 been put on it.
 
 From the host, one UART round trip proves the transfer tools:
-`PORT=... GAP=0.0006 bash vm/uart/pushcod.sh /usr1/c2 vm/uart/csum.cod`
+`PORT=... GAP=0.0006 bash tools/uart/pushcod.sh /usr1/c2 tools/uart/csum.cod`
 (uses the rebuilt `rx3.cod` and the C-built `unhex`/`csum`).
 
 If the board does not reach a login: power off, put the card in the
@@ -304,7 +304,7 @@ in 1.4) and, since commit "ocb/rtc: YEAR_MAX 2053", so does the RTL
 the bitstream:
 
 1. Build and flash (board on, USB-Blaster attached, the CP2102 unplugged —
-   they share a USB port): `bash vm/vhdl/onechipbook_kronos/tools/flash.sh
+   they share a USB port): `bash fpga/onechipbook/tools/flash.sh
    kronos_onechip` (compile, the mandatory `quartus_cpf`, program). Check
    the fit summary it prints stays near 10,950 LE and the setup slack
    positive. Unplug the Blaster, power-cycle.
@@ -314,7 +314,7 @@ the bitstream:
    (I²C or a value out of range): `rtcset` again, and check with
    `rtc_probe` if it persists.
 3. Save the new bitstream beside the old one:
-   `cp vm/vhdl/onechipbook_kronos/output_files/kronos_onechip.{sof,pof}
+   `cp fpga/onechipbook/output_files/kronos_onechip.{sof,pof}
    ~/dev/kronos-backups/$(date +%F)/bitstream/`.
 
 The emulator needs `KRONOS_YEAR=real` for the same effect (default still
@@ -367,7 +367,7 @@ different device; its `profile.@` line for tty3 fails harmlessly).
 
 ```
 mkdir -p $W/stage2/u
-cp vm/vhdl/onechipbook_kronos/os_util/{NETslip,slsend,slecho,slping}.m $W/stage2/u/
+cp drivers/onechipbook/{NETslip,slsend,slecho,slping}.m $W/stage2/u/
 mkxd create $W/stage2.dsk --size-mb 8 --label stage
 mkxd import $W/stage2.dsk $W/stage2
 ```
@@ -375,7 +375,7 @@ mkxd import $W/stage2.dsk $W/stage2
 The working tree may carry a VM-reduced `NETslip.m` (`MTU = 300`, `NBUF = 2`,
 uncommitted); for the board use the committed values (`MTU = 600`,
 `NBUF = 4`): `git stash` before staging, or copy from `git show
-HEAD:vm/vhdl/onechipbook_kronos/os_util/NETslip.m`.
+HEAD:drivers/onechipbook/NETslip.m`.
 
 ```
 KUSER=sys YES=1 KRONOS_YEAR=real KRONOS_SLIP_PTY=1 \
@@ -450,7 +450,7 @@ UDP through an ordinary socket, no root needed):
 `mkoverlay.sh --net` carries the corrected `ip.m` and `udp.m`; the build's
 `PRE` compiles `udp.d`/`udp` too (the board's kernel gets `udp.cod` in
 `/bin`; `udp` is instantiated by the client task and registers with the
-kernel's `ip`). Three programs in `os_util`:
+kernel's `ip`). Three programs in `drivers/onechipbook`:
 
 - `slnet` — `ip.sethost(192.168.240.2)`, `definedriver("sl0", hosts 1..254)`,
   `definepath(net, host 1, every other network)`: run once per boot after
@@ -470,10 +470,10 @@ Board build and deployment (the `PRE` now includes `udp`):
 bash vm/int/tools/mkoverlay.sh $W/ovl --net
 PRE="cd /sys/net;{ SYM='/sym /usr/sym /sys' mxOUT=*=/sys } mx ip.d osNet.d udp.d;{ SYM='/sym /usr/sym /sys' mxOUT=*=/sys } mx netKernel netDrv ip osNet;{ SYM='/sym /usr/sym /sys' mxOUT=*=/bin } mx udp;{ SYM='/sym /usr/sym' mxOUT=*=/bin } mx msdos" \
 INSTALL=1 OVERLAY=$W/ovl OUT=$W/world bash vm/int/tools/worldbuild.sh
-#  stage os_util/{slnet,ipping,ntp}.m on a volume, compile them in one boot of $W/world
+#  stage drivers/onechipbook/{slnet,ipping,ntp}.m on a volume, compile them in one boot of $W/world
 #  ({ SYM='/sym /usr/sym /sys' mxOUT=*=. } mx slnet ipping ntp), export, then
 for n in slnet ipping ntp; do mkxd put $W/board_xd2.dsk /c2/$n.cod $W/out/u3/$n.cod; done
-sudo bash vm/vhdl/onechipbook_kronos/tools/write_card.sh /dev/sdX $W/world/xd1.dsk $W/board_xd2.dsk
+sudo bash fpga/onechipbook/tools/write_card.sh /dev/sdX $W/world/xd1.dsk $W/board_xd2.dsk
 ```
 
 On the board (ESP in its socket):
@@ -580,20 +580,20 @@ the caller's task, exactly as the kernel's ip calls it for a transmit.
 Compiling userland against the board's world without touching the card:
 
 ```
-S=/tmp/stage; mkdir -p $S/u; cp os_util/{NETslip,esprst,slstat,slregs}.m $S/u/
+S=/tmp/stage; mkdir -p $S/u; cp drivers/onechipbook/{NETslip,esprst,slstat,slregs}.m $S/u/
 cp $W/world/xd0.dsk $S/; cp $W/world/xd1.dsk $S/          # the VM writes to its disks
-python3 mkxd.py create $S/stage.dsk --size-mb 8 --label stage; python3 mkxd.py import $S/stage.dsk $S
+python3 fpga/onechipbook/mkxd.py create $S/stage.dsk --size-mb 8 --label stage; python3 fpga/onechipbook/mkxd.py import $S/stage.dsk $S
 KUSER=sys YES=1 KRONOS_YEAR=real XD0=$S/xd0.dsk XD1=$S/xd1.dsk XD2=$S/stage.dsk WAIT=240 LOG=$S/comp.log \
 CMDS="cd /usr1/u;{ SYM='/sym /usr/sym /sys' mxOUT=*=. } mx NETslip esprst slstat slregs" python3 vm/int/tools/vmdrive.py
-python3 mkxd.py export $S/stage.dsk /u $S/out --raw
-PORT=/dev/ttyUSB0 bash vm/uart/pushcod.sh /usr1/c2 $S/out/*.cod       # ~1 min for four small .cod
-SIMPLE=1 CONTENT_FILE=os_util/net.@ DEST=/usr1/c2/net.@ GAP=0.005 python3 vm/uart/rxstream.py   # text: rx, from /usr1/c
+python3 fpga/onechipbook/mkxd.py export $S/stage.dsk /u $S/out --raw
+PORT=/dev/ttyUSB0 bash tools/uart/pushcod.sh /usr1/c2 $S/out/*.cod       # ~1 min for four small .cod
+SIMPLE=1 CONTENT_FILE=drivers/onechipbook/net.@ DEST=/usr1/c2/net.@ GAP=0.005 python3 tools/uart/rxstream.py   # text: rx, from /usr1/c
 ```
 
 (FPGA 14 turned out to be the wrong line: the register now drives a mask
 over FPGA 14/12/13/15/16 and `esprst` defaults to FPGA 12, the real RST wire,
 found the same day — `src/esp_reset.vhdl:15-19`, `kronos_onechip.qsf:166-176`,
-`os_util/esprst.m:6-17`.)
+`drivers/onechipbook/esprst.m:6-17`.)
 
 Flashing the 2026-09-14 bitstream (esp_rst on FPGA 14 at 0x0F4, rx FIFO +
 counters at 0x0F5-0x0F7): `bash tools/flash.sh kronos_onechip --no-build`

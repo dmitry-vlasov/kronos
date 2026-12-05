@@ -145,7 +145,7 @@ pixels onto the fixed 1024x768 raster; a mode register selects the source.
   it) and sends the 192 words as one channel-7 packet; the host's kbusd
   writes `PAL_ADDR` 0 and 256 `PAL_DATA` words (the top 6 bits of each
   byte). Not committed at vblank: a palette change may tear for one frame.
-  DOOM's `-gpu` uses it (`vm/doom/src/i_video.c`), and restores the host's
+  DOOM's `-gpu` uses it (`apps/doom/src/i_video.c`), and restores the host's
   power-on RGB332 palette when it exits.
 
 ## 5. The 20K's memory map
@@ -188,7 +188,7 @@ it where the microcode's truncation of the OS's 32-bit addresses puts them
 
 In the 20K's I/O page at offsets 100h-1FFh (`cpu_adr(11 downto 8) = 1`; free
 today: the disk is at 010h, the bus registers at 0E0h, the soft clock at
-030h-036h, the perf counters at 050h-057h (`tang_nano_20k/src/perf_ctr.vhdl`),
+030h-036h, the perf counters at 050h-057h (`tang20k/src/perf_ctr.vhdl`),
 the cache's clean walk at 058h, the console at FB8h; the page is at 3FF000h
 since 2026-11-24, 1FF000h before). Word registers.
 
@@ -222,7 +222,7 @@ synthesizer, section 8). The planned 40h `MIX` / 41h `STREAM` and the 4-word
 voices do not exist; VMODE's overlay (bit 4) and scaler (bit 8) bits are not
 built. The paragraphs below tell how the map grew.
 
-**As built, step 2d first half (2026-11-23), `vm/vhdl/gpu/card/vid_scan.vhdl`:**
+**As built, step 2d first half (2026-11-23), `fpga/gpu/card/vid_scan.vhdl`:**
 offsets 00h `VMODE` (bits 1..0: 0 text, 1 framebuffer), 01h `FB_BASE`, 02h
 `FB_NEXT` (write = flip pending; becomes `FB_BASE` at the next vblank), 03h
 `FB_STRIDE`, 04h `SRC_W` (multiple of 4, <= 1024), 05h `SRC_H` (<= 768), 06h
@@ -245,14 +245,14 @@ the OS's I/O words 100h-13Fh either way). The voices came later, at 120h
 leftmost pixel** — the test picture's red-green-blue-white stripes came out in
 that order on the panel (decision 5 closed).
 
-**As built, the DMA path (2026-11-23), `vm/vhdl/gpu/card/gpu_dma.vhdl`:** 0Ch
+**As built, the DMA path (2026-11-23), `fpga/gpu/card/gpu_dma.vhdl`:** 0Ch
 `DMA_ADR` (r/w: where the next stream packet lands; advances by every stream
 packet), 0Dh `DMA_STAT` (bits 15..0 packets written, 23..16 dropped — out of
 the GPU's memory or empty —, 31..24 duplicates dropped; any write clears), 0Eh
 `DMA_WORDS` (words written). Still at 1FF100h-1FF13Fh: the block's offsets
 0Ch-0Fh are the engine's, the rest `vid_scan`'s.
 
-**As built, the blitter (2026-11-23), `vm/vhdl/gpu/card/gpu_blt.vhdl`,
+**As built, the blitter (2026-11-23), `fpga/gpu/card/gpu_blt.vhdl`,
 offsets 10h-17h:** 10h `BLT_DST`, 11h `BLT_SRC` (PIXEL addresses = 4 x the
 word address + the byte, byte 0 the leftmost pixel), 12h `BLT_W` (pixels,
 1..2040), 13h `BLT_H` (rows, 1..4095), 14h `BLT_DSTRIDE`, 15h `BLT_SSTRIDE`
@@ -333,7 +333,7 @@ packets (header: destination node, channel, payload <= 255 words; `kbusd.m`).
 - The host sees vblank on its own VS wire (section 9); no message is needed
   for it.
 
-**As built, software stage (2026-11-23), `vm/vhdl/gpu/kronos/gpud.m` on the
+**As built, software stage (2026-11-23), `drivers/gpu/gpud.m` on the
 20K and `gpush.m` on the host**, both through `kbusd`'s devices. Channel 2
 `MEMWR`: payload word 0 = SDRAM word address, words 1..254 = data; gpud copies
 it into 1B0000h..1F3FFFh only (anything else is dropped and counted). Channel 3
@@ -448,7 +448,7 @@ the CPU issues one command per packet. Single-word reads at ~13 cycles give
 overlapping the fill with the wire ~8 ms; a burst read port on the host's
 SDRAM controller, like the 20K's line port, the wire's ~5.5 ms.
 
-**Step 3 built (2026-11-23, night): `vm/vhdl/kbus/rtl/kbus_txfill.vhdl`.**
+**Step 3 built (2026-11-23, night): `fpga/kbus/rtl/kbus_txfill.vhdl`.**
 It sits between the CPU and the node's port and owns two registers of the
 node's page: **0x0EA `TXDMA`** (write: source word address 22..0, length
 30..23 — after `TXHDR`, the engine reads the words from the SDRAM as a third
@@ -509,7 +509,7 @@ previous burst's second half-word, which a device streaming BL=2 READs every
 two clocks does not do. `kbus_txfill` now asks for bursts into a 256-word
 FIFO (two M4Ks), read ahead into four registers for the node side (two
 clocks a word, priority over the CPU's accesses), the next burst as soon as
-64 words of room are sure. Benches: `onechipbook_kronos/sim/tb_sdram_line`
+64 words of room are sure. Benches: `onechipbook/sim/tb_sdram_line`
 (in `run_sdram_checks.sh` beside the three mutations, which still fail as
 intended): 1 word 10 clocks, 7 words 39, 64 words 154-159 with a CPU access
 or a refresh in front, a burst ending at a row's last word, a CPU request
@@ -617,7 +617,7 @@ a second, with a 136-clock sync pulse per line in which VD carries nothing.
   voice. The CPU cleans its cache (I/O 058h) before starting voices. DOOM runs
   ON the card, so I_StartSound gives a voice the lump's address in memory —
   no upload: **DOOM's sound effects play since 2026-12-01** (step 2e (3),
-  `vm/doom/src/i_sound.c`: a free voice or the oldest, the lump's rate x
+  `apps/doom/src/i_sound.c`: a free voice or the oldest, the lump's rate x
   DOOM's pitch, linuxdoom's x² stereo law, lumps PU_SOUND while playing then
   purgeable, a clean after each fresh load; demo1 traced identical to the
   host, ~1 % of the frame rate).
@@ -648,7 +648,7 @@ a second, with a 136-clock sync pulse per line in which VD carries nothing.
   queue's count / flush. The queue (512 entries, one BSRAM) is what makes the
   notes keep time: DOOM's frame rate wanders, so its sequencer runs ~0.2 s
   ahead and every note lands on its own line, whatever the CPU is doing.
-  *DOOM* (`vm/doom/src/i_sound.c`): the MUS sequencer (140 Hz = 345 63/140
+  *DOOM* (`apps/doom/src/i_sound.c`): the MUS sequencer (140 Hz = 345 63/140
   lines a tick) and the DMX voice logic ported from Chocolate Doom's
   `i_oplmusic.c` (voice allocation and replacement, double voices, the
   percussion channel, vol_map, the frequency curve scaled to 48,363 Hz);
@@ -658,7 +658,7 @@ a second, with a 136-clock sync pulse per line in which VD carries nothing.
   *Spec and benches*: `card/fm_model.py` is the spec; `card/run_fm_sim.sh` =
   `tb_fm` (random stimulus over both banks, retriggers, blocked addresses,
   writes while it runs — every sample compared with the model) + `tb_fmq`
-  (the queue's schedule); mutations caught. `vm/doom/fmtest/run.sh SONG` runs
+  (the queue's schedule); mutations caught. `apps/doom/fmtest/run.sh SONG` runs
   i_sound.c's sequencer on the PC through the model and writes a WAV
   (E1M1's bass E2 at -3 cents).
   *Cost*: ~1,070 LUT + 236 ALU + 751 FF, 3 DSP, 3 BSRAM; logic 94 %. At 57.86
@@ -721,7 +721,7 @@ What the Cyclone keeps when the console has moved (step 2c):
   was not modelled and is the one to try. Expect single-digit per cent on
   dhrystone, more consistency, more on big programs.
 
-**As built, step 2c (2026-11-22).** `vm/vhdl/gpu/host/video_in.vhdl`:
+**As built, step 2c (2026-11-22).** `fpga/gpu/host/video_in.vhdl`:
 input registers on `vid_pclk` (DPCLK5), the palette 256 x 18 in one M4K
 (power-on RGB332, written from the CPU side, read in the PCLK domain), the
 presence detector (no VS edge for 100 ms = no card), the fallback raster
@@ -754,7 +754,7 @@ and line 4 is enabled by M bit 0 like the other device lines. Build: Quartus
 GHDL: `host/tb_video_in` (+6 checks: off at power-on, pending and the line
 after a frame, acknowledge, the next frame, disable), the OneChipBook model
 boots its loader with the five-line core, the 20K boot sim with the
-re-synced forks. Software: `vm/vhdl/gpu/kronos/vsync.m` (host) — an
+re-synced forks. Software: `drivers/gpu/vsync.m` (host) — an
 interrupt coroutine on vector 14h, installed as kbusd's on 13h, counts the
 interrupts over n frames and how many came inside the ~125 us sync pulse
 (a latency bound). **On silicon 2026-11-23 (night), in the host's EPCS:**
@@ -794,7 +794,7 @@ wires** (PCLK, HS, VS, VD0-7, CON_TX) (the 13th, the analog audio line,
 was never built — section 8); `PA_EN` is a pad tied low inside the 20K, no wire. Left spare:
 slot 20, 22-25, 34-36, 39, 44, 46 (3, 5, 6 and now 21 are the bus's REQ2#/GNT2#/REQ3#/GNT3#, unwired; all on the carrier PCB's J2); 20K 75, 80, 85,
 52, 53 (its J3). After any rework: the walking-zero check of
-`vm/vhdl/kbus/boards/walk/`, extended to these lines.
+`fpga/kbus/boards/walk/`, extended to these lines.
 
 **The carrier PCB (2026-10-26).** The perfboard cannot take 13 more wires
 beside the 15 bus wires (user), so the carrier is now a 2-layer KiCad board,
@@ -835,7 +835,7 @@ Series parts optional: 33 R on each card-driven line if at hand, else a wire
 Contact 15 (`RST#`) is in column 8's inner row, next to `VD6`'s outer-row
 contact 16 — mind it. Pads 15-20 are the module's LEDs (they will flicker with
 pixel data, harmless), 26 is LCD_VS, 25 LCD_HS, 79 the WS2812 data pin. After wiring:
-the walking-zero check of `vm/vhdl/kbus/boards/walk/` extended to these 12
+the walking-zero check of `fpga/kbus/boards/walk/` extended to these 12
 lines, then the probe pair (step 2b).
 
 ## 11. Risks, and the measurement that retires each
@@ -861,7 +861,7 @@ lines, then the probe pair (step 2b).
 - **2a — the wires** (user, with direction 3): the plan of section 10 on the
   carrier as built; the walking-zero check passes on the 12 new digital lines — **DONE 2026-11-22, 28/28 on silicon** 
   (the 13th, `AUDIO`, is analog and is tested by ear at 2e).
-- **2b — the probe pair** (`vm/vhdl/gpu/probe/`, built and simulated
+- **2b — the probe pair** (`fpga/gpu/probe/`, built and simulated
   2026-10-26, waiting for the wires): the 20K drives the bundle with four
   self-predicting worst-case bands at 64.8 MHz; the host shows the picture on
   the panel and counts mismatches per band, reporting on the console UART once
@@ -873,7 +873,7 @@ lines, then the probe pair (step 2b).
   234 MHz; `vid_probe_ocb` 874 LEs, no memory, pclk Fmax 83 MHz, inputs
   constrained as centre-aligned (`-clock_fall`).**
 - **2c — the console moves** — **DONE 2026-11-22, proven on silicon**:
-  `vga_console` + `font_rom` moved to `vm/vhdl/gpu/card/` (fed by `con_rx`
+  `vga_console` + `font_rom` moved to `fpga/gpu/card/` (fed by `con_rx`
   from CON_TX, packed to indexes by `vid_console`, inside the 20K's Kronos
   build under `WITH_VIDEO` with its own PLL, 61 % BSRAM, pixel clock closes
   at 85 MHz; a bare `vid_card_top` exists for tests); `video_in` on the host
@@ -900,7 +900,7 @@ lines, then the probe pair (step 2b).
   underrun (`card/run_scan_sim.sh`). The 20K build (logic 46 %, BSRAM 64 %; Fmax 98 MHz on
   the 64.8 MHz pixel clock, 55 MHz on the 30.9 MHz CPU clock) boots to
   Loaded OK in simulation and on silicon; **in the module's flash since
-  2026-11-23** (backup `~/dev/kronos-backups/2026-11-23-gpu-2d/`). `vm/vhdl/gpu/kronos/gputest.m` (Modula-2) drives it from the
+  2026-11-23** (backup `~/dev/kronos-backups/2026-11-23-gpu-2d/`). `drivers/gpu/gputest.m` (Modula-2) drives it from the
   20K's Excelsior: the DOOM test picture (bars, diagonals, border, the
   byte-order band) and the 1024x768 gradient came out pixel-sharp on the
   panel; **300 flips in 300 frames; a plain word fill from the CPU runs at
@@ -1092,7 +1092,7 @@ addresses truncate to the new pages by themselves).
    profile (it halted while nothing answered at 1F0000h); then BMG, the
    first picture; the vertical convention settled.
    **STARTED 2026-11-24 (18:33) — the driver works, the drawing library does
-   not.** `gpu/kronos/igdfirst.m` (Screen + BMG, the original API) attaches
+   not.** `drivers/gpu/igdfirst.m` (Screen + BMG, the original API) attaches
    to `$SCR` = `/dev/scr0`: the 1990 driver's init runs (its SHIFT wait
    returns), the screen it describes is the original (type 49h, 480x360, 4
    bpp, steps 16/1, RGB range 4) and so is the bitmap (512x512, 16 words a
@@ -1119,7 +1119,7 @@ addresses truncate to the new pages by themselves).
    address.
    `pm` in earlier notes was a misreading (it is the Project Manager); the
    drawing programs are `users/leo/graph/testgraphics0.m`, fed, wnd, PCX.
-   **Option (b) taken and built the same evening — `vm/vhdl/gpu/kronos/bmg/`
+   **Option (b) taken and built the same evening — `apps/bmg/`
    (its README): `mk_bmg.py` derives a software `BMG.m` from the original by
    replacing only the CODE wrappers with Modula-2 ports of the VM's C++;
    compiled against the world's unchanged BMG.sym it is a drop-in `BMG.cod`.
@@ -1138,7 +1138,7 @@ addresses truncate to the new pages by themselves).
    settles the vertical convention.**
    **The first original program: `ped`** (21:30), the 1987-89 PCB editor
    (`excelsior/src/users/eugene/ped`, 29 modules; two later generations
-   `ped.6`, `ped-exciv` share its core). `vm/vhdl/gpu/kronos/ped/`
+   `ped.6`, `ped-exciv` share its core). `apps/ped/`
    (README): `build_ped.sh` compiles all of it in the VM in 90 s (one source
    patched: `fs.root` is a function now; `cdsHash` left out, it wants the
    missing `mCodeMnem`); its VG addresses the IGD480 registers off the
@@ -1158,7 +1158,7 @@ addresses truncate to the new pages by themselves).
    **DONE 2026-11-26.** Keyboard: `kterm` on the host (channel 5) feeds
    TT2KB on the card; F5 there toggles a keyboard-mouse mode for busmouse.
    Mouse: a wired low-speed USB mouse on the host's Type-A socket
-   (`onechipbook_kronos/src/usb/`: nand2mario's usb_hid_host in VHDL, UKP
+   (`onechipbook/src/usb/`: nand2mario's usb_hid_host in VHDL, UKP
    firmware patched to send SET_PROTOCOL(boot); I/O 044h STATUS, 045h
    MOTION; in the host's EPCS); `kterm` polls it and sends mouse words
    (4Dh in the top byte, buttons, dy, dx) in the key packets; the card's

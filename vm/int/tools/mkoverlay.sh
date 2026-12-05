@@ -55,7 +55,7 @@ if [ "$NET" = 1 ]; then
     cp "$ROOT"/excelsior/src/sys/net/tcp.m "$OUT/sys/net/"
 fi
 if [ "$VMPTY" = 1 ]; then
-    python3 "$ROOT/vm/vhdl/onechipbook_kronos/mkxd.py" cat "$IMAGE" /profile.@ \
+    python3 "$ROOT/fpga/onechipbook/mkxd.py" cat "$IMAGE" /profile.@ \
         | grep -v -E 'TT2ANSI 3 177610b|tty3 KEY=/dev/key3' > "$OUT/profile.@"
 fi
 ( cd "$OUT" && find . -type f | sort | sed 's#^\./#  #' )

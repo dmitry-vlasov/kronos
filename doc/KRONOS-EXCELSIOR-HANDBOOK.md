@@ -5,8 +5,8 @@ whole world is rebuilt. Written 2026-09-07 from the official manuals, the OS
 sources, the emulator and FPGA sources, and the project notes. Every claim that
 comes from code carries a `file:line` pointer (paths relative to
 `excelsior/src` unless they start with `vm/`, `doc/` or `hw/`; in the
-OneChipBook columns, `src/…`, `os_util/…` and `tools/…` are under
-`vm/vhdl/onechipbook_kronos/`). Status statements were brought up to date
+OneChipBook columns, `src/…` and `tools/…` are under
+`fpga/onechipbook/`; `drivers/…` is from the repository root). Status statements were brought up to date
 on 2026-12-05; dated entries are history.*
 
 ---
@@ -126,17 +126,17 @@ direction — start there), `doc/MIGRATION-RUNBOOK.md` (what was done to the
 board in 2026-09), `doc/BUS.md` (the interprocessor slot bus),
 `doc/GPU.md` (the Tang Nano 20K as GPU / sound card), `doc/PIPELINE.md` (the
 20K's pipelined core), `doc/CARRIER-WIRING.md` and `hw/carrier20k/README.md`
-(the 20K's carrier), `vm/vhdl/onechipbook_kronos/README.md` (build, flash,
-SD card, the clock), `vm/vhdl/onechipbook_kronos/doc/DESIGN.md` (the port's
+(the 20K's carrier), `fpga/onechipbook/README.md` (build, flash,
+SD card, the clock), `fpga/onechipbook/doc/DESIGN.md` (the port's
 design and bring-up story; note its "console is memory-mapped at 0x7F000"
 section is superseded by the DL11 `out` path),
-`vm/vhdl/onechipbook_kronos/doc/ONECHIPBOOK_PINOUT.md`,
-`vm/vhdl/onechipbook_kronos/doc/SUSPEND_TO_RAM.md`, `vm/uart/README.md`
-(console and file transfer), `vm/pcc-host/{README,OPTIMIZATION,ANSI-FRONTEND,MX-STUDY}.md`
-and `vm/pcc-host/rt2/BOOTSTRAP.md`, `rt3/BOOTSTRAP3.md`, `rt3/board/README.md`
-(the C toolchain bootstraps), `vm/vhdl/onechipbook_kronos/os_util/README.md`
-(the board utilities), `vm/vhdl/gpu/README.md`, `vm/vhdl/kbus/README.md`,
-`vm/doom/README.md`.
+`fpga/onechipbook/doc/ONECHIPBOOK_PINOUT.md`,
+`fpga/onechipbook/doc/SUSPEND_TO_RAM.md`, `tools/uart/README.md`
+(console and file transfer), `toolchain/pcc/{README,OPTIMIZATION,ANSI-FRONTEND,MX-STUDY}.md`
+and `toolchain/pcc/rt2/BOOTSTRAP.md`, `rt3/BOOTSTRAP3.md`, `rt3/board/README.md`
+(the C toolchain bootstraps), `drivers/onechipbook/README.md`
+(the board utilities), `fpga/gpu/README.md`, `fpga/kbus/README.md`,
+`apps/doom/README.md`.
 
 ---
 
@@ -202,13 +202,13 @@ specification of the microprograms"). What the OS relies on:
 
 ### 2.2 The three machines
 
-| | Real Kronos 2.6 (WS / Q-bus) | **Kronos3vm** (`vm/int`) | **OneChipBook** (`vm/vhdl/onechipbook_kronos`) |
+| | Real Kronos 2.6 (WS / Q-bus) | **Kronos3vm** (`vm/int`) | **OneChipBook** (`fpga/onechipbook`) |
 |---|---|---|---|
 | Microcode | `fw/2.6ws/*.mas`, `fw/2.6vm/*.mas` (the *paged-VM* experiment), assembled by the Excelsior `mas` utility | none (C++ interpreter, `VM.cpp`) | `src/Kronos.mkas`, an independent 40-bit microprogram assembled by `vm/vhdl/5.0/cpu/mkas.py` (a Python re-implementation of the lost Java tool) |
 | Disk | Q-bus controllers (`drv6`, `drvws`) | **`io2` opcode** on host files, one per argv word; **boots from disk index 1, sector 0** (`Kronos3vm.cpp:119-123`) | `io2` on MBR partitions (unit N → partition N+1); the boot block comes from unit 0 (`sd_disk_controller.vhdl:475-489`) |
-| Console | serial line, `SIOqqBUS`/`SIOws` | DL11 at `0FB8h`, ipt `0Ch` (`Kronos3vm.cpp:65`) | the same DL11 (`src/dl11_console.vhdl`), 57600 8N1 on the DB9; its TX stream is rendered on the 20K card (CON_TX, `vm/vhdl/gpu/card/vga_console.vhdl`) and returned to the host's VGA through `vm/vhdl/gpu/host/video_in.vhdl` (since 2026-11-22); PS/2 injected into the receiver |
+| Console | serial line, `SIOqqBUS`/`SIOws` | DL11 at `0FB8h`, ipt `0Ch` (`Kronos3vm.cpp:65`) | the same DL11 (`src/dl11_console.vhdl`), 57600 8N1 on the DB9; its TX stream is rendered on the 20K card (CON_TX, `fpga/gpu/card/vga_console.vhdl`) and returned to the host's VGA through `fpga/gpu/host/video_in.vhdl` (since 2026-11-22); PS/2 injected into the receiver |
 | Second line | — | `sio3` at `0FC4h` = `177610b`, ipt `12h`; **pty-backed with `KRONOS_SLIP_PTY=1`** (TCP lines do not work on Linux) | `0F0h..0F3h` = `740b`, `cpu_ireq(2)` → ipt `12h` (`OneChipBook.vhdl:515,639-654`) |
-| Clock | none | `io2` op 6 from the host, **year pinned to 2017** unless `KRONOS_YEAR=real|NNNN` (`VM.cpp:2376-2403`) | `io2` op 6 from the DS3231 via `i2c_rtc`, valid 2000..2053 (year = 2000 + BCD; `YEAR_MAX` 2053 since e9cbe65), else fallback date; set through `30h..36h` (`os_util/rtcset.m`) |
+| Clock | none | `io2` op 6 from the host, **year pinned to 2017** unless `KRONOS_YEAR=real|NNNN` (`VM.cpp:2376-2403`) | `io2` op 6 from the DS3231 via `i2c_rtc`, valid 2000..2053 (year = 2000 + BCD; `YEAR_MAX` 2053 since e9cbe65), else fallback date; set through `30h..36h` (`drivers/onechipbook/rtcset.m`) |
 | RAM | up to 4 MB (2.6ws map in `fw/2.6ws/kr6.def:37-56`) | `MemorySize = 1E0000h` words = 7.5 MB, capped below the IGD480 aperture at `1F0000h` (`Kronos3vm.cpp:131`) | `RAM_TOP = 7F0000h` words = 31.75 MB, 23-bit bus; the 60 K-word gap below the I/O page is reserved (DOOM card) |
 | I/O page | Q-bus adapter windows `683800h/783800h` (`kr6main.mas:1314-1325`) | 12-bit register space, one device per 4 registers (`SIO.cpp:128-136`) | `7FF000h + reg`, uncached (`Kronos.mkas:1358-1368`, `DataCacheFM.vhdl:420`) |
 | Instruction set | 2.6ws = the full "P4.0" set | superset: + `io2..io4`, `rcmp`, `wmv`, `bmv` | the VM set minus `bmv`, `for1/for2`, `bbu/bbp/bblt`, `bmg`, `usr`, `nii` (trap 7). The OS utilities and the toolchain do not use them; **`netKernel.m` did** (`bmv` for its byte copy — found on the board 2026-09-12 as `TRAP(7h)` in the first `slsend`; its `move` is now a Modula loop). Extra: SYS 10h-17h (the DOOM drawers, FixedMul/FixedDiv; `src/Kronos.mkas:1411-1755`, the ROM is shared with the 20K) |
@@ -217,10 +217,10 @@ specification of the microprograms"). What the OS relies on:
 and every RTL header repeats it ("VM-compatible", `sd_disk_controller.vhdl:11`,
 `dl11_console.vhdl:5-15`). The consequence is exactly what makes development
 possible: a driver written against the VM's device model needs only its
-`csr`/`trap` numbers changed for the board (`os_util/NETslip.m:16-22`), and the
+`csr`/`trap` numbers changed for the board (`drivers/onechipbook/NETslip.m:16-22`), and the
 `sys/drvvm` driver family is the *only* hardware-specific code in the OS.
 
-A fourth machine, the **Tang Nano 20K** (`vm/vhdl/tang_nano_20k`), runs the
+A fourth machine, the **Tang Nano 20K** (`fpga/tang20k`), runs the
 same OneChipBook microcode ROM on a pipelined fork of the core
 (`doc/PIPELINE.md`), boots its own December world from its own microSD, and is
 bus node 1 and the host's GPU / sound card (`doc/GPU.md`, `doc/BUS.md`,
@@ -283,7 +283,7 @@ name), the procedure table + code, the multi-global table, and the **import
 list: one word = the imported module's key, then its name**
 (`osLoader.m:120-135`). `mx` writes `02000102` (version 1, time-checked,
 cpu 2; `mxGen.m:2193`); the C linker writes `02010002` (check_time **off**;
-`vm/pcc-host/doasm/clink.c:694`). A file that does not start with
+`toolchain/pcc/doasm/clink.c:694`). A file that does not start with
 `02 01 00 02` (`02000102` little-endian) is not a Modula code file — the
 sanity check that would have caught the 2026-09-06 block collision at once.
 
@@ -354,7 +354,7 @@ Therefore:
 - A **new** module changes no key and can be added freely (this is why
   `NETslip` could be built on a shipped world).
 - The C toolchain sidesteps the check by writing `FFFFFFFF` (−1) as the key
-  of every Modula import (`vm/pcc-host/rt/lnk.c:733-737`), so C programs are
+  of every Modula import (`toolchain/pcc/rt/lnk.c:733-737`), so C programs are
   insensitive to Modula keys — but the bridge modules `k_run`/`c_run`
   themselves are Modula and **are** keyed against `BIO`, `Heap`, … (see
   `bridge-rebuild-recipe` in the notes: rebuild only the four bridge units,
@@ -615,19 +615,19 @@ knowing for any of this code: `<<` and `>>` on a `BITSET` rotate.
 | Device | OS view | Interrupt (ireq → ipt → vector words → OS `trap`) | Driver | VM | FPGA |
 |---|---|---|---|---|---|
 | Console DL11 | `csr 177560b` → regs `FB8h..FBBh` | board `ireq(0)` → `0Ch` → words `18h/19h` → `60b`; VM `Console con(0xFB8, 0x0C)` | `SIOqqBUS` + `TT2ANSI` | `Kronos3vm.cpp:65`, `SIO.cpp:19-56` | `src/dl11_console.vhdl`; `OneChipBook.vhdl:504, 689-700` |
-| Link UART | board `csr 740b` → `0F0h..0F3h`; VM `177610b` → `FC4h..FC7h` (sio3) | both ipt `12h` → words `24h/25h` → `110b`; board `ireq(2)` | `os_util/NETslip.m` | `Kronos3vm.cpp:69,78-98`, `SIO_Pty.cpp` | `OneChipBook.vhdl:515, 639-654` |
+| Link UART | board `csr 740b` → `0F0h..0F3h`; VM `177610b` → `FC4h..FC7h` (sio3) | both ipt `12h` → words `24h/25h` → `110b`; board `ireq(2)` | `drivers/onechipbook/NETslip.m` | `Kronos3vm.cpp:69,78-98`, `SIO_Pty.cpp` | `OneChipBook.vhdl:515, 639-654` |
 | Timer | vector 1 only | `ireq(1)` → `01h`; VM 20 ms thread | `osKernel.Clock` | `VM.cpp:22-38` | `OneChipBook.vhdl:462-473` |
 | Disk | `io2` ops 1 mount, 2 dismount, 3 size/4K, 4 read, 5 write, 6 time, 8/9 specs (VM only) | none (polled) | `XD`, `booXD` | `VM.cpp:2088-2097, 2353-2411`, `Disks.cpp` | `src/sd_disk_controller.vhdl` regs `7FF010h..7FF017h`; microcode `Kronos.mkas:1369-1404` |
 | Clock | `io2` op 6, six words `y m d h mn s` | — | `XD.doio` → `Time.set_time` | host clock, year pinned 2017 | DS3231 via `i2c_rtc`, valid 2000..2053 (`YEAR_MAX` 2053 since e9cbe65) |
-| RTC set | `out(30h..35h, BCD)`, `out(36h, 1)`, `inp(36h)` bit 0 busy | — | `os_util/rtcset.m` | — | `OneChipBook.vhdl:516-541` |
-| Sleep | `out(20h, seconds)`, `out(21h, x)` | — | `os_util/sleeptime.m`, `sleep.m` | — | `OneChipBook.vhdl:488-500` |
-| VGA, PS/2 | none (the DL11 TX rendered on the 20K card; PS/2 injected into its RX) | via the DL11 | — | — | `vm/vhdl/gpu/card/vga_console.vhdl` (on the card since 2026-11-22), host side `vm/vhdl/gpu/host/video_in.vhdl`; `src/ps2_keyboard.vhdl` |
+| RTC set | `out(30h..35h, BCD)`, `out(36h, 1)`, `inp(36h)` bit 0 busy | — | `drivers/onechipbook/rtcset.m` | — | `OneChipBook.vhdl:516-541` |
+| Sleep | `out(20h, seconds)`, `out(21h, x)` | — | `drivers/onechipbook/sleeptime.m`, `sleep.m` | — | `OneChipBook.vhdl:488-500` |
+| VGA, PS/2 | none (the DL11 TX rendered on the 20K card; PS/2 injected into its RX) | via the DL11 | — | — | `fpga/gpu/card/vga_console.vhdl` (on the card since 2026-11-22), host side `fpga/gpu/host/video_in.vhdl`; `src/ps2_keyboard.vhdl` |
 | Mouse | serial protocol on a SIOqqBUS line (`MOUSEqq tno csr trap`) | VM `SioMouse(0xFDC, 0x1E)` | `MOUSEqq` | `SIO_Mouse.cpp` | USB low-speed mouse on the Type-A socket, regs `044h` STATUS / `045h` MOTION (`src/usb/usb_mouse.vhdl`, flashed 2026-11-26); no MOUSEqq — the bus terminal `kterm` forwards it to the card's `/dev/mou0` (`busmouse`) |
 | IGD480 graphics | memory-mapped at `1F0000h` (control), `1F8000h` (bitmap) | polled | `IGD480` | window above `MemorySize`; **no display in the Linux build** | none (plain SDRAM there) |
-| Slot bus | node registers `0E0h..0EFh` + a 4K-word window at `7F4000h` | `ireq(3)` → `13h` | `kbusd` (`kbo0`/`kbi0`) | — | `vm/vhdl/kbus/rtl/`, `OneChipBook.vhdl:718-722` (`WITH_KBUS`) |
-| Video return path | `040h..043h` PAL_ADDR, PAL_DATA, VSTATUS, VIRQ | `ireq(4)` → `14h` (the card's vblank, VIRQ enabled) | `kbusd` (palette), `vsync.m` | — | `vm/vhdl/gpu/host/video_in.vhdl` |
-| Card audio | `046h..047h` ACTL, ASTAT | — | — | — | `vm/vhdl/gpu/host/audio_in.vhdl` |
-| ESP reset + rx FIFO | `0F4h` RST mask (bit 1 = FPGA 12, the real wire), `0F5h..0F7h` overrun / high-water / fill | — | `os_util/esprst.m`, `slstat.m` | — | `src/esp_reset.vhdl`, the FIFO in `src/dl11_console.vhdl` |
+| Slot bus | node registers `0E0h..0EFh` + a 4K-word window at `7F4000h` | `ireq(3)` → `13h` | `kbusd` (`kbo0`/`kbi0`) | — | `fpga/kbus/rtl/`, `OneChipBook.vhdl:718-722` (`WITH_KBUS`) |
+| Video return path | `040h..043h` PAL_ADDR, PAL_DATA, VSTATUS, VIRQ | `ireq(4)` → `14h` (the card's vblank, VIRQ enabled) | `kbusd` (palette), `vsync.m` | — | `fpga/gpu/host/video_in.vhdl` |
+| Card audio | `046h..047h` ACTL, ASTAT | — | — | — | `fpga/gpu/host/audio_in.vhdl` |
+| ESP reset + rx FIFO | `0F4h` RST mask (bit 1 = FPGA 12, the real wire), `0F5h..0F7h` overrun / high-water / fill | — | `drivers/onechipbook/esprst.m`, `slstat.m` | — | `src/esp_reset.vhdl`, the FIFO in `src/dl11_console.vhdl` |
 | Memory fault | ipt 3 | — | kills the process | `Memory.h:172-188` | `cpu_err` tied to 0: never fires |
 
 The board's five `ireq` lines map to ipt `0Ch, 01h, 12h, 13h, 14h` (DL11,
@@ -791,7 +791,7 @@ Two variants of step 1:
 
 - **Full key reset** (steps 1–5): every `.cod` in the world, including
   `/usr/bin/kc.cod` and anything under `/usr1`, must be rebuilt in the same
-  pass. Anything compiled before it — the C bridge, `os_util`, `MSDOS` —
+  pass. Anything compiled before it — the C bridge, `drivers/onechipbook`, `MSDOS` —
   is dead until recompiled.
 - **Implementations only** (skip step 1): keeps all keys; safe for changing
   any `.m` (`Time.m`, `dt.m`, `XD.m`, `TT2ANSI.m`, `netKernel.m`) and for
@@ -882,7 +882,7 @@ so every December `.cod` loads against the September keys.
   `/dev` nodes and `/usr1` mount it needs; (2) rebuild the four C bridge
   units (`k_run.d c_run.d k_run.m c_run.m`) in a VM booted from that image,
   since they are keyed against `BIO`/`Heap`/… of the 2001 world; (3)
-  recompile `MSDOS`, `os_util/*` and any Modula program on `/usr1` there;
+  recompile `MSDOS`, `drivers/onechipbook/*` and any Modula program on `/usr1` there;
   (4) raise `YEAR_MAX` in `i2c_rtc.vhdl`, move the RTC forward ten years,
   and set `KRONOS_YEAR=real` when testing in the VM; (5) write the card with
   `mkcard.py`. **Steps 1–3 and 5 were done on 2026-09-12** (runbook step 1):
@@ -935,7 +935,7 @@ bridge.
 
 ### 4.7 The C toolchain and the world
 
-`vm/pcc-host` cross-builds `cpp / p_code / aopt / a_asm / lnk` and the
+`toolchain/pcc` cross-builds `cpp / p_code / aopt / a_asm / lnk` and the
 runtime; the native world lives on the `ctool` volume (`/usr1/c`, `/c2`,
 `/c3`) and self-hosts on both machines. It touches the Modula world in one
 place only: `k_run.cod`/`c_run.cod` (Modula, keyed against the system
@@ -952,12 +952,12 @@ four `mx` commands in one VM boot, `xdget` the results into `bridge/bin`).
 
 | Tool | Use |
 |---|---|
-| `vm/vhdl/onechipbook_kronos/mkxd.py` | `info`, `ls`, `create --size-mb N --label L`, `import VOL HOSTDIR` (UTF-8 → KOI8-R and LF → RS for text extensions; everything else raw). **Import once per volume** (a second import loses the first directory). An unpadded `xd0.dsk` is zero-padded on load. Also `export`, `put`, `cat`, `ls -l --md5` |
-| `vm/vhdl/onechipbook_kronos/mkcard.py` | MBR + xd0 + xd1 [+ xd2] + FAT partition → `card.img`; `dd` it to the card. FAT12 ≤ 32 MB if `msex` must read it; FAT16 if the `MSDOS` server is used |
-| `vm/pcc-host/rt2/xdget.py` | extract one file or one directory (`--glob .o`) from a volume (older than `mkxd.py export`, which is the general extractor) |
-| `vm/pcc-host/tests/ansi/mkvol.py`, `vm/pcc-host/rt2/mkvol2.py`, `vm/pcc-host/rt3/mkvol3.py`, `vm/pcc-host/ktool/mk_ctool.py` | one-shot C-toolchain volumes |
-| `vm/vhdl/onechipbook_kronos/tools/lift_2017_ceiling.py` | write a boot image into `SYSTEM.BOOT`'s existing blocks (see §4.5 for why it must not be used across worlds) |
-| `vm/vhdl/onechipbook_kronos/tools/patch_columns.py` | the 128-column console and the `kc` width, in place |
+| `fpga/onechipbook/mkxd.py` | `info`, `ls`, `create --size-mb N --label L`, `import VOL HOSTDIR` (UTF-8 → KOI8-R and LF → RS for text extensions; everything else raw). **Import once per volume** (a second import loses the first directory). An unpadded `xd0.dsk` is zero-padded on load. Also `export`, `put`, `cat`, `ls -l --md5` |
+| `fpga/onechipbook/mkcard.py` | MBR + xd0 + xd1 [+ xd2] + FAT partition → `card.img`; `dd` it to the card. FAT12 ≤ 32 MB if `msex` must read it; FAT16 if the `MSDOS` server is used |
+| `toolchain/pcc/rt2/xdget.py` | extract one file or one directory (`--glob .o`) from a volume (older than `mkxd.py export`, which is the general extractor) |
+| `toolchain/pcc/tests/ansi/mkvol.py`, `toolchain/pcc/rt2/mkvol2.py`, `toolchain/pcc/rt3/mkvol3.py`, `toolchain/pcc/ktool/mk_ctool.py` | one-shot C-toolchain volumes |
+| `fpga/onechipbook/tools/lift_2017_ceiling.py` | write a boot image into `SYSTEM.BOOT`'s existing blocks (see §4.5 for why it must not be used across worlds) |
+| `fpga/onechipbook/tools/patch_columns.py` | the 128-column console and the `kc` width, in place |
 | `vm/xdu` | the upstream Windows volume tool (Win32 API; does not build on Linux) |
 | not in git (session scratch only) | `xdput.py` (put one file), `xdls.py` (listing with inode dates and md5), `xddiff.py`, `xdinfo.py` |
 
@@ -981,21 +981,21 @@ copies of `excelsior/xd/xd0.dsk`/`xd1.dsk`, the December world; `CMDS` `;`-separ
 password), sends each command, waits for the prompt, detects OS death,
 answers the bare `?` prompts only with `YES=1` (otherwise each one waits out
 `WAIT`), and the VM is killed without a cache flush — **chain a pipeline in
-one boot; never trust a file another boot produced**. `vm/pcc-host/rt3/closure.sh`,
-`vm/pcc-host/tests/ansi/mm/{build_mm.sh,run_suite.py}`,
-`vm/vhdl/gpu/kronos/bmg/vmrun.sh` and `vm/vhdl/kbus/kronos/build_kronos.sh`
+one boot; never trust a file another boot produced**. `toolchain/pcc/rt3/closure.sh`,
+`apps/metamath/{build_mm.sh,run_suite.py}`,
+`apps/bmg/vmrun.sh` and `drivers/bus/build_kronos.sh`
 are built on it.
 
 ### 5.3 The board
 
 Console: CP2102 at 57600 8N1 (`/dev/serial/by-id/usb-Silicon_Labs_CP2102_*`);
-`vm/uart/sercmd.py` (one string, listen N s), `bcmd.py` (one command, waits
+`tools/uart/sercmd.py` (one string, listen N s), `bcmd.py` (one command, waits
 for the next prompt, detects death), `runtime.py` (run and host-time a
 program, stream the log). Files up: `rxstream.py` + `rx.m` (text ≤ 40 KB),
 `rx3send.py` + `rx3.m` (bulk text, `GAP=0.0006`), `pushcod.sh` + `unhex.c`
 (binaries via hex, verified with `csum`), `mkarch.py` + `unpack.c` (one
 archive beats N pushes). Files down: `tohex.c` + `getfile.py`, verify with
-`csum`. Bitstream: `vm/vhdl/onechipbook_kronos/tools/flash.sh <project>` (compile, `quartus_cpf` for
+`csum`. Bitstream: `fpga/onechipbook/tools/flash.sh <project>` (compile, `quartus_cpf` for
 the `.pof`, program, then power-cycle). SD: `dd` of `card.img` or of one
 partition at its LBA.
 
@@ -1077,7 +1077,7 @@ Ongoing work is tracked in `doc/ROADMAP.md`.
 | `Конфликт версий (по времени компиляции)` | `mxSym.m:494-497` — two keys for one module |
 | `security violation` | privilege: use `sys` or `su` |
 | `#AWAKE n` | the shell: a child became IPR |
-| `inaccessable RTS procedures` | not in the OS sources (only in a comment in `os_util/slsend.m`) — a run-time library message of the C/`NEW` path |
+| `inaccessable RTS procedures` | not in the OS sources (only in a comment in `drivers/onechipbook/slsend.m`) — a run-time library message of the C/`NEW` path |
 
 ## Appendix B — Environment parameters the OS uses
 

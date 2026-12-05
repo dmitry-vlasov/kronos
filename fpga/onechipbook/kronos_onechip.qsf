@@ -1,0 +1,262 @@
+# OneChipBook: boot the REAL Excelsior OS from SD (VM-convention
+# microcode + sd_disk_controller + DL11/UART). Cyclone EP1C12 / Quartus 11.0.
+# Build the SD card with mkcard.py (README), insert it, flash, unplug USB-Blaster, power-cycle.
+set_global_assignment -name FAMILY "Cyclone"
+set_global_assignment -name DEVICE EP1C12Q240C8
+set_global_assignment -name TOP_LEVEL_ENTITY OneChipBookTop
+set_global_assignment -name ORIGINAL_QUARTUS_VERSION 11.0
+set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files
+set_global_assignment -name RESERVE_ALL_UNUSED_PINS "AS INPUT TRI-STATED"
+set_global_assignment -name VHDL_FILE src/KronosTypes.vhdl
+set_global_assignment -name VHDL_FILE src/BlockRam.vhdl
+set_global_assignment -name VHDL_FILE src/DistrRam.vhdl
+set_global_assignment -name VHDL_FILE src/sdram_controller.vhdl
+set_global_assignment -name VHDL_FILE src/sd_reader.vhdl
+set_global_assignment -name VHDL_FILE src/sd_disk_controller.vhdl
+set_global_assignment -name VHDL_FILE src/dl11_console.vhdl
+set_global_assignment -name VHDL_FILE src/esp_reset.vhdl
+set_global_assignment -name VHDL_FILE src/suspend_ctrl.vhdl
+set_global_assignment -name VHDL_FILE ../gpu/host/video_in.vhdl
+set_global_assignment -name VHDL_FILE ../gpu/host/audio_in.vhdl
+set_global_assignment -name VHDL_FILE src/OneChipBook.vhdl
+set_global_assignment -name VHDL_FILE src/video_pll.vhdl
+set_global_assignment -name VHDL_FILE src/system_pll.vhdl
+set_global_assignment -name VHDL_FILE src/console_selftest.vhdl
+set_global_assignment -name VHDL_FILE src/perf_report.vhdl
+set_global_assignment -name VHDL_FILE src/ps2_keyboard.vhdl
+set_global_assignment -name VHDL_FILE src/usb/usb_hid_rom.vhdl
+set_global_assignment -name VHDL_FILE src/usb/usb_ukp.vhdl
+set_global_assignment -name VHDL_FILE src/usb/usb_mouse.vhdl
+set_global_assignment -name VHDL_FILE src/i2c_rtc.vhdl
+set_global_assignment -name VHDL_FILE src/OneChipBookTop.vhdl
+set_global_assignment -name VHDL_FILE ../../vm/vhdl/5.0/cpu/uCmdBits.vhdl
+set_global_assignment -name VHDL_FILE src/Microcode.vhdl
+set_global_assignment -name VHDL_FILE ../../vm/vhdl/5.0/cpu/ALU.vhdl
+set_global_assignment -name VHDL_FILE ../../vm/vhdl/5.0/cpu/Decode.vhdl
+set_global_assignment -name VHDL_FILE ../../vm/vhdl/5.0/cpu/InstructionCache.vhdl
+set_global_assignment -name VHDL_FILE src/DataCacheFM.vhdl
+set_global_assignment -name VHDL_FILE src/DataStorage.vhdl
+set_global_assignment -name VHDL_FILE ../../vm/vhdl/5.0/cpu/Kronos.vhdl
+# SD (SPI): SCLK=63, MOSI/CMD=64, MISO/DAT0=62, CS/DAT3=65
+set_location_assignment PIN_63 -to sd_sclk
+set_location_assignment PIN_64 -to sd_mosi
+set_location_assignment PIN_62 -to sd_miso
+set_location_assignment PIN_65 -to sd_cs
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to sd_miso
+set_location_assignment PIN_3   -to uart_txd
+set_location_assignment PIN_2   -to uart_rxd
+# Park uart_rxd at the UART idle (mark) level when nothing is plugged in.
+# A floating RX pin sitting next to the transmitting TX pin is what produced
+# the phantom characters and the "0080h" feedback loop that got console RECEIVE
+# disabled in the first place. The pull-up makes RX safe with or without an
+# adapter attached, so UART_RX_EN can stay on permanently.
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to uart_rxd
+set_location_assignment PIN_28  -to clk
+set_location_assignment PIN_153 -to rst_n
+set_location_assignment PIN_43  -to led[0]
+set_location_assignment PIN_44  -to led[1]
+set_location_assignment PIN_45  -to led[2]
+set_location_assignment PIN_46  -to led[3]
+set_location_assignment PIN_47  -to led[4]
+set_location_assignment PIN_48  -to led[5]
+set_location_assignment PIN_49  -to led[6]
+set_location_assignment PIN_50  -to led[7]
+set_location_assignment PIN_240 -to led[8]
+set_location_assignment PIN_38  -to sd_clk
+set_location_assignment PIN_39  -to sd_cke
+set_location_assignment PIN_197 -to sd_cs_n
+set_location_assignment PIN_196 -to sd_ras_n
+set_location_assignment PIN_195 -to sd_cas_n
+set_location_assignment PIN_194 -to sd_we_n
+set_location_assignment PIN_193 -to sd_dqml
+set_location_assignment PIN_223 -to sd_dqmh
+set_location_assignment PIN_200 -to sd_ba[0]
+set_location_assignment PIN_201 -to sd_ba[1]
+set_location_assignment PIN_203 -to sd_a[0]
+set_location_assignment PIN_206 -to sd_a[1]
+set_location_assignment PIN_207 -to sd_a[2]
+set_location_assignment PIN_208 -to sd_a[3]
+set_location_assignment PIN_235 -to sd_a[4]
+set_location_assignment PIN_234 -to sd_a[5]
+set_location_assignment PIN_233 -to sd_a[6]
+set_location_assignment PIN_228 -to sd_a[7]
+set_location_assignment PIN_227 -to sd_a[8]
+set_location_assignment PIN_226 -to sd_a[9]
+set_location_assignment PIN_202 -to sd_a[10]
+set_location_assignment PIN_225 -to sd_a[11]
+set_location_assignment PIN_224 -to sd_a[12]
+set_location_assignment PIN_181 -to sd_dq[0]
+set_location_assignment PIN_182 -to sd_dq[1]
+set_location_assignment PIN_183 -to sd_dq[2]
+set_location_assignment PIN_184 -to sd_dq[3]
+set_location_assignment PIN_185 -to sd_dq[4]
+set_location_assignment PIN_186 -to sd_dq[5]
+set_location_assignment PIN_187 -to sd_dq[6]
+set_location_assignment PIN_188 -to sd_dq[7]
+set_location_assignment PIN_222 -to sd_dq[8]
+set_location_assignment PIN_219 -to sd_dq[9]
+set_location_assignment PIN_218 -to sd_dq[10]
+set_location_assignment PIN_217 -to sd_dq[11]
+set_location_assignment PIN_216 -to sd_dq[12]
+set_location_assignment PIN_215 -to sd_dq[13]
+set_location_assignment PIN_214 -to sd_dq[14]
+set_location_assignment PIN_213 -to sd_dq[15]
+
+set_global_assignment -name LAST_QUARTUS_VERSION 11.0
+set_global_assignment -name RESERVE_ALL_UNUSED_PINS_NO_OUTPUT_GND "AS INPUT TRI-STATED"
+set_global_assignment -name SDC_FILE kronos_onechip.sdc
+
+
+# DIP switches SW1..8 = pins 53..60 (sw(3:0) selects SDRAM read_lat for bring-up)
+set_location_assignment PIN_53 -to sw[0]
+set_location_assignment PIN_54 -to sw[1]
+set_location_assignment PIN_55 -to sw[2]
+set_location_assignment PIN_56 -to sw[3]
+set_location_assignment PIN_57 -to sw[4]
+set_location_assignment PIN_58 -to sw[5]
+set_location_assignment PIN_59 -to sw[6]
+set_location_assignment PIN_60 -to sw[7]
+
+# VGA text console (18-bit resistor DAC)
+set_location_assignment PIN_75 -to vga_hsync
+set_location_assignment PIN_74 -to vga_vsync
+set_location_assignment PIN_104 -to vga_r[5]
+set_location_assignment PIN_101 -to vga_r[4]
+set_location_assignment PIN_100 -to vga_r[3]
+set_location_assignment PIN_99 -to vga_r[2]
+set_location_assignment PIN_98 -to vga_r[1]
+set_location_assignment PIN_95 -to vga_r[0]
+set_location_assignment PIN_94 -to vga_g[5]
+set_location_assignment PIN_93 -to vga_g[4]
+set_location_assignment PIN_88 -to vga_g[3]
+set_location_assignment PIN_87 -to vga_g[2]
+set_location_assignment PIN_86 -to vga_g[1]
+set_location_assignment PIN_85 -to vga_g[0]
+set_location_assignment PIN_84 -to vga_b[5]
+set_location_assignment PIN_83 -to vga_b[4]
+set_location_assignment PIN_82 -to vga_b[3]
+set_location_assignment PIN_79 -to vga_b[2]
+set_location_assignment PIN_78 -to vga_b[1]
+set_location_assignment PIN_77 -to vga_b[0]
+
+# DS3231 RTC on P9 pins 8/9 (doc/ONECHIPBOOK_PINOUT.md).  Open-drain: the
+# module has its own 4k7 pull-ups to its own 3.3 V, so the FPGA only ever pulls
+# low or releases.  The internal weak pull-up (~25k, far weaker than the 4k7)
+# is there for the NO-MODULE case: it keeps the inputs from floating so an
+# absent RTC reads as a clean NACK and i2c_rtc's `valid` stays low, instead of
+# a floating pin occasionally decoding as an ACK.
+set_location_assignment PIN_8  -to rtc_scl
+set_location_assignment PIN_11 -to rtc_sda
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to rtc_scl
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to rtc_sda
+
+# ESP-01S link UART on the factory socket P15, 115200 8N1.
+# The crossover matters: our TX drives the module's RXD.
+#   FPGA 236 = P15 pin 7 = ESP RXD  <- esp_txd   (MEASURED, not inferred)
+#   FPGA 237 = P15 pin 2 = ESP TXD  -> esp_rxd
+# The pull-up parks the receiver at the UART idle level when no module is
+# fitted, exactly as uart_rxd does -- a floating RX next to a transmitting TX
+# is what produced the phantom-character feedback loop on the console DB9.
+set_location_assignment PIN_236 -to esp_txd
+set_location_assignment PIN_237 -to esp_rxd
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to esp_rxd
+# ESP-01S RST (2026-09-14): soldered to contact 3 of the rear 2# DB9 = P9 pin 5
+# = FPGA 14 through R20 (100 R) -- by the ribbon convention in
+# doc/ONECHIPBOOK_PINOUT.md, to be confirmed by the first software reset.
+# OPEN DRAIN: esp_reset drives '0' or 'Z'; the module has its own pull-up on
+# RST. The weak pull-up only keeps the pin defined if no module is fitted.
+# The first pulse on FPGA 14 produced no boot banner (2026-09-14), so the
+# register drives a MASK over all five spare 2# DB9 lines; bisecting from the
+# shell (`esprst all`, then one mask at a time) found the wire = FPGA 12
+# (esp_rst[1]). The mask stays (harmless), `esprst` defaults to FPGA 12.
+set_location_assignment PIN_14 -to esp_rst[0]
+set_location_assignment PIN_12 -to esp_rst[1]
+set_location_assignment PIN_13 -to esp_rst[2]
+set_location_assignment PIN_15 -to esp_rst[3]
+set_location_assignment PIN_16 -to esp_rst[4]
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to esp_rst[*]
+
+# PS/2 keyboard -- open-collector bus, so both lines need a pull-up
+set_location_assignment PIN_68 -to ps2_clk
+set_location_assignment PIN_67 -to ps2_data
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to ps2_clk
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to ps2_data
+
+# ---- interprocessor bus (doc/BUS.md section 4): the sources, and the slot pins of
+# ---- the proposed table. With WITH_KBUS => false in OneChipBookTop the pins stay hi-Z.
+set_global_assignment -name VHDL_FILE ../kbus/rtl/kbus_pkg.vhdl
+set_global_assignment -name VHDL_FILE ../kbus/rtl/kbus_arbiter.vhdl
+set_global_assignment -name VHDL_FILE ../kbus/rtl/kbus_engine.vhdl
+set_global_assignment -name VHDL_FILE ../kbus/rtl/kbus_sync.vhdl
+set_global_assignment -name VHDL_FILE ../kbus/rtl/kbus_dpram.vhdl
+set_global_assignment -name VHDL_FILE ../kbus/rtl/kbus_regs.vhdl
+set_global_assignment -name VHDL_FILE ../kbus/rtl/kbus_node.vhdl
+set_global_assignment -name VHDL_FILE ../kbus/rtl/kbus_txfill.vhdl
+set_location_assignment PIN_144 -to xb_clk
+set_location_assignment PIN_162 -to xb_bd[0]
+set_location_assignment PIN_163 -to xb_bd[1]
+set_location_assignment PIN_164 -to xb_bd[2]
+set_location_assignment PIN_165 -to xb_bd[3]
+set_location_assignment PIN_166 -to xb_bd[4]
+set_location_assignment PIN_167 -to xb_bd[5]
+set_location_assignment PIN_168 -to xb_bd[6]
+set_location_assignment PIN_169 -to xb_bd[7]
+set_location_assignment PIN_178 -to xb_frame_n
+set_location_assignment PIN_175 -to xb_vld_n   # contact 37 (was 177/contact 39 until 2026-10-24, see doc/BUS.md 5b)
+set_location_assignment PIN_176 -to xb_rdy_n
+set_location_assignment PIN_122 -to xb_req_n[1]
+set_location_assignment PIN_123 -to xb_gnt_n[1]
+set_location_assignment PIN_124 -to xb_req_n[2]
+set_location_assignment PIN_126 -to xb_gnt_n[2]
+set_location_assignment PIN_127 -to xb_req_n[3]
+set_location_assignment PIN_156 -to xb_gnt_n[3]   # contact 21 since 2026-11-22: contact 7 (FPGA 128) became CON_TX of the video return path
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to xb_frame_n
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to xb_vld_n
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to xb_rdy_n
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to xb_req_n[1]
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to xb_req_n[2]
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to xb_req_n[3]
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to xb_bd
+
+# ---- the GPU card's video return path on the internal slot (doc/GPU.md 10, CARRIER-WIRING.md)
+# PCLK on a dedicated clock input; the data is centre-aligned by the card, so the
+# input registers sit in the I/O cells. Weak pull-ups park the lines when no card
+# drives them, so the presence detector sees no edges and the fallback raster runs.
+set_location_assignment PIN_131 -to vid_pclk
+set_location_assignment PIN_140 -to vid_hs
+set_location_assignment PIN_141 -to vid_vs
+set_location_assignment PIN_132 -to vid_vd[0]
+set_location_assignment PIN_133 -to vid_vd[1]
+set_location_assignment PIN_134 -to vid_vd[2]
+set_location_assignment PIN_135 -to vid_vd[3]
+set_location_assignment PIN_136 -to vid_vd[4]
+set_location_assignment PIN_137 -to vid_vd[5]
+set_location_assignment PIN_138 -to vid_vd[6]
+set_location_assignment PIN_139 -to vid_vd[7]
+set_location_assignment PIN_128 -to vid_con_tx
+set_instance_assignment -name FAST_INPUT_REGISTER ON -to vid_hs
+set_instance_assignment -name FAST_INPUT_REGISTER ON -to vid_vs
+set_instance_assignment -name FAST_INPUT_REGISTER ON -to vid_vd[*]
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to vid_pclk
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to vid_hs
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to vid_vs
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to vid_vd[*]
+
+# ---- USB Type-A socket as a low-speed HOST for a mouse (src/usb/usb_mouse.vhdl, 2026-11-26).
+# TR p.13: DP2 = FPGA 239, DN2 = FPGA 238; the socket's pin 1 carries 5 V (measured).
+set_location_assignment PIN_239 -to usb_dp
+set_location_assignment PIN_238 -to usb_dm
+
+# the audio DACs (TR p.7), fed by ../gpu/host/audio_in.vhdl: SL5..0 / SR5..0
+set_location_assignment PIN_105 -to aud_l[0]
+set_location_assignment PIN_106 -to aud_l[1]
+set_location_assignment PIN_107 -to aud_l[2]
+set_location_assignment PIN_108 -to aud_l[3]
+set_location_assignment PIN_113 -to aud_l[4]
+set_location_assignment PIN_114 -to aud_l[5]
+set_location_assignment PIN_115 -to aud_r[0]
+set_location_assignment PIN_116 -to aud_r[1]
+set_location_assignment PIN_117 -to aud_r[2]
+set_location_assignment PIN_118 -to aud_r[3]
+set_location_assignment PIN_119 -to aud_r[4]
+set_location_assignment PIN_120 -to aud_r[5]

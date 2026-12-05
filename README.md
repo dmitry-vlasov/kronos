@@ -20,10 +20,10 @@ Different parts of the repo need different tools:
 | To build… | You need |
 |-----------|----------|
 | The **Kronos3vm emulator** ([vm/int](vm/int)) | CMake ≥ 3.5, SDL2, a C++ compiler (gcc/clang) |
-| An **FPGA bitstream** | the board's vendor toolchain — the OneChipBook needs **Quartus II 11.0sp1** (see [its README](vm/vhdl/onechipbook_kronos/README.md)); the Tang Nano 20K needs **Gowin EDA V1.9.9.03 Education** (`gw_sh`, path override `GW_SH`, see `vm/vhdl/tang_nano_20k/build.sh`) and **openFPGALoader** |
+| An **FPGA bitstream** | the board's vendor toolchain — the OneChipBook needs **Quartus II 11.0sp1** (see [its README](fpga/onechipbook/README.md)); the Tang Nano 20K needs **Gowin EDA V1.9.9.03 Education** (`gw_sh`, path override `GW_SH`, see `fpga/tang20k/build.sh`) and **openFPGALoader** |
 | **Simulations** (GHDL testbenches) | GHDL — most benches `--std=93`, the GPU/sound-card benches `--std=08`; use the LLVM backend (`ghdl-llvm -O2`) for the long boot sims |
 | The **SD-card / disk-image builders** and host tools | Python 3 |
-| The **Kronos C toolchain** ([vm/pcc-host](vm/pcc-host)) | a host C compiler (gcc) — see `vm/pcc-host/build.sh` |
+| The **Kronos C toolchain** ([toolchain/pcc](toolchain/pcc)) | a host C compiler (gcc) — see `toolchain/pcc/build.sh` |
 | The **20K carrier PCB** ([hw/carrier20k](hw/carrier20k)) | KiCad |
 
 ## FPGA implementations
@@ -31,8 +31,8 @@ Different parts of the repo need different tools:
 | Target | Board / FPGA | Status |
 |--------|--------------|--------|
 | **Xilinx Spartan-3** ([vm/vhdl/5.0/board](vm/vhdl/5.0/board)) | Digilent Spartan-3 Starter Board ([`DigilentSpartan3StarterBoard.vhdl`](vm/vhdl/5.0/board/DigilentSpartan3StarterBoard.vhdl)) and Xilinx SP305 ([`XilinxSpartan3SP305.vhdl`](vm/vhdl/5.0/board/XilinxSpartan3SP305.vhdl)) | The reference FPGA implementations (Kronos + serial + ATA). |
-| **OneChipBook** ([vm/vhdl/onechipbook_kronos](vm/vhdl/onechipbook_kronos)) | OneChipBook 1.2 — Altera Cyclone EP1C12, 32 MB SDRAM, VGA, PS/2, USB, SD | Boots the real Excelsior OS interactively on hardware. |
-| **Tang Nano 20K** ([vm/vhdl/tang_nano_20k](vm/vhdl/tang_nano_20k)) | Sipeed Tang Nano 20K — Gowin GW2AR-18, 8 MB in-package SDRAM, microSD | A second Excelsior machine on a pipelined fork of the core: in its flash at 57.86 MHz ("d4f": 4-word data lines + a write buffer), ~51.4 K Dhrystones, DOOM 24.55 fps headless. It also sits in the OneChipBook's internal slot as its GPU / sound card ([doc/GPU.md](doc/GPU.md), [doc/PIPELINE.md](doc/PIPELINE.md)). |
+| **OneChipBook** ([fpga/onechipbook](fpga/onechipbook)) | OneChipBook 1.2 — Altera Cyclone EP1C12, 32 MB SDRAM, VGA, PS/2, USB, SD | Boots the real Excelsior OS interactively on hardware. |
+| **Tang Nano 20K** ([fpga/tang20k](fpga/tang20k)) | Sipeed Tang Nano 20K — Gowin GW2AR-18, 8 MB in-package SDRAM, microSD | A second Excelsior machine on a pipelined fork of the core: in its flash at 57.86 MHz ("d4f": 4-word data lines + a write buffer), ~51.4 K Dhrystones, DOOM 24.55 fps headless. It also sits in the OneChipBook's internal slot as its GPU / sound card ([doc/GPU.md](doc/GPU.md), [doc/PIPELINE.md](doc/PIPELINE.md)). |
 
 ## OneChipBook port
 
@@ -52,19 +52,19 @@ added the `NINT` interrupt-line generic, default 4).
 
 The 20K boots Excelsior from its own microSD whenever the slot gets power and talks
 to the OneChipBook over the interprocessor bus ([doc/BUS.md](doc/BUS.md),
-[vm/vhdl/kbus](vm/vhdl/kbus)). As the host's card it renders the text console,
+[fpga/kbus](fpga/kbus)). As the host's card it renders the text console,
 scans framebuffers (including the original IGD480 graphics mode), blits, and plays
 8-voice sound effects plus FM music ([doc/GPU.md](doc/GPU.md),
-[vm/vhdl/gpu](vm/vhdl/gpu)). Its core is a pipelined fork of the OneChipBook's
+[fpga/gpu](fpga/gpu)). Its core is a pipelined fork of the OneChipBook's
 (decoupled fetch, branch commits, burst refill, 4-word D lines + write buffer) that
 shares the same microcode ROM — the record is [doc/PIPELINE.md](doc/PIPELINE.md).
-DOOM runs on it ([vm/doom](vm/doom/README.md)); the carrier board that holds it in the
+DOOM runs on it ([apps/doom](apps/doom/README.md)); the carrier board that holds it in the
 slot is [hw/carrier20k](hw/carrier20k/README.md).
 
-- **[vm/vhdl/onechipbook_kronos/README.md](vm/vhdl/onechipbook_kronos/README.md)** —
+- **[fpga/onechipbook/README.md](fpga/onechipbook/README.md)** —
   what works, the **prerequisites and step-by-step build/flash/SD-card guide**, how to
   simulate, and the host tooling.
-- **[vm/vhdl/onechipbook_kronos/doc/DESIGN.md](vm/vhdl/onechipbook_kronos/doc/DESIGN.md)**
+- **[fpga/onechipbook/doc/DESIGN.md](fpga/onechipbook/doc/DESIGN.md)**
   — the design + bring-up story (the Kronos instruction-set gap, boot flow, disk
   layout, and how the boot fault was root-caused and fixed).
 
@@ -119,37 +119,47 @@ The Excelsior command interface is Unix-like:
 
 ## The Kronos C toolchain
 
-[`vm/pcc-host/`](vm/pcc-host) is the Kronos **pcc** C compiler, cross-built on Linux
+[`toolchain/pcc/`](toolchain/pcc) is the Kronos **pcc** C compiler, cross-built on Linux
 and emitting Kronos `.cod`. It self-hosts: a C program can be compiled entirely on the
 Excelsior OS (cpp → p_code → [aopt →] a_asm → lnk; on the host the same compiler runs
 as cpp → pcc → asm → clink) and the resulting `.cod` loads and runs.
-[`ctool_scripts/`](ctool_scripts) holds the July (legacy `/usr1/c`) driver scripts and a
+[`toolchain/pcc/ktool/scripts/`](toolchain/pcc/ktool/scripts) holds the July (legacy `/usr1/c`) driver scripts and a
 two-file example, with Excelsior RS line ends — do not convert them to LF. The
-optimized worlds' scripts are generated by `vm/pcc-host/rt2/mkvol2.py` and
-`rt3/mkvol3.py`, and `vm/pcc-host/ktool/` packages the compiler + runtime + headers
+optimized worlds' scripts are generated by `toolchain/pcc/rt2/mkvol2.py` and
+`rt3/mkvol3.py`, and `toolchain/pcc/ktool/` packages the compiler + runtime + headers
 into an SD volume.
 
 ## Repository map
 
+Upstream's tree (`excelsior/`, `vm/`, `misc/`, `full-kronos.zip`, the readmes) stays
+where it was; everything this fork adds lives in its own top-level directories.
+
 ```
-excelsior/            Excelsior OS sources (src/), docs (src/doc/), disk images (xd/)
-doc/                  ROADMAP, handbook, runbook, BUS/GPU/PIPELINE/CARRIER-WIRING design
-                      docs, the 1991/92 OS manuals sys1-4.doc / util.doc
-vm/
-  int/                Kronos3vm software emulator (VS project + portable CMake/SDL build)
-  pcc-host/           Kronos C compiler host toolchain (cpp / pcc / asm / clink)
-  doom/               DOOM (linuxdoom-1.10) for Kronos
-  uart/               UART host tools (serial console + file transfer)
-  xdu/, client/       disk / client utilities (upstream)
-  vhdl/
-    5.0/              vendor-neutral Kronos core + Xilinx Spartan-3 reference boards
-    onechipbook_kronos/   OneChipBook (Cyclone EP1C12) port
-    tang_nano_20k/    Tang Nano 20K port (Gowin)
-    gpu/              GPU / sound card (card/) + the host's video and audio (host/)
-    kbus/             the interprocessor slot bus
+excelsior/            Excelsior OS sources (src/), 1988 docs (src/doc/), disk images (xd/)   [upstream]
+vm/                                                                                       [upstream]
+  int/                Kronos3vm emulator: SourceCode/ (VS) + src/ (portable CMake/SDL) + tools/
+  vhdl/5.0/           the vendor-neutral Kronos core + the Xilinx Spartan-3 reference boards
+  xdu/, client/       disk / client utilities
+fpga/                 the FPGA machines
+  onechipbook/        the OneChipBook (Cyclone EP1C12): the host workstation
+  tang20k/            the Tang Nano 20K (Gowin): the second Kronos + the GPU / sound card
+  gpu/                the card's video and sound (card/), the host's video_in / audio_in (host/)
+  kbus/               the interprocessor slot bus (rtl/, sim/, bench boards/)
+drivers/              Excelsior-side software for that hardware
+  bus/                kbusd, kterm, kbnet, TT2KB/SIOkbus, the cards' rc.@ (boot/)
+  gpu/                gpud, gputest, snd, igdfirst, pperf ...
+  onechipbook/        sleep/sleeptime, rtcset, usbmou, the SLIP/IP tools (ping, dns, tget, wget, ntp)
+apps/                 programs ported to / built for Kronos
+  doom/               DOOM (linuxdoom-1.10)
+  metamath/           Metamath (metamath-exe build harness) + kmm.c, a minimal verifier
+  ped/ bmg/ games/ bcad/ launch/   the original graphics software on the card's IGD480 mode
+toolchain/pcc/        the Kronos C compiler (K&R pcc 1988 + an ANSI C89 front end), runtimes,
+                      the native toolchain worlds (ktool/ = /usr1/c, rt2/ = /usr1/c2, rt3/ = /usr1/c3)
+tools/uart/           host <-> board serial tools (console, file transfer, timing)
 hw/carrier20k/        KiCad carrier for the 20K
-ctool_scripts/        legacy on-board C-compiler driver scripts (/usr1/c)
-misc/                 upstream slide-show GIF
+doc/                  ROADMAP, handbook, runbook, BUS / GPU / PIPELINE / CARRIER-WIRING, the 1991/92
+                      OS manuals sys1-4.doc / util.doc
+misc/                 upstream slide-show GIF                                                [upstream]
 .claude/commands/     /roadmap and /direction session prompts
 ```
 

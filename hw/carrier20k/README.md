@@ -100,10 +100,10 @@ Then order 2-layer, 1.6 mm, HASL or ENIG, from `out/carrier20k-gerber.zip`.
 As for the perfboard (BUS.md 5b): the header first (**pins 48 and 50 cut off**),
 then the module on pin headers, the series resistors (47 R / 33 R, or 0 R),
 pull-ups and the audio network, with the +5 V chain **last**. The beacon
-self-test (`vm/vhdl/kbus/boards/wirecheck/`) and the walking-zero test
-(`vm/vhdl/kbus/boards/walk/`, all 28 lines) with the module on USB power
+self-test (`fpga/kbus/boards/wirecheck/`) and the walking-zero test
+(`fpga/kbus/boards/walk/`, all 28 lines) with the module on USB power
 before the first slot power-up; then the probe pair of
-`vm/vhdl/gpu/probe/` for the video lines.
+`fpga/gpu/probe/` for the video lines.
 
 ## Changing the design
 

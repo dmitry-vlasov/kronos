@@ -1,0 +1,3 @@
+# build_mm.sh products (OUT=build for the VM, OUT=build_board for the board)
+build/
+build_board/

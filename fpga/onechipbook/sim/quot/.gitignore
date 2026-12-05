@@ -1,0 +1,8 @@
+# bench build products (run_quot.sh, run_fp.sh)
+work/
+Microcode_q.vhdl
+quot_out.txt
+fp_out.txt
+*.lst
+tb_quot
+e~*

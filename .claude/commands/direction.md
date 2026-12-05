@@ -12,9 +12,9 @@ You are a SPECIALIZED session for Kronos development direction $ARGUMENTS.
    direction's "Open questions" and continue with what does not depend on it.
 3. Rules that apply to every direction: verify in the emulator (`vm/int`)
    before the board when the emulator can model it; GHDL-simulate RTL before
-   flashing; deploy over UART with `vm/uart/pushcod.sh` (the Tang Nano 20K:
-   `vm/uart/push20k_staged.sh`, with SRAM loads by
-   `vm/vhdl/tang_nano_20k/load20k.sh`); power-cycle the board
+   flashing; deploy over UART with `tools/uart/pushcod.sh` (the Tang Nano 20K:
+   `tools/uart/push20k_staged.sh`, with SRAM loads by
+   `fpga/tang20k/load20k.sh`); power-cycle the board
    after a kernel change (never `boo` over UART); the working image directory
    is `~/dev/kronos-migration`; commit messages end with the Co-Authored-By
    attribution line the session's instructions give.

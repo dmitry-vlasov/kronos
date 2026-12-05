@@ -3,7 +3,7 @@
 Hand-wiring reference for the perfboard carrier (the PCB design in
 `hw/carrier20k/` uses the same pin plan). Sources: `doc/BUS.md` 5b (the bus,
 proven 2026-10-24), `doc/GPU.md` 10 (video and audio, pin plan v2), the
-OneChipBook pinout (`vm/vhdl/onechipbook_kronos/doc/ONECHIPBOOK_PINOUT.md`).
+OneChipBook pinout (`fpga/onechipbook/doc/ONECHIPBOOK_PINOUT.md`).
 
 **How to read the slot columns.** The card's 2x25 header: column k carries
 contacts 2k-1 and 2k. The row of holes toward the middle of the board is the
@@ -150,7 +150,7 @@ band gaining a count every 25 s or so.
 
 
 1. Power off, ground wired, signals wired: the walking-zero self-test of
-   `vm/vhdl/kbus/boards/walk/` (since 2026-11-22 it covers all 28 lines:
+   `fpga/kbus/boards/walk/` (since 2026-11-22 it covers all 28 lines:
    `./build_walk.sh`, then `walk_20k.fs` into the module over its USB-C with
    `openFPGALoader -b tangnano20k`, `walk_ocb.pof` into the host's EPCS with
    the Blaster, Blaster off, power-cycle). The host steps through its 28 pins
@@ -161,7 +161,7 @@ band gaining a count every 25 s or so.
    for a second. An open shows as `none` where a pad should be, a swap as two
    pads in the wrong order, a short as two pads on one line. Afterwards flash
    the Kronos bitstream back.
-2. The probe pair of `vm/vhdl/gpu/probe/` (`build_probe.sh`: `vid_probe_20k`
+2. The probe pair of `fpga/gpu/probe/` (`build_probe.sh`: `vid_probe_20k`
    on the module over USB, `vid_probe_ocb` on the host). The console
    (DB9 #1, 57600) must print `VP l=0540 f=0326 n=... e=00000000 00000000
    00000000 00000000`: 1344 x 806 raster, zero mismatches in all four bands.

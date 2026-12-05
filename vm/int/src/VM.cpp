@@ -113,7 +113,7 @@ inline int VM::Next4()
    instruction by (F, PC) -- F = the running module's code base (word address),
    PC = the byte offset of the instruction in it.  On SIGTERM (vmdrive's stop)
    or SIGUSR1 the counts are written to path: per module "F <f> <bytes>", the
-   code bytes as hex (vm/doom/prof.py finds the module by matching them
+   code bytes as hex (apps/doom/prof.py finds the module by matching them
    against the .cod files and the procedure by the procedure table at the
    start of the code), then "<pc> <count>" lines.  SIGUSR1 also clears them,
    so a run can be cut into sections. */

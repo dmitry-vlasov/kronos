@@ -15,7 +15,7 @@ log all console traffic, then quit.  The console must be a pty.
                the run ends (the VM opens every image read-write and the OS
                writes to them; the tracked images are never touched).  SET:
                that image is booted as is and the VM may write to it -- pass a
-               copy.  The C bridge in vm/pcc-host/bridge/bin is keyed to the
+               copy.  The C bridge in toolchain/pcc/bridge/bin is keyed to the
                December world; the K&R world's (ktool/bin) to the Feb-2001
                one, which is not on master.
   XD2=         the third volume (default: <repo>/xd2.dsk if it exists);

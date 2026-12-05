@@ -34,7 +34,7 @@ vm/vhdl/tang_nano_kronos/boot_rom_aggregate.txt
 # --- scratch: disk images, deployed Kronos binaries, console dumps (regenerable) ---
 /*.dsk
 /*.img
-vm/vhdl/onechipbook_kronos/card.img
+fpga/onechipbook/card.img
 /*.cod
 /*.@
 /kmm
@@ -50,11 +50,11 @@ vm/vhdl/onechipbook_kronos/card.img
 .vscode/
 
 # --- pcc C toolchain: transient compiler logs + cpp intermediates (regen via build.sh) ---
-vm/pcc-host/**/*.err
-vm/pcc-host/**/*.pccerr
-vm/pcc-host/**/*.asmerr
-vm/pcc-host/**/*.cpperr
-vm/pcc-host/**/*.i
+toolchain/pcc/**/*.err
+toolchain/pcc/**/*.pccerr
+toolchain/pcc/**/*.asmerr
+toolchain/pcc/**/*.cpperr
+toolchain/pcc/**/*.i
 
 # Claude Code local permissions (per machine)
 .claude/settings.local.json
@@ -64,7 +64,5 @@ vm/pcc-host/**/*.i
 /esp01s-AT-backup.bin
 # Third-party firmware tree, a git clone of its own (martin-ger/esp_slip_router).
 /esp_slip_router/
-# vm/uart/sercmd.py writes its last capture into the current directory.
+# tools/uart/sercmd.py writes its last capture into the current directory.
 sercmd_last.bin
-vm/vhdl/gpu/kronos/ped/out/
-vm/vhdl/gpu/kronos/games/out/

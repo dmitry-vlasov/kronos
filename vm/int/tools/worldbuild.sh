@@ -22,12 +22,12 @@
 #
 # KEYS=1 recompiles the definitions first.  That mints new version keys for
 # the whole world: expect every .cod to differ from REF, and remember that
-# anything not rebuilt in the same pass (the C bridge, os_util, MSDOS) is dead
+# anything not rebuilt in the same pass (the C bridge, drivers/onechipbook, MSDOS) is dead
 # until it is.  Without KEYS the pass is implementations-only and, on the
 # December-2025 image, reproduces every shipped .cod exactly.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-MKXD="$ROOT/vm/vhdl/onechipbook_kronos/mkxd.py"
+MKXD="$ROOT/fpga/onechipbook/mkxd.py"
 XD1=${XD1:-$ROOT/excelsior/xd/xd1.dsk}
 XD0=${XD0:-$ROOT/excelsior/xd/xd0.dsk}
 REF=${REF:-$XD1}
