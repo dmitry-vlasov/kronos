@@ -2028,6 +2028,59 @@ I_* files, count the compiler failures, decide the pointer model.
 frame rate before any hardware exists. (3) I_video for the GPU window,
 I_sound for the PLAY word, once directions 4/5 provide them.
 
+**After DOOM — the next 80s-90s games (candidates, 2026-12-04; not
+started).** What decides the ranking: pcc is C only (Wolf4SDL, ScummVM,
+DXX-Rebirth, eduke32, Aleph One are C++ → start from the ORIGINAL C
+sources); the byte/word pointer split punishes pointer punning and
+pointer-through-varargs; short = 4 bytes and word-aligned struct members
+(binary file records read field by field); 64 KB of code per module; 4 MB
+per Excelsior file. What the machine offers: a ~486-class CPU (DOOM ~23 fps
+headless), the 256-colour framebuffer + blitter, the 8-voice sample mixer,
+the 18-channel OPL-style FM synthesizer, mouse, TCP over SLIP, a second
+Kronos on the bus. All candidates have released source; shareware data
+(heretic1.wad, Wolf3D episode 1) is redistributable, full games need data
+files the user owns.
+
+*Tier 1 — almost free after DOOM:*
+- **Heretic** (1994) / **Hexen** (1995), GPL — the same engine; sources on
+  disk in `~/dev/chocolate-doom/src/{heretic,hexen}`; the i_video/i_sound
+  layer, the microcode drawers and the MUS→OPL sequencer carry over. Cost:
+  Chocolate Doom's lib layer (C99, SDL) instead of linuxdoom's; Hexen's hub
+  saves need file writes (DOOM's `-dump` runs died in the OS's writes).
+  Strife (Chocolate Strife, reconstructed source) the same way.
+- **Wolfenstein 3D** (1992) / **Catacomb 3-D** (1991), GPL — far lighter
+  than DOOM; the music is AdLib IMF = raw OPL register writes with delays →
+  straight into the card's timed FMQ queue (the simplest music path of any
+  game). Cost: the original is Borland C + x86 asm — the wall scaler and
+  the raycaster in C or as a microcode drawer (like SYS 10h).
+- **Rise of the Triad** (1994), GPL — a heavily extended Wolf engine in C;
+  bigger, more asm to replace.
+
+*Tier 2 — text games on the native console (VGA console, kterm):*
+- **Rogue** (BSD), **Hack / NetHack 3.4.3** — NetHack supported K&R
+  compilers and small machines for decades, many modules.
+- **A Z-machine interpreter** (Frotz's portable core) — Infocom-era stories
+  (own data files) and hundreds of free ones; byte-oriented, suits `char *`.
+- **Colossal Cave** (public domain).
+
+*Tier 3 — showcase ports, more work:*
+- **Micropolis** (SimCity 1989, GPL) — integer C simulation core; tiles via
+  the blitter, the mouse works; a new UI needed (the original is Tcl/Tk).
+- **The Ur-Quan Masters** (Star Control II 1992, GPL) — MOD music is 4
+  channels → fits the 8-voice mixer; big; content packages > 4 MB → split.
+- **Descent** (1995, non-commercial source licence) — fixed-point 3D suits
+  an integer CPU; asm parts to replace.
+- **Quake** (1996, GPL) — C fallbacks for all its asm (`id386=0`), the
+  32-bit `double` suffices; a few fps expected → a benchmark, not a game.
+- **Duke3D / Build engine** — AVOID: pointer↔int casts everywhere, head-on
+  into the byte/word split.
+
+*Suggested order:* (1) Heretic — the most reuse, proves the port layer is
+not DOOM-specific; (2) Wolf3D — a new engine, a trivial music path;
+(3) NetHack as a light parallel track; (4) Star Control II or Quake as the
+next flagship. Bonus demo: DOOM/Heretic netplay between the OneChipBook and
+the 20K over the interprocessor bus (if the host renders fast enough).
+
 **Files/Memories.** `vm/pcc-host/{ANSI-FRONTEND,OPTIMIZATION,MX-STUDY}.md`,
 `~/dev/DOOM/linuxdoom-1.10`; `ansi-c-frontend-plan`, `ansi-next-steps`,
 `kronos-pointer-punning`, `pcc-codegen-optimization`, `tang9k-card-design`,
@@ -2591,6 +2644,9 @@ I_sound for the PLAY word, once directions 4/5 provide them.
   `-fmvol N`), `-nomusic`. demo1 with music 7,922-7,974 realtics against
   7,672 without (~3.5 %), 13 x 50/50 frame sums = the host; in the flash.
   `vm/doom/fmtest/run.sh SONG` renders a song to WAV on the PC.
+- 2026-12-04 — **The games after DOOM listed** (the block "After DOOM — the
+  next 80s-90s games" above): Heretic/Hexen first, then Wolf3D, NetHack in
+  parallel, Star Control II or Quake as the next flagship. Not started.
 
 ---
 
