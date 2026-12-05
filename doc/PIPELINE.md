@@ -932,6 +932,43 @@ the build flag, and the microcode stays byte-identical. Confirmed.
    the flash image's own is +2.1..2.9 (60.0-60.75) — thinner. Logs,
    image: ~/dev/kronos-backups/2026-12-04-d4f-soak/.
 
+16. **THE CLOCK PROBED (2026-12-05) — the ceiling is real, the cheap cuts
+   are not.** Ceiling probes = the d4f config with `set_false_path -from
+   [get_pins {cpu/cache/d_cache/<ram>/ram_ram*/CLK*}]` (the start points
+   vanish from the report; the tool must be OVERCONSTRAINED or it stops at
+   the target):
+   | false-pathed | OC 16.3 | tight OC |
+   |---|---|---|
+   | nothing (d4f) | 60.42 | 59.46 (15.5) |
+   | I side (keys_i, data_i) | 60.48 | — |
+   | D side (mru_d, keys_d0/1, data_d*) | 61.54 | **64.19** (15.5) |
+   | both | 61.71 | **65.54** (15.3) |
+   **The D-cache RAM outputs are the wall: without them +4 MHz.** Behind
+   them: the I side (data_i -> decoder, keys_i -> fetcher, ~64.2) and
+   mem/ready -> the fetcher (~65.5). The D families: mru_d -> the read
+   word's way mux -> d0_out -> z_bus -> the ALU compare / x_bus -> a0_bus
+   -> the RAM address / pc_red -> the I-tag address (load data used in its
+   own cycle); keys_d1 -> hit_sel0 -> port 0's issue -> the arbitration ->
+   adr_o / dat_o (the §14 fit candidate); mru_d -> st1_we -> the RAMs'
+   write enables and fwd_to.
+   - **Two "neutral" cuts tried, both LOSE** (same logic, sim-clean):
+     MRUX (the MRU bit x5 in its BSRAM word, the way mux moved behind
+     d0_out; FULLIMG GOWINRAM CLK=58 HALT(85h) at 301 ms) and BlockRam's
+     fwd_to split into registered eq/we flags (alone: 53.95 at OC 16.3).
+   - **THE DRAW NOISE, measured** (reported Fmax over OC_PER 15.9-16.7):
+     d4f's netlist 57.3 / 58.0 / 59.2 / 59.4 / **60.42** (mean 58.9 — the
+     flash image is the best of five draws); MRUX 55.0-60.1 (mean 57.3).
+     The scatter (±1.2 MHz, and the whole wall moves, I side included) is
+     larger than any one-LUT cut, so a cut must be judged on >= 5 draws,
+     and only a cut that REMOVES a family (the probe's +4) shows through.
+   - What would remove the D families: the read word registered before
+     use (a load-use bubble — the cycles §1 counts) and port 0's issue a
+     cycle after the compare (a new state that waits on port 1 and the
+     drain; +1 cycle a D miss). Both cost cycles against a +3..6 % clock
+     (60.0 / 60.75 at real margin), and each lands under the same noise.
+   - Tools: ~/dev/kronos-backups/2026-12-05-clock-probe/ (probe.sh, wb.sh,
+     top.py = the report's worst path per start->end class, results.txt).
+
 Benches at every step: boot sim, run_cache_checks, run_strap, sim/quot,
 dhrystone cycle count vs this file's budget; silicon: dry ×8, demo1
 checksums + `-perf` splits, the 95-minute soak before any adoption.
