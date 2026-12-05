@@ -5,13 +5,23 @@
 #   ./build.sh --sram     # ...then load it to SRAM (lost on power-off)
 #   ./build.sh --flash    # ...then write it to the flash (boots with the host)
 #
+# THE FLASH IMAGE is NOT the default build. The plain build is the top's
+# defaults (51.0 MHz, the lockstep fetcher, word-line data cache). Reproduce
+# the flash with
+#   CLK_MHZ=58 TAKE=1 BURST=1 OC_PER=16.3 DLINE=1 WBUF=1 ./build.sh
+# (Gowin V1.9.9.03; builds are deterministic; expect 'Fmax 60.42'), then
+#   openFPGALoader -b tangnano20k -f --verify impl/pnr/kronos20k.fs
+# with the console port closed. --flash stays refused for FETCH/DLINE/WBUF
+# on purpose, so the flash is only ever written by hand.
+#
 # The module is slot-powered on the OneChipBook's carrier and comes up before
 # the host, so only a bitstream whose every bus output is gated by kbus_alive
 # may go into its flash (ROADMAP direction 4, rule for every card bitstream).
 # THE FLASH SINCE 2026-12-04 evening holds the 57.86 MHz core with FOUR-WORD
 # DATA LINES AND THE WRITE BUFFER (doc/PIPELINE.md §7-§8, §14-§15; CLK_MHZ=58
 # TAKE=1 BURST=1 OC_PER=16.3 DLINE=1 WBUF=1, 7f5f42f's tree: reported 60.42,
-# REAL Fmax 58.5-59.4 measured by PLL-only rebuilds; the 13-run soak 13 x 50/50,
+# real Fmax between 58.5 (passes) and 59.4 (fails), measured by PLL-only
+# rebuilds; the 13-run soak 13 x 50/50,
 # DOOM 24.55 fps headless / 18.84 with the GPU + music (+7.0 / +7.7 %), dry
 # 51.4K; cold start: login, dry 51.0-51.5K, demo1 -fsum 100 50/50 (7221
 # realtics), -gpu 50/50 (9313), host kbusd 0 given up; md5 4934e04f...,
@@ -41,9 +51,14 @@
 # and since 2026-11-24 with the soft clock (src/soft_clock.vhdl, I/O 030h-036h:
 # kbusd sets the disk controller's time of day from the host's clock), and
 # since 2026-11-24 (afternoon) with the IGD480 scanout mode and 22 address
-# bits (GPU.md 14: the I/O page at 3FF000h, the bus window at 3F4000h, the
+# bits (GPU.md 13: the I/O page at 3FF000h, the bus window at 3F4000h, the
 # planes at 1F8000h), and since 2026-11-30 with the data cache's clean walk
-# (DCLEAN, I/O 058h: DOOM's frame goes to the panel by the blitter).
+# (DCLEAN, I/O 058h: DOOM's frame goes to the panel by the blitter), since
+# 2026-12-01 with the card's sound (gpu_aud: test tone, 8-voice mixer; samples
+# ride the video's HS pulse) and the perf counters (I/O 050h-057h), since
+# 2026-12-03 with direction 8's front end (FETCH/FUSE/TAKE/BURST), and since
+# 2026-12-04 with the FM synthesizer (gpu_fm) and the 4-word D lines + write
+# buffer (DLINE/WBUF).
 # --flash writes and verifies; it left the running module alone on 2026-11-23
 # and restarted it on 2026-11-24 -- expect either. A sure reload from the
 # flash is `openFPGALoader -b tangnano20k -r` (console port closed).
@@ -83,6 +98,8 @@ export NOTLB=${NOTLB:-1}
 # phase 2 step 1, doc/PIPELINE.md 4.1): the core no longer stalls on the fetch
 # side, port 1 refills while it runs. Needs the shipped cache (DWAYS=2 FASTST=1).
 # FETCH=0 (the default) = the lockstep fetcher, bit-identical to before.
+# FETCH, FUSE, TAKE and BURST are all in the flash since 2026-12-03 (written
+# by hand; see the header).
 # FUSE=1 (step 2) adds the imm8 fuse (Decode + the fetch unit's second lane)
 # and implies FETCH=1.
 # TAKE=1 (step 3) adds the branch commits + target hints (Decode + the fetch
@@ -105,18 +122,20 @@ export NOTLB=${NOTLB:-1}
 # sets x 2 ways x 4 words (the same 4096 words), a miss filled by one 4-beat
 # SDRAM burst, a dirty victim written back word by word. Priced on the DOOM
 # trace (vm/int/tools/cachemodel_dline.c): D fills 37 K -> 17 K, write-backs
-# 18 K -> 6 K a frame, ~-3 % of the frame. SRAM only until proven on silicon.
+# 18 K -> 6 K a frame, ~-3 % of the frame. Proven on silicon and in the flash
+# since 2026-12-04 (written by hand; --flash still refused, see the header).
 if [ "${DLINE:-0}" = 1 ]; then
     export DLINE
-    [ "${1:-}" = --flash ] && { echo "DLINE=1: SRAM only (direction 8, unproven)"; exit 2; }
+    [ "${1:-}" = --flash ] && { echo "DLINE=1: proven 2026-12-04, flash by hand (see the header)"; exit 2; }
 fi
 # WBUF=1 (stage B, 2026-12-03): the 4-word lines' one-line WRITE BUFFER -- the
 # dirty victim is copied out during the fill and drained after it (model:
-# -6.6 % of the frame with the lines). Needs DLINE=1; SRAM only until proven.
+# -6.6 % of the frame with the lines). Needs DLINE=1. In the flash since
+# 2026-12-04 (written by hand; --flash still refused, see the header).
 if [ "${WBUF:-0}" = 1 ]; then
     [ "${DLINE:-0}" = 1 ] || { echo "WBUF=1 needs DLINE=1"; exit 2; }
     export WBUF
-    [ "${1:-}" = --flash ] && { echo "WBUF=1: SRAM only (direction 8, unproven)"; exit 2; }
+    [ "${1:-}" = --flash ] && { echo "WBUF=1: proven 2026-12-04, flash by hand (see the header)"; exit 2; }
 fi
 if [ "${IWAYS:-1}" = 2 ]; then
     export IWAYS
@@ -156,7 +175,7 @@ else
     python3 src/mk_datacache_split.py ${CACHE_TOP:-27} src/DataCacheFM_split.vhdl
 fi
 rm -f "$FS"
-# CLK_MHZ=27/30/46/50/506/54/58 builds the same design at another clock from a
+# CLK_MHZ=27/30/46/50/506/51/54/58 builds the same design at another clock from a
 # copy of the top level (the table below). Every time-derived constant follows
 # CLK_HZ, so nothing else changes.
 # MEMTEST=1 builds a RAM tester instead of the machine: the CPU and the disk stay
@@ -256,8 +275,9 @@ if [ -n "${CLK_MHZ:-}" ] || [ -n "${MEMTEST:-}" ] || [ -n "${WRFAKE:-}" ] || [ -
         grep -q 'MEMTEST      : boolean := true' impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
     fi
     if [ "${FETCH:-0}" = 1 ]; then
-        # the prefetching fetcher: SRAM only until it is proven on silicon
-        [ "${1:-}" = --flash ] && { echo "FETCH: SRAM only (direction 8, unproven)"; exit 2; }
+        # the prefetching fetcher: proven on silicon and in the flash since
+        # 2026-12-03, but --flash stays refused (the flash is written by hand)
+        [ "${1:-}" = --flash ] && { echo "FETCH: proven 2026-12-03, flash by hand (see the header)"; exit 2; }
         sed -i 's/PREFETCH     : integer := 0;/PREFETCH     : integer := 1;/' impl/variant/TangNano20K.vhdl
         grep -q 'PREFETCH     : integer := 1;' impl/variant/TangNano20K.vhdl || { echo "variant edit failed"; exit 1; }
         if [ "${FUSE:-0}" = 1 ]; then

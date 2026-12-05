@@ -236,7 +236,7 @@ model: byte-oriented ANSI code (`memcpy` over structs, WAD-style
 
 | piece | where | state |
 |---|---|---|
-| Recursive-descent parser replacing yacc `cgram.c` | `dopcc/cparse.c` (~1450 lines, K&R C) | **byte-identical `.a` on the whole K&R corpus** (85 files: toolchain, clib, kmm, dhrystone, cutil, probes) -- `tests/corpus_gate.sh` |
+| Recursive-descent parser replacing yacc `cgram.c` | `dopcc/cparse.c` (~1450 lines then, ~2000 by 2026-11; K&R C) | **byte-identical `.a` on the whole K&R corpus** (85 files: toolchain, clib, kmm, dhrystone, cutil, probes) -- `tests/corpus_gate.sh` |
 | ANSI syntax | `cparse.c`, `scan.c` | prototypes in declarations, definitions, abstract declarators and function-pointer declarators; `(void)`; `...`; `const/volatile/signed` (accepted, no effect on this machine); `void *`; `"a" "b"` concatenation; `U`/`L` suffixes; `\x`/`\a` escapes; `L'x'`/`L"..."` |
 | Prototype semantics | `pftn.c` (`sproto` in `struct symtab`, record in `dimtab`), `trees.c argcast()` | argument conversion "as if by assignment" for direct calls of prototyped functions (int<->float is the only real conversion; pointer/int diagnostics); arity errors 132/133; prototype/definition mismatch 134; K&R definition arity checked against a prior prototype |
 | `void *` | `manifest.h` (`TNULL` moved to `PTR|FARG`; `ISVOIDP`), `trees.c chkpun/ptmatch`, `code.c clocal`, `match.c ttype` | byte-address representation (like `char *`), silent conversion to/from any object pointer, `void` arithmetic = error 136 |
@@ -246,11 +246,17 @@ model: byte-oriented ANSI code (`memcpy` over structs, WAD-style
 | Headers | `include3/` | `stddef stdarg stdlib string stdio ctype limits float errno assert math setjmp signal time locale` with prototypes; `include/` (K&R) untouched and still used to build the toolchain itself |
 | Library | `crts/ansi.c`, hooked into `clib.c` under `-DANSICLIB`, built by `crts/build_ansi.sh` -> `crts/build3/` | `strtoul labs div ldiv atexit(+exit hook) memmove strstr strerror strcoll strxfrm remove setvbuf fgetpos fsetpos signal raise setlocale localeconv clock difftime gmtime localtime mktime asctime strftime` (`atoi atol system rename time` already existed) |
 | Messages | `common.c msgget` | built-in texts for the new codes 132-139 (the `pccerr.msg` file lacks them) |
-| Native world | `rt3/` (`build_native3.sh`, `mkvol3.py`, `closure.sh`, `cmpobj.py`, `BOOTSTRAP3.md`) | `/usr1/c3`: 18 modules cross-built with the ANSI compiler; closure = native `ct` of every module + `linkc3` + byte-compare + native `cc anstest`/`cc cpptest` |
+| Native world | `rt3/` (`build_native3.sh`, `mkvol3.py`, `closure.sh`, `cmpobj.py`, `BOOTSTRAP3.md`) | `/usr1/c3`: 17 modules cross-built with the ANSI compiler; closure = native `ct` of every module + `linkc3` + byte-compare + native `cc anstest`/`cc cpptest` |
 | Gates | `tests/corpus_gate.sh` (K&R identity), `tests/ansi/anstest.c` (60 runtime checks), `tests/ansi/cpptest.c` (30 checks), `tests/ansi/build.sh` + `mkvol.py` (VM run) | anstest ALL PASS, cpptest ALL PASS in the VM with the host-built /c3 binaries |
 
 `bin/pcc` and `bin/cpp` are now the ANSI front end (build.sh); the K&R
-binaries are kept as `bin/pcc.knr` / `bin/cpp.knr` for the corpus gate.
+binaries are kept as `bin/{cpp,pcc,asm,clink,libr}.knr` (git-ignored) for the
+corpus gate and the K&R world: build.sh at commit 7369632 (pre-ANSI), outputs
+renamed to `*.knr`.  The "85 files" of the corpus include the `.i` files of
+git-ignored build products (`rt2/build`, `crts/build`, `tests/build`,
+`mmbuild/mmverify.i`, `ccx/chello.i`); a fresh clone has only the ~52
+preprocessed fresh by the gate (pristine cutil/, test/, tests/corpus/), and
+`rt2/build` can no longer be regenerated (rt2 is frozen).
 `rt2/build_native2.sh` is frozen (dopcc/ moved on; /c2 stays as built).
 
 ## Bugs found on the way (all pre-existing, all fixed)
@@ -316,15 +322,14 @@ binaries are kept as `bin/pcc.knr` / `bin/cpp.knr` for the corpus gate.
   PER=1, ct/ck recipe); the sweep before the recipe fix was 30/34 with
   exactly the four `KRONOS2` objects differing.
 
-## What to do next
+## What to do next (updated 2026-12)
 
-1. Board deployment of a /c3 volume (mkvol3.py), gates on the FPGA.
-2. Board deployment: flash a /c3 volume, run anstest/cpptest on the FPGA.
-3. Real ANSI programs: DOOM's compiler is the point of all this; expect
-   the data model (byte streams, `short` in WAD structs) to be the issue,
-   not the front end.
-3. If cpp fidelity becomes a problem, replace Reiser's cpp with a
-   token-based one (option B.2 in the plan above).
+Done since: /c3 on the OneChipBook, built natively there
+(`rt3/board/README.md`, 2026-08-28); Metamath on the board (below); DOOM
+(`vm/doom`, ROADMAP direction 6) -- and, as predicted, its problems were the
+data model, not the front end (see "After Metamath: the DOOM changes" at the
+end).  Open: if cpp fidelity becomes a problem, replace Reiser's cpp with a
+token-based one (option B.2 in the plan above).
 
 
 ---
@@ -360,7 +365,8 @@ Gate status after all that: `tests/corpus_gate.sh` 85/85 *modulo two
 deliberate fixes* (`tests/gate_norm.py` strips the `$N` decorations and
 the `&c` masking sequence); anstest/cpptest/vatest/ftest/fpnat ALL PASS.
 
-Open items from the Metamath run:
+Open items from the Metamath run (SUPERSEDED by part 2 below: the heap
+notes were wrong, the exit fault was pointer punning):
 - **Heap**: clib's malloc assumes `sbrk` grows contiguously; the Modula
   bridge's `_sbrk` hands out separate `Heap.ALLOCATE` blocks, so once the
   initial arena (`asm -h <KB>`, default 512) is exhausted, blocks land
@@ -377,6 +383,20 @@ Open items from the Metamath run:
 Reproducible recipe: `tests/ansi/mm/build_mm.sh` (cross-build all 16
 modules, link in dependency order, stage a volume, run
 `metamath "read anatomy.mm" "verify proof *" "exit"` in the VM; ~5 s).
+
+**Sources and data (what is not in this repo).**  The Metamath sources are
+metamath-exe, https://github.com/metamath/metamath-exe at commit **50179d3**
+("Add test cases about minimization (#170)"): `git clone` it and point
+`MMSRC=<clone>/src` at it (the scripts' default is the author's
+`/home/dmitry/dev/metamath-exe/src`); its `tests/` feed `run_suite.py` and
+the `anatomy.mm` run.  The board build is the same script with
+`HEAPKB=24000 OUT=$PWD/tests/ansi/mm/build_board NORUN=1`, deployed with
+`vm/uart/pushcod.sh /usr1/mm build_board/*.cod` plus
+`crts/build3/{clib,c_run,k_run,env}.cod`.  The set-*.mm databases are set.mm
+cut after N statements (not in the repo); `tests/ansi/mm/mkslice.sh IN OUT`
+drops their `$( Begin/End/Skip $[ file $] $)` marker lines (-> `set-3000f.mm`,
+`set-100000f.mm`).  `kmm` in OPTIMIZATION.md is a different program: the K&R
+slurp verifier `mmbuild/kmm.c` (built by `tests/build_tests.sh`).
 Exit behaviour varies between builds: either the clib assertion above or
 two `free: pointer ... outside the arena 68b85..6a183 ignored` lines --
 note that with `-h 2000` the reported arena is only ~5600 words, i.e.
@@ -510,7 +530,10 @@ both still verify.  On the board (32 MB, `-h 24000`) none of this matters.
   punning/varargs code work unmodified; cost is a compiler project plus a
   small per-dereference slowdown.  The rewrite approach is enough for
   Metamath.
-- Board: /c3 + Metamath + set.mm on the OneChipBook (32 MB RAM, `-h 24000`).
+- Board: /c3 + Metamath + set.mm on the OneChipBook -- DONE, next section.
+- (2026-12) DOOM was ported with SOURCE changes instead (vm/doom/README.md,
+  "Pointers"); a uniform-pointer mode is still not implemented (ROADMAP
+  direction 6, open question 1).
 
 # Metamath on the OneChipBook (2026-08-27)
 
@@ -539,7 +562,32 @@ Two things found on the way:
   resets to 1200 s on power-cycle.
 - The set-*.mm slices carry `$( Begin/End/Skip $[ file $] $)` include markers
   that the original Metamath resolves (kmm ignored comments): strip those
-  lines first (the user's suggestion) -- `set-3000f.mm`, `set-100000f.mm`.
+  lines first (the user's suggestion) -- `set-3000f.mm`, `set-100000f.mm`
+  (`tests/ansi/mm/mkslice.sh`).
 - A compute-bound C program ignores ^C on the board; only the Modula
   receivers blocked in key.read break.  Metamath's command line takes a
   leading `/` as a switch: quote absolute paths or cd first.
+
+# After Metamath: the DOOM changes (2026-11) and the December world
+
+DOOM (`vm/doom`) drove a second round of front-end and toolchain work; each
+is in the commit named, and none changes K&R output (corpus gate 85/85 at
+36f12de):
+
+| change | commit |
+|---|---|
+| `pcc -q`: signed `/` and `%` truncate toward zero through `QUOT 1`/`QUOT 3` instead of the flooring `DIV`/`MOD` (Modula semantics, the 1988 default) | c9d935f |
+| `pcc -q`: unsigned comparisons compare unsigned (sign bits flipped, then the signed instruction); a warning at each unsigned `/` `%` (still the signed instruction) | 5391fec, f6c1c70 |
+| a string that exactly fills its char array drops the NUL (`char n[8] = "spida1d1"` was error 76); gate `tests/ansi/strmat.c` | 36f12de |
+| char-matrix rows initialised by strings that start mid-word (error 222); compound assignment to an enum lvalue (error 94) | 627493f |
+| asm and clink learn the opcodes with an operand byte they did not know: QUOT, PCOP, LPA, LPW, SPW, SYS (DOOM's microcode drawers are `asm(" sys 16")`) | 4613738 |
+| clink: two libraries in one link no longer crash it (DOOM links `clib.lib` + `kstub/kos.lib`) | dbbc46b |
+
+Gate for `-q`: `tests/ansi/qdiv.c` (built with `-q` by `tests/ansi/build.sh`).
+
+**The bridge was re-keyed to the December world** (7ddbb24, 2026-09-12,
+doc/MIGRATION-RUNBOOK.md 1.4): `bridge/bin/{c_run,k_run}.cod`, and with them
+everything built against `crts/build3`, load only on the December-2025 image
+(`excelsior/xd/xd1.dsk`, the board since 2026-09-12).  `vm/int/tools/vmdrive.py`
+boots copies of that image by default.  The rt3 closure (34/34) has not been
+re-run since these November changes.

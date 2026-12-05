@@ -2,7 +2,7 @@
 
 2026-08-25. Sources: `excelsior/src/sys/util/mx/` (mxGen.m 2284 lines, mxCmd.m
 1787 lines); ground truth: disassembly of mx-compiled `bin/dry.cod` from
-xd1.dsk (tool: scratchpad `mxdis.py` — extractor via mkxd.py + opcode table
+xd1.dsk (tool: a scratchpad `mxdis.py`, not kept in the repo — extractor via mkxd.py + opcode table
 from defCodes.d + instruction lengths from mxCmd.m's own `cmd_len`).
 
 ## How mx is built
@@ -47,8 +47,9 @@ mxCmd (the byte emitter). All optimization is LOCAL and structural:
   for a 30-char copy. C's null-terminated strcpy must SCAN for length —
   the clib word-scan (T1a) costs ~100 instr per copy. Structural C-vs-
   Modula difference, not a compiler defect; nothing more to harvest here.
-- `BoolGlob := NOT Func2(...)` -> `cl2; not; sgw3` — 3 ops. pcc still
-  materializes NOT-as-value through branches (M999 pattern, ~6 instr).
+- `BoolGlob := NOT Func2(...)` -> `cl2; not; sgw3` — 3 ops. pcc then still
+  materialized NOT-as-value through branches (M999 pattern, ~6 instr) --
+  fixed by P1 (see "Adoption status").
 - `BoolLoc := BoolLoc OR BoolGlob` -> `orjp` — short-circuit as value.
 - Array init loop -> `lgw6; lgw10; li0; sxw` — indexed store in ONE op
   where pcc emits add + ssw0; 2-D via `lxa`.
@@ -58,13 +59,15 @@ mxCmd (the byte emitter). All optimization is LOCAL and structural:
 - Loops: mx = top-test jfsc + unconditional jbs back (2 jumps/iter);
   pcc = bottom-test single jcnd (1 jump/iter). **pcc is BETTER here.**
 - Calls: post-Tier-2 pcc matches mx's shape (E-stack args, slw-chain or
-  stot prologues). Remaining call deltas: mx has no li0/rtn-value +
+  stot prologues) -- but only under `pcc -f` since 2026-08-26: the E-stack
+  convention is unsound for K&R arity mismatches, so the default is the
+  memory convention again (OPTIMIZATION.md). Remaining call deltas: mx has no li0/rtn-value +
   caller-drop for proper procedures (C: +2-3 instr per void-ish call);
   mx params at L+4 vs pcc L+5 (hole slot).
 
 ## What pcc already matches (after Tiers 1-3)
 
-E-stack calling convention; store/lodfv spill discipline; mul-by-2^n
+E-stack calling convention (opt-in `-f` since 2026-08-26); store/lodfv spill discipline; mul-by-2^n
 strength reduction; short-form encodings + jump sizing (done by asm);
 adjacent-duplicate -> copt (aopt R1/R2 = the loadword cache's reach);
 block moves for struct assign; `comp` for aligned strcmp; bottom-test loops.
@@ -93,10 +96,13 @@ Tier-3 round-2 project, not an mx adoption).
 - quot: asm mnemonic added ("quot", O_NUM); hardware probe qtest.c decides
   whether ANSI signed division is available; EMISSION deliberately not
   switched (changing 1988 floor semantics deserves its own round).
+  [2026-11-26: switched per file by `pcc -q` (`quot 1`/`quot 3`), which
+  DOOM uses; the default stays floor DIV/MOD.]
 - P4 (switch jump tables): DEFERRED -- blocker is the assembler: no
   label-address-in-data support, and the jump-shrink pass would have to
   relocate such words. Real asm surgery; revisit if a switch-heavy
-  workload (DOOM) lands.
+  workload (DOOM) lands.  [2026-12: DOOM was ported without it; still
+  deferred.]
 - P5 (orjp/andjp): DEFERRED -- the ops take a 1-byte FORWARD-only
   displacement with no long form; the asm's O_JLAB machinery only knows
   short/long pairs. Touching the shrink pass for a rare value-context

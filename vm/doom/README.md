@@ -11,11 +11,13 @@ marked `Kronos:` or `port:` in a comment.
 
 | command | what |
 |---|---|
-| `./build.sh` | Kronos build into `build/*.cod` (66 modules). Fails on unresolved symbols and on any module of 64 KB or more. Links against `kstub/` (the OS's Time, Keyboard and CPD, as a library: no stub becomes a `.cod`). |
+| `./build.sh` | Kronos build into `build/*.cod` (66 modules), with `pcc -q`. Compiles only what changed (`./build.sh clean` = from scratch, `ONLY=r_draw ./build.sh` = one module, no link). `HEAPKB` = the C heap of `i_main` (default 5000, for the VM; the 20K builds used 3900, because the loader reserves the whole heap). Fails on unresolved symbols and on any module of 64 KB or more. Links against `kstub/` (the OS's Time, Keyboard and CPD, as a library: no stub becomes a `.cod`). `kinc/` holds the few Unix headers DOOM includes. |
 | `./hostbuild.sh` | The same sources built for Linux x86-64 into `build-host/doom`: the **golden model**. |
 | `python3 trimwad.py IN OUT` | Copies a WAD without the `DP*` lumps (see below). |
 | `python3 raw2png.py fNNNN.raw out.png [scale]` | Converts a dumped frame to PNG. |
 | `python3 prof.py DUMP -f FRAMES` | Instructions by module and function, from a `KRONOS_PROF=DUMP` run of the VM (vm/int counts every instruction by module and PC and writes the counts when it is stopped). |
+| `python3 perfsum2.py LOG [MHz]` | Per-frame summary of `-perf` output from the 20K (memory-path and CPU-path counter banks). |
+| `fmtest/run.sh [SONG [SECONDS [VOLUME]]]` | The music sequencer of `i_sound.c`, run on the PC through the FM model; writes `fmtest/work/SONG.wav`. |
 
 The IWAD lives in `wad/` (git-ignored):
 
@@ -42,6 +44,15 @@ Options added by the port:
   wall column's texture column, light and reciprocal) and 17h (the plane scan): needed on a core whose
   microcode predates them, where they trap. Decided once, in `main`.
 - `-mb N`: zone size in MB (default 4; the VM has 7.5 MB in all).
+- `-perf N`: on the 20K, every N frames prints its performance counters
+  (lines `P ...` for the memory path and `Q ...` for the CPU path), for
+  `perfsum2.py`.
+- `-config FILE`: DOOM's own option. `-config nocfg` (a missing file) means
+  the built-in defaults; use it for benchmarks (the card's `doomrc` has
+  screenblocks 11).
+- `-swcopy`: with `-gpu`, copy the frame with the CPU instead of the
+  hardware copy (the cache's clean walk + the blitter).
+- `-kdebug`: prints the first few key events, wipe steps and frames.
 - `-kfirst N`, `-krep N`: the key release times in tics (default 20 and
   6, see "Playing" below); `-kquit N`: quit at tic N, as the quit prompt's
   `y` does (a test of the exit path without a keyboard).
@@ -217,6 +228,14 @@ VM log's `.err` file.
   next column that differs): **15.84 fps** on the 20K (11,105 realtics),
   trace and frame sums identical to the host -- a frame 441 K instructions,
   and now the drawers' pixels (cache misses) are most of its time.
+- **2026-11-29: the 20K's memory path and clock** (SDRAM auto-precharge and
+  bank hash, a way-predicted 2-way D-cache, one-cycle stores, the clock at
+  50.14 MHz): **18.35 fps** from the flash; then the byte-store micro-op
+  (the drawers' read-merge-write of every pixel's word is gone): **19.07 fps**.
+  See ROADMAP direction 6's status log.
+- **2026-11-30: the frame goes to the panel by the hardware** (the data
+  cache's clean walk, then a blitter copy out of RAM; 903bed5): on the panel
+  **17.44 -> 18.86 fps**, headless 19.4.
 - **2026-12-01: SOUND.** `i_sound.c` drives the 20K's 8-voice mixer
   (GPU.md 8, step 2e (3)): I_StartSound points a free voice (else the oldest)
   at the lump in memory -- no upload -- at its rate times DOOM's pitch
@@ -245,10 +264,16 @@ VM log's `.err` file.
   sums identical to the host 13 times out of 13. Off the board:
   `fmtest/run.sh [SONG [SECONDS [VOLUME]]]` runs this file's sequencer on
   the PC through the FM model and writes `fmtest/work/SONG.wav`.
+- **2026-12-04: the pipelined 20K core in the flash** (ROADMAP direction 8,
+  `doc/PIPELINE.md`: the decoupled fetch unit, branch commits, burst refill,
+  four-word data lines + a write buffer, the clock 51 -> 54 -> 57.86 MHz;
+  cold start proven): demo1 **19.68 -> 24.55 fps headless**, **18.84 fps on
+  the panel** with the effects and the music.
+- **Played at the OneChipBook** through kterm with `-gpu`, keyboard and
+  mouse: the user confirmed that the game plays well on the Kronos.
 - **Next:**
-  - play it at the OneChipBook through kterm with `-gpu` (the user's
-    hands): the key release times, the mouse's sensitivity and sense;
-  - more speed. What remains: the wall loop's own ~165 instructions a
+  - more speed (direction 6's code; direction 8 closed the clock at
+    57.86). What remains: the wall loop's own ~165 instructions a
     column (119 K a frame), the plane loop (~40 K), the sprites (~65 K),
     the status bar's face (V_DrawPatch 15 K), the BSP walk, the
     sight checks (P_DivlineSide 13 K) and the rest of the game logic;
@@ -256,7 +281,7 @@ VM log's `.err` file.
     codes into characters in hardware (ps2_keyboard.vhdl), so the releases
     are lost before the OS; a register with the key states (or scan codes
     through kterm) would remove the made-up releases;
-  - run on the OneChipBook host.
+  - run on the OneChipBook host itself (today DOOM runs on the 20K card).
 
 A trap met on the way: a Kronos module's procedures are numbered in the
 order they are defined, and the other modules call them by number, fixed

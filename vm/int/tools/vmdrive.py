@@ -9,18 +9,40 @@ log all console traffic, then quit.  The console must be a pty.
                (sys and su have an empty one, which is the default)
   YES=1        answer the OS's bare `?` confirmation prompts (config -b, boo,
                cp, rm) with `y` instead of waiting WAIT seconds for each
-  XD2=         may be empty to boot with two disks only
+  XD0=, XD1=   the boot and system volumes.  NOT SET (the default): fresh
+               COPIES of the tracked December-2025 world, excelsior/xd/xd0.dsk
+               and xd1.dsk, are made in a temporary directory and deleted when
+               the run ends (the VM opens every image read-write and the OS
+               writes to them; the tracked images are never touched).  SET:
+               that image is booted as is and the VM may write to it -- pass a
+               copy.  The C bridge in vm/pcc-host/bridge/bin is keyed to the
+               December world; the K&R world's (ktool/bin) to the Feb-2001
+               one, which is not on master.
+  XD2=         the third volume (default: <repo>/xd2.dsk if it exists);
+               may be empty to boot with two disks only
 The emulator's own switches (KRONOS_YEAR=real, KRONOS_SLIP_PTY=1, ...) are
 inherited from the environment.
 """
-import os, pty, re, tty, select, subprocess, sys, time
-ROOT = '/home/dmitry/dev/kronos'
+import os, pty, re, tty, select, subprocess, sys, time, shutil, tempfile
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..'))
 VM = ROOT + '/vm/int/build/kronos_vm'
 # XD0/XD1 are overridable like XD2 so an image can be A/B'd without disturbing
 # the working set -- and NOTE THE VM WRITES TO THESE, so point them at copies.
-DISKS = [os.environ.get('XD0', ROOT + '/xd0.dsk'),
-         os.environ.get('XD1', ROOT + '/xd1.dsk'),
-         os.environ.get('XD2', ROOT + '/xd2.dsk')]
+# Unset, they are temporary copies of the tracked images (removed at the end).
+TMP = None
+def disk(var, name):
+    global TMP
+    v = os.environ.get(var)
+    if v is not None:
+        return v
+    if TMP is None:
+        TMP = tempfile.mkdtemp(prefix='vmdrive_')
+    dst = os.path.join(TMP, name)
+    shutil.copyfile(os.path.join(ROOT, 'excelsior', 'xd', name), dst)
+    return dst
+XD2_DEFAULT = ROOT + '/xd2.dsk' if os.path.exists(ROOT + '/xd2.dsk') else ''
+DISKS = [disk('XD0', 'xd0.dsk'), disk('XD1', 'xd1.dsk'),
+         os.environ.get('XD2', XD2_DEFAULT)]
 DISKS = [d for d in DISKS if d]
 CMDS = os.environ.get('CMDS', 'dry').split(';')
 LOG = os.environ.get('LOG', '/tmp/vmdrive.log')
@@ -110,6 +132,8 @@ try:
 finally:
     if p.poll() is None: p.kill()
     os.close(m); lf.close(); ERR.close()
+    if TMP is not None:
+        shutil.rmtree(TMP, ignore_errors=True)
 t = open(LOG, 'rb').read().decode('latin1')
 t = re.sub(r'\x1b\[[0-9;?]*[A-Za-z]', '', t); t = t.replace('\r', '\n')
 print('\n'.join(l.rstrip() for l in t.split('\n') if l.strip())[-2500:])

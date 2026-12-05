@@ -18,6 +18,7 @@
 #   1  no auto-prech A10=0 on READ/WRITE, nothing else must FAIL (row left open)
 #   2  no tRCD       READ issued right after ACTIVE    must FAIL (tRCD)
 #   3  refresh open  refresh without precharging       must FAIL (REFRESH)
+#   4  line port     the real controller vs tb_sdram_line   must PASS (2026-11-24)
 #
 # NOTE ON POLICY. These mutations target the AUTO-PRECHARGE controller, which is
 # what this tree currently ships. An open-row version was built and reverted

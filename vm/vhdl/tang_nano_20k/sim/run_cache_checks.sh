@@ -9,6 +9,12 @@
 # its nine eviction checks skipped, the random test (sim/tb_datacache_rand.vhdl)
 # on both geometries, and five mutations of the 2-way logic that the random
 # test must catch.
+# Then, in order: ONE-CYCLE STORES (FASTST), NO TLB (NOTLB), BYTE STORES
+# (BYTEST), THE CLEAN WALK (DCLEAN), the TWO-WAY INSTRUCTION SIDE (IWAYS=2, 3 rows
+# + 4 mutations), FOUR-WORD DATA LINES (DLINE=1, 12 mutations) and THE WRITE
+# BUFFER (WBUF=1, 8 mutations) -- each also on the Gowin-faithful RAM model
+# (BRAM=gowin, sim/BlockRam_gowin_sim.vhdl). PREFETCH/BURST caches have no rows
+# here on purpose (see the BURST section at the end).
 #   sim/run_cache_checks.sh
 set -e
 cd "$(dirname "$0")"

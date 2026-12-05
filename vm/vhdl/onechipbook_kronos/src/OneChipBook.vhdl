@@ -1166,7 +1166,7 @@ begin
         generic map (USE_PLL => USE_PLL)
         port map (inclk => clk_ref, pclk => fclk, locked => open);
 
-    -- ------------------------------------------------ USB mouse (GPU.md 14 step 6)
+    -- ------------------------------------------------ USB mouse (GPU.md 13 step 6)
     gen_usb : if WITH_USB generate
         usb : entity work.usb_mouse
             generic map (CLK_HZ => CLK_HZ)

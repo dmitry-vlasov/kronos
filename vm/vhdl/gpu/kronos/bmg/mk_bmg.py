@@ -5,7 +5,7 @@ The software BMG: sys/graph/BMG.m with its CODE wrappers for the Kronos 2.6
 graphics microcode (bmg F9h, bblt EEh, bmv 97h) replaced by Modula-2 that does
 what the microcode did, as the VM models it (vm/int/src/VM.cpp). Everything
 else is the original, so the result compiles against the world's unchanged
-BMG.sym and every client stays binary-compatible (GPU.md 14, step 5).
+BMG.sym and every client stays binary-compatible (GPU.md 13, step 5).
 
 Writes OUTDIR/BMG.m. With --test also OUTDIR/BMGS.d and OUTDIR/BMGS.m -- the
 same code as a module named BMGS, so bmgtest.m can run both libraries side by

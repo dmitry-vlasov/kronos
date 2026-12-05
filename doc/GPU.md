@@ -44,6 +44,9 @@ bitstream in a card's flash drives nothing on the bus before BCLK runs
   open rows, CL2). The OS saw 7936 KB (RAM_TOP 1F0000h words) then, 6912 KB
   since step 2d; the I/O page was at 1FF000h and the bus window at 1F4000h
   until 2026-11-24 (`ADDR_BITS` 22: 3FF000h and 3F4000h, §5).
+- **The card today (2026-12-05):** the CPU at 57.86 MHz (in the flash since
+  2026-12-04, `build.sh` CLK_MHZ=58 TAKE=1 BURST=1 DLINE=1 WBUF=1, 7dab042),
+  logic ~92-94 %; the figures above are those of 2026-10-26.
 - **The host today** (`kronos_onechip.fit.rpt`, 2026-10-25): 11,279 of 12,060
   LEs (94 %), 51 of 52 M4Ks — text console RAM 13, console font ROM 8,
   microcode 18, data cache (2-way 256x2) 10, the rest 2.
@@ -113,7 +116,7 @@ pixels onto the fixed 1024x768 raster; a mode register selects the source.
 
 | mode | source | storage | notes |
 |---|---|---|---|
-| text console | 128x54 cells, 8x14 font | BSRAM (text RAM + font ROM) | `vga_console` moved as it is; the OS uses 128 columns (December world) |
+| text console | 128x50 cells, 8x14 font (700 of the 768 lines: the OS's 50 rows) | BSRAM (text RAM + font ROM) | `vga_console` moved as it is; the OS uses 128 columns (December world) |
 | full-resolution graphics | 1024x768 x 8 bit | 786,432 B in SDRAM | line-buffered scanout, 47 MB/s |
 | DOOM | 320x200 x 8 bit, double-buffered | 2 x 64,000 B in SDRAM | scaled to the full raster, flip at vblank |
 | IGD480 compatibility (later) | 480x360, 4 planes, 16 of 4096 colours | 128 KB at word 1F8000h in SDRAM | the original graphics stack unchanged; doubled to 960x720, centred |
@@ -157,10 +160,11 @@ it where the microcode's truncation of the OS's 32-bit addresses puts them
 | words | what | note |
 |---|---|---|
 | 000000h-1AFFFFh | the OS's RAM, 6912 KB | `RAM_TOP_BLK` 27 since step 2d (2026-11-23; it was 31 = 7936 KB) |
-| 1B0000h-1B7FFFh | spare GPU region (fonts, cursors) | 128 KB |
+| 1B0000h-1B7FFFh | spare GPU region (fonts, cursors); 1B7F00h-1B7FC1h = the PAL8 palette mailbox (§4) | 128 KB |
 | 1B8000h-1BBFFFh, 1BC000h-1BFFFFh | DOOM frames 0 and 1 | 16,000 words each, 384 spare |
 | 1C0000h-1EFFFFh | the 1024x768 framebuffer | 196,608 words |
 | 1F0000h-1F00FFh | IGD480 registers (SHIFT 1F0000h, LOCK 1F000Fh, PALET 1F0010h.., pause 1F0020h, ours PALSTAT 1F0021h) | `igd_regs`, since step 3 (2026-11-24); registers, not SDRAM |
+| 1F0100h-1F7FFFh | GPU memory, unused | |
 | 1F8000h-1FFFFFh | IGD480 planes, 4 x 8K words | SDRAM, inside the GPU's memory since step 2 |
 | 3F4000h-3F4FFFh | the bus node's window | 1F4000h until step 2 |
 | 3FF000h-3FFFFFh | the Kronos I/O page | 1FF000h until step 2 |
@@ -176,16 +180,17 @@ it where the microcode's truncation of the OS's 32-bit addresses puts them
   1FF000h (rg_io = FFFFF000h truncated to 21 bits), inside plane 3. The mode
   therefore needed `ADDR_BITS` 22 on the 20K top level (I/O page at 3FF000h,
   200000h-3FEFFFh out of range) and `GPU_TOP` at 200000h — done 2026-11-24
-  (§14 step 2).
+  (§13 step 2).
 - The audio sample bank is NOT a fixed region: the voices take any SDRAM
   address, so the audio server on the 20K allocates it from OS memory.
 
-## 6. Registers (*provisional*; fixed at step 2d/2e)
+## 6. Registers (the plan of 2026-10-26; the as-built map follows)
 
 In the 20K's I/O page at offsets 100h-1FFh (`cpu_adr(11 downto 8) = 1`; free
 today: the disk is at 010h, the bus registers at 0E0h, the soft clock at
-030h, the console at FB8h; the page is at 3FF000h since 2026-11-24, 1FF000h
-before). Word registers.
+030h-036h, the perf counters at 050h-057h (`tang_nano_20k/src/perf_ctr.vhdl`),
+the cache's clean walk at 058h, the console at FB8h; the page is at 3FF000h
+since 2026-11-24, 1FF000h before). Word registers.
 
 | offset | name | meaning |
 |---|---|---|
@@ -209,6 +214,14 @@ before). Word registers.
   host is ~76 ms at the bus rate (786 KB at 10 MB/s): the host must be able
   to say "scroll", "clear", "draw this string" instead of sending pixels.
 
+**As built (2026-12), I/O words 100h-13Fh** (`cpu_adr(11..6) = 000100`; the
+block is 64 words, not 100h-1FFh): 100h-10Bh `vid_scan` (VMODE..IGD_PAUSE);
+10Ch-10Eh `gpu_dma`; 110h-118h `gpu_blt` (BLT_*, TXT_CHAR); 120h-131h
+`gpu_aud` (120h-12Dh the sound sources and the mixer, 12Eh-131h the FM
+synthesizer, section 8). The planned 40h `MIX` / 41h `STREAM` and the 4-word
+voices do not exist; VMODE's overlay (bit 4) and scaler (bit 8) bits are not
+built. The paragraphs below tell how the map grew.
+
 **As built, step 2d first half (2026-11-23), `vm/vhdl/gpu/card/vid_scan.vhdl`:**
 offsets 00h `VMODE` (bits 1..0: 0 text, 1 framebuffer), 01h `FB_BASE`, 02h
 `FB_NEXT` (write = flip pending; becomes `FB_BASE` at the next vblank), 03h
@@ -216,14 +229,18 @@ offsets 00h `VMODE` (bits 1..0: 0 text, 1 framebuffer), 01h `FB_BASE`, 02h
 `STATUS` (bit 0 in vblank, bit 1 flip pending, bit 2 a row was shown before
 its fetch finished — sticky, cleared by a `VMODE` write; bits 31..16 frame
 counter), 07h `IRQ` (bit 0: a vblank pulse on the 20K core's interrupt line
-2), **08h `GPU_WIN`** (bit 0: the CPU may READ RAM_TOP..1F3FFFh; writes always
+2), **08h `GPU_WIN`** (bit 0: the CPU may READ RAM_TOP..1F3FFFh — RAM_TOP..1FFFFFh
+since GPU_TOP became 200000h on 2026-11-24, 1F0000h-1F00FFh being igd_regs
+whatever GPU_WIN says; writes always
 land there; closed at reset so the boot-time memory probe still finds
 RAM_TOP); since 2026-11-24 the IGD480 mode's **09h `PLANE_BASE`** (word address
 of plane 0, plane p at + p * 2000h, default 1F8000h), **0Ah `IGD_SHIFT`** (the
 driver's SHIFT word: bits 27..19 the first plane row, 18..10 the first column;
 reads back with bit 0 = in vertical blanking) and **0Bh `IGD_PAUSE`** (read: bit
-0 = in vertical blanking), section 14. In the 20K's I/O page at
-**1FF100h-1FF13Fh** (`cpu_adr(11..6) = 000100`). The voices are not there yet.
+0 = in vertical blanking), section 13. In the 20K's I/O page at
+**1FF100h-1FF13Fh** (`cpu_adr(11..6) = 000100`; 3FF100h since 2026-11-24 —
+the OS's I/O words 100h-13Fh either way). The voices came later, at 120h
+(section 8).
 **The pixel order inside a word is settled: byte 0 (bits 7..0) is the
 leftmost pixel** — the test picture's red-green-blue-white stripes came out in
 that order on the panel (decision 5 closed).
@@ -296,7 +313,7 @@ the host's command rate, 0 rejected. **In the module's flash since 2026-11-23
 (night)**: written, verified, reloaded from the flash, boots to login,
 `gputest glyph` clean on the flashed image.
 
-## 7. The bus side (*provisional*; direction 2 owns the transport)
+## 7. The bus side (the plan; as built below; direction 2 owns the transport)
 
 One message format for pixel writes and commands, carried by `kbusd`'s
 packets (header: destination node, channel, payload <= 255 words; `kbusd.m`).
@@ -323,7 +340,9 @@ it into 1B0000h..1F3FFFh only (anything else is dropped and counted). Channel 3
 `GPUCMD`: word 0 = opcode — 0 `STATUS` (reply on channel 3: 100h, the nine
 registers VMODE..GPU_WIN, then gpud's counters), 1 `MODE vmode base stride w
 h`, 2 `FLIP next`, 3 `FILL dst w h dstride colour`, 4 `COPY dst src w h
-dstride sstride` (rows in the overlap-safe order). Measured over the bus from
+dstride sstride` (rows in the overlap-safe order), later the same day 5
+`SETADR adr` (the stream address, channel 4) and 6 `TEXT dst stride attr n
+chars...` (through the text drawer); no `SCROLL` (it is COPY) and no `PLAY`. Measured over the bus from
 the host: a STATUS round trip answers; **10 DOOM frames = 630 packets in 50
 GPU frames = 83 ms a frame (12 fps, 192 k words/s), 0 failed writes**; gpud's
 software FILL of the full frame 11 frames (1.07 M words/s), its COPY of 752
@@ -644,10 +663,12 @@ a second, with a 136-clock sync pulse per line in which VD carries nothing.
   (E1M1's bass E2 at -3 cents).
   *Cost*: ~1,070 LUT + 236 ALU + 751 FF, 3 DSP, 3 BSRAM; logic 94 %. At 57.86
   MHz eight placement draws reported 56.9-61.35 MHz (the margin rule asks
-  61.86); the best (OC_PER 15.8, 61.35) passed on silicon and is flashed: the
+  61.86); the best (OC_PER 15.8, 61.35) passed on silicon and was flashed: the
   13-run soak 13 x 50/50 with music, DOOM demo1 7,922-7,974 realtics (7,672
   without music: ~3.5 %); cold start: heard, and demo1 -fsum 100 after it
-  50/50 (7,945 realtics).
+  50/50 (7,945 realtics). It held the flash only until the same evening:
+  direction 8's d4f image — DLINE+WBUF, OC_PER 16.3, reported 60.42, the FM
+  engine included — replaced it (7dab042).
 - **The Labtam bell — ARCHIVED, not in the card** (branch
   `archive/labtam-bell-20k`, 2026-12-04). Excelsior's own programs made sound
   through the Labtam 3000 terminal: `ESC ?41;<n>T` sets the pitch (n = a
@@ -747,7 +768,7 @@ were the ribbon being off the ASP header. Backup
 `~/dev/kronos-backups/2026-11-23-host-virq/`; the 2c image is in
 `2026-11-22-video-2c/`.
 
-## 10. Pin plan v2 (implemented by the carrier PCB `hw/carrier20k/`, 2026-10-26; the paper check and the first board confirm)
+## 10. Pin plan v2 (hand-wired on the perfboard 2026-11-22, walking-zero 28/28; the PCB `hw/carrier20k/` carries the same plan, not ordered)
 
 Replaces the 20K table of BUS.md 9a (stale: pad 48 carries `VLD#`, pads 52/53
 are configuration pins, the HDMI connector is gone so 33-40 are free IO).
@@ -769,8 +790,8 @@ package's SSPI configuration pins**: the Gowin flow places user IO on them
 only with `set_option -use_sspi_as_gpio 1` (Sipeed's own audio demo drives
 the amplifier on them this way); `build_probe.sh` sets it, every later 20K
 build with video must too. **Wire count: 12 digital
-wires** (PCLK, HS, VS, VD0-7, CON_TX) **plus the audio connection = 13 wires
-to the slot**; `PA_EN` is a pad tied low inside the 20K, no wire. Left spare:
+wires** (PCLK, HS, VS, VD0-7, CON_TX) (the 13th, the analog audio line,
+was never built — section 8); `PA_EN` is a pad tied low inside the 20K, no wire. Left spare:
 slot 20, 22-25, 34-36, 39, 44, 46 (3, 5, 6 and now 21 are the bus's REQ2#/GNT2#/REQ3#/GNT3#, unwired; all on the carrier PCB's J2); 20K 75, 80, 85,
 52, 53 (its J3). After any rework: the walking-zero check of
 `vm/vhdl/kbus/boards/walk/`, extended to these lines.
@@ -782,8 +803,9 @@ the I/O window, M2.5 holes), the 2x25 slot header, the 20K turned with its
 USB-C into the window, 47 R / 33 R series resistors level with the module
 pads, the pull-ups, the audio network, the slot power chain, spare headers,
 ground pours. Generated from `design.py` (schematic and board from one
-model), ERC 0, DRC 0 errors, net lists identical. Not ordered yet: the 1:1
-paper check against the perfboard decides the header-row and hole numbers.
+model), ERC 0, DRC 0 errors, net lists identical. Not ordered: the user
+decided on 2026-11-22 to hand-wire the perfboard instead (table below); the
+KiCad project stays the reference design.
 
 **Hand-wiring table (2026-11-22: the PCB could not be ordered, so these go
 in by hand on the perfboard, same pin plan; the complete printable version
@@ -920,8 +942,10 @@ lines, then the probe pair (step 2b).
   / 12-01, in both flashes; (2) DONE 2026-12-01, in the card's flash;
   (3) DONE 2026-12-01: DOOM's sound effects** (section 8). **Music (MUS):
   DONE 2026-12-04 on the card's FM synthesizer** (section 8, in the flash).
-- Later: IGD480 mode (`ADDR_BITS` 22), the text overlay, the 2-tap scaler if
-  needed, column/span drawers if DOOM's renderer needs the card (direction 6).
+- Later: the text overlay (VMODE bit 4, not built), the 2-tap scaler if
+  needed, column/span drawers in the card if DOOM's renderer ever needs them
+  (`BLT_OP` 3 is reserved; DOOM's drawers run as CPU microcode, SYS 10h-17h).
+  (The IGD480 mode with `ADDR_BITS` 22 is done: section 13.)
 
 **Step 2b on silicon (2026-11-22).** The pair runs across the hand-wired
 carrier: `VP l=0540 f=0326`, the four bands clean at the measured eye centre
@@ -938,7 +962,7 @@ panel as it was typed; then into its flash, USB unplugged, cold start: the
 fallback bars for a second, then the OS boot and the login screen through the
 card. Both machines boot from their flashes as before.
 
-## 14. The IGD480 mode — design (2026-11-24, from the original driver)
+## 13. The IGD480 mode — design (2026-11-24, from the original driver)
 
 **What the software expects** (`excelsior/src/sys/drvvm/IGD480.m`, Leo 1990,
 the only description we have — the VM's model was never written, `vm/int`
@@ -1145,7 +1169,7 @@ addresses truncate to the new pages by themselves).
    text mode (54000000h), kterm's start restores the graphics mode it noted
    (47000000h). Wireless receivers (full-speed) do not work.
 
-## 13. Decisions log
+## 14. Decisions log
 
 **2026-10-26 (kickoff, with the user).**
 1. One card: the 20K is Kronos core + video + audio; the 9K leaves the bay.

@@ -4,7 +4,7 @@ use ieee.std_logic_arith.all;
 use ieee.std_logic_unsigned.all;
 
 -- VGA text console for the OneChipBook: renders the OS console byte stream
--- (the DL11 TX bytes) as 128x54 characters of 8x14 white-on-black text at
+-- (the DL11 TX bytes) as 128x50 characters (the OS's 50 rows; ROWS below) of 8x14 white-on-black text at
 -- 1024x768@60, the board's and the monitor's native resolution.
 --
 -- WHY 1024x768: the OS's terminal driver hardcodes an 80x50 terminal

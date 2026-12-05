@@ -1,7 +1,7 @@
 # The bus from the Kronos side
 
 `kbtest.m` — a Modula-2 command that drives the host's bus node through its
-registers (I/O page 0E0h–0E8h, data window 7F4000h; doc/BUS.md §8) and
+registers (I/O page 0E0h–0E9h, + the host's 0EAh/0EBh; data window 7F4000h; doc/BUS.md §8) and
 exchanges `kbus_pattern` packets with the 20K's bench exerciser (node 1).
 
     kbtest            send 1000 packets to node 1, check what node 1 sends
@@ -29,16 +29,18 @@ with TRAP 3h: the emulator traps on I/O addresses it does not model
 
 ## The host bitstream
 
-`WITH_KBUS => true` in `onechipbook_kronos/src/OneChipBookTop.vhdl` (default
-false), full compile, then `quartus_cpf -c -d EPCS4`. Built 2026-10-24:
+`WITH_KBUS => true` is set in `onechipbook_kronos/src/OneChipBookTop.vhdl`
+since this build (the entity's own default is false), full compile, then
+`quartus_cpf -c -d EPCS4`. Built 2026-10-24:
 11,197 LE (93 %), CPU domain 28.3 MHz (needs 25.77), video 70.5 MHz, no
 critical warnings, VLD# on FPGA 175. BCLK = CPU clock / 2 = 12.9 MHz.
 WITH_PERF and WITH_PANIC are off in that build.
 
 ## kbusd -- the driver (2026-10-25)
 
-`kbusd &` registers `kbo0` (send) and `kbi0` (receive), makes the device
-nodes `/dev/kbo0` and `/dev/kbi0` if they are missing (as the superuser, once
+`kbusd &` registers `kbo0` (send), `kbi0` (receive) and, since 2026-11-24,
+`kbi1` (channel 5 alone, the console; drops when full), makes the device
+nodes `/dev/kbo0`, `/dev/kbi0` and `/dev/kbi1` if they are missing (as the superuser, once
 per system disk), takes interrupt line 3 (vector 13h) and arms the node's
 receive interrupt; `kill <task>` stops it cleanly (CTL cleared, vector
 restored). Message format and bulk writes: the header comment of `kbusd.m`.
@@ -69,6 +71,22 @@ full packets, 0 failed / wrong / dup; aborted first tries ~2 % (plain) and
 Build with `build_kronos.sh OUTDIR kbusd.m kbdtest.m` (it refuses an empty
 or missing .cod). Two traps found on the way: `lowLevel.move`'s code is cold
 after a trip through BIO, and the transmitter waits only 64 BCLK for the
-first word -- the driver warms the move up before each header (106 -> 2
+first word (64 then; `T_STALL` is 1024 since a246e03, 2026-10-25) -- the driver warms the move up before each header (106 -> 2
 aborts per 1000); and an emulator stopped too soon leaves a 0-byte .cod on
 the staging image.
+
+## The other programs here
+
+Built with `build_kronos.sh OUTDIR name.m` like kbusd; each one's header is its manual.
+
+| program | what |
+|---|---|
+| `kbnet`, `pingd` | IP over the bus: kbusd is the netdrv link `kb0` on channel 1, node N = 10.0.0.(N+1); `kbnet` binds it once per boot after `kbusd &`, `pingd &` answers ICMP echo |
+| `kterm`, `TT2KB`, `SIOkbus` | the console terminal over the bus, channel 5 (`../README.md`, the terminal section) |
+| `kmou` | fake mouse words on channel 5: the card's pointer walks a square, no mouse needed |
+| `kbregs`, `kbsnap` | the node's registers now (`kbregs knock` clears KNOCK first) / logged to a file N times, for a card whose bus does not answer |
+| `kbpeek` | logs every message that reaches /dev/kbi0 (and drains that ring) |
+| `pcat` | a paced cat, so kterm's console ring drops nothing |
+| `memtest` | a memory test for a card at a clock under test |
+| `ttyw`, `rtcbusy` | probes: a tty's kind and writes; the host's RTC-set busy flag (I/O 36h) |
+| `kbtest`, `kbdtest` | exercisers: the registers directly / through kbusd's devices |

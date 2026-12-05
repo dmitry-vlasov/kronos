@@ -28,7 +28,7 @@ K&R source we have (85 files incl. clib, kmm, dhrystone, the toolchain).
 
 ## Build & verify
 
-    ./build_native3.sh                 # cross-build the 18 modules -> build/
+    ./build_native3.sh                 # cross-build the 17 modules -> build/
     ./mkvol3.py --out ctool3.dsk       # stage /c3 (+ tests/ansi sources & binaries)
     ./closure.sh                       # VM: ct every module natively, linkc3,
                                        # cc anstest / cc cpptest natively and run
@@ -40,7 +40,8 @@ On the machine (`cd /usr1/c3`):
     cc  prog     # cpp -Iinclude -> p_code (main is in code.c) -> aopt -> a_asm -> lnk   (ANSI headers)
     co  prog     # compile only
     cw  prog     # whole-program aopt -w (single-file programs only)
-    ct  module   # toolchain module: cpp -Iknr -DKRONOS2 -DBUG4 ...
+    ct  module   # p_* toolchain module: cpp -Iknr -DKRONOS2 -DBUG4 ...
+    ck  module   # the other toolchain modules (cpp cpy a_asm* lnk aopt): cpp -Iknr
     linkc3       # relink the toolchain from natively built .o
 
 Rules learned the hard way: run the compiler as `p_code` (the module with
@@ -73,6 +74,18 @@ init, MAXIDENT 31, bigger asm tables, block-static decoration, `&c`
 masking, enum retry): CLOSED again -- 34/34 .o and .cod byte-identical;
 the natively relinked toolchain compiled and ran anstest, cpptest and
 fpnat natively: ALL PASS (one command per VM boot).**
-One-module-per-boot is mandatory: a session that chains several native
-compiles (or the relink + three gates) tends to end in the OS login
-prompt (the shell task dies).
+(At the time, one module per boot was mandatory: a session that chained
+several native compiles tended to end at the OS login prompt.  That was the
+aopt R10 leak, fixed 2026-08-29; since then closure.sh's default PER=3 is
+fine -- see "Rules learned" above.)
+
+**2026-08-29 (after the R10 fix):** 4 sweeps, ~28 boots: 34 identical,
+0 differ, 0 OS deaths.  **On the board:** all 17 modules were also compiled
+and linked natively on the OneChipBook, byte-identical to `build/`
+(`board/README.md`).
+
+**Not re-run since** the November DOOM changes to dopcc/ and doasm/ (`-q`,
+the string-fill and char-matrix fixes, the asm/clink opcode table:
+627493f c9d935f 5391fec 36f12de 4613738 dbbc46b), nor against the
+December-keyed bridge (`bridge/bin`, 7ddbb24).  The VM boots copies of the
+December world (`vm/int/tools/vmdrive.py`'s default disks).

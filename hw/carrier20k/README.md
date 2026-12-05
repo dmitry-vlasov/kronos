@@ -60,7 +60,7 @@ from Sipeed's pin diagram, pad names are the printed pin numbers.
 | R13-R23 | 33 R 0805 | series on the video lines (PCLK, HS, VS, VD0-7); 0 R is the fallback |
 | R24-R27 | 10 k 0805 | pull-ups to the module's 3V3 on FRAME#, VLD#, RDY#, REQ1# |
 | R28 | 10 k 0805 | PA_EN (pad 51) pull-down: amplifier muted while unconfigured |
-| R29, C4, R30, C5, C6, R31, R32 | 1k/10n, 1k/10n, 1u, 10k, 2k2 | audio: two RC poles, DC block, attenuator from pad 56 to contact 49 (values provisional, GPU.md 8, tuned by ear at step 2e) |
+| R29, C4, R30, C5, C6, R31, R32 | 1k/10n, 1k/10n, 1u, 10k, 2k2 | audio: two RC poles, DC block, attenuator from pad 56 to contact 49 (values provisional) — never built: since 2026-11-30 the sound rides the video stream (GPU.md 8); fit only as the fallback |
 | F1, D1, C1, C2, C3 | PTC 0.5 A, 1N5822, 100 u, 10 u, 100 n | slot +5 V (45/47) -> PTC -> Schottky -> the module's 5V pad; **C1 lies flat** |
 | J2 | 2x10 header (optional) | the 16 unused slot contacts + GND |
 | J3 | 1x6 header (optional) | the 20K's spare pads 75 80 85 53 52 + GND |
@@ -69,8 +69,8 @@ from Sipeed's pin diagram, pad names are the printed pin numbers.
 
 Signal map: `design.py` (`SLOT`, `U1_NET`, `SERIES`) is the reference; it
 reproduces BUS.md 5b for the bus and GPU.md 10 for video, with **VD0..VD7 on
-the module's header pins 15 16 17 18 19 20 25 79** (the LED pins, LCD_HS and the
-WS2812 data pin): the HDMI pads 33-40 of the earlier plan cannot be reached
+the module's header pins 15 16 17 18 19 20 26 79** (the LED pins, LCD_VS and the
+WS2812 data pin; CON_TX on 25 = LCD_HS): the HDMI pads 33-40 of the earlier plan cannot be reached
 from a PCB under the module. Every series resistor sits level with the module
 pad it serves; pad 1 faces the module.
 
@@ -99,9 +99,10 @@ Then order 2-layer, 1.6 mm, HASL or ENIG, from `out/carrier20k-gerber.zip`.
 
 As for the perfboard (BUS.md 5b): the header first (**pins 48 and 50 cut off**),
 then the module on pin headers, the series resistors (47 R / 33 R, or 0 R),
-pull-ups and the audio network, with the +5 V chain **last**. The beacon /
-walking-zero self-test of `vm/vhdl/kbus/boards/walk/` with the module on USB
-power before the first slot power-up; then the probe pair of
+pull-ups and the audio network, with the +5 V chain **last**. The beacon
+self-test (`vm/vhdl/kbus/boards/wirecheck/`) and the walking-zero test
+(`vm/vhdl/kbus/boards/walk/`, all 28 lines) with the module on USB power
+before the first slot power-up; then the probe pair of
 `vm/vhdl/gpu/probe/` for the video lines.
 
 ## Changing the design

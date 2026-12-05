@@ -8,7 +8,7 @@ Source: *OneChipBook Series-12 Technical Reference, Rev 1.0* (8086YES!). All num
 - **Master oscillator: 21.47727 MHz → pin 28** (`CLK0/LVDSCLK1p`, net `CLK21M`). This is the CPU clock input.
 - Pin 29 (`CLK1/LVDSCLK1n`, net `EXTCLK`) = alternate external clock input.
 - Pin 38 (`IO38/PLL1_OUTp`, net `MCLK`, via R8 33Ω) = **SDRAM clock, a PLL1 output** — the SDRAM is clocked by the FPGA's PLL, not the raw oscillator. Pin 39 (`PLL1_OUTn`) = `MCKE`.
-- So the real design feeds pin 28 → altpll (PLL1) → CPU clock + SDRAM clock (out pin 38). The bring-up just clocks the core directly from pin 28.
+- The shipped build feeds pin 28 into `src/system_pll.vhdl` (altpll, ×6/5 = 25.77 MHz CPU clock); `sd_clk` (pin 38) follows the system clock with no phase shift. `src/video_pll.vhdl` (×3 = 64.43 MHz) clocks the no-card fallback raster of `video_in`.
 - Active Serial config pins (from schematic): 24 nCSO/AS_CS, 25 DATA0/AS_DI, 36 DCLK/AS_CK, 37 ASDO/AS_DO, 26 nCONFIG.
 
 ## Configuration / programming
@@ -81,17 +81,17 @@ a straight-through cable to a PC is correct and a null-modem is not.
 Use a 3.3 V USB-TTL adapter. Connecting a real ±12 V RS-232 port would destroy
 the FPGA.
 
-To receive INTO the board, set `UART_RX_EN => true` in OneChipBook and
-rebuild; uart_rxd is FPGA pin 2, whose DB9 position is untested (likely pin 1 or
-3 — probe it the same way).
+Receive is on (`UART_RX_EN`, default true in OneChipBook): uart_rxd = FPGA 2 =
+DB9 pin 6 (measured 2026-09-05, see the ribbon section below).
 
 FPGA-side pin groups, for reference: 1#DB9 uses FPGA 1..7,
 2#DB9 uses FPGA 8,11,12,13,14,15,16.
 
 ## Audio — 6-bit R/L resistor DACs
 - R[5:0] = 120,119,118,117,116,115 ; L[5:0] = 114,113,108,107,106,105
+- Used by `../gpu/host/audio_in.vhdl` (the card's sound, I/O 046h-047h).
 
-## USB (Type-A socket = HOST side)
+## USB (Type-A socket = HOST side, used by `usb_mouse`)
 - DP 239, DN 238 (TR p.13: DP2/DN2), straight to the FPGA. Pin 1 carries **5 V** (measured
   2026-11-26), so a device plugged in is powered. Used as a low-speed host for a mouse:
   `src/usb/usb_mouse.vhdl` (registers 0x044-0x045, bench `sim/usb/run_usb.sh`).
@@ -139,6 +139,18 @@ consider halving the link clock if flaky).
 | 45 | +5V | 46 | 180 |
 | 47 | +5V | 48 | **+12V** |
 | 49 | Audio-L | 50 | **−12V** |
+
+**What `kronos_onechip` drives on the slot** (kronos_onechip.qsf; the bus is
+doc/BUS.md §4/§5b, the video return path doc/GPU.md §10):
+
+| contact | FPGA | signal | | contact | FPGA | signal |
+|---|---|---|---|---|---|---|
+| 42 | 144 | XB_CLK (bus clock out) | | 1 / 3 / 6 | 122 / 124 / 127 | REQ1# / REQ2# / REQ3# |
+| 26-33 | 162-169 | BD0-BD7 | | 2 / 5 / 21 | 123 / 126 / 156 | GNT1# / GNT2# / GNT3# |
+| 40 | 178 | FRAME# | | 8 | 131 (DPCLK5) | PCLK (card video clock in) |
+| 37 | 175 | VLD# | | 18 / 19 | 140 / 141 | HS / VS in |
+| 38 | 176 | RDY# | | 9-14, 16, 17 | 132-139 | VD0-VD7 in |
+| | | | | 7 | 128 | CON_TX (console bytes out to the card) |
 
 Notes:
 - **PLL2_OUTp/n = FPGA 144/143 = contacts 42/20** (schematic U1: IO144/PLL2_OUTp,
@@ -189,8 +201,8 @@ The silkscreen on the board says `ESP-01S` too.
   adapter on the socket pins.
 - Only TXD/RXD are wired: **no hardware flow control.** The FPGA-side UART must
   keep up at whatever baud is set or bytes are lost.
-- 236 and 237 are unassigned in `kronos_onechip.qsf`. Careful: 235/234/233 next
-  door are SDRAM A4/A5/A6.
+- 236/237 are `esp_txd`/`esp_rxd` in `kronos_onechip.qsf` (115200 8N1, the
+  second DL11 at I/O 0F0h). Careful: 235/234/233 next door are SDRAM A4/A5/A6.
 
 ## Why the vendor DB9 table is wrong — the ribbon, not the table
 
@@ -269,7 +281,7 @@ the measured pins 5 and 9.
 **Tapping at P9 avoids the ribbon entirely** — a PH2.0-9P pigtail gives 7 FPGA
 GPIOs plus power inside the case, with the map above known exactly.
 
-## There is NO real-time clock, and no provision for one
+## No RTC on the board — a DS3231 was added (as built below)
 
 Full IC list from the schematic: U1 EP1C12Q240 · U2 K4S561632E SDRAM ·
 U4 74HC00 · U5 74HC74 · U6/U7 TS5V330 video muxes · U8 CH340C ·

@@ -1,18 +1,22 @@
-# Suspend-to-RAM OS utilities
+# OneChipBook OS utilities (Excelsior side)
 
-Two small Modula-2 commands for the sleep feature. Full feature docs:
-[`../SUSPEND_TO_RAM.md`](../SUSPEND_TO_RAM.md). They talk to the FPGA's
-sleep registers with the standard Kronos I/O-out op (`out`, opcode `91h` =
-`mem[iopage+reg]=val`), the same primitive the console driver uses.
+Modula-2 commands for the board's FPGA features: suspend, the RTC, the USB
+mouse and the SLIP/IP link. They talk to the FPGA's registers with the
+standard Kronos I/O ops (`inp`, opcode `90h`, and `out`, `91h` =
+`mem[iopage+reg]=val`), the same primitives the console driver uses.
+
+## sleep, sleeptime -- suspend-to-RAM
+
+Full feature docs: [`../doc/SUSPEND_TO_RAM.md`](../doc/SUSPEND_TO_RAM.md).
 
 | Register (I/O word) | Meaning |
 |---|---|
 | `0x7FF020` | sleep timeout, in **seconds**; `0` disables auto-sleep |
 | `0x7FF021` | write anything = **sleep now** |
 
-## Build (on the board, or in the vm/int VM)
+### Build (on the board, or in the vm/int VM)
 
-Copy the two `.m` files onto the machine and compile each with the Modula-2
+Copy the `.m` files onto the machine and compile each with the Modula-2
 compiler, then they are ordinary commands:
 
 ```
@@ -23,7 +27,7 @@ mx sleep              # -> sleep.cod
 Put the resulting `.cod` files somewhere on the command path (e.g. next to the
 other utilities).
 
-## Use
+### Use
 
 ```
 sleeptime 1200        # auto-sleep after 20 minutes of no key / no output
@@ -36,19 +40,16 @@ The power-on default (before `sleeptime` is run) is 20 minutes, baked into the
 bitstream (`SUSPEND_DEFAULT_SEC`). To make a chosen timeout stick across
 reboots, run `sleeptime <n>` from your startup script.
 
-## Notes
+### Notes
 
 - Only a **keypress** wakes the machine; console output cannot (the CPU is
   halted while asleep). The screen is blanked (DPMS) during sleep and returns
   a second or so after waking, once the monitor re-locks sync.
-- These were written against the OS's own command sources (`mkdir.m` style:
-  `Terminal`/`tskArgs`/`Strings`) but have not been compiled here — if `mx`
-  reports anything, send the message and it's a quick fix.
 
 ## rtcset -- set the DS3231 from the machine
 
     mx rtcset            # -> rtcset.cod
-    rtcset 2016 9 6 14 30 00
+    rtcset 2026 12 5 14 30 00
 
 Writes the six date fields to I/O 0x030-0x035 and commits at 0x036; the FPGA
 (`src/i2c_rtc.vhdl`) performs the I2C write at its next poll boundary, clears
@@ -61,10 +62,12 @@ disk (`cat /sys/system.cnf`) and then `dt`. This looks exactly like the set
 having been ignored, and cost an hour of misdiagnosis on 2026-09-06. Before this existed the only way to set the clock was to build
 and flash the `rtc_probe` bitstream and flip a DIP switch.
 
-**Keep the clock ten years behind real time.** This OS build's `Time` holds leap
-years in a 32-bit BITSET, so it rejects any year after 2017; a later one makes
-`tim.pack()` return -1 and `XD.doio` plants the 1986 epoch on every disk access.
-`rtcset` refuses such a year rather than letting that happen.
+**Set the true date.** The board's December-2025 world accepts 1986..2053
+(`Time` LAST_YEAR 2053), and so do `rtcset` and `i2c_rtc` (the RTC reads
+2000 + BCD, so 2000..2053). A year outside that range would make `tim.pack()`
+return -1 and `XD.doio` plant the 1986 epoch on every disk access, so `rtcset`
+refuses it. (Until 2026-09-12 the Feb-2001 world's `Time` had a 2017 ceiling and
+the clock was kept ten years slow.)
 
 ## slping -- IP from Kronos, over the ESP link
 
@@ -103,14 +106,12 @@ coroutine that only un-escapes bytes into a ring, a realtime process woken with
 inline; receive has the interrupt, because nothing forces us to accept bytes
 late but the wire will not wait.
 
-**STATE: it loads, installs its vector and registers sl0** --
-`NETslip: sl0 up on csr=FF88 trap=0048` -- but no frame has been carried yet.
-Something on the Kronos side treats the second serial line as a TERMINAL and
-eats the bytes: a SLIP frame sent from the host comes back as character echo
-plus CR/LF, and a `password:` prompt appears on the line. That has to be found
-and stopped before the driver can own the port. `slecho.m` (ipecho with
-`definedriver("sl0")` and `PROT = drv.IP`) is the loopback test to use once it
-is: it exercises alloc/input/next/move/ready without needing the IP layer bound.
+**STATE: works** -- it carries IP, ICMP and TCP on silicon (see `ping`, `tget`
+and `wget` below). The early symptom -- a SLIP frame echoed back as characters
+plus a `password:` prompt -- was the second UART being taken as a terminal; see
+also "One NETslip per boot" below. `slecho.m` (ipecho with
+`definedriver("sl0")` and `PROT = drv.IP`) is the driver-level loopback test: it
+exercises alloc/input/next/move/ready without needing the IP layer bound.
 
 **The stack was never compiled into this world.** /sys/net has the 1992 sources,
 but /bin had only netKernel.cod and that one predated the current defCodes
@@ -134,7 +135,7 @@ The ESP UART's extra registers (`OneChipBook.vhdl`, 2026-09-14 bitstream):
 
 | I/O word | write | read |
 |---|---|---|
-| `0F4h` | pulse RST (open drain, FPGA 14, 20 ms) | bit0 = pulse in progress |
+| `0F4h` | bits 0-4 = which 2# DB9 lines to pull low, open drain (bit0 FPGA 14, bit1 FPGA 12 = the measured RST wire, bit2 13, bit3 15, bit4 16); bit 8 = hold, else a 20 ms pulse; 0 = release | bit0 = active, bits 8-12 = the driven mask |
 | `0F5h` | clear 0F5h and 0F6h | rx-FIFO overrun count (bytes dropped, saturates) |
 | `0F6h` | -- | rx-FIFO high-water mark |
 | `0F7h` | -- | rx-FIFO current fill |
@@ -267,3 +268,14 @@ printing `no data, retry N`), stopping as soon as bytes arrive. That lifts
 reflash the ESP with the e1z0 fork, and/or move the ESP off the mobile hotspot.
 `wget`'s own TCP is sound -- it receives fine from the ESP console over local
 TCP and fetches in full through the emulator.
+
+## usbmou -- watch the USB mouse
+
+    mx usbmou             # -> usbmou.cod
+    usbmou                # 40 lines, about 4 a second
+    usbmou n              # n lines
+
+Prints I/O 044h STATUS (bits 1:0 device type: 0 none, 1 keyboard, 2 mouse,
+3 gamepad; bit 4 connect error; bits 15:8 buttons; bits 23:16 the report
+count) and 045h MOTION (dx in bits 15:0, dy in 31:16, summed since the last
+read, which clears them) of `src/usb/usb_mouse.vhdl`.

@@ -44,8 +44,8 @@ for t in strtest btest fltest umtest qtest littest fptest amtest; do
 done
 cc_one wptest wptest.c WP
 cc_one dry3 ../../uart/dry_ext.c.example WP
-# kmm = the OPTIMIZED slurp verifier at the repo root (NOT mmbuild's
-# streaming one), with a 24MB heap: it holds the whole .mm file in the C
-# heap (board only -- the 7.5MB VM can't run this build)
-cc_one kmm ../../../kmm.c "" 24000
+# kmm = the OPTIMIZED slurp verifier, mmbuild/kmm.c (NOT mmbuild/mmverify.c,
+# the older streaming one), with a 24MB heap: it holds the whole .mm file in
+# the C heap (board only -- the 7.5MB VM can't run this build)
+cc_one kmm ../mmbuild/kmm.c "" 24000
 echo "done: $(ls build/*.cod | wc -l) programs in tests/build/"

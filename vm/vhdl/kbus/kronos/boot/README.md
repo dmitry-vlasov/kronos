@@ -4,12 +4,13 @@
 Each machine then runs its own `/usr1/rc.@` from its data volume (a missing one only
 prints "no such entry"):
 
-* `host_rc.@` -> the OneChipBook's /usr1/rc.@: `sleeptime 0` (from /usr1/c) and `kbusd &`.
+* `host_rc.@` -> the OneChipBook's /usr1/rc.@: `sleeptime 0` (from /usr1/c) and `/usr1/c2/kbusd &`.
   kbnet stays manual there: `net` (slnet) must set the host's address first.
-* `k20_rc.@`  -> the Tang Nano 20K's /usr1/rc.@: `kbusd &`, `delay 2` (gpud HALTs if
-  /dev/kbi1 is not there yet), `gpud &`, then from /usr1/kb `TT2KB 1 0 0 &` (the bus
+* `k20_rc.@`  -> the Tang Nano 20K's /usr1/rc.@: `/usr1/kb/kbusd &`, `delay 2` (gpud HALTs if
+  /dev/kbi1 is not there yet), `/usr1/c2/gpud &`, then from /usr1/kb `TT2KB 1 0 0 &` (the bus
   console driver: tty1/key1 for the profile's `login`; the loader finds SIOkbus.cod
-  through BIN's "."), `delay 1`. kbnet (10.0.0.2) and pingd stay manual on the 20K:
+  through BIN's "."), `/usr1/ped/busmouse` (the mou0 driver ped and bCAD need, fed by
+  kterm's mouse words), `delay 1`. kbnet (10.0.0.2) and pingd stay manual on the 20K:
   kbnet beside gpud has not been tried.
   **The card's /dev/tty1 was a plain file, not a device node** (2026-11-24): fixed on
   the card's disk with `rm /dev/tty1; mknode /dev/tty1 tty1` as sys -- a login on tty1

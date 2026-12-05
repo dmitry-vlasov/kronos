@@ -14,6 +14,13 @@
 # (unit 1 is not in that image). PART needs the turbo reader.
 # GHDL=ghdl-llvm picks the backend (default ghdl = mcode, which grows ~18 MB/s
 # on this design, as does the OneChipBook boot sim -- watch the memory).
+# FULLIMG=1: the PART layout plus the real xd1 behind the MBR (the kernel mounts
+# root and loads drivers) -- THE oracle. The flash config:
+#   FULLIMG=1 CLK=58 TAKE=1 BURST=1 DLINE=1 WBUF=1 GOWINRAM=1 GHDL=ghdl-llvm \
+#   sim/run_boot_sim.sh --stop-time=320ms      (expect HALT(85h) at ~301 ms)
+# CLK=30/46/50/54/58 (default 51), FETCH/FUSE/TAKE/BURST/NOBYP/DLINE/WBUF/IWAYS
+# as build.sh, GOWINRAM=1 (Gowin BSRAM read-during-write), HR=1 (hang report),
+# TRI=<tag> with TRI_FROM/TRI_TO (ms: the instruction tracer), DSK_AT=<ms>.
 set -e
 cd "$(dirname "$0")"
 OCB=../../onechipbook_kronos
@@ -84,9 +91,9 @@ STD0="--std=93 -fsynopsys -frelaxed $OPT"
 RAMSIM=$S/BlockRam_sim.vhdl; [ -n "${GOWINRAM:-}" ] && RAMSIM=BlockRam_gowin_sim.vhdl
 $G -a $STD  $W $RAMSIM $SRC/DistrRam.vhdl
 $G -a $STD0 $W $CPU/uCmdBits.vhdl $CPU/KronosTypes.vhdl $SRC/Microcode.vhdl
-# the 20K's own core (its forks of the ALU, DataStorage and Kronos: the byte
-# store since 2026-11-29), with the trace writes GHDL cannot resolve commented
-# out as in $S/*_sim.vhdl; Decode and the fetch unit are the 5.0 ones
+# the 20K's own core (its forks of the ALU, Decode, DataStorage and Kronos, plus
+# src/Fetch.vhdl), with the trace writes GHDL cannot resolve commented out as in
+# $S/*_sim.vhdl; InstructionCache is the 5.0 one (via the OCB's _sim copy)
 for f in Kronos DataStorage; do
     sed 's/^\([[:space:]]*\)write(ln, "/\1-- COMMENTED FOR GHDL: write(ln, "/' ../src/$f.vhdl > $WB/${f}_20k_sim.vhdl
 done

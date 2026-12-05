@@ -5,7 +5,7 @@ In the doc subfolder, you'll find documentation for Kronos processors and the Ex
 
 More information about Kronos can be found here: https://kronos.ru/
 GitHub: https://github.com/leok7v/kronos
-GitHub clone: ​​https://github.com/hady-exc/kronos
+GitHub clone: https://github.com/hady-exc/kronos
 
 2. How to start.
 -----------------
@@ -40,7 +40,7 @@ On Windows 11, you need to switch the terminal to the "old" Windows Console Host
 Step 2.
 Set the console window and window buffer size to 50 lines by 80 characters.
 To do this:
-- Launch the command prompt, right-click the left icon in the window title bar, and select either Properties or Defaults from the drop-down menu. The first option will adjust only this window; the second will set the new values ​​for all console windows that are launched after this.
+- Launch the command prompt, right-click the left icon in the window title bar, and select either Properties or Defaults from the drop-down menu. The first option will adjust only this window; the second will set the new values for all console windows that are launched after this.
 - In the settings window that appears, set both the window and window buffer size to 50 lines by 80 characters.
 - If necessary, go to the Font tab and select a font that will allow the entire window to fit on your screen.
 - Click the OK button.

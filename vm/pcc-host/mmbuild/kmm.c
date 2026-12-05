@@ -2,7 +2,7 @@
  *
  * Written in 1980s K&R C (no ANSI prototypes, no const/void*) so it compiles
  * with the 1988 Kronos "pcc".  Uses only the tiny Kronos clib:
- *   fopen fgetc feof fclose  malloc realloc free  printf  strcmp strcpy strlen
+ *   fopen fread fclose (slurp)  malloc realloc free  printf  strcmp strcpy strlen
  * Handles $c $v $f $e $d $a $p ${ $} $( $), normal AND compressed proofs,
  * mandatory frames, substitution and disjoint-variable checks.
  *
@@ -56,7 +56,7 @@ int  *symHash; int symHashSz;      /* hash -> sym index+1, linear probe */
 
 int hashstr(s) char *s; {
     unsigned h; h = 0;
-    while (*s) h = h * 31 + (unsigned)(*s++);
+    while (*s) h = (h << 5) - h + (unsigned)(*s++);   /* h*31, strength-reduced */
     return (int)(h & 0x7fffffff);
 }
 int findsym(s) char *s; {          /* return sym index or -1 */
@@ -184,7 +184,11 @@ void pushi(pp, tp, cp, v) int **pp, *tp, *cp, v; {
 }
 
 /* ------------------------------------------------------------- tokenizer */
-FILE *fp;
+/* The whole file is slurped into filebuf (one bulk BIO block-read per chunk),
+   then the tokenizer scans memory DIRECTLY -- no per-byte getc() call -- and a
+   256-entry table replaces the 5-way whitespace compare in the hot loop. */
+char *filebuf; int filelen; int filepos;
+unsigned char isws[256];    /* 1 for space/tab/newline/cr/formfeed */
 char tok[8192];
 int  toklen;
 int  pushedback;
@@ -194,15 +198,16 @@ char gLab[8192];    /* current label */
 int  gVs[512];      /* $d variable list */
 
 int rawtok() {                 /* read one whitespace-delimited token; 1, or 0 at EOF */
-    int c, n;
-    do { c = getc(fp); } while (c==' '||c=='\t'||c=='\n'||c=='\r'||c=='\f');
-    if (c == EOF) { toklen = 0; return 0; }
+    unsigned char *b; int p, len, n;
+    b = (unsigned char *)filebuf; p = filepos; len = filelen;
+    while (p < len && isws[b[p]]) p++;              /* skip whitespace */
+    if (p >= len) { toklen = 0; filepos = len; return 0; }
     n = 0;
-    while (c!=EOF && c!=' ' && c!='\t' && c!='\n' && c!='\r' && c!='\f') {
-        if (n < (int)sizeof(tok)-1) tok[n++] = (char)c;
-        c = getc(fp);
+    while (p < len && !isws[b[p]]) {                /* copy token chars */
+        if (n < (int)sizeof(tok)-1) tok[n++] = (char)b[p];
+        p++;
     }
-    tok[n] = 0; toklen = n;
+    tok[n] = 0; toklen = n; filepos = p;
     return 1;
 }
 int gettok() {                 /* like rawtok but skips $( .. $) comments */
@@ -309,6 +314,24 @@ int dosubst(src, len) int *src; int len; {
     return n;
 }
 
+/* Compare subst(src[0..len]) against estk[teo..teo+tlen] ON THE FLY -- no tmpe
+   build. Used for $e hypothesis matching (the substituted form is only compared,
+   never pushed), which removes a full expression build+copy from every $e match. */
+int substmatch(src, len, teo, tlen) int *src; int len; int teo; int tlen; {
+    int i, k, p, s, o, l;
+    p = 0;
+    for (i=0;i<len;i++) {
+        s = src[i];
+        if (symVar[s] && subGen[s]==curGen) {
+            o=subOff[s]; l=subLen[s];
+            for (k=0;k<l;k++) { if (p>=tlen || estk[o+k]!=estk[teo+p]) return 0; p++; }
+        } else {
+            if (p>=tlen || s!=estk[teo+p]) return 0; p++;
+        }
+    }
+    return p==tlen;
+}
+
 /* collect the variables of an expr (subst image) into a set marked by gen */
 int *varSeen; int varSeenCap, varGen;
 void varensure() {
@@ -370,9 +393,8 @@ int apply(as, pf) int as, pf; {
             }
             subOff[vv]=eo+1; subLen[vv]=el-1; subGen[vv]=curGen;
         } else {                          /* $e : must match after subst */
-            sl = dosubst(&mstr[stMathOff[hi]], stMathLen[hi]);
-            if (sl!=el) { printf("  *hyp mismatch (len) for %s\n", spool+stLabel[as]); return 0; }
-            for (s=0;s<sl;s++) if (tmpe[s]!=estk[eo+s]) { printf("  *hyp mismatch for %s\n", spool+stLabel[as]); return 0; }
+            if (!substmatch(&mstr[stMathOff[hi]], stMathLen[hi], eo, el)) {
+                printf("  *hyp mismatch for %s\n", spool+stLabel[as]); return 0; }
         }
     }
     if (!checkdv(as, pf)) return 0;
@@ -556,17 +578,35 @@ int main(argc, argv) int argc; char **argv; {
     isMand=(int *)0; isMandCap=0; mandGen=0;
     nverified=0; nfailed=0; naxiom=0; errcount=0;
     mbn=0; toklen=0; pushedback=0;
-    progname="mmverify";
-    if (argc<2) { printf("usage: mmverify file.mm\n"); return 1; }
-    fp=fopen(argv[1],"r");
-    if (!fp) { printf("?cannot open %s\n", argv[1]); return 1; }
+    progname="kmm";    /* invocation name for messages (argv[0] is unusable on Kronos) */
+    if (argc<2) { printf("usage: %s file.mm\n", progname); return 1; }
+    /* whitespace table for the tokenizer (opt 3) */
+    { int wc; for (wc=0; wc<256; wc++) isws[wc]=0;
+      isws[' ']=1; isws['\t']=1; isws['\n']=1; isws['\r']=1; isws['\f']=1; }
+    /* slurp the whole file into memory (opt 1) via the buffered FILE layer.
+       NB: low-level read()'s BIO block-read returns garbage on FAT (the MSDOS
+       server); getc/_filbuf works on both native + FAT, and fread reuses it
+       while bulk-copying, so this stays fast and FAT-safe. */
+    { FILE *fp; int r, cap;
+      fp = fopen(argv[1], "r");
+      if (!fp) { printf("?cannot open %s\n", argv[1]); return 1; }
+      cap = 1<<20; filebuf = xalloc(cap); filelen = 0;
+      for (;;) {
+          if (filelen + 65536 > cap) { cap = cap*2; filebuf = xrealloc(filebuf, cap); }
+          r = fread(filebuf + filelen, 1, 65536, fp);
+          if (r <= 0) break;
+          filelen += r;
+      }
+      fclose(fp);
+      filepos = 0;
+    }
 
-    /* init tables */
+    /* init tables (opt 2: larger initial hashes -- both still auto-grow at 2/3 load) */
     spCap=65536; spool=xalloc(spCap); spTop=0;
-    symHashSz=1024; symHash=(int *)xalloc(symHashSz*(int)sizeof(int)); memset((char *)symHash,0,symHashSz*(int)sizeof(int));
-    labHashSz=4096; labHash=(int *)xalloc(labHashSz*(int)sizeof(int)); memset((char *)labHash,0,labHashSz*(int)sizeof(int));
+    symHashSz=2048; symHash=(int *)xalloc(symHashSz*(int)sizeof(int)); memset((char *)symHash,0,symHashSz*(int)sizeof(int));
+    labHashSz=16384; labHash=(int *)xalloc(labHashSz*(int)sizeof(int)); memset((char *)labHash,0,labHashSz*(int)sizeof(int));
 
-    printf("mmverify: checking %s\n", argv[1]);
+    printf("%s: checking %s\n", progname, argv[1]);
 
     while (gettok()) {
         if (tok[0]=='$' && toklen==2) {
@@ -626,7 +666,6 @@ int main(argc, argv) int argc; char **argv; {
             }
         }
     }
-    fclose(fp);
     printf("\n=== done: %d proofs verified, %d FAILED, %d axioms, %d symbols ===\n",
            nverified, nfailed, naxiom, nsym);
     return nfailed ? 1 : 0;

@@ -1,6 +1,6 @@
 # OneChipBook: boot the REAL Excelsior OS from SD (VM-convention
 # microcode + sd_disk_controller + DL11/UART). Cyclone EP1C12 / Quartus 11.0.
-# dd boot.img to the SD card (raw), insert it, flash, unplug USB-Blaster, power-cycle.
+# Build the SD card with mkcard.py (README), insert it, flash, unplug USB-Blaster, power-cycle.
 set_global_assignment -name FAMILY "Cyclone"
 set_global_assignment -name DEVICE EP1C12Q240C8
 set_global_assignment -name TOP_LEVEL_ENTITY OneChipBookTop

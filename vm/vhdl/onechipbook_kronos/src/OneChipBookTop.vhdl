@@ -19,7 +19,7 @@ use ieee.std_logic_1164.all;
 -- Note the working M2/M3a tops have no such ports -- this was unique to OneChipBook.
 --
 -- Wrapping is the fix: dbg_* are left `open`, so the fitter prunes them and the
--- design presents exactly the 64 real board pins the .qsf assigns. The
+-- design presents exactly the real board pins the .qsf assigns (139 today). The
 -- testbench keeps instantiating OneChipBook directly and is unaffected.
 entity OneChipBookTop is
     port (
@@ -92,8 +92,8 @@ entity OneChipBookTop is
 end OneChipBookTop;
 
 architecture Behaviour of OneChipBookTop is
-    -- SYSTEM CLOCK MULTIPLIER -- currently BYPASSED (x1). Set SYS_PLL_ON true
-    -- and pick MULT/DIV to re-run the experiment.
+    -- SYSTEM CLOCK MULTIPLIER -- ON: x6/5 = 25.77 MHz (SYS_PLL_ON below). The
+    -- notes that follow are the history of how that ratio was chosen.
     --
     -- x5/4 (26.85 MHz) was tried and is a NET LOSS on this board: 12224 -> 10845
     -- drystones. Timing was clean (0 violations, +6.139ns, fmax 32.15 MHz), and
@@ -143,6 +143,8 @@ begin
     -- instantiates OneChipBook directly -- is unaffected. The .sdc already
     -- has derive_pll_clocks, so timing analysis picks this up automatically.
     --
+    -- (history: the first experiment was x5/4 = 26.847 MHz; the shipped
+    -- ratio is x6/5, see the constants above.)
     -- x5/4: 21.47727 -> 26.847 MHz. Chosen over x4/3 (28.6 MHz) for margin:
     -- measured slack was +13.622ns on a 46.560ns period, i.e. a ~33.0ns
     -- critical path (fmax ~30.3 MHz). x5/4 leaves about +4.2ns, x4/3 only
@@ -160,12 +162,10 @@ begin
             -- fast, neither of which points at the PLL.
             CLK_HZ   => CLK_HZ_NEW,
             BAUD_DIV => CLK_HZ_NEW / 57600,
-            -- Suspend-to-RAM sleep mode ON for this build. The idle window is
-            -- clock-derived (like every other time constant here) so it stays
-            -- ~3 s whatever the PLL ratio -- short enough to observe sleep/wake
-            -- during bring-up; raise to CLK_HZ_NEW * 30 for daily use once the
-            -- sleep/wake round trip is confirmed on hardware. Keep the multiplier
-            -- under ~80 or CLK_HZ_NEW*N overflows a 32-bit integer.
+            -- Suspend-to-RAM sleep mode ON for this build (validated on
+            -- silicon 2026-07-23). The idle window is counted in SECONDS
+            -- (SUSPEND_DEFAULT_SEC below, 20 min; the OS changes it at run time
+            -- with out(0x20, s)), so it does not depend on the PLL ratio.
             -- Fallbacks if this misbehaves: set halt => '0' in OneChipBook
             -- (sleep still works via SDRAM self-refresh), then SUSPEND_EN => false
             -- to rebuild the exact validated bitstream.

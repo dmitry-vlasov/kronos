@@ -25,7 +25,8 @@ use ieee.numeric_std.all;
 --                  bit2 = controller WANTS a word (write ops: the microcode
 --                  reads mem[adr] and writes it to DATA)
 --   +7  DATA   (w) next word to write (op 5)
---   +6  DSK    (w) disk number (only 0 is backed; others fail)
+--   +6  DSK    (w) disk number = MBR primary partition (0..3; see the MBR
+--                  states below); without an MBR, the legacy unit<<16 map
 --   +7  DATA   (r) next data word; reading it consumes the word
 --
 -- CACHE COHERENCE is why data flows through the DATA register: the CPU's
@@ -38,8 +39,10 @@ use ieee.numeric_std.all;
 --
 -- Op support: 1/2 -> success; 3 -> one DATA word = DISK_4KB; 4 -> reads
 -- (LEN+511)/512 sectors from SEC and delivers LEN/4 words via DATA
--- (little-endian assembly, matching the VM's x86 memory layout); 5/6 -> fail
--- (read-only bring-up; SD write is a later milestone).
+-- (little-endian assembly, matching the VM's x86 memory layout); 5 -> writes
+-- the words the microcode hands over through DATA to the SD card; 6 -> gettime
+-- (from the DS3231 via i2c_rtc, else the fixed fallback date). (In the July
+-- bring-up 5/6 failed: the controller was read-only then.)
 --
 -- Pacing: SD bytes arrive ~1000 clocks apart at CLK_DIV=64 while the
 -- microcode drain loop takes tens of clocks per word, so a single delivery

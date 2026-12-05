@@ -1,9 +1,16 @@
 # Kronos native C toolchain (`ktool`)
 
+> **Historical: the July 2026 K&R world (`/usr1/c` on the card).** The
+> optimized K&R world is `../rt2/` (`/usr1/c2`), and the ANSI world, the live
+> one, is `../rt3/` (`/usr1/c3`).  `bin/k_run.cod` and `bin/c_run.cod` are the
+> bridge keyed to the old Feb-2001 OS world.  On the December world (the
+> current `excelsior/xd/xd1.dsk` and the card since 2026-09-12) they must be
+> replaced by `../bridge/bin/*.cod` (doc/MIGRATION-RUNBOOK.md steps 1.4-1.6).
+
 A self-contained C compiler that runs **on the Kronos/Excelsior machine** and
 builds `.cod` executables from C sources. This is the AT&T `pcc` port (1986–88),
 cross-built to Kronos M-code and proven to self-host (it recompiles its own
-source byte-for-byte). See the `native-c-bootstrap` project memory for the story.
+source byte-for-byte).
 
 ## What's here
 
@@ -89,5 +96,9 @@ python3 ../../pcc-host/ktool/mk_ctool.py --out ../../../xd2.dsk \
 # ...and dd card.img to the microSD (mkcard prints the exact command)
 ```
 
-The extended-RAM build (31.75 MB, `ram-32mb-extension`) has ample room for
+**Do not use this to rebuild the live card's xd2.**  It creates the volume
+from scratch, and today's xd2 also holds `/usr1/c2`, `/c3`, `/mm` and the OS
+utilities.
+
+The extended-RAM build (31.75 MB) has ample room for
 `lnk`, which needs ~7.5 MB.

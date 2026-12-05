@@ -1,4 +1,4 @@
--- igd_regs -- the IGD480's registers as its 1990 driver sees them (doc/GPU.md 14):
+-- igd_regs -- the IGD480's registers as its 1990 driver sees them (doc/GPU.md 13):
 -- the card's memory words 1F0000h-1F00FFh, decoded by the top AHEAD of the SDRAM
 -- and independent of GPU_WIN (the driver reads them). Word offsets:
 --   00h SHIFT    write: the plane position shown top-left, ((row*512+col) << 10),

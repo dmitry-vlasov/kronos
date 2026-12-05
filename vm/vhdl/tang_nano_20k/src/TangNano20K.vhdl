@@ -21,7 +21,7 @@ use ieee.std_logic_unsigned.all;
 --     output. The LEDs are kept, with the 9K's meanings, for a bench board.
 --   * The address map was the 9K's exactly (8 MB = 21-bit word addresses,
 --     the I/O page at 0x1FF000) until 2026-11-24, when the IGD480 mode
---     (GPU.md 14, step 2) needed the planes at their original 1F8000h-1FFFFFh,
+--     (GPU.md 13, step 2) needed the planes at their original 1F8000h-1FFFFFh,
 --     under the I/O page: the word address is 22 bits now, so rg_io =
 --     FFFFF000h truncates to 0x3FF000 and the whole SDRAM is addressable.
 --     Nothing above 0x200000 but the I/O page and the bus window answers;
@@ -50,8 +50,10 @@ entity TangNano20K is
         -- the OS's 50 Hz tick, the SD controller's watchdog and every SDRAM
         -- timing (sdram20k converts nanoseconds with it).
         -- 27 MHz * 17 / 9 = 51.000 MHz since 2026-11-29 evening (Fmax 57.0 at
-        -- this constraint; 95 min of DOOM + idle on silicon, identical); 54.0
-        -- and 57.86 boot but the card STOPS within minutes (ROADMAP dir 4), and
+        -- this constraint; 95 min of DOOM + idle on silicon, identical). The
+        -- OLD core stopped at 54.0/57.86 within minutes (ROADMAP dir 4); the
+        -- direction-8 core runs both, and THE FLASH is 57.86 (build.sh
+        -- CLK_MHZ=58 TAKE=1 BURST=1 OC_PER=16.3 DLINE=1 WBUF=1). Also,
         -- nothing between 51.0 and 54.0 can be made from 27 MHz (the phase
         -- detector, 27 / (IDIV+1), must stay >= 3 MHz). Before: 27 * 13 / 7 =
         -- 50.143 (build.sh CLK_MHZ=50, 2026-11-29), 27 * 12 / 7 = 46.286 from
@@ -85,7 +87,7 @@ entity TangNano20K is
         -- N_RC bug (fixed in sd_reader, f511645), not a memory-system need,
         -- and this board has no PSRAM burst buffer to flush. Simulation sets 0.
         BOOT_DELAY_S : integer := 3;
-        -- Top of RAM in 64K-word blocks, 31 = 7.75 MB. A generic only so that
+        -- Top of RAM in 64K-word blocks (27 = 6912 KB, 31 would be 7.75 MB). A generic only so that
         -- simulation can shrink it (memory_top() writes and reads back all of
         -- RAM before the first console line). MUST MATCH the cache generator's
         -- argument (src/mk_datacache_split.py, run by build.sh).
@@ -176,7 +178,7 @@ end TangNano20K;
 architecture Behaviour of TangNano20K is
 
     constant ADDR_BITS : integer := 22;                 -- Kronos WORD address: 21 bits of SDRAM
-                                                        -- + 1 so the I/O page sits above it (GPU.md 14 step 2)
+                                                        -- + 1 so the I/O page sits above it (GPU.md 13 step 2)
     constant TICK_DIV  : integer := CLK_HZ / 50;        -- OS 50 Hz tick
     constant BAUD_DIV  : integer := CLK_HZ / 57600;
     -- The SD card's initialisation must run at <= 400 kHz; the divider was a
@@ -273,7 +275,7 @@ architecture Behaviour of TangNano20K is
     constant KBUS_HW : std_logic_vector(15 downto 0) := hw_mask(WITH_VIDEO);
     signal con_hs, con_vs : std_logic;
     signal con_vd : std_logic_vector(7 downto 0);
-    -- the IGD480's registers at memory 1F0000h-1F00FFh (igd_regs, GPU.md 14)
+    -- the IGD480's registers at memory 1F0000h-1F00FFh (igd_regs, GPU.md 13)
     signal sel_igd, igd_stb : std_logic;
     signal igd_ack : std_logic := '0';
     signal igd_rdata, igd_sdat, igd_sq : std_logic_vector(31 downto 0);
@@ -478,7 +480,7 @@ begin
                       ln_req => a_ln_req, ln_adr => a_ln_adr, ln_len => a_ln_len, ln_ack => a_ln_ack,
                       ln_dat => ln_dat, ln_vld => a_ln_vld,
                       pclk => vclk, hs_i => scan_hs, vd_i => scan_vd, vd_o => vid_vd);
-        -- the IGD480's registers at memory 1F0000h.. (its 1990 driver's view, GPU.md 14)
+        -- the IGD480's registers at memory 1F0000h.. (its 1990 driver's view, GPU.md 13)
         igd : entity work.igd_regs
             port map (clk => clk, reset => reset,
                       adr => cpu_adr(7 downto 0), dat_i => cpu_dat_o, dat_o => igd_rdata, stb => igd_stb, we => cpu_we,
@@ -668,7 +670,7 @@ begin
     sel_gpu <= '1' when WITH_VIDEO and sel_iopage = '1' and cpu_adr(11 downto 6) = "000100" else '0';
     gpu_stb <= sel_gpu and cpu_cyc and cpu_stb and not io_hold;
 
-    -- the IGD480's registers (GPU.md 14): the memory words 1F0000h-1F00FFh are
+    -- the IGD480's registers (GPU.md 13): the memory words 1F0000h-1F00FFh are
     -- registers, not SDRAM, whatever GPU_WIN says -- the 1990 driver reads them
     sel_igd <= '1' when WITH_VIDEO and cpu_adr(ADDR_BITS-1 downto 8) = conv_std_logic_vector(16#1F00#, ADDR_BITS-8) else '0';
     igd_stb <= sel_igd and cpu_cyc and cpu_stb and not igd_ack;

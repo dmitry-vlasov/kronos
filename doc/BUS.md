@@ -1,8 +1,13 @@
 # The Kronos interprocessor bus — design sketch
 
-DRAFT, 2026-09-19. Direction 2 of `doc/ROADMAP.md`, first step: requirements,
-the pin budget, three candidate designs, a recommendation. **Nothing here is
-RTL yet; §12 lists the decisions the user has to take before any is written.**
+Written 2026-09-19 as the design sketch of direction 2 (`doc/ROADMAP.md`):
+requirements, the pin budget, three candidate designs, a recommendation; the
+decisions of §12 were taken that day. **Built:** `vm/vhdl/kbus/` (engine,
+arbiter, register layer, `kbus_alive`, the host's `kbus_txfill`). On silicon
+since 2026-10-25: the OneChipBook (node 0) and the Tang Nano 20K on the
+internal-slot carrier (node 1) both run Excelsior and talk through `kbusd`.
+Dated paragraphs below are history; the 'As built' paragraphs and §8
+describe the current state.
 
 One sentence: an **8-bit synchronous multi-master packet bus** — every node a
 Kronos with its own RAM behind a small "communication module", any node sends
@@ -24,6 +29,8 @@ a hardware-served channel, which is also how a card without a disk is booted.
    BCLK ─► BD[7:0] ◄─► FRAME# VLD# ◄─► RDY# ◄─►  REQn# ─► GNTn# │ fast core│
                                                                └──────────┘
 ```
+
+*(2026-10-26: the 9K left the bay; the 20K is GPU and sound card, GPU.md 1.)*
 
 ## 1. What the bus has to do
 
@@ -152,6 +159,10 @@ strobes by the grounds, data contiguous, slow signals at the far end):
 | 9–14 | 132–137 | reserved: JTAG for flashing the Gowin cards (direction 5, Q3) |
 | 17–19, 21–25 | 139–141, 156–161 | reserved: `BD8..15`, or a private X→G pixel lane, if ever needed |
 | 16, 20, 35–37, 44, 46 | | spare |
+
+*Superseded as wired: VLD# on contact 37 / FPGA 175 since 2026-10-24 (§5b);
+contacts 7-14 and 16-19 = the video return path, 21 = GNT3# (GPU.md 10,
+doc/CARRIER-WIRING.md); the JTAG and BD8..15 reservations are void.*
 
 A node's id is a constant of its bitstream (H 0, G 1, S 2, X 3; ids are 4 bits,
 so one endpoint may later answer for several cores inside one FPGA). The
@@ -288,8 +299,9 @@ of a 2x13 IDC connector (pitch assumed 2.54 mm — check the cables):
 
 *2026-10-26: a PCB version of this carrier is designed in `hw/carrier20k/`
 (same bus wiring, plus the video return path and audio of GPU.md 10, series
-resistors fitted); the table below stays the reference for the perfboard that
-is in the machine until the PCB is proven.*
+resistors fitted). 2026-11-22: the PCB will not be ordered; the perfboard in
+the machine was hand-wired with its pin plan (video lines included) — the
+full table is `doc/CARRIER-WIRING.md`.*
 
 The carrier exists (user's photos, 2026-10-24): a perfboard cut to the bay, a
 2x25 right-angle male header on its edge for the motherboard's internal
@@ -336,7 +348,7 @@ numbers are its FPGA pin numbers, printed next to the pads):
 | GND | 41 **and** 43 | odd / 21, 22 | — | — ; short, both | GND (two pads) |
 | +5 V | 45 **and** 47 | odd / 23, 24 | — | PTC -> 1N5822 -> | 5V |
 | **never** | 48, 50 | even / 24, 25 | +12 V, -12 V | **cut these two header pins** | — |
-| unused | 49, 44, 46, 4, 3, 5-14, 16-25, 34-37 | | | | |
+| unused | 3, 4, 5, 6, 20-25, 34-36, 39, 44, 46, 49 — 7-14 and 16-19 carry the video return path since 2026-11-22 (doc/CARRIER-WIRING.md 1); 3/5/6/21 are the host's unwired REQ2#/GNT2#/REQ3#/GNT3# | | | | |
 
 The 47 R column is where the resistors of decision 3 belong — on the 12
 lines the 20K can drive (BD0-7, the three strobes, REQ1#); BCLK, GNT1# and
@@ -363,7 +375,7 @@ follow. During the rework one wire landed on the wrong header pin and `RDY#`
 came loose; the walking-zero test (`boards/walk/`) found both in one run. It
 is the check to run after any rework of the carrier: expected
 `77 73 72 71 27 28 29 30 31 48 74 none 76 41 42 none` (and, since
-2026-11-22, the 12 video lines after them: `26 49 15 16 17 18 19 20 25 79 54 55`,
+2026-11-22, the 12 video lines after them: `25 49 15 16 17 18 19 20 26 79 54 55`,
 see doc/CARRIER-WIRING.md 6).
 
 **Power.** Contacts 45 and 47 joined -> PTC (0.5 A hold; lying flat) ->
@@ -387,10 +399,11 @@ the first packets.
 **The beacon self-test — `boards/wirecheck/`.** The host runs its
 `expansion_beacon_epcs4.pof` (every slot line transmits its own Cyclone pin
 number, "Pddd\r\n" at 2400 8N1 — flash it as in July 2026, after saving the
-.pof you are running); the 20K runs `wirecheck_20k.fs` (SRAM load over the
+.pof you are running; `output_files/` is not in git, see
+`boards/wirecheck/README.md` for building it); the 20K runs `wirecheck_20k.fs` (SRAM load over the
 carrier's USB-C) and prints once a second at 115200:
 
-    77:144 ok 76:178 ok 75:177 ok 74:176 ok 73:162 ok 72:163 ok 71:164 ok 27:165 ok 28:166 ok 29:167 ok 30:168 ok 31:169 ok 41:122 ok 42:123 ok 86:--- ok | ALL OK
+    77:144 ok 76:178 ok 48:175 ok 74:176 ok 73:162 ok 72:163 ok 71:164 ok 27:165 ok 28:166 ok 29:167 ok 30:168 ok 31:169 ok 41:122 ok 42:123 ok 86:--- ok | ALL OK
 
 `ddd` = the Cyclone pin heard on that 20K pad; `---` = no edge, line high;
 `LOW` = no edge, line low (a short, or no wire and the pull-up missing);
@@ -501,8 +514,9 @@ priority in the arbiter are left for when audio underruns say they are needed.
 The **same register model on every node**, so one Modula-2 driver serves all
 four machines; only the amount of buffering behind it differs.
 
-As built in `vm/vhdl/kbus/rtl/kbus_regs.vhdl` (2026-09-19), nine registers and
-a data window:
+As built in `vm/vhdl/kbus/rtl/kbus_regs.vhdl` (2026-09-19), ten registers (nine
+until TXABT, 2026-10-25) and a data window, plus the host's two of
+`kbus_txfill`:
 
 | register | |
 |---|---|
@@ -516,7 +530,7 @@ a data window:
 | 7 `RXHDR` r | header of the packet being / having been received |
 | 8 `ERRCNT` rw | CRC errors, aborted receptions, failed transmissions, overruns |
 | 9 `TXABT` r | why the transmitter aborted since the last TXHDR: no word from the producer, receiver held RDY#, grant withdrawn, cancelled; payload words still unsent; abort count (ID version 2, 2026-10-25) |
-| A `TXDMA` rw | **host only** (`kbus_txfill`, 2026-11-24): write bits 22..0 the source word address, 30..23 the length — after `TXHDR`, the fill engine reads the words from the SDRAM itself and writes them into the window; read: bits 31..24 = DAh (present), bit 0 busy, bits 15..8 words left, bit 16 the staging window open |
+| A `TXDMA` rw | **host only** (`kbus_txfill`, 2026-11-23; the line port 2026-11-24): write bits 22..0 the source word address, 30..23 the length — after `TXHDR`, the fill engine reads the words from the SDRAM itself and writes them into the window; read: bits 31..24 = DAh (present), bit 0 busy, bits 15..8 words left, bit 16 the staging window open |
 | B `STGWIN` rw | **host only**: bit 0 opens the staging window — the SDRAM above RAM_TOP (7F0000h..7FEFFFh less the bus window at 7F4000h) becomes real, uncached memory, which is the only kind the fill may read (the write-back cache has no flush); closed at reset so the boot-time probe still finds RAM_TOP |
 | window | every address aliases it: a write is a payload word out, a read a payload word in, so **one WMV moves a payload** |
 
@@ -529,16 +543,17 @@ mistakes on to the wire (MISUSE), and no access can wait for ever — a wedged
 bus gives the CPU back after 2^15 cycles.
 
 On the host (in `OneChipBook.vhdl` since 2026-09-19, behind the generic
-`WITH_KBUS`, default off = no logic and every slot pin hi-Z):
+`WITH_KBUS` — the entity's default off = no logic and every slot pin hi-Z;
+`OneChipBookTop.vhdl` sets it on since 2026-10-24):
 
 | what | where |
 |---|---|
-| the nine registers | I/O page, offsets 0E0h–0E8h = words 7FF0E0h–7FF0E8h |
+| the ten registers + kbus_txfill's two | I/O page offsets 0E0h–0E9h (the node) and 0EAh TXDMA / 0EBh STGWIN = words 7FF0E0h–7FF0EBh (the decode takes 0E0h–0EFh) |
 | the data window | 7F4000h–7F4FFFh, every address the same register — inside the uncached hole above RAM, clear of 7F0000h, which `memory_top()` probes |
-| interrupt | line 3 = **trap 13h** (the last free line; `int3` in `Kronos.mkas`) |
+| interrupt | line 3 = **trap 13h** (the last free line then; `int3` in `Kronos.mkas`) — since 2026-11-23 the core has a fifth line (`NINT` 5), the video VIRQ = trap 14h (GPU.md 9) |
 | acknowledge | the node's own: a header or payload write is held until the engine has taken it, which the one-cycle `io_ack` of the I/O page cannot do |
 | configuration | node 0, bus clock = clk / 2 on FPGA 144, arbiter inside, 256-word receive buffer, 256-word transmit buffer since 2026-11-23 (unbuffered, a WMV pacing it, until then), filled by `kbus_txfill`'s DMA from the staging window since the same night, through the SDRAM controller's line port since 2026-11-24 (a DOOM frame 9 ms over the bus, the CPU out of the loop; GPU.md 7) |
-| pins | the proposed table of §4 (`kronos_onechip.qsf`), weak pull-ups on; **direction 3 has not signed the table off — nothing may be wired to it before that** |
+| pins | §5b as wired on the internal carrier (`kronos_onechip.qsf` xb_*: VLD# on 175 since 2026-10-24, GNT3# on 156 since 2026-11-22), weak pull-ups on; proven by the beacon (2026-10-24) and walking-zero (2026-11-22, 28/28) checks |
 
 - **Host endpoint — measured, and it is NOT 350–400 LE.** Quartus 11.0, the
   host's node alone on the EP1C12 (`vm/vhdl/kbus/fit/fit_host.sh`): **867 LE
@@ -611,7 +626,7 @@ README), **6 = the clock** (inside kbusd: a card asks node 0 at start, the
 host answers with its Time.time(), the card sets its OS clock and its
 bitstream's soft clock, the settable time of day behind io2 gettime that
 XD.doio plants on every disk access — a card has no RTC), **7 = the IGD480
-palette** (inside kbusd, 2026-11-24, GPU.md 14: the card's kbusd polls its
+palette** (inside kbusd, 2026-11-24, GPU.md 13: the card's kbusd polls its
 igd_regs' PALSTAT every tick and sends the 16 PALET words to node 0 when one
 was written; the host's kbusd decodes the nibbles through the driver's
 `ptrans` and loads entries 0..15 of its palette RAM — the colours live where
@@ -619,6 +634,13 @@ the pixels are turned into light; since 2026-11-27 also the 256-colour
 mailbox at the card's word 1B7F00h — magic "PAL8", a sequence number, 768 RGB
 bytes — sent as one 192-word packet when its sequence changes, loaded by the
 host into all 256 entries: DOOM's palette), 16.. = tests.
+
+*The plan of 2026-09-19. As built (2026-12): channel 0 / remote boot NOT
+built; 1 = IP (kbusd + kbnet, software, node N = 10.0.0.(N+1)); 2 and 4 = the
+20K's GPU DMA (hardware, `gpu_dma`); 3 = gpud; 5 = the console terminal (+
+kterm's mouse and screen words); 6 = the clock; 7 = the palette; 16.. =
+tests. The trace buffer below is not built (the passive sniffer
+`vm/vhdl/kbus/boards/sniff/` is a separate bitstream).*
 
 | channel | served by | |
 |---|---|---|
@@ -650,8 +672,9 @@ few hundred LUT where LUTs are plentiful.
 architecture stands; the 20K pin table below is superseded by GPU.md 10 (pad
 48 carries `VLD#` since 2026-10-24, pads 52/53 are configuration pins, the
 HDMI connector is gone so pads 33-40 are free IO), and the 20K now carries the
-AUDIO as well — the 9K left the plan. PCLK is centre-aligned at the source
-(CLKOUTP, 180 degrees). The text below is kept as written.
+AUDIO as well — the 9K left the plan. PCLK leaves the card from CLKOUTP at
+a measured phase (202.5° from 2026-11-22, 315° since 2026-11-30 for the
+sound's framing, GPU.md 3/8). The text below is kept as written.
 
 The user's plan: move all video to the 20K and spend the Cyclone's freed block
 RAM on a bigger cache and on bus buffers. What stands in the way is a fact of
@@ -741,7 +764,9 @@ All 15 bus pins, which are bidirectional and carry the protocol, sit on clean
 pins; the lightly loaded pins carry only outputs. No speaker on the 20K (its
 amp pins are in use — sound is the 9K's job). *(2026-10-26: sound is the 20K's
 after all — a sigma-delta bit on one pad into the slot's Audio-L contact 49,
-the module's own amplifier muted; GPU.md 8.)*
+the module's own amplifier muted; GPU.md 8. Since 2026-11-30 the sound
+travels inside the video stream to the laptop's own DACs instead; the
+contact-49 analog path is an unbuilt fallback.)*
 
 **The 25K's PMODs, same source** (`GW5A-25A/MBGA121N.json`): every connector
 has a clock-capable ball — j4 C11 (GCLKT_13, PMOD pin 4), j5 E11 (GCLKT_14,
@@ -758,7 +783,7 @@ once; direction 4 owns the work.
 ## 10. Order of work
 
 1. ~~BFM + GHDL testbench~~ — **DONE 2026-09-19, `vm/vhdl/kbus/`**
-   (`bash sim/run_kbus.sh`, ~40 s): the protocol engine and the arbiter as
+   (`bash sim/run_kbus.sh`, ~40 s then; ~7 min today with the later benches): the protocol engine and the arbiter as
    synthesizable VHDL-93, three nodes on modelled wires, 18 scenarios covering
    every failure path of §6, under four delay/skew sets and a 1500-packet
    soak. The bench is proven able to fail (a setup-window violation, a rogue
@@ -797,6 +822,13 @@ once; direction 4 owns the work.
    READ identity, then the error counters at 12.9 MHz overnight — now the only
    unknowns are the host endpoint and the slot's electrics.
 5. Channel 0 boot of a card from the host; then the carrier with all three.
+
+**Status 2026-12:** steps 1-3 done; step 4 done on the INTERNAL slot instead
+(host + 20K, both running Excelsior and kbusd, 2026-10-25, in both flashes);
+hardware-served channels built 2026-11-23 (`HW_CHANS`, the 20K's channels
+2/4); the host's transmit buffer + DMA fill 2026-11-23/24. Not built: step 5
+(channel-0 boot), broadcast, multi-packet queues; neither the 25K nor the 9K
+is on the bus.
 
 ## 11. Historical note — the buses of the original Kronos
 

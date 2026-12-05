@@ -23,7 +23,7 @@ MODULE gputest; (* $N+ *)
                            transparent text over colour bands, 'A' checked pixel by pixel
                            against the font ROM (aligned and shifted), a screen of text timed
 
-     gputest igd [row=151] [col=16]  the IGD480 mode (GPU.md 14): four 512x512 bit planes
+     gputest igd [row=151] [col=16]  the IGD480 mode (GPU.md 13): four 512x512 bit planes
                            drawn at 1B0000h (index = x DIV 32 + y DIV 32, a frame of index 15
                            round the 480x360 window), PLANE_BASE/IGD_SHIFT set, VMODE 2;
                            row/col pan the window (wrapping); the host's palette entries
@@ -343,7 +343,7 @@ BEGIN
 END check;
 
 (* the IGD480 mode: four planes at PLANES (the original 1F8000h since ADDR_BITS 22,
-   GPU.md 14 step 2; 1B0000h, the spare region, for step 1), the picture = index
+   GPU.md 13 step 2; 1B0000h, the spare region, for step 1), the picture = index
    (x DIV 32 + y DIV 32) MOD 16 over the 512x512 planes, a one-pixel frame of index 15
    round the 480x360 window at (row, col); then VMODE 2 *)
 PROCEDURE igd;

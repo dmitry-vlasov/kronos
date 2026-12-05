@@ -3,8 +3,9 @@
 
 Post-processes the output of mk_datacache_dm.py, so the unified cache stays the
 single source of the store-absorb fix, the store-not-ready rule and the
-non-cacheable gate, and this file only adds the split. The unified generator is
-untouched and remains what the shipped bitstream is built from.
+non-cacheable gate, and this file only adds the split. The unified generator
+(mk_datacache_dm.py) is the base this script post-processes; the shipped
+bitstream is built from this split output (build.sh refuses CACHE=unified).
 
     python3 src/mk_datacache_split.py [ram_top_blk] [output path]
 

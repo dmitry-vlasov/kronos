@@ -10,7 +10,9 @@
 -- "a byte is wanted and the buffer does not have it" instead of d1_ready, so
 -- the core RUNS while the fetch side refills, and a refill hides behind the
 -- ~2.3 execute cycles every instruction costs anyway. Phase 0 measured the
--- prize: 86 % of DOOM's stall time (~19 % of the frame) is the I side.
+-- prize as 86 % of DOOM's stall time (~19 % of the frame) on the I side --
+-- corrected by the stall split (PIPELINE.md 6): that counter was D waits +
+-- fetch; the real split is 15.6 % D-cache waits, 2.3 % fetch waits.
 -- A byte is wanted on i_read (dispatch and imm8 operands) and ALSO on
 -- dec_pc/inc_pc: the short jumps read the offset byte WITHOUT i_read.
 --

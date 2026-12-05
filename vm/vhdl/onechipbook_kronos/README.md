@@ -6,7 +6,8 @@ built around an Altera Cyclone **EP1C12** (2011-era Cyclone I) with 32 MB SDRAM,
 1024×768 VGA, a PS/2 port and a SD slot.
 
 It is a working interactive workstation: the board boots the genuine Excelsior iV
-OS from the SD card into SDRAM, brings up a VGA text console and a PS/2 keyboard,
+OS from the SD card into SDRAM, shows its console on the VGA panel (drawn by the
+Tang Nano 20K GPU card in the internal slot) or on the serial DB9, takes a PS/2 keyboard,
 lets you log in and run commands, and reads **and writes** the SD card — all on
 real silicon. The Kronos C toolchain even self-hosts on it.
 
@@ -14,8 +15,14 @@ real silicon. The Kronos C toolchain even self-hosts on it.
 
 - **Boots the real OS** from SD into SDRAM (address bus widened to 23 bits →
   up to **31.75 MB** usable; see the RAM-extension notes in the design doc).
-- **VGA text console** — 1024×768, 128×50 chars, 8×14 font, ANSI escapes + scrolling.
-  The system clock *is* the pixel clock (no separate video PLL needed for text).
+- **Console on the VGA panel through the GPU card** — the DL11's transmit line goes
+  to the Tang Nano 20K card on slot contact 7 (CON_TX). The card draws the 128×50
+  text console (8×14 font, ANSI escapes + scrolling) and sends palette indexes back.
+  [`../gpu/host/video_in.vhdl`](../gpu/host/video_in.vhdl) maps them through a
+  256×18 palette (I/O 040h-043h; 043h VIRQ = the vblank interrupt, trap 14h). With
+  no card the panel shows a fallback raster (dim colour bars in a white frame, from
+  the host's own 64.43 MHz `src/video_pll.vhdl`) and the machine is a serial-console
+  machine. (Until 2026-11-22 the console was drawn here, on the Cyclone.)
 - **PS/2 keyboard** — scan-set-2 decoded into the DL11 console receiver.
 - **Data cache** — 2-way set-associative, write-back (best ~15 k dhrystones, ≈7×
   the uncached core).
@@ -27,12 +34,26 @@ real silicon. The Kronos C toolchain even self-hosts on it.
   straight into the io2 `gettime` the OS already calls on every disk access, so
   the machine finally knows the date **with no software change at all**. With no
   module fitted it falls back to the old fixed date and free-running clock.
-  Kept ten years behind real time on purpose — see the 2017 ceiling below.
+  Set to the true date (the December-2025 world accepts up to 2053; see
+  *The clock* below).
+- **Interprocessor bus** — node 0 + the arbiter on the expansion slot
+  (`../kbus/rtl`, I/O 0E0h-0EFh, `WITH_KBUS`); the Tang Nano 20K is node 1
+  ([doc/BUS.md](../../../doc/BUS.md)).
+- **Sound** — the card sends a stereo sample in every HS pulse of the video it
+  returns; [`../gpu/host/audio_in.vhdl`](../gpu/host/audio_in.vhdl) plays it on the
+  board's 6-bit DACs (I/O 046h-047h).
+- **USB mouse** — the Type-A socket as a low-speed USB host (`src/usb/`,
+  I/O 044h-045h, `WITH_USB`).
+- **Second UART + ESP-01S** — SLIP/IP/TCP to the ESP-01S in socket P15
+  (FPGA 236/237, I/O 0F0h-0F7h); the ESP's reset on FPGA 12 (I/O 0F4h). The OS
+  side is in [`os_util/`](os_util/README.md).
 
-Default build config (in [src/OneChipBookTop.vhdl](src/OneChipBookTop.vhdl)):
-system PLL on at **25.77 MHz** (`SYS_PLL_ON`, ×6/5 of the 21.477 MHz oscillator)
-and suspend enabled (`SUSPEND_EN`). Flip those generics off to fall back to the
-21.477 MHz / no-sleep configuration.
+Default build (in [src/OneChipBookTop.vhdl](src/OneChipBookTop.vhdl)): system PLL
+×6/5 = **25.77 MHz** of the 21.477 MHz oscillator (the constant `SYS_PLL_ON`),
+`SUSPEND_EN => true`, `WITH_KBUS => true`, `WITH_USB => true`,
+`WITH_PERF`/`WITH_PANIC => false`. The image in the EPCS (built 2026-11-30, with
+the sound) fits **11,877 / 12,060 LE (98 %)**; to make it fit, the data cache
+lost the TLB the OS never turns on.
 
 ## Performance
 
@@ -55,7 +76,7 @@ hard way: take ≥8 runs before trusting any single Dhrystone number on this mac
 
 | Quartus project | Top entity | Purpose |
 |-----------------|------------|---------|
-| `kronos_onechip` | `OneChipBookTop` | **The workstation** — CPU + SDRAM + cache + microcode + `sd_disk_controller` + DL11 console + VGA + PS/2. Boots the OS from SD. |
+| `kronos_onechip` | `OneChipBookTop` | **The workstation** — CPU + SDRAM + 2-way cache + microcode + `sd_disk_controller` + DL11 console (out to the card on CON_TX) + `video_in`/`audio_in` + PS/2 + USB mouse + RTC + ESP UART + bus node 0. Boots the OS from SD. |
 | `expansion_beacon`   | `expansion_beacon` | Expansion-slot pin-ID beacon — transmits each expansion-slot contact's FPGA pin number over UART to map the connector. |
 | `esp_bridge`         | `esp_bridge`       | Wires the console DB9 straight through to the ESP-01S in the board's factory socket `P15` (FPGA 236/237), so the host talks to the WiFi module with no baud rate or protocol in between. How FPGA 236 = ESP RXD was established. |
 | `vga_probe`          | `vga_probe`        | **VGA test pattern with nothing behind it** — the console's exact 1024x768@60 timing, no CPU/SDRAM/text RAM/font ROM, 105 LE. DIP SW1-3 pick the pattern; all open = full black, where every RGB pin is static and the FPGA cannot be the source of any noise you see. Built to tell a bad cable or a noisy 3.3 V rail apart from a video-logic fault. |
@@ -108,8 +129,12 @@ From a fresh checkout to a booting board (paths are relative to this directory):
 5. **Boot:** insert the SD and power on. At the `username:` prompt type **`sys`**
    and you are logged in to the Excelsior shell.
 
-Recommended before flashing: run the simulation (see [Simulate](#simulate)) to confirm
-the build boots to *"Loaded OK"*. The sections below detail each step.
+Recommended before flashing: run the simulation (see [Simulate](#simulate)). The host
+boot sim (`sim/compile_onechip.sh`, `GHDL=ghdl-llvm`, `--stop-time=30ms`) shows that
+the design compiles and that the boot loader runs ("boot code loaded, CPU released").
+It does **not** reach *"Loaded OK"*. The full-OS boot oracle is the 20K's
+`../tang_nano_20k/sim/run_boot_sim.sh` (`PART=1` / `FULLIMG=1`). The sections below
+detail each step.
 
 ## Build (Quartus)
 
@@ -163,7 +188,7 @@ to 1986 — exactly the bug this is meant to fix. So `i2c_rtc` refused to report
 anything outside 1986..2017 (it drops `valid`, and the controller falls back to
 its fixed date), and there is deliberately **no year fudge anywhere in the RTL**.
 Since the board runs the December-2025 world (`Time` with `LAST_YEAR = 2053`,
-see `doc/MIGRATION-RUNBOOK.md`), `i2c_rtc`'s `YEAR_MAX` is 2053: build and flash,
+see [doc/MIGRATION-RUNBOOK.md](../../../doc/MIGRATION-RUNBOOK.md)), `i2c_rtc`'s `YEAR_MAX` is 2053: build and flash,
 then set the true date once with `rtcset` (`os_util/rtcset.m`, also 1986..2053).
 The year is read as 2000 + BCD, so 2000..2053 are the usable values.
 
@@ -176,9 +201,16 @@ as it did before the RTC existed. `sim/tb_i2c_rtc.vhdl` tests all three cases an
 ## Simulate
 
 ```sh
-cd sim && bash compile_onechip.sh          # boots the modelled SD boot chain
-bash run_sdram_checks.sh                        # SDRAM controller / suspend checks
+cd sim && GHDL=ghdl-llvm bash compile_onechip.sh --stop-time=30ms
+                                                # compiles the host; the boot loader runs
+bash run_sdram_checks.sh                        # SDRAM controller: protocol mutations + the line port
 bash run_sd_checks.sh                           # SD reader: strict card, mutants, io2 (~3 min)
+bash run_cache_checks.sh                        # the 2-way write-back cache + its negative controls
+bash run_esp_checks.sh                          # DL11 (rx FIFO, glitch filter) + the ESP reset block
+bash usb/run_usb.sh                             # the USB mouse host against a modelled mouse
+bash dcol/run_dcol.sh                           # DOOM's microcode drawers (SYS 10h/11h); CORE=20k too
+bash dcol/run_strap.sh                          # the S > H check (trap 40h) on the OCB and 20K cores
+bash quot/run_quot.sh; bash quot/run_fp.sh      # QUOT/REM/shifts and the float instructions
 
 # unit benches (GHDL, VHDL-93 + synopsys packages)
 STD="--std=93 -fsynopsys -fexplicit -frelaxed"
@@ -234,7 +266,7 @@ Host-side scripts for building, flashing, and driving the port:
 |--------|---------|
 | `mkxd.py` | Create and populate native Excelsior (XD) filesystem volumes host-side (the OS's own on-disk format). |
 | `mkcard.py` | Assemble the partitioned SD image (MBR: boot + system + sources + FAT) from the XD volumes. |
-| `tools/gen_font_rom.py` | Generate [`src/font_rom.vhdl`](src/font_rom.vhdl), the 8×14 text-console font ROM. |
+| `tools/gen_font_rom.py` | Generates the 8×14 console font ROM. The ROM now lives on the card, [`../gpu/card/font_rom.vhdl`](../gpu/card/font_rom.vhdl); the script still writes `src/font_rom.vhdl`, so copy the result there. |
 | `tools/patch_columns.py` | Patch the terminal column constant (`tt_reset`) in a compiled `.cod` so the console uses all 128 columns (the OS ships configured for 80). |
 | `tools/uart_capture.py` | Record the board's console stream off the UART, byte-exact (for replay/debugging). |
 | `tools/install_quartus11_linux.sh` | Install Quartus II 11.0 on a modern Linux (works around the 2011 32-bit installer crash). |
@@ -246,20 +278,26 @@ Host-side scripts for building, flashing, and driving the port:
 | `sim/gen_xd0_dec.py` | Convert `xd0.dsk` (raw SD image) into `xd0.dec` for the sim's `sd_model_xd0`. |
 | `sim/gen_mbrtest.py` | Build a tiny partitioned SD image for the MBR-parser testbench (`tb_mbr`). |
 | `sim/gen_part_sim.py` | Build a partitioned reproduction image for the OneChipBook boot sim. |
-| `os_util/` | Excelsior-side Modula sources (`sleep`, `sleeptime`) for the suspend-to-RAM feature. |
+| `tools/backup_card.sh` | Image the whole SD card and carve out its partitions (`p1_xd0.dsk` …) before anything is written to it. |
+| `tools/write_card.sh` | Write `xd1.dsk` / `xd2.dsk` into the card's partitions 2 / 3, refusing anything that is not a block device of the right size, and read them back. |
+| `tools/lift_2017_ceiling.py` | Install a system image into an XD volume in place. Historical: transplanting the December SYSTEM.BOOT alone does NOT work (see its docstring); the board was migrated instead. |
+| `os_util/` | Excelsior-side Modula sources: `sleep`/`sleeptime` (suspend), `rtcset` (DS3231), `usbmou` (USB mouse), and the SLIP/IP tools (`NETslip`, `net.@`, `slstat`, `esprst`, `ping`, `dns`, `wget`, `tget`, `ntp` …) — see [os_util/README.md](os_util/README.md). |
 
 ## Directory layout
 
 ```
-src/                 synthesizable VHDL (OneChipBook* top, cache, SDRAM, DL11,
-                     VGA console, PS/2, sd_disk_controller, suspend, PLLs, font ROM)
-sim/                 GHDL testbenches + compile scripts (onechip boot, SDRAM, suspend)
-tools/               host utilities (font ROM gen, column patcher, UART capture,
-                     Quartus 11 installer)
-os_util/             Excelsior-side Modula sources (sleep/suspend helpers)
+src/                 synthesizable VHDL (OneChipBook* top, cache, SDRAM, DL11, PS/2,
+                     USB mouse, I2C RTC, ESP reset, sd_disk_controller, suspend, PLLs)
+sim/                 GHDL testbenches + scripts (host boot, SDRAM, SD, cache, ESP,
+                     RTC, suspend; dcol/ quot/ = microcode benches; usb/)
+tools/               host utilities (flash, SD card backup/write, column patcher,
+                     UART capture, SLIP/ESP tools, Quartus 11 installer)
+os_util/             Excelsior-side Modula sources (suspend, RTC, USB mouse, network)
 doc/                 design documentation (see below)
 mkcard.py, mkxd.py   SD card + Excelsior-volume image builders
-*.qpf / *.qsf / *.sdc Quartus projects for the two buildable designs
+*.qpf / *.qsf / *.sdc Quartus projects (the five in the table above)
+(also used: ../gpu/host/ video_in + audio_in, ../kbus/rtl/ the bus node,
+ ../5.0/cpu/ Kronos, Decode, ALU, InstructionCache, uCmdBits)
 ```
 
 ## Design docs

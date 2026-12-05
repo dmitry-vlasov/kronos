@@ -46,7 +46,7 @@
 -- live at memory 1F0000h.. in igd_regs, which writes IGD_SHIFT through the second
 -- port (igd_we/igd_dat) and reads it and the blanking back (igd_shift_o, vblank).
 --
--- Mode 2, the IGD480 (GPU.md 14): four 512x512 bit planes, 16 words a line, the
+-- Mode 2, the IGD480 (GPU.md 13): four 512x512 bit planes, 16 words a line, the
 -- visible 480x360 window at (row, col) of SHIFT with wrap-around, shown doubled
 -- and centred: raster lines 24..743, pixels 32..991; black (index 0) around.
 -- Per source row the fetcher reads the whole 16-word line of each plane (four

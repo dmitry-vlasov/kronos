@@ -1,8 +1,10 @@
 # OneChipBook — booting the real Excelsior OS from SD
 
 > **STATUS — RESOLVED / SHIPPING.** OneChipBook boots the real Excelsior OS on hardware and
-> runs as an interactive workstation (VGA console, PS/2 keyboard, SD read/write,
-> 2-way write-back cache, self-hosting C toolchain). The "Current status" and
+> runs as an interactive workstation (console on the VGA panel through the GPU card
+> since 2026-11-22, PS/2 keyboard, SD read/write, 2-way write-back cache, the
+> interprocessor bus, sound, USB mouse, SLIP/TCP, self-hosting C toolchain — see
+> the README). The "Current status" and
 > iteration sections below are the **historical bring-up record** — the account of
 > how the memory_top / cache read-during-write boot fault was found and fixed (root
 > cause: the Cyclone M4K read-during-write hazard; fix: the cache bypass, later
@@ -38,7 +40,8 @@ re-targeted to the VM convention. Key facts for that work:
 
 * `rg_io` is **hardwired to 0xFFFFF000** (DataStorage.vhdl): the top 4KB of the
   word space, `0x7F000-0x7FFFF`, is the CPU's I/O page (that's why the console
-  sits at 0x7F000).
+  sits at 0x7F000). (That was the 19-bit bus of the time; at today's 23 bits the
+  page is `0x7FF000-0x7FFFFF`.)
 * `reg & 0xFFF` is ONE microinstruction: `x=rg_stk alu=alu_bic y=rg_io` —
   bic with the io base *is* the 12-bit mask. OR the result back with `rg_io`
   (or add — bits are disjoint) to form the I/O-page address.
@@ -62,14 +65,17 @@ re-targeted to the VM convention. Key facts for that work:
 
 ## Hardware (this directory, all sim-verified at the plumbing level)
 
-* `src/sd_disk_controller.vhdl` — owns the SD card. Auto-loads sectors 0-3 to
-  word 0 after reset (replaces sd_boot_loader+bridge), then serves io2 ops via
-  registers on the I/O page; DMA master writes sector data into SDRAM.
-  Registers at 0x7F010+: +0 SEC, +1 ADR, +2 LEN, +3 CMD/STATUS(bit0 busy),
-  +4 RESULT, +6 DSK. Ops: 1/2→ok, 3→writes DISK_4KB (=197 for xd0.dsk) to
-  mem[ADR], 4→multi-sector read, 5/6→fail (read-only bring-up).
+* `src/sd_disk_controller.vhdl` — owns the SD card. Boot phase only: a Wishbone
+  master writes sectors 0-7 to word 0 while the CPU is held in reset (replaces
+  sd_boot_loader+bridge). io2 then works through registers on the I/O page
+  (word 0x010+): +0 SEC, +2 LEN, +3 CMD (1 mount, 2 dismount, 3 getsize4kb,
+  4 read, 5 write, 6 gettime), +4 RESULT, +5 FLAGS, +6 DSK, +7 DATA. The io2
+  microcode moves every word through DATA and stores it through the cache, so it
+  stays coherent with the write-back cache. Op 5 writes the SD card; op 6 returns
+  the DS3231's date (`src/i2c_rtc.vhdl`).
 * `src/dl11_console.vhdl` — DL11 regs at I/O page 0xFB8-0xFBB + 57600 8N1
-  UART on the DB9 (BAUD_DIV=373 @ 21.477 MHz). Debug taps mirror TX bytes.
+  UART on the DB9 (BAUD_DIV = CLK_HZ/57600, 447 at 25.77 MHz). Debug taps mirror
+  TX bytes.
 * `src/OneChipBook.vhdl` — top: I/O page decode (0x7F000-0x7FFFF; unmapped
   reads ack 0), SDRAM arbiter (disk DMA gets the bus between CPU transactions),
   CPU held in reset until boot_done.
@@ -94,9 +100,12 @@ partition — base sector and length come from the table, so the layout lives on
 the card, not in the bitstream (states `MBR_REQ/MBR_DATA/MBR_DONE/MBR_BOOT`;
 the boot block is loaded from partition 1's start, not absolute sector 0).
 
-    partition 1 → unit 0 (/dev/xd0)  Excelsior boot/root, type 0xDA
-    partition 2 → unit 1 (/dev/xd1)  Excelsior,            type 0xDA
-    partition 3 → unit 2 (/dev/xd2)  FAT16 exchange vol,   type 0x0E
+    partition 1 → unit 0 (/dev/xd0)  Excelsior boot volume,            type 0xDA
+    partition 2 → unit 1 (/dev/xd1)  Excelsior system volume,          type 0xDA
+    partition 3 → unit 2 (/dev/xd2)  Excelsior volume (e.g. sources),  type 0xDA
+    partition 4 → unit 3 (/dev/xd3)  FAT16 exchange volume,            type 0x0E
+
+(Without `--xd2` the FAT volume is partition 3 / unit 2.)
 
 Type 0xDA hides the Excelsior volumes from Linux; type 0x0E (FAT16-LBA) is
 read/write on both Linux and Excelsior's `MSDOS.m` driver — the shared area.
@@ -109,7 +118,7 @@ so a raw (un-partitioned) card still works.
 Build a card image with **`mkcard.py`** (writes the MBR, drops xd0/xd1 into the
 Excelsior partitions, and `mkfs.fat`s the FAT one):
 
-    ./mkcard.py --xd0 ../../../xd0.dsk --xd1 ../../../xd1.dsk --fat-mb 128 --out card.img
+    ./mkcard.py --xd0 ../../../excelsior/xd/xd0.dsk --xd1 ../../../excelsior/xd/xd1.dsk --fat-mb 128 --out card.img
     sudo dd if=card.img of=/dev/sdX bs=4M conv=fsync status=progress   # check /dev/sdX!
 
 The parser is unit-tested by `sim/tb_mbr.vhdl` (+ `sim/gen_mbrtest.py`), which
@@ -127,9 +136,10 @@ Synthesis uses the REAL cache (the OneChipBook doesn't need the bypass), so the
 cache-bypassed sim was UNFAITHFUL — it corrupted the booter's `memory_top()`
 probe (the CPU collapsed into a mem[0] loop).
 
-Fix: `sim/DataCacheFM_realcache.vhdl` = the real `DataCacheFM.vhdl` with only
-its two `synthesis translate_off` trace blocks removed (all cache logic intact,
-GHDL-compatible). `compile_onechip.sh` now uses it. With the real cache:
+Fix (as of today): the trace block that GHDL could not compile was removed from
+`src/DataCacheFM.vhdl`, so `compile_onechip.sh` simulates the synthesis cache
+itself; the interim copy `sim/DataCacheFM_realcache.vhdl` was deleted. With the
+real cache:
 * `memory_top()` runs correctly (address range climbs 0→~62 k steadily).
 * The booter reaches its console + trap handler.
 
@@ -342,7 +352,7 @@ port on hardware; the DL11 inp/out registers (0xFB8-0xFBB) still work for code
 that uses them. The io0/io1/io2/io3 microcode + DL11 remain correct and needed
 (the OS proper and the io2 disk path use them).
 
-## Next debugging step
+## Next debugging step (historical, July 2026 — resolved)
 
 Trace the `cl6` at word 342: find which procedure-table slot is 0 and why
 (work backward from F=227/G=164). Likely the boot expects the io2 disk read
@@ -351,7 +361,10 @@ the control flow should have taken the io2 path first, or whether the io2
 result feeds the missing pointer. The `sim/Decode_trace.vhdl` (time-gated
 opcode/uaddr trace) and the tb's MMCON/heartbeat taps are the tools.
 
-## Open risks (unchanged)
+## Open risks (historical, July 2026 — resolved)
+
+All resolved since: the OS runs, SD writes (op 5) and gettime (op 6, the DS3231)
+work.
 
 * OS may hit deferred opcodes (bmv/rcmp/bbu/bbp/bblt) — traps will show.
 * OS disk WRITES (op 5) fail — read-only until SD CMD24 support (M3c).

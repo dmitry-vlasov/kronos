@@ -1,6 +1,6 @@
 # Kronos development roadmap — the control document
 
-Written 2026-09-14. This is the one place that says what the seven development
+Written 2026-09-14. This is the one place that says what the eight development
 directions are, where each one stands, what is fixed, what is open, and how a
 session picks one up. The **control session** reads and updates this file; a
 **specialized session** works on one direction and appends to that direction's
@@ -20,60 +20,64 @@ how, 2026-09-07..13), `vm/vhdl/onechipbook_kronos/doc/ONECHIPBOOK_PINOUT.md`
   to launch next, hands out the session brief of a direction, and, when a
   specialized session reports back, folds the result into the direction's
   status log and commits. It does not do the engineering itself.
-- **Specialized session** — opened with `/direction N` (N = 1..7). It reads
+- **Specialized session** — opened with `/direction N` (N = 1..8). It reads
   only its own section plus the linked files and memories, does the work,
   appends dated lines to its "Status log", keeps the "Open questions" list
   true, commits with the attribution line, and ends with a handoff paragraph
   the control session can paste into the log.
 - Both kinds of session follow the same rules: commit messages end with
-  `Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>`; the board is
+  the `Co-Authored-By:` attribution line the session's instructions give; the board is
   **power-cycled** after a kernel change, never `boo`-ed over UART; anything
   deployed to the board goes over UART with `vm/uart/pushcod.sh` (kernel and
   userland loop in runbook step 2.5); code is verified in the emulator
   (`vm/int`) before the board whenever the emulator can model it; every RTL
   change is simulated with GHDL before flashing; the working directory for
-  images is `~/dev/kronos-migration` and the last full card backup is
-  `~/dev/kronos-backups/2026-09-12/`.
+  images is `~/dev/kronos-migration` and the last full backup of the host's
+  card is `~/dev/kronos-backups/2026-09-12/` (the 20K's card images:
+  `~/dev/kronos-backups/2026-10-25-tang20k-card/`).
 - The directions are not independent. The dependency order is at the end of
   this file. A session that needs a decision owned by another direction writes
   the question into that direction's "Open questions" instead of deciding.
 
-## Where the machine is (2026-10-25)
+## Where the machine is (2026-12-05)
 
-- OneChipBook (Cyclone EP1C12, 31.75 MB SDRAM, 25.77 MHz Kronos) runs the
-  December-2025 Excelsior world with a 128-column console, a DS3231 clock and
-  the network kernel linked into SYSTEM.BOOT. It has reached 8.8.8.8 and set
-  its own clock from time.google.com over the ESP-01S WiFi link (SLIP, NAT).
-- **Its flash holds the bus build** (`WITH_KBUS` on, the master default since
-  2026-10-25; copy in `~/dev/kronos-backups/2026-10-24-kronos-kbus/
-  kronos_onechip_kbus_epcs4.pof`): node 0 + arbiter, BCLK 12.9 MHz on the
-  internal slot. It is the everyday OS bitstream with nothing removed except
-  the perf counters and the panic capture.
-- **The Tang Nano 20K is soldered onto a carrier in the internal slot**
-  (HDMI connector removed for height): 15 bus wires + slot +5 V through PTC
-  and a 1N5822, wiring proven pin by pin (BUS.md §5b). **Since 2026-10-25
-  its flash holds the Kronos machine** (`tang_nano_20k/impl/pnr/kronos20k.fs`):
-  it boots Excelsior from its own microSD whenever the slot gets power. The
-  bench exerciser, when wanted, is loaded into SRAM over its USB on top. The 9K and the 25K (+64 MB SDRAM) are on
-  the bench, not connected.
-- **Kronos software talks over the bus:** `kbusd` (devices `kbo0`/`kbi0`) and
-  `kbdtest` live in `/usr1/c2` on the board; 100,000 messages and bulk 255-
-  word packets went through with zero failures (direction 2's log).
-- The 9K runs a whole Excelsior machine on its own (branch
-  `tang-nano-9k-psram`, 22,831 dhrystones). **So does the 20K since
-  2026-10-25** (`vm/vhdl/tang_nano_20k/`, 7.75 MB in-package SDRAM, own SD
-  card with the December world, **22,935 dhrystones**, its own `kbusd` as
-  bus node 1: **host ↔ 20K messages between two Excelsior machines, 0
-  wrong**); the 25K has no Kronos port yet.
-- The self-hosting C toolchain (pcc, ANSI front end) runs on the board and
-  compiles Metamath; DOOM has not been compiled for Kronos yet.
+- **OneChipBook (the host):** Cyclone EP1C12, 31.75 MB SDRAM, 25.77 MHz
+  Kronos, the December-2025 Excelsior world with the network kernel in
+  SYSTEM.BOOT, a DS3231 clock, the ESP-01S WiFi link (SLIP, e1z0 firmware;
+  direction 1). **Its EPCS holds the audio-receiver build of 2026-12-01**
+  (b13d317): bus node 0 + arbiter (BCLK 12.9 MHz) with a 256-word transmit
+  buffer filled by DMA from SDRAM bursts, `video_in` (the panel and the VGA
+  connector show the picture the 20K returns over the slot — the console
+  itself is rendered on the card), the card's vblank interrupt (VIRQ), the
+  USB mouse on the Type-A socket and `audio_in` (the card's sound on the
+  laptop's 6-bit DACs). Perf counters, panic capture and the unused TLB are
+  out; the chip is ~98 % full.
+- **The Tang Nano 20K** sits in the internal bay on a hand-wired perfboard
+  carrier (HDMI connector removed; slot +5 V → PTC → 1N5822; the bus and
+  the video-return wires, walking-zero test 28/28). **Its flash holds the d4f Kronos image**
+  (57.86 MHz, ~51.4K dhrystones, flashed 2026-12-04, cold start proven;
+  `~/dev/kronos-backups/2026-12-04-d4f-soak/`, direction 8). It boots
+  Excelsior from its own microSD with the host's power, starts `kbusd`,
+  `gpud` and TT2KB, takes its clock from the host over the bus, and is the
+  GPU (framebuffers, blitter, text drawer, the IGD480 mode) and the sound
+  card (stream, 8-voice mixer, 18-channel FM synthesizer).
+- **Software:** the host's console logs into the 20K with `kterm` (the
+  host's USB mouse goes along). DOOM plays on the 20K: demo1 24.55 fps
+  headless, 18.84 fps on the panel with sound effects and music. The
+  self-hosting C toolchains (pcc, the ANSI front end) and Metamath run on the
+  host.
+- **On the bench, not connected:** the 9K (a whole Excelsior machine on its
+  own, branch `tang-nano-9k-psram`) and the Primer 25K + 64 MB SDRAM (no
+  Kronos port yet).
 - **Handling rules for the board with the 20K inside** (learned from a night
   when it stopped configuring): charger connected while the 20K is slot-
   powered; unplug the USB-Blaster ASP ribbon before power-on; plug the 20K's
-  USB only while the host is on and unplug it before switching off. With
-  the Kronos image in its flash the 20K needs no reload after a host power
-  cycle (it boots with the host); only an SRAM-loaded image (the bench
-  exerciser) is lost and must be loaded again.
+  USB only while the host is on and unplug it before switching off. The 20K
+  boots from its flash with the host, so it needs no reload after a host
+  power cycle; only an SRAM-loaded test image is lost. Use `picocom
+  --noreset` (a modem-line drop kills the 20K's serial bridge) and
+  `openFPGALoader -r` only with the port closed; a wedged 20K serial bridge
+  needs a host power cycle.
 
 ---
 
@@ -83,55 +87,34 @@ how, 2026-09-07..13), `vm/vhdl/onechipbook_kronos/doc/ONECHIPBOOK_PINOUT.md`
 exchange data with any host on the Internet, reliably, without rebooting the
 board between requests.
 
-**Where we are.** IP (RFC 791 byte order), ICMP echo and UDP with a real
-checksum work end to end on the board: `net` (the `/usr1/c2/net.@` script =
-`sleeptime 0; NETslip csr=740b trap=110b &; delay 2; slnet; ntp tz=2 -r`)
-brings the link up in one command; `ntp` set the RTC again on 2026-09-14.
-Runbook steps 2.4-2.6 hold the whole story, including every trap met
-(BITSET shifts rotate, WITH-field shadowing, definepath never tied its path,
-NAT corrupts a zero UDP checksum, bmv is not in the FPGA microcode).
-**2026-09-14: TCP WORKS IN THE EMULATOR.** `tcp.m` ported (network byte
-order, real checksum both ways, modular sequence numbers, options skipped,
-MSS 536, TTL 64); `tget` (connect, send a line, print, close) reached a
-local server through NETslip and the user-space TCP peer in `slippeer.py`:
-handshake, data both ways (72 bytes back for one line sent), FIN both ways,
-every checksum verified; five latent 1991 bugs fixed on the way (window
-never taken from the SYN-ACK, swallowed ACK, receive length at a push mark,
-push mark modulus, and protocol 6 never unregistered at task end -- runbook
-2.7). **TCP THEN WORKED ON THE BOARD**: after a power cycle and one `net`,
-`tget show stats` and `tget show` read the ESP router's own console over TCP
-on silicon (STA IP 192.168.1.109, RSSI -80 dBm, 63 KB free, SSID/firmware
-build). **Through the NAT, outbound works but inbound is lossy**: a SYN to a
-LAN server reaches ESTABLISHED and the server receives the Kronos's data
-(seen in the laptop's socket table and the server log), but the server's
-reply often never returns -- and that is the WiFi link, not TCP: pings from
-the laptop to the module are 0 % lost at 56/500 bytes and 30 % lost at 1400
-bytes, RSSI -80 dBm (marginal). `tcp.cod`/`tget.cod` are on the board. **The ESP-reset bit and the rx FIFO with loss counters
-are flashed and live**, but the pulse on FPGA 14 did not reboot the module
-(no boot banner, it kept answering), so the wire is NOT on FPGA 14: a second
-bitstream drives a software-selected MASK of all five spare 2# DB9 lines
-(md5 `c5bcfa1c…`, built, NOT flashed; the flashed one is kept as
-`kronos_onechip_PREV_2026-09-14_rst14.pof`). The link's death was MEASURED
-with the new `slstat`: after a UART push the requests keep going out (tx
-counter), not one byte comes back (rx bytes frozen, no bad frames), RCSR reads
-40h (armed, nothing pending), the module still answers a polled ping to its
-own address — i.e. the ESP's WiFi side goes silent, the Kronos receiver is
-fine — and **six minutes later the link came back by itself** (SDK
-auto-reconnect). So it is not "dead until reboot"; the reset bit will turn
-minutes into seconds.
+**Where we are (2026-12-05; unchanged since 2026-09-19).** IP (RFC 791 byte
+order), ICMP echo, UDP, TCP, DNS and HTTP work on silicon: `net` (the
+`/usr1/c2/net.@` script = `sleeptime 0; NETslip csr=740b trap=110b &; delay
+2; slnet; ntp tz=2 -r`) brings the link up in one command; `ntp` sets the
+RTC; `tget` (TCP), `dns` and `wget` (resolve + HTTP/1.0 GET) run on the
+board, with the use-after-free and retry-loop fixes deployed (0 crashes in
+~17 runs). The ESP-01S runs the e1z0 fork of the SLIP router since
+2026-09-19 (the firmware's UDP/DNS NAPT bug is gone, DNS is reliable). The
+ESP's RST wire is **FPGA 12**, driven through the 0x0F4 mask register;
+`esprst` reboots the module and a reset revives a silent link. Left: the
+marginal WiFi signal (RSSI -77..-80 dBm; a full `wget` needs a good window
+— physical: antenna/AP), frames corrupted during disk I/O (the io2 blind
+window, open question 3), the ESP's minutes-long WiFi silences (open
+question 1), no C sockets (open question 6). Runbook steps 2.4-2.7 and the
+status log hold the whole story, including every trap met (BITSET shifts
+rotate, WITH-field shadowing, definepath never tied its path, NAT corrupts
+a zero UDP checksum, bmv is not in the FPGA microcode, five 1991 TCP bugs).
 
 **Fixed facts.**
 - ESP-01S in the factory socket P15: TXD → FPGA 237, RXD ← FPGA 236, EN and
   3V3 on the always-on rail. Second DL11 at I/O 0x0F0-0x0F3, receive interrupt
   line 2 (`OneChipBook.vhdl` lines 24, 462, 521, 656). The DL11 has a
   **single-byte receive register, no FIFO** (`dl11_console.vhdl`).
-- **New (2026-09-14): the ESP's RST pin is soldered to contact 3 of the rear
-  2# DB9.** By the ribbon map in `ONECHIPBOOK_PINOUT.md` ("Resulting full
-  rear-connector maps") that is **FPGA 14 through R20** (100 Ω). Rows 1, 5, 6,
-  9 of that table are measured, row 3 follows the IDC convention and is not
-  yet confirmed — the first test below confirms it. The ESP module has its own
-  pull-up on RST; drive the pin **open-drain low for ≥1 ms, then release**,
-  never push-pull high.
+- **The ESP's RST pin is soldered to contact 3 of the rear 2# DB9 (2026-09-14)
+  = FPGA 12** (found by bisecting `esprst all`, 2026-09-14; the ribbon map in
+  `ONECHIPBOOK_PINOUT.md` predicted FPGA 14 — off by one row). The ESP module
+  has its own pull-up on RST; drive the pin **open-drain low for ≥1 ms, then
+  release**, never push-pull high.
 - Firmware: `martin-ger/esp_slip_router` (tree in `esp_slip_router/`,
   untracked). Console on TCP port 7777 at 192.168.240.1; `scan` (built with
   ALLOW_SCANNING=1), `set ssid`, `set password`, `save`, `reset`, `portmap`.
@@ -145,15 +128,18 @@ minutes into seconds.
   RFC 791's minimum, hence TCP's default MSS 536. The VM-only 300/2 edit was
   dropped. Raising the MTU means raising ip's buffer size too (kernel
   re-push).
-- **New I/O registers (2026-09-14 bitstream, `OneChipBook.vhdl`):** 0x0F4
-  write = pulse ESP RST low 20 ms (open drain, FPGA 14, `src/esp_reset.vhdl`),
-  read bit0 = busy; 0x0F5 = rx-FIFO overrun count (write = clear 0F5/0F6);
+- **I/O registers (2026-09-14 mask bitstream, `OneChipBook.vhdl` lines
+  34-39):** 0x0F4 write bits 0-4 = which of the five spare 2# DB9 lines to
+  pull low, open drain (bit0 FPGA 14, 1 = FPGA 12 = the RST wire, 2 = 13,
+  3 = 15, 4 = 16), bit 8 = hold (else a 20 ms pulse), mask 0 = release
+  (`src/esp_reset.vhdl`); read bit0 = active, bits 8-12 = the driven mask; 0x0F5 = rx-FIFO overrun count (write = clear 0F5/0F6);
   0x0F6 = rx-FIFO high-water mark; 0x0F7 = current fill. The ESP's DL11 has a
   16-byte receive FIFO (`RX_FIFO_DEPTH` generic); the console DL11 keeps the
   single register (`tb_dl11_rx`/`tb_dl11_glitch` regress unchanged).
-- **All 52 M4K blocks are used** (caches, microcode, VGA text + font), so a
-  memory-based FIFO is impossible without freeing one; the 16-byte FIFO is
-  logic cells (+328 LE).
+- **All 52 M4K blocks were used** in 2026-09 (caches, microcode, VGA text +
+  font), so the 16-byte FIFO is logic cells (+328 LE). (Since 2026-11-22 the
+  console lives on the 20K and ~20 M4Ks are free again; the host's logic is
+  ~98 % full.)
 - **The io2 disk microcode polls inside one instruction** (`Kronos.mkas`
   `io2lp`), so interrupts are blind for a whole 4 KB transfer, ~170 ms at
   SD_CLK_DIV=64 = ~1960 bytes at 115200. No affordable FIFO covers that; the
@@ -166,8 +152,8 @@ minutes into seconds.
   `mkxd export`, `pushcod.sh /usr1/c2 …` (all of 2026-09-14 took ~3 min).
 - Loss seen so far while the link is alive is UPSTREAM (replies that never
   reach the UART: tx > rx with zero bad/short/overrun counts), not UART
-  overrun. The ESP was not found on the laptop's LAN by an ARP sweep, so its
-  console (`show stats`: RSSI, free heap) has not been read yet.
+  overrun. The ESP's console (`show stats`: RSSI, free heap) is read over TCP
+  from the Kronos itself: `tget show stats` (2026-09-14).
 
 **Open questions.**
 0. ~~Which 2# DB9 line is the RST wire?~~ **ANSWERED 2026-09-14: FPGA 12.**
@@ -177,15 +163,17 @@ minutes into seconds.
    own address, `esprst` rebooted it and it re-associated in ~40-45 s and
    reached 8.8.8.8 again. `esprst` (no args) now pulses FPGA 12. So contact 3
    of the 2# DB9 is FPGA 12, not FPGA 14 (the ribbon map was off by one).
-0a. **NAT-inbound reliability: two problems.** (i) WiFi signal (RSSI -80,
+0a. **NAT-inbound reliability: two problems.** (ii) ANSWERED 2026-09-19: the
+   ESP was reflashed with the e1z0 fork, DNS is reliable (status log); (i), the
+   signal, stays open. (i) WiFi signal (RSSI -80,
    30 % loss at 1400 B) -- better antenna / AP. (ii) **A UDP/DNS-specific ESP
    firmware bug (2026-09-14):** ICMP to 8.8.8.8 is 10/10 but DNS/UDP to it is
    ~1/10; failing replies never arrive (NETslip tx up, rx flat, bad sum /
    overrun 0), so the ESP NAPT drops UDP returns in multi-second bursts, not
    our SLIP receive. `martin-ger/esp_slip_router`'s README flags it and points
    to the `e1z0/esp_slip_router` fork. `dns`/`wget` retry 8x with a random
-   source port (1/10 -> ~5/10) but cannot beat the dead windows. **USER:
-   reflash the ESP with the e1z0 fork and/or move it off the mobile hotspot.**
+   source port (1/10 -> ~5/10) but cannot beat the dead windows. The
+   reflash with the e1z0 fork was done 2026-09-19 (the hotspot move was not).
 1. **Why the ESP's WiFi side goes silent for minutes** (twice after a UART
    push, 2026-09-13 and -14; it self-heals). The "bytes lost while interrupts
    are masked" theory is REFUTED for the death (zero bad frames, zero bytes
@@ -195,7 +183,7 @@ minutes into seconds.
    measure: after the flash, `esprst` on a dead link (does it return in
    seconds?); find the ESP on the LAN and read `show stats`; try `set speed
    80`; a 100 µF on the module's 3V3.
-2. Is FPGA 14 really the wire? (First test after the flash.)
+2. ~~Is FPGA 14 really the wire?~~ — ANSWERED 2026-09-14: no, FPGA 12 (q. 0).
 3. **Byte loss during real disk I/O is MEASURED and large**: a 64 s `csum`
    of `set100k.mm` with pings in flight → 43 requests out, 36 frames back,
    **14 of them corrupted (5 bad IP checksum, 9 short)**, on top of the
@@ -206,19 +194,18 @@ minutes into seconds.
    window 8×, and speeds up every disk access — but touches the boot path and
    `SD_READ_LAT`), a DMA/interruptible io2 (microcode + cache coherence), or
    rely on TCP retransmission and accept UDP loss during disk I/O.
-4. TCP on the BOARD: works in the emulator; on the board it needs the ghost
-   cleared (power cycle, ONE `net`), then `tget` to the ESP console
-   (`tget show stats`, default 192.168.240.1:7777) — which also answers the
-   WiFi question from the module's own mouth (RSSI, IP, free heap). Not yet
+4. TCP on the BOARD: ~~works in the emulator only~~ — WORKS ON SILICON since
+   2026-09-14 (`tget show stats`, `wget` through the NAT, 2026-09-19). Not yet
    exercised: retransmission, window handling under loss, a listening
    (server) session, several segments in flight (tcp sends up to `twin`).
-5. DNS: nothing exists. A minimal resolver over udp (A records, one server,
-   the ESP forwards to 8.8.8.8) is a one-file program.
+5. ~~DNS: nothing exists.~~ — DONE 2026-09-14 (`dns`, `wget`); reliable since
+   the e1z0 firmware (2026-09-19).
 6. C world: k_run/c_run bridge has no sockets; decide the API (BSD-like over
    the Modula tcp) once tcp works.
 
 **First steps, in order.**
-1. ~~RTL: `esp_rst` on FPGA 14 at 0x0F4~~ DONE 2026-09-14 up to the flash
+1. ~~RTL: `esp_rst` on FPGA 14 at 0x0F4~~ DONE 2026-09-14 and flashed (the
+   mask bitstream; the wire is FPGA 12 — the rest of this item is history)
    (`src/esp_reset.vhdl`, benches `sim/run_esp_checks.sh` 4/4 PASS, Quartus
    clean). **USER: flash `output_files/kronos_onechip.pof` (md5 dbebbd07…,
    `bash tools/flash.sh kronos_onechip --no-build`), unplug the Blaster,
@@ -227,20 +214,20 @@ minutes into seconds.
    FPGA 14 = the wire. If `esprst` says "no pulse seen", the pin is not the
    wire (try the beacon on the 2# DB9).
 2. ~~`net.@`~~ DONE, deployed, in the runbook (2.6).
-3. Instability: INSTRUMENTED and measured (see Where we are). Next: with the
-   new bitstream, `slstat -c`, run pings during `csum` of a multi-MB file,
+3. Instability: INSTRUMENTED and measured (status log); the bitstream is
+   flashed and `esprst` revives a dead link. Still to do: `slstat -c`, run pings during `csum` of a multi-MB file,
    read overrun/high-water; on a dead link try `esprst` first, then reach
    the ESP console for RSSI/heap; decide between power decoupling, `set
    speed 80`, and a keep-alive ping from a `netwatch` task that calls
    `esprst` when N pings fail.
 4. ~~tcp.m byte-order port, tested against slippeer.py~~ DONE in the
-   emulator 2026-09-14 (`bash vm/int/tools/tcptest.sh`). Next on the board:
-   power cycle, `net`, `tget show stats` (the ESP console), then `tget a=..
-   p=80 GET / HTTP/1.0 |` to a real web server through the NAT.
+   emulator 2026-09-14 (`bash vm/int/tools/tcptest.sh`); on the board
+   2026-09-14 (`tget show stats`) and through the NAT with `wget`
+   (2026-09-19).
 5. ~~DNS client~~ DONE 2026-09-14: `dns <name>` (A query over udp) and
    `wget <url>` (resolve + HTTP/1.0 GET with a Host header) -- both proven in
-   the emulator against the real internet through slippeer. On the board they
-   run but wait on the ESP uplink having internet. Next: the C socket bridge.
+   the emulator against the real internet through slippeer; on the board
+   (full HTTP, 2026-09-19). Next: the C socket bridge (q. 6).
 
 **Files.** `excelsior/src/sys/net/{ip,udp,tcp,netKernel}.m`,
 `vm/vhdl/onechipbook_kronos/os_util/{NETslip,slnet,ipping,ntp,slstat,esprst,slregs}.m`
@@ -377,35 +364,42 @@ minutes into seconds.
 ## Direction 2 — The interprocessor communication bus
 
 **Goal.** One bus over the OneChipBook's 42 slot GPIO that connects the host
-Cyclone, the Tang Nano 20K, the Tang Nano 9K and the Tang Primer 25K, each
+Cyclone, the Tang Nano 20K, the Tang Nano 9K (out of the plan since
+2026-10-26: no room in the bay) and the Tang Primer 25K, each
 running a Kronos core with its own local RAM, with **any-to-any** message
 passing between cores plus the pixel and audio streams for the GPU and the
 sound card. This is the design the user calls VERY important; everything in
 directions 3, 4, 5 and 7 hangs off it.
 
-**Where we are (2026-10-25).** **The bus works on silicon, from Excelsior.**
-`doc/BUS.md` is the design (all user decisions taken, §12); the RTL and its
-self-checking GHDL benches are in `vm/vhdl/kbus/` (`sim/run_kbus.sh`: 44
-checks incl. mutants); the host node is in the everyday bitstream (master,
-`WITH_KBUS => true`); the 20K sits on the internal-slot carrier with every
-wire proven (beacon, walking zero); BCLK 12.9 MHz. On the Kronos side
-(`vm/vhdl/kbus/kronos/`, README there): `kbtest` (registers direct, 100,000
-packets, 2.1 % retried, 0 lost) and **`kbusd`, the driver**: `kbusd &` makes
-`kbo0` (write = send; one write may carry many packets) and `kbi0` (read =
-next message; interrupt-driven receive into an 8-slot ring, duplicate
-filter), `kbusd stat` prints counters and failed tries by reason; `kbdtest`
-exercises it through BIO only. The partner is always the 20K's **bench
-exerciser** (node 1: it sends `kbus_pattern` packets and checks
-what it gets) — no second Kronos core is on the bus yet.
+**Where we are (2026-12-05).** **The bus carries the whole two-machine
+system.** `doc/BUS.md` is the design (all user decisions taken, §12); the RTL
+and its self-checking GHDL benches are in `vm/vhdl/kbus/` (`sim/run_kbus.sh`).
+Host node 0 + arbiter (BCLK 12.9 MHz) is in the host's EPCS with a receive
+buffer and a 256-word transmit buffer that a DMA engine fills from a staging
+window with SDRAM bursts (a DOOM frame over the bus in 9 ms; ee247ca). The
+20K is node 1, running Excelsior (no bench exerciser in the loop since
+2026-10-25). On the Kronos side (`vm/vhdl/kbus/kronos/`, README there)
+**`kbusd`** runs on both machines: `/dev/kbo0` (write = send; one write may
+carry many packets), `/dev/kbi0` (read = next message; interrupt-driven
+receive ring, duplicate filter), `kbi1` (channel 5's own ring), `kbusd stat`
+(counters, failed tries by reason). Channels in use: 1 = IP (`kbnet`, the
+netdrv link `kb0`), 5 = the console terminal (`kterm` on the host ↔ TT2KB on
+the card, the host's USB mouse along), 6 = the card's clock from the host,
+7 = DOOM's palette mailbox; the node's DMA path writes the card's
+framebuffers. Open: q. 5 (the `:kbo0` BIO bug), q. 7 (host → card CRC
+errors, recovered by the retry), q. 3 (a second card).
 
 **How to pick it up (what the board has, how to drive it).**
-- Board: host flash = `kronos_onechip_kbus_epcs4.pof`; 20K SRAM load =
-  `~/dev/kronos-backups/2026-10-24-kronos-kbus/
-  tangnano20k_card1_to0001_gap270000.fs` (`openFPGALoader -b tangnano20k
-  <file>`; flash only ever gets the passive `boards/wirecheck/` image).
-  `/usr1/c2`: `kbusd.cod` 2636 B csum 55805, `kbdtest.cod` 1628 B csum 49060,
-  device nodes `kbo0`, `kbi0` (mknode). Copies + sources:
-  `~/dev/kronos-backups/2026-10-25-kbusd/`.
+- Board: the host's EPCS = the audio-receiver build of 2026-12-01
+  (b13d317; bus node, TX DMA fill, `video_in`, VIRQ, USB, `audio_in`;
+  `quartus_cpf -c -d EPCS4` after a compile, the user flashes with the
+  Blaster). The 20K's flash = the d4f Kronos image
+  (`~/dev/kronos-backups/2026-12-04-d4f-soak/kronos20k_d4f_58_oc163.fs`, md5
+  4934e04f; rebuilt by `CLK_MHZ=58 TAKE=1 BURST=1 OC_PER=16.3 DLINE=1 WBUF=1
+  ./build.sh` in `vm/vhdl/tang_nano_20k/`); test images go to SRAM with
+  `vm/vhdl/tang_nano_20k/load20k.sh`. `kbusd.cod` and the bus tools live in
+  `/usr1/c2` on the host and `/usr1/kb` on the 20K; the card's rc.@ starts
+  `kbusd`, `gpud` and TT2KB; the host's `/usr1/rc.@` starts `kbusd`.
 - A session can drive the console itself: `vm/uart/sercmd.py` with
   `PORT=$(ls /dev/serial/by-id/usb-Silicon_Labs_CP2102*-if00-port0)`, 57600
   (log in as guest; `ps` / `kill` swap the driver without a reboot). Push
@@ -425,13 +419,17 @@ what it gets) — no second Kronos core is on the bus yet.
    **Evidence 2026-10-25 (direction 4, host <-> 20K bulk two-way):** host TX
    386 aborted tries per 800 full packets, the 20K's buffered TX 0 on the
    same bus at the same time — the stall, not the grant, is the suspect.
-2. Host TX stays unbuffered (no M4K to spare) until the video moves to the
-   20K (§9a frees 25 M4K); is a longer T_STALL enough meanwhile?
+2. ~~Host TX stays unbuffered until the video moves to the 20K?~~ —
+   ANSWERED 2026-11-23/24: T_STALL 1024 ended the aborts; the host now has a
+   256-word TX buffer (dbf28aa) filled by DMA with SDRAM bursts (ee247ca, a
+   DOOM frame 9 ms). The buffer alone was slower (23 vs 19 ms): the CPU's
+   move is the pace (direction 4's log, GPU.md 7).
 3. With a second card on the bus: the deferred 47 Ω series resistors (§5b),
    REQ2#/GNT2# (20K pad 51), and the 9K/25K pin maps.
-4. Reset and boot over the bus (§9): does a card boot from its own SD or
-   receive SYSTEM.BOOT from the host? Card JTAG from the host (direction 5
-   q. 3).
+4. Reset and boot over the bus (§9): ~~does a card boot from its own SD or
+   receive SYSTEM.BOOT from the host?~~ — the 20K boots from its own SD
+   (2026-10-25; remote boot stays a direction 5 candidate). Card JTAG from
+   the host: open (direction 5 q. 3).
 5. **(From direction 4, 2026-10-25) The `:kbo0` form does not work, even as
    `sys`:** `kbdtest` with its default `:kbo0`/`:kbi0` gets `87h` (bad_desc)
    on every write, and `kbusd stat` (default `:kbo0`) gets an OK answer with
@@ -457,14 +455,14 @@ what it gets) — no second Kronos core is on the bus yet.
    waits out refusals (receiver ring full) for ~1 s before using its TRIES.
 
 **First steps, in order (from here).**
-1. **Next host bitstream:** T_STALL 64 → ~1024 BCLK for the host's
+1. ~~**Next host bitstream:**~~ DONE 2026-10-25 (status log). T_STALL 64 → ~1024 BCLK for the host's
    unbuffered transmitter and the abort reason latched in STAT (sim first
    with `run_kbus.sh`, then full compile, `quartus_cpf -c -d EPCS4`, the user
    flashes). Re-run `kbdtest` / `kbdtest bulk n=1000` and compare `kbusd stat`.
-2. A card that is a real partner instead of the exerciser: an echo /
-   loopback service in RTL on the 20K (cheap), then a Kronos core on the
-   20K (direction 4) so two Excelsior machines exchange messages.
-3. IP over the bus (direction 5: a `netdrv` link on top of `kbo0`/`kbi0`).
+2. ~~A card that is a real partner instead of the exerciser~~ — DONE
+   2026-10-25: a Kronos core on the 20K, two Excelsior machines exchange
+   messages (direction 4).
+3. ~~IP over the bus~~ — DONE 2026-10-25 (direction 5: `kb0` in `kbusd`).
 4. Second card (9K or 25K): resistors, REQ2#, arbitration under contention.
 
 **Files.** `doc/BUS.md`; `vm/vhdl/kbus/{rtl,sim,boards,kronos}/`
@@ -789,8 +787,6 @@ what it gets) — no second Kronos core is on the bus yet.
   integrity on the host's outgoing lines (open question 7). Images:
   `~/dev/kronos-backups/2026-10-25-kbus2-txabt/`.
 
----
-
 - 2026-11-24 — **THE CONSOLE TERMINAL OVER THE BUS: from the host's console,
   `kterm` logs into the 20K.** Channel 5 = the console; `kbusd` gained a third
   device `kbi1` (that channel's own receive ring, dropping when full, `CONTROL
@@ -834,20 +830,25 @@ what it gets) — no second Kronos core is on the bus yet.
   `20K %t %/ ! ` — set in `/sys/profile.@`, the sys user's hidden home profile,
   which overrides whatever the boot profile sets; `bye` logs a shell out.
 
+---
+
 ## Direction 3 — Physical layout on the 50-pin internal/external connector
 
 **Goal.** A signed-off assignment of every bus signal (direction 2) to a slot
 contact, valid for both slots, and a way to verify it on the mated hardware.
 
-**Where we are (2026-10-25).** **The internal slot's bus contacts are
-assigned, soldered and proven**: BUS.md §5b is the table (BCLK c42, BD0-7
-c26-33, RDY# c38, VLD# c37 (moved from c39, whose wire smeared the signal),
-FRAME# c40, REQ1#/GNT1# c1/c2, RST# c15, GND 41+43, +5 V 45+47; ±12 V on
-48/50 cut) and the beacon self-test plus a walking-zero test confirmed every
-wire on the 20K's carrier. The video return path's 12 contacts (§9a) and the
-6 JTAG contacts are planned but not wired. The external slot (25K) has no
-table yet. The `expansion_beacon_epcs4.pof` / `boards/wirecheck/` pair is the
-self-test for any newly mated carrier.
+**Where we are (2026-12-05).** **The internal slot carries 28 proven
+lines.** The bus contacts of BUS.md §5b (BCLK c42, BD0-7 c26-33, RDY# c38,
+VLD# c37 (moved from c39, whose wire smeared the signal), FRAME# c40,
+REQ1#/GNT1# c1/c2, RST# c15, GND 41+43, +5 V 45+47; ±12 V on 48/50 cut),
+unchanged since 2026-10-24; and the video return path + console wire of
+GPU.md 10 (PCLK, HS, VS, VD0-7, CON_TX), hand-wired on 2026-11-22 after the
+carrier PCB could not be ordered (CON_TX on contact 7 → pad 25, VD6 → pad 26
+as adopted; `GNT3#` moved to contact 21). The walking-zero pair
+(`vm/vhdl/kbus/boards/walk/`) passes 28/28; the
+`expansion_beacon_epcs4.pof` / `boards/wirecheck/` pair remains the
+bus-only self-test for a newly mated carrier. Contacts 9-14 stay reserved for
+card JTAG (BUS.md §4; not wired). The external slot (25K) has no table yet.
 
 **Fixed facts.** See direction 2's list (contact 4, 15, 41/43, 45/47, 48/50,
 49, clocks on 42 / 8 / 34, 100 Ω everywhere). The external slot is a standard
@@ -860,16 +861,18 @@ carrier mates it (2026-10-24).
 **Open questions.**
 1. ~~Internal socket: pitch, orientation, mating part~~ — solved by the
    user's carrier (2026-10-24).
-2. Where the video return path's 12 contacts go on the internal slot
-   (direction 4 needs them). BUS.md §9a's 20K pin plan predates the
+2. ~~Where the video return path's 12 contacts go on the internal slot~~ —
+   ANSWERED 2026-11-22: GPU.md 10's hand-wiring table, walked 28/28 (direction
+   7's log). Was: BUS.md §9a's 20K pin plan predates the
    carrier: pad 48 (planned PCLK) now carries VLD#, and 52/53 turned out to
    be config pins — the plan has to be redone.
 3. Whether the 25K's external carrier and the internal carrier use identical
    pin assignments (they must, same wires) and how the two carriers differ
    mechanically only.
 
-**First steps.** (1) Fix the video return path's contacts in BUS.md §9a and
-extend the wire-check to them before soldering. (2) The external-slot table
+**First steps.** (1) ~~Fix the video return path's contacts and extend the
+wire-check to them~~ — DONE 2026-11-22 (GPU.md 10, the walk over 28 lines).
+(2) The external-slot table
 for the 25K (MSX edge; never plug a real MSX cartridge in).
 
 **Files/Memories.** `ONECHIPBOOK_PINOUT.md`; `tang9k-card-design` (§10 pin
@@ -894,7 +897,24 @@ with a bus interface and a specialised peripheral. **The 9K is off the
 carrier** (user, 2026-10-26: two modules do not fit the bay); it stays a
 bench board. **The design is `doc/GPU.md`** (written 2026-10-26).
 
-**Where we are (2026-11-23).** **Step 2d is COMPLETE: the 20K scans
+**Where we are (2026-12-05).** **The 20K is the second Excelsior machine AND
+the GPU + sound card, all in its flash** (the d4f image, 57.86 MHz, ~51.4K
+dhrystones, cold start proven 2026-12-04 — direction 8). Done on silicon:
+video returned over the slot to the host's panel (2b/2c, 2026-11-22);
+framebuffers, the DMA path, the blitter, the text drawer and the host's
+vblank interrupt (2d, 2026-11-23); the IGD480 mode — the 1990 driver
+unmodified, BMG in software, ped / bCAD / the 1988 games, driven by the
+host's USB mouse (GPU.md 13 steps 1-6, 2026-11-24..26); the card's clock from
+the host (soft clock, 2026-11-24); sound in the video's HS pulse onto the
+host's 6-bit DACs, the 8-voice mixer and DOOM's effects (step 2e complete,
+2026-12-01); the 18-channel FM synthesizer playing DOOM's music
+(2026-12-04). The card's logic is ~92-95 % full: the Labtam bell (Excelsior's
+own ESC ?41/?42 + BEL sound) did not fit at 57.86 MHz and is archived on
+`archive/labtam-bell-20k` (user, 2026-12-05: do it later on the OneChipBook's
+FPGA). Open: the 25K bring-up (first step 4), the 2.6 graphics microcode
+subset (below; not scheduled).
+
+**Where it stood (2026-11-23) — history, kept for its details.** **Step 2d is COMPLETE: the 20K scans
 framebuffers to the panel, the host streams frames into them through the bus
 node's DMA path (28 fps, host-bound), the blitter fills / copies / scrolls and
 draws the console font (a full-screen fill 11.9 ms, a console scroll 1.4
@@ -922,7 +942,7 @@ December world from its own microSD (image + README in
 k20 volume (`kbusd`, `kbdtest`) at `/usr1`, 22,935 dhrystones (8 runs).
 In the 20K's flash since 2026-10-25 (`./build.sh --flash`); `console.py
 --flash impl/pnr/kronos20k.fs` loads a test build into SRAM. The 9K runs Excelsior from PSRAM (branch `tang-nano-9k-psram`,
-`vm/vhdl/tang_nano_9k/`, untracked on master; restored with the SD fix,
+`vm/vhdl/tang_nano_9k/` on that branch only, not on master; restored with the SD fix,
 bitstream in `~/dev/kronos-backups/2026-09-20-tang9k-excelsior-sdfix/`). The
 20K's 828 Kbit BSRAM holds a whole 320x200x8 frame, which removed the
 PSRAM-controller tax from the July design. The 25K is here (GW5A-25, 1008
@@ -973,8 +993,9 @@ has no VM model.
    no MP3 — too large in RTL, too slow on a Kronos core). The 9K stays a
    bench board.
 2. ~~20K port of the Kronos CPU~~ — DONE 2026-10-25 from the 9K PSRAM port,
-   see the log. Left open: no RTC on the 20K (its clock starts at 00:00 —
-   take the time from the host over the bus later?).
+   see the log. ~~Left open: no RTC on the 20K~~ — ANSWERED 2026-11-24: the
+   card takes the host's time over the bus (kbusd channel 6) into the soft
+   clock of its bitstream (direction 2's log, a16154d).
 6. **SOLVED 2026-10-26 (log entry "night"): the data cache consulted the
    never-written TLB's cacheable bit with the TLB off — 1 on silicon, 'U'
    in GHDL — and ran an unsimulated write-back mode with a lost-store
@@ -1075,9 +1096,12 @@ has no VM model.
    must not exist in TLB-off mode and a write-back to a wrong address.
    Ready: `CACHE=noabsorb` (no line can ever be dirty). Every uncached-fetch
    build (`noi`, `off`) stalls at the same disk op after `Loaded OK`.
-3. Does the GPU expose a framebuffer window on the bus, a command queue, or
-   both (direction 2 decides the transport, this direction the semantics).
-7. **IGD480 on the 20K? (2026-10-25)** The original Kronos bitmap display
+3. ~~Does the GPU expose a framebuffer window on the bus, a command queue, or
+   both?~~ — ANSWERED 2026-11-23: both — framebuffers written over the bus
+   node's DMA path, plus blitter / text-drawer commands as card registers
+   (GPU.md 6/7, step 2d).
+7. ~~**IGD480 on the 20K?**~~ — DONE 2026-11-24..26 (GPU.md 13 steps 1-6;
+   the log). The question as asked **(2026-10-25)**: The original Kronos bitmap display
    (`excelsior/src/sys/drvvm/IGD480.m`, Leo 1990; a model in
    `vm/int/src/IGD480.h`, disabled): 480x360, 4 bit planes (16 colours from a
    12-bit palette), planes 512x512 at word 1F8000h (128 KB), registers at
@@ -1095,7 +1119,8 @@ has no VM model.
    physically present in the 20K's SDRAM above the OS's RAM top — except that
    the 20K's I/O page sits at 1FF000h inside plane 3, so the mode needs
    `ADDR_BITS` 22 (I/O page at 3FF000h). Kept as a planned mode, after 2d.**
-5. **Video return path (from direction 2, 2026-09-19, BUS.md §9a):** move
+5. ~~**Video return path**~~ — DONE 2026-11-22 (steps 2b/2c; pins in GPU.md
+   10). The question as asked **(from direction 2, 2026-09-19, BUS.md §9a):** move
    `vga_console` to the 20K and return video to the Cyclone's VGA pins over
    11 slot contacts, freeing 25 M4K + ~770 LE on the host. The 20K's pins
    are settled (all 3.3 V, pin plan in BUS.md §9a; no speaker on the 20K —
@@ -1116,14 +1141,16 @@ has no VM model.
    card, over the bus. Console = the debugger UART on B3/C3.)
 
 **First steps.** (1) ~~A Kronos core on the 20K~~ — DONE 2026-10-25/26
-(the log). (2) **GPU v1 on the 20K — NEXT, see the brief below**: (2a) the
+(the log). (2) ~~**GPU v1 on the 20K**~~ — DONE 2026-11-22/23 (2a-2d, the
+log; the brief below is history): (2a) the
 pin plan on the carrier as it is; (2b) the probe pair: eight video lines +
 PCLK at 65 MHz card → host, proven on the laptop's own screen; (2c)
 `vga_console` moved to the 20K, the host keeping a one-wire console tap and
 the palette DAC; (2d) a framebuffer in the 20K's SDRAM written over the bus.
-(3) Sound v1 on the 20K (GPU.md 8, step 2e) = PCM playback into the laptop
-speakers — **since 2026-11-30 in the video stream onto the host's own DACs,
-(0) and (1) done** (the log); the contact-49 RC network is only the fallback. (4) 25K bring-up: the 9K port again, then the bus slave on the
+(3) ~~Sound v1 on the 20K (GPU.md 8, step 2e)~~ — **step 2e complete
+2026-12-01** (the stream in the video's HS pulse onto the host's own DACs,
+the 8-voice mixer, DOOM's effects) **and FM music 2026-12-04** (the log); the
+contact-49 RC network is not needed. (4) 25K bring-up: the 9K port again, then the bus slave on the
 external slot.
 
 **Files/Memories.** `doc/GPU.md` (the design, 2026-10-26), `vm/vhdl/gpu/`
@@ -1134,8 +1161,9 @@ knobs, `load20k.sh`, `console.py`, `sim/run_cache_checks.sh`,
 `vm/uart/` (`trial20k.py`, `push20k_staged.sh`, `pushcod.sh`, `m2/` probes),
 `vm/vhdl/tang_nano_9k/` (branch `tang-nano-9k-psram`), `vm/vhdl/5.0/board/TangNano9K`,
 `vm/vhdl/kbus/` (node, alive gate, `boards/tangnano20k.cst` = the carrier's
-pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
-(the host's console and the 105-LE VGA probe), `doc/BUS.md` §5b/§9a;
+pins), `vm/vhdl/gpu/card/vga_console.vhdl` (the console, on the card since
+fb18f4a) + `vm/vhdl/onechipbook_kronos/src/vga_probe.vhdl` (the host's
+105-LE VGA probe), `doc/BUS.md` §5b/§9a;
 `tang9k-psram-port`, `tang-nano-9k`, `tang9k-card-design`,
 `fpga-hardware-inventory`, `vhdl-sim` (Gowin 2-cycle BSRAM latency).
 
@@ -1687,7 +1715,7 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   `username:`, and the host's `gpush status` answers at once. kbnet/pingd stay
   manual on the 20K (kbnet beside gpud untried).
 
-- 2026-11-24 (later) — **the IGD480 mode STARTED: the design is GPU.md 14,**
+- 2026-11-24 (later) — **the IGD480 mode STARTED: the design is GPU.md 13,**
   taken from the original driver (the only description there is): registers
   at 1F0000h (SHIFT `(row*512+col)<<10`, LOCK, 16 PALET words in the
   complemented bit-reversed nibble encoding, pause = vblank), four 512x512
@@ -1724,7 +1752,7 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   itself was fine). Next: step 3, `igd_regs` at 1F0000h.
 
 - 2026-11-24 (17:40) — **IGD480 step 3 DONE: the driver's registers at
-  1F0000h** (`gpu/card/igd_regs.vhdl`, GPU.md 14): SHIFT, LOCK, the 16 PALET
+  1F0000h** (`gpu/card/igd_regs.vhdl`, GPU.md 13): SHIFT, LOCK, the 16 PALET
   words and pause as the 1990 driver reads and writes them, decoded by the
   top ahead of the SDRAM and independent of GPU_WIN; a SHIFT write lands in
   vid_scan's own IGD_SHIFT through a second write port; "in vertical
@@ -1738,7 +1766,7 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   ~17:45** (backup `~/dev/kronos-backups/2026-11-24-igd480-step3/`).
 
 - 2026-11-24 (18:22) — **IGD480 step 4 DONE: the palette reaches the host
-  over channel 7** (kbusd on both ends, BUS.md, kbus README, GPU.md 14): a
+  over channel 7** (kbusd on both ends, BUS.md, kbus README, GPU.md 13): a
   card's kbusd polls its igd_regs' PALSTAT once a tick and sends the 16
   PALET words; the host's kbusd decodes them through the driver's `ptrans`
   and loads its palette RAM entries 0..15. Proven after the host's power
@@ -1798,7 +1826,7 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   gave x DIV k, 5e5ce32), in the 20K's flash and the host's EPCS; launchers in
   /etc; **bCAD (1991)** built and running (d6fa068, 1ae7b18); the plan for the
   2.6 graphics microcode noted (above).
-- 2026-11-26 — **GPU.md 14 step 6 DONE: a USB mouse on the host drives ped
+- 2026-11-26 — **GPU.md 13 step 6 DONE: a USB mouse on the host drives ped
   and bCAD on the card.** The host decodes a low-speed USB mouse on its
   Type-A socket (usb_hid_host in VHDL, SET_PROTOCOL(boot) added to its
   firmware; 518 LE + 1 M4K, the host is at 97 %; in the EPCS, backup
@@ -1806,7 +1834,7 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   the mouse in its key packets, the card's SIOkbus feeds busmouse (through
   READY: a CONTROL inject deadlocked against CPD); Ctrl-Q in kterm shows
   the card's text console. Same day: **the IGD480 +1 row** in vid_scan
-  (GPU.md 14 step 5, GHDL).
+  (GPU.md 13 step 5, GHDL).
 - 2026-11-30 / 12-01 — **SOUND: step 2e (0) and (1) DONE on silicon, in both
   flashes — with no soldering.** The parked contact-49 network is replaced by
   the laptop's own stereo 6-bit DACs (TR p.7) fed from the video stream: the
@@ -1851,7 +1879,7 @@ pins), `vm/vhdl/onechipbook_kronos/src/vga_console.vhdl` + `vga_probe.vhdl`
   (`~/dev/kronos-backups/2026-12-04-fm/`). DOOM's side is in direction 6.
 
 **Brief for the GPU session (step 2, written 2026-10-26 for a fresh
-`/direction 4`).** Read BUS.md §9a (the design: all video made in the 20K,
+`/direction 4`) — history: steps 2a-2d were done 2026-11-22/23.** Read BUS.md §9a (the design: all video made in the 20K,
 returned as 1024x768@60 8-bit palette indexes over the slot into the
 Cyclone's own VGA pins, which feed both the laptop panel and the VGA
 connector; one format always, user's requirement) and §5b (the carrier's
@@ -1910,22 +1938,31 @@ as peers: a GPU device (framebuffer/blit/palette/flip), a sound device
 that have none, and the tools to flash a card's bitstream from the Kronos
 itself.
 
-**Where we are (2026-10-25).** **IP runs over the bus** (step 2, log):
-ping both ways between the OneChipBook and the 20K. **The bus driver exists
-and works on the board**: `kbusd` (`vm/vhdl/kbus/kronos/kbusd.m`, a user-space driver started
-with `kbusd &`, not yet a kernel module) registers `kbo0` (write = send to
-the node/channel in word 0; one write is split into 255-word packets) and
-`kbi0` (read = next received message, header + payload; READY / WAIT work),
-takes interrupt line 3 (vector 13h) with an 8-slot receive ring and a
-duplicate filter; `kbusd stat` prints counters. Message format: header
-comment of `kbusd.m`. Measured through the file system ~1000 messages/s
-(two FS calls per message) against ~2500/s from direct register access.
-Also reusable: the driver model (SYS.DOC part 10; the handbook §2), the
-pluggable network kernel (`netKernel`/`netdrv`/`ip`, direction 1) whose link
-drivers are exactly "a channel with queues", the I/O-page convention for new
-registers, and the UART deploy loop. The only partner today is the 20K's
-bench exerciser, so nothing beyond test traffic has a peer yet. How to drive
-the board from a session: direction 2, "How to pick it up".
+**Where we are (2026-12-05).** **All the drivers are user-space programs, on
+both machines, with no kernel change.** `kbusd` (`vm/vhdl/kbus/kronos/kbusd.m`,
+started with `kbusd &` by the rc.@ scripts) is the bus driver: `/dev/kbo0`
+(write = send to the node/channel in word 0; one write is split into
+255-word packets), `/dev/kbi0` (read = next message, header + payload;
+READY / WAIT work), `kbi1` (channel 5), interrupt line 3 (vector 13h), the
+netdrv link `kb0` (IP on channel 1), the card's clock on channel 6, DOOM's
+palette on channel 7; `kbusd stat` prints counters. Message format: the
+header comment of `kbusd.m`. `kbnet` + `pingd` = IP over the bus (ping 10/10
+both ways, 2026-10-25). On the card (`vm/vhdl/gpu/kronos/`,
+`vm/vhdl/kbus/kronos/`): `gpud` (the framebuffer / blitter / text service),
+the 1990 IGD480 driver unmodified with BMG in software (ped, bCAD, the 1988
+games), `busmouse` (`/dev/mou0`, fed by the host's USB mouse through
+`kterm`), TT2KB + SIOkbus (the host's console logs into the card), `snd`
+(the stream and the 8-voice mixer), DOOM's i_video / i_sound (direction 6).
+On the host: `kterm`, `gpush`, `kmou`, `gputest`. Through the file system
+~1000 messages/s against ~2500/s from direct register access; the send path
+is DMA-filled (direction 2). Also reusable: the driver model (SYS.DOC part
+10; the handbook §2), the pluggable network kernel (`netKernel`/`netdrv`/
+`ip`, direction 1), the I/O-page convention for new registers, and the UART
+deploy loop. Open: the host as a gateway (ip.m does not forward) and
+UDP/TCP between the machines, `kbusd` in the kernel, remote boot/disk,
+flashing the cards from the Kronos (JTAG contacts reserved, not wired), the
+disk layout (q. 5). How to drive the board from a session: direction 2,
+"How to pick it up".
 
 **Open questions.**
 1. Channel driver = a `netdrv` link (IP between cores, the existing stack
@@ -1939,16 +1976,28 @@ the board from a session: direction 2, "How to pick it up".
    per card, can be bus lines in a "configuration" mode) so a `.fs` delivered
    over UART/WiFi reprograms a card without opening the case — this decides
    whether the USB-C connectors need a case window (direction 7).
-4. Applications: DOOM (direction 6), a framebuffer console on HDMI, a music
-   player.
+4. Applications: ~~DOOM~~ (playable, direction 6), ~~a framebuffer console
+   on HDMI~~ (HDMI is gone; the console reaches the panel through the card,
+   2026-11-22), a music player (open; the card's FM synthesizer exists).
+5. **Kronos disk layout (recorded 2026-12-05, not started).** The card
+   volumes grew opaque directories: `/usr1/c` (the July K&R toolchain),
+   `/usr1/c2` (the optimized K&R toolchain + many tools: kbusd, sleeptime,
+   csum, unhex, unpack, kterm, ...), `/usr1/c3` (the ANSI toolchain),
+   `/usr1/mm` and `/usr1/mmx` (Metamath), `/usr1/kb` (bus drivers + test
+   leftovers on the 20K), `/usr1/doom`, `/usr1/bcad`, `/usr1/ped`,
+   `/usr1/games`, `/usr1/labtam`. Goal: a transparent layout (e.g.
+   `/usr1/c/{knr,opt,ansi}` or named toolchain dirs, `/usr1/bin` for tools,
+   `/usr1/apps/<name>`, the drivers in one place, test leftovers removed),
+   with the PATH/profiles, the rc.@ scripts and the push tools (`vm/uart`)
+   updated. Decoupled from the repository restructure.
 
 **First steps.** (1) ~~Host bus driver~~ — `kbusd` done (devices first,
-the user's choice 2026-10-25). (2) **IP over the bus**: a `netdrv` link on
-top of `kbo0`/`kbi0` (or inside `kbusd`), testable now against a loopback
-mode and for real once a second Kronos node exists (direction 4 step 1).
+the user's choice 2026-10-25). (2) ~~**IP over the bus**~~ — DONE
+2026-10-25 (`kb0` inside `kbusd`, the log).
 (3) `kbusd` into the kernel (`IMPORT` in system.m like osNet) once its
-interface settles. (4) A user program that writes a test pattern into the
-GPU window (after direction 4's GPU v1). (5) Remote disk.
+interface settles. (4) ~~A user program that writes a test pattern into the
+GPU window~~ — DONE 2026-11-23 (`gputest`, `gpush`). (5) Remote disk.
+(6) The disk layout of q. 5.
 
 **Files/Memories.** `vm/vhdl/kbus/kronos/` (kbusd, kbdtest, kbtest,
 README, build_kronos.sh), `excelsior/src/sys/{os,net}/`, `doc/sys1..sys4.doc`,
@@ -1984,16 +2033,25 @@ README, build_kronos.sh), `excelsior/src/sys/{os,net}/`, `doc/sys1..sys4.doc`,
 reference) runs on the Kronos with the GPU card at a playable frame rate —
 the user's bar is "not 1-3 FPS", i.e. 15+ fps at 320x200.
 
-**Where we are (2026-11-28).** DOOM RUNS ON THE 20K AND SHOWS ON THE PANEL in its own colours, ~15.8 fps at full detail and PLAYABLE (46 MHz clock; the pixel loops, FixedMul and FixedDiv in microcode; word memset/memcpy; a diffed status bar; lean wall, plane and sprite loops; the OS clock, keyboard and mouse; status log); next: playing it at the OneChipBook through kterm, more speed, sound. Before that: every prerequisite built. The
-ANSI C toolchain self-hosts on the board and compiles Metamath; pcc is within
-1.15x of the native Modula compiler; the host has 31.75 MB (DOOM needs ~8);
-the July GPU design maps I_FinishUpdate to one WMV blit + FLIP and
-I_StartSound to one PLAY word. Known hazards written down: the byte/word
-pointer split (`kronos-pointer-punning`, the uniform-pointer decision is still
-open), negative division semantics (OPTIMIZATION.md line 303), pcc eliding
-all-zero static initialisers, switch-heavy code (MX-STUDY P4).
+**Where we are (2026-12-05).** **DOOM is PLAYABLE and the goal is met.** On
+the 20K (the d4f image, 57.86 MHz, in its flash; direction 8) demo1 runs at
+**24.55 fps headless and 18.84 fps on the panel with the 8-voice sound
+effects and the FM music**. It is played at the OneChipBook through `kterm`
+(the `doom` launcher in the card's /etc; the host's keyboard and USB mouse);
+every build is traced identical to the host model (`-trace 35`, `-fsum`;
+benchmark with `-config nocfg`). What carried it (status log): the
+microcode drawers SYS 10h-17h, FixedMul/FixedDiv in microcode, word
+memset/memcpy, a diffed status bar, lean wall/plane/sprite loops, the memory
+path (closed rows, the 2-way data cache, one-cycle and byte stores), the
+clock 46 → 51 → 57.86 MHz, the hardware frame copy, and direction 8's core
+work. Next: the games after DOOM (below). More DOOM speed is now this
+direction's own code (direction 8 is closed). Known hazards that remain for
+the next ports: the byte/word pointer split (`kronos-pointer-punning`),
+the data layout (short = 4 bytes, word-aligned members), negative division
+semantics (pcc `-q`), pcc eliding all-zero static initialisers, the 64 KB
+code limit per module.
 
-**The arithmetic to face.** The host Kronos does ~15,000 dhrystones ≈ 8.5
+**The arithmetic to face (the estimate of 2026-09-14 / 11-23 — history; decided by building: the drawers went into the 20K's microcode and DOOM runs on the 20K).** The host Kronos does ~15,000 dhrystones ≈ 8.5
 DMIPS; a 386DX-33 (≈11 DMIPS) ran DOOM at roughly 10 fps in low detail, a
 486DX2-66 (≈54 DMIPS) at the 35 fps cap. So the host alone lands near 5-8 fps
 even with a perfect compiler. **Refined 2026-11-23 from the 20K's measured
@@ -2015,18 +2073,19 @@ belongs to direction 2/4 and must be taken before the port, because it fixes
 where the framebuffer lives.
 
 **Open questions.**
-1. Uniform byte pointers in pcc (one compiler change) versus per-program
-   rewrites — DOOM has too many punned pointers for the second.
-2. Which core runs DOOM (see arithmetic).
-3. Input: PS/2 keyboard on the host; over the bus if DOOM runs on the 25K.
-4. WAD storage: shareware doom1.wad (4 MB) on /usr1 via UART is slow
-   (~1 KB/s); the FAT partition or the card's own microSD is faster.
+1. ~~Uniform byte pointers in pcc versus per-program rewrites~~ — ANSWERED
+   2026-11-26: neither was needed; the obstacle was the data layout (WAD
+   records read field by field), pointers needed one fix in z_zone (the log).
+2. ~~Which core runs DOOM~~ — ANSWERED 2026-11-27: the 20K, with the
+   drawers in its microcode.
+3. ~~Input~~ — ANSWERED 2026-11-28/30: the host's keyboard and USB mouse
+   over `kterm` / the bus to the card's TT2KB and busmouse.
+4. ~~WAD storage~~ — ANSWERED 2026-11-27: the card's FAT partition.
 
-**First steps.** (1) Compile linuxdoom-1.10 with pcc in the VM with stub
-I_* files, count the compiler failures, decide the pointer model.
-(2) Timedemo in the VM with a null video driver — this gives the CPU-bound
-frame rate before any hardware exists. (3) I_video for the GPU window,
-I_sound for the PLAY word, once directions 4/5 provide them.
+**First steps.** ~~(1) Compile linuxdoom-1.10 with pcc in the VM~~ — DONE
+2026-11-26. ~~(2) Timedemo in the VM~~ — DONE 2026-11-26. ~~(3) I_video for
+the GPU, I_sound~~ — DONE 2026-11-27 (video), 2026-12-01 (sound),
+2026-12-04 (music). Next: the games after DOOM (below).
 
 **After DOOM — the next 80s-90s games (candidates, 2026-12-04; not
 started).** What decides the ranking: pcc is C only (Wolf4SDL, ScummVM,
@@ -2034,7 +2093,7 @@ DXX-Rebirth, eduke32, Aleph One are C++ → start from the ORIGINAL C
 sources); the byte/word pointer split punishes pointer punning and
 pointer-through-varargs; short = 4 bytes and word-aligned struct members
 (binary file records read field by field); 64 KB of code per module; 4 MB
-per Excelsior file. What the machine offers: a ~486-class CPU (DOOM ~23 fps
+per Excelsior file. What the machine offers: a ~486-class CPU (DOOM 24.55 fps
 headless), the 256-colour framebuffer + blitter, the 8-voice sample mixer,
 the 18-channel OPL-style FM synthesizer, mouse, TCP over SLIP, a second
 Kronos on the bus. All candidates have released source; shareware data
@@ -2081,8 +2140,11 @@ not DOOM-specific; (2) Wolf3D — a new engine, a trivial music path;
 next flagship. Bonus demo: DOOM/Heretic netplay between the OneChipBook and
 the 20K over the interprocessor bus (if the host renders fast enough).
 
-**Files/Memories.** `vm/pcc-host/{ANSI-FRONTEND,OPTIMIZATION,MX-STUDY}.md`,
-`~/dev/DOOM/linuxdoom-1.10`; `ansi-c-frontend-plan`, `ansi-next-steps`,
+**Files/Memories.** `vm/doom/` (the port: `build.sh`, `hostbuild.sh` = the
+host model, `README.md` incl. "Playing", `fmtest/`),
+`vm/pcc-host/{ANSI-FRONTEND,OPTIMIZATION,MX-STUDY}.md`,
+`~/dev/DOOM/linuxdoom-1.10`; `doom-port`, `microcode-doom-drawers`,
+`ansi-c-frontend-plan`, `ansi-next-steps`,
 `kronos-pointer-punning`, `pcc-codegen-optimization`, `tang9k-card-design`,
 `metamath-on-board`.
 
@@ -2657,18 +2719,20 @@ no longer: two modules do not fit, user 2026-10-26), mates with the internal
 50-pin socket, is powered from the slot, and
 puts the right connectors in the case openings.
 
-**Where we are (2026-10-26).** **The carrier PCB is designed** —
-`hw/carrier20k/` (KiCad 9, generated from one data model: ERC 0, DRC 0
-errors, schematic = board), with the bus, the video return path, audio, the
-power chain and spare headers; not ordered yet, the paper check against the
-perfboard comes first (its README). Until then **the 20K is mounted** on the
-perfboard: soldered onto a carrier in the internal slot, HDMI connector removed (~9 mm height), slot
-+5 V through PTC → 1N5822 → the 20K's 5 V pad with 100 µF, 15 bus wires
-(BUS.md §5b). Its USB-C stays reachable for loading bitstreams (see the
-handling rules at the top; the BL616 debugger misbehaves on slot power —
-CDC demo mode, drops off USB — replug it with the host on). The 9K is not
-mounted; the 47 Ω series resistors are deferred until a second card shares
-the bus.
+**Where we are (2026-12-05).** **The 20K sits in the bay on the hand-wired
+perfboard carrier**: soldered onto a carrier in the internal slot, HDMI
+connector removed (~9 mm height), slot +5 V through PTC → 1N5822 → the 20K's
+5 V pad with 100 µF, the 15 bus wires (BUS.md §5b) plus the video return
+path and the console wire (GPU.md 10, CARRIER-WIRING.md), walked 28/28 on
+2026-11-22. The KiCad PCB `hw/carrier20k/` could not be ordered (user,
+2026-11-22) and stays the reference design. The carrier's audio RC network
+(contact 49) is no longer needed: the sound travels in the video's HS pulse
+to the host's DACs (2026-12-01). The 20K's USB-C stays the only way to load
+it (the BL616 debugger misbehaves on slot power — replug it with the host
+on; see the handling rules at the top). The 9K is not mounted; the 47 Ω
+series resistors are deferred until a second card shares the bus. Open: a
+case window for the USB-C, the 25K's external-slot carrier, the +5 V budget
+for two cards.
 
 **Open questions.**
 1. ~~Internal socket~~ — mated by the carrier (2026-10-24).
@@ -2683,14 +2747,11 @@ the bus.
    USB VBUS (built 2026-10-24); the host's +5 V budget for two cards is
    still unmeasured.
 
-**First steps.** (1) The paper check of the carrier PCB: print
-`hw/carrier20k/out/carrier20k-top-1to1.pdf` at 100 %, lay the perfboard on
-it (header holes, mounting holes, notch), see where the module's USB-C end
-meets the I/O window; correct `design.py`, rebuild, order (2-layer, 1.6 mm).
-(2) Assemble in the perfboard's order: header (pins 48/50 cut), module on
-pin headers, resistors, audio network, +5 V chain last; walking-zero
-self-test on USB power, then slot power, then the video probe pair of
-`vm/vhdl/gpu/probe/`. (3) The 25K's external-slot carrier (MSX edge).
+**First steps.** (1) ~~The paper check of the carrier PCB and the order~~ —
+obsolete: the PCB cannot be ordered (2026-11-22). (2) ~~Assemble~~ — DONE by
+hand on the perfboard 2026-11-22 (the walk 28/28, the video probe pair); the
+audio network is not needed. (3) The 25K's external-slot carrier (MSX
+edge).
 
 **Files/Memories.** `ONECHIPBOOK_PINOUT.md`; `tang9k-card-design` (§11
 physical interconnect, connector reuse), `fpga-hardware-inventory`.
@@ -2787,7 +2848,7 @@ The full record is `doc/PIPELINE.md` (§1–§16); this is the verdict.
   load-use stage, a registered D-hit and folding fit, and the 2–3x of the
   original assessment can be tried again from PIPELINE.md's design.
 
-**Where we are (2026-12-01).** The assessment is done (the claude.ai doc
+**Where it stood (2026-12-01) — history; the CLOSED block above is current.** The assessment is done (the claude.ai doc
 "Kronos CPU on Tang Nano 20K: pipeline and folding assessment"; its numbers
 are repeated here so this section stands alone). Measured baseline: 468
 M-instructions per dhrystone loop (VM opcode histogram), 2.48–2.53
@@ -2812,9 +2873,11 @@ the frame (23% of that stalled), ordinary code 59% at **3.60
 cycles/instruction**; stalls 21.6% of the frame, **86% of stall time on the
 I-side (≈19% of the frame)**, D 14%, mispredicts 6.4 K/frame — the
 instruction fetch path is the biggest non-pipeline lever the counters
-expose.
+expose. **(Corrected 2026-12-03, 54dc78d: bank 1's "I" counter was D-cache
+misses + fetch waits together; split, DOOM's stall pool is 15.6 % D-cache
+waits, 2.3 % fetch — the lever was the data cache. Phase 2's log below.)**
 
-**The plan: six phases, a gate each.** (Detail per phase in the assessment
+**The plan: six phases, a gate each** (as planned 2026-12-01; phases 0-2 worked as logged below, phases 3-5 were not reached — see CLOSED). (Detail per phase in the assessment
 doc's Roadmap section.)
 
 1. **Phase 0 — measure (days). DONE 2026-12-01, the gate PASSED** (the
@@ -3011,18 +3074,18 @@ doc's Roadmap section.)
    the ~680-cycle budget. Smoke bitstreams on the board DURING the phase —
    sim has lied twice (the two-writer RAM, the BSRAM output hold).
    **Gate:** sim CPI ≤ 1.7, every bench identical to the old core.
-4. **Phase 3 — silicon at 51 MHz.** SRAM images; dry ×8, demo1 checksums
+4. **Phase 3 — silicon at 51 MHz** (not reached). SRAM images; dry ×8, demo1 checksums
    143/143 + 100/100, DOOM `-config nocfg`, kbusd/gpud/kterm alive; soak
    ≥ 95 min / 13 DOOM cycles (the 54 MHz failure hid from memtest for up
    to 6.5 min); flash only after adoption, proven by a cold start.
    **Gate:** dhrystone ≥ ~63 K (CPI ≤ 1.7 at 51) and the soak passes —
    else `PIPE=0` is one rebuild away and the branch keeps the work.
-5. **Phase 4 — raise the clock.** Enumerate the legal 27×N/M grid in
+5. **Phase 4 — raise the clock** (not reached as planned; the old core's clock went 51 → 57.86, CLOSED block). Enumerate the legal 27×N/M grid in
    58–75 MHz first (nothing exists in 51.0–54); per candidate an SDRAM
    phase sweep on silicon in 45° steps, then the full soak; adopt the
    highest that soaks, flash + cold start. **Gate:** ~2–2.6x total; if
    nothing above 58.8 soaks, keep the pipeline at 51 (still ~1.5–1.8x).
-6. **Phase 5 — the call path, then folding.** Return stack + tight
+6. **Phase 5 — the call path, then folding** (not started). Return stack + tight
    ENTR/RTN first (calls ≈ 16% of pipelined cycles, no clock risk); then
    fold the histogram's top adjacent pairs (load+op, op+store,
    compare+jump) one flag at a time, each kept only if trace-identical and
@@ -3037,7 +3100,13 @@ doc's Roadmap section.)
    because it runs at 3.60 cycles/instruction, not dhrystone's 2.53 (the
    back-solve's ~3.8 was close). The pipeline therefore helps DOOM *more*
    than the 30 fps floor, and the I-side stalls (≈19% of the frame, 86% of
-   stall time) are a lever of their own.
+   stall time) are a lever of their own. **(Corrected 2026-12-03, 54dc78d:
+   that "I-side" counter was D-misses + fetch; DOOM's stalls are 15.6 %
+   D-cache waits and 2.3 % fetch — the lever was the data cache.)**
+
+Questions 2-4 are moot while the direction is closed; they stand for a
+reopening on the 25K.
+
 2. Does way prediction survive the pipeline? With a full stage for the
    D-cache both tag compares fit in-cycle and the mispredict replay may be
    deleted outright.
@@ -3050,7 +3119,11 @@ doc's Roadmap section.)
 simulation alone; this direction never touches the host's EPCS; capture,
 don't infer.
 
-**How to pick it up.** Core: `vm/vhdl/tang_nano_20k/src/` (Kronos.vhdl,
+**How to pick it up.** The full record is `doc/PIPELINE.md`. The flash image
+(d4f) is rebuilt with `CLK_MHZ=58 TAKE=1 BURST=1 OC_PER=16.3 DLINE=1 WBUF=1
+./build.sh` in `vm/vhdl/tang_nano_20k/` (reports 60.42 MHz; Gowin is
+deterministic; md5 4934e04f, image + soak logs in
+`~/dev/kronos-backups/2026-12-04-d4f-soak/`). Core: `vm/vhdl/tang_nano_20k/src/` (Kronos.vhdl,
 Decode.vhdl + the OCB's shared Microcode.vhdl/Kronos.mkas,
 DataCacheFM_split.vhdl, perf_ctr.vhdl); build `build.sh`, load `load20k.sh`
 (SRAM), console = card serial or `kterm` from the host. Timing:
@@ -3072,35 +3145,48 @@ i_video.c, `perfsum.py` in `~/dev/kronos-backups/2026-11-27-clk46/`.
    └──────► 4 (GPU / audio / 25K core) ──┘
 ```
 
-Direction 1 is independent and continues now. Direction 2 is the critical
-path: 3, 4 (bus side), 5 and 7 wait for its protocol. Direction 4 can start
-the 20K CPU port and the HDMI scanout before the bus exists. Direction 6 can
-start the compiler work (pointer model, VM timedemo) before any hardware.
-Direction 8 (the pipelined 20K core) was independent of 1–7 and fed 6;
-CLOSED 2026-12-05 with DOOM at 24.55 fps headless / 18.84 on the panel
-(the 20K's flash, 57.86 MHz) — further DOOM speed is direction 6's code.
+Directions 2 → 4 → 5 → 6 delivered the working two-machine system (the
+bus, the 20K as Kronos + GPU + sound card, the drivers, DOOM); 1, 3 and 7
+are quiet, their open items listed in each section. Direction 8 (the
+pipelined 20K core) was independent of 1–7 and fed 6; CLOSED 2026-12-05
+with DOOM at 24.55 fps headless / 18.84 on the panel (the 20K's flash,
+57.86 MHz) — further DOOM speed is direction 6's code. The next hardware
+step that unblocks several directions at once is the Primer 25K: 2 (a
+second card on the bus), 3 (the external-slot table), 4 (its bring-up),
+7 (its carrier) and a reopening of 8.
 
-## Suggested order for the next weeks (revised 2026-10-25, night)
+## Open work (2026-12-05)
 
-Done on 2026-10-25: direction 4 step 1 (Excelsior on the 20K, in its flash,
-22,935 dhrystones), direction 2 step 1 (T_STALL 1024 + TXABT: host aborts
-386 -> 0), direction 5 step 2 (IP over the bus, ping 10/10 both ways), and
-`kbusd` + `/usr1/rc.@` at boot on the host (the 20K's card images are
-ready: `~/dev/kronos-backups/2026-10-25-tang20k-card/` v5).
+Done since 2026-10-25: the 20K's CPU fault (a data-cache bug, solved
+2026-10-26); the video return path and the console on the card (2026-11-22);
+GPU steps 2a-2d — framebuffers, DMA path, blitter, text drawer, the host's
+VIRQ (2026-11-23); the host's DMA-filled send path (2026-11-23/24); kterm,
+the card's clock from the host, the IGD480 mode with the original graphics
+software, the USB mouse (2026-11-24..26); DOOM from the VM to playable on the
+card (2026-11-26..30); sound in the video stream, the 8-voice mixer, DOOM's
+effects and FM music (2026-12-01..04); direction 8 — the 20K at 57.86 MHz,
+dhrystone 43.4K → 51.4K, DOOM 19.68 → 24.55 fps (closed 2026-12-05).
 
-1. **Direction 4: the 20K's CPU fault under console-RX bursts** (its open
-   question 6: TRAP 4Ch in rx3, hangs after) — blocks UART pushes to the
-   20K and makes the second machine untrustworthy under load. Stress test
-   first, then GHDL with rxd traffic.
-2. Direction 2, open question 7: CRC errors host -> card (~1 in 50 full
-   packets, all recovered) — the 47 Ω series resistors with direction 3.
-3. Direction 5: the host as a real gateway (`net` + `kbnet` together, ip
-   forwarding or a NAT on the host so the 20K reaches the internet), then
-   UDP/TCP between the two machines; `kbusd` into the kernel later.
-4. Direction 4 step 2 with direction 3: the video return path — new pin
-   plan, the 65 MHz probe pair, then `vga_console` on the 20K (frees the
-   host's M4Ks: buffered bus TX, bigger cache). Decide the IGD480 question
-   (direction 4, open question 7) before the framebuffer layout.
-5. Direction 6: DOOM compiles in the VM, timedemo number (independent; can
-   start any time).
-6. Direction 1: the NAT-inbound loss, when the WiFi link matters again.
+The open items, per direction, in no order — the user picks what is next:
+
+- **Direction 1:** the marginal WiFi signal (physical: antenna / AP); the
+  io2 blind window that corrupts frames during disk I/O (a faster SD clock
+  or an interruptible io2); the ESP's minutes-long WiFi silences; C sockets
+  for the k_run/c_run bridge.
+- **Direction 2:** q. 7, the CRC errors host → card (~1 in 50 full packets,
+  recovered; the deferred 47 Ω series resistors); q. 5, the `:kbo0` BIO
+  bug (an OS-library bug, leaves the driver unkillable); q. 3, a second card.
+- **Direction 3:** the external-slot (25K) table; the JTAG contacts 9-14.
+- **Direction 4:** the Primer 25K bring-up (the 9K port again, then the bus
+  node on the external slot); the Labtam bell (Excelsior's own sound) on the
+  OneChipBook's FPGA (user, 2026-12-05); the 2.6 graphics microcode subset
+  (not scheduled; software games first).
+- **Direction 5:** JTAG programming of the 20K from the Kronos (no case
+  opening for a new bitstream); remote boot over the bus; the host as a
+  gateway (ip forwarding or NAT, then UDP/TCP between the machines);
+  `kbusd` in the kernel; the Kronos disk layout (q. 5).
+- **Direction 6:** the games after DOOM (the candidate list and its
+  suggested order in the direction's section).
+- **Direction 7:** a case window for the 20K's USB-C; the 25K's carrier; the
+  +5 V budget for two cards.
+- **Direction 8:** closed; reopen only on a bigger part (the 25K).

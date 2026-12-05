@@ -7,7 +7,7 @@ Its geometry is Modula-2, but its inner loops are CODE procedures that invoke
 the Kronos 2.6 graphics microcode: `bmg` (F9h; sub-ops inrect, dvl, bblt, dch,
 clip, line, circ, arc, ftri, fcirc), `bblt` (EEh) and `bmv` (97h). The FPGA
 Kronos core (`vm/vhdl/5.0/cpu`) does not have those opcodes, so on the 20K the
-original `BMG.cod` dies with TRAP 7 at its first `rect` (GPU.md 14, step 5).
+original `BMG.cod` dies with TRAP 7 at its first `rect` (GPU.md 13, step 5).
 
 **This directory makes a drop-in replacement.** `mk_bmg.py` takes the original
 source and replaces exactly the CODE wrappers (and `arc`'s microcode fast path)

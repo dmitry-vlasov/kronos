@@ -7,8 +7,13 @@ COMPLETE ON THE SOUND ABI.** Board dhrystone 7,408 -> 12,951 (Modula
 convention proved UNSOUND for K&R arity mismatches and is opt-in `-f`
 only; its 1.07x/14,079 stands as the -f benchmark number for arity-clean
 programs.  Eleven correctness gates green on VM AND hardware; the
-toolchain itself now SELF-HOSTS on the machine (vm/pcc-host/rt2/).
-Full history in the entries below.
+toolchain itself now SELF-HOSTS on the machine (vm/pcc-host/rt2/ = /usr1/c2;
+the ANSI world rt3/ = /usr1/c3 too).  Full history in the entries below.
+
+**2026-11-26 ADDENDUM: `pcc -q`** emits `quot 1` / `quot 3` for signed `/`
+and `%` (ANSI truncation) and compares unsigned values unsigned; the default
+stays the 1988 flooring DIV/MOD.  DOOM is built with it.  This supersedes
+the "emission NOT switched" notes below (ANSI-FRONTEND.md, last section).
 
 **2026-08-29 CORRECTION: R10 shipped with a correctness bug** -- for
 string literals under 4 bytes its inline fast path leaked two words onto
@@ -157,8 +162,8 @@ timings + kmm. Native (on-board) port of aopt = later, once proven.
   chunked per-session sweeps are the robust pattern).
 - 2026-08-26: **SOUND-ABI RE-MEASUREMENT + SECOND BOOTSTRAP DEPLOYED.**
   VM: dry3 538.7 instr/iter (rd 246.3, wr 172.2) = 1.15x vs mx; board:
-  12951/12826/12943 = 1.16x vs Modula's 14925; kmm (root kmm.c slurp
-  verifier, `asm -h 24000` -- the -h flag replaces the ad-hoc asm24k
+  12951/12826/12943 = 1.16x vs Modula's 14925; kmm (the kmm.c slurp
+  verifier, then at the repo root, now `mmbuild/kmm.c`; `asm -h 24000` -- the -h flag replaces the ad-hoc asm24k
   binary) 136.3 s / 0 FAILED.  The soundness tax vs T2 is ~6%.  All 11
   gates green on VM and hardware, and the sound-ABI world is DEPLOYED to
   the board at /usr1/c2 (legacy /usr1/c untouched): 17 toolchain .cod +
@@ -316,7 +321,7 @@ timings + kmm. Native (on-board) port of aopt = later, once proven.
   the REWRITE code, not the node's own op.
 - 2026-08-25: **MX STUDIED — see MX-STUDY.md** (the Modula compiler's full
   optimization inventory, verified against a disassembly of its dry.cod;
-  tool = scratchpad mxdis.py). Headlines: mx has NO real CSE either (its
+  tool = a scratchpad mxdis.py, NOT kept in the repo). Headlines: mx has NO real CSE either (its
   Proc1 reloads pointers 9x); its wins are lazy address folding, a one-deep
   access cache (≈ our aopt), compare-inversion instead of `not`, power-of-2
   div/mod, one-op indexed access (lxa/lxw/sxw), CASE jump tables, orjp/andjp,
@@ -339,7 +344,10 @@ timings + kmm. Native (on-board) port of aopt = later, once proven.
 
 - VM opcode histogram: `KRONOS_OPHIST=<file>` (vm/int/src/Memory.{h,cpp},
   VM.cpp; SIGUSR1 = dump+reset section). Driver:
-  scratchpad `ophist_run.py`; report: `histrep.py <file> 1 <loops>`.
+  `vm/int/tools/ophist_run.py`; report: `vm/int/tools/histrep.py <file> 1
+  <loops>`.  Reference histograms are kept in `measurements/`: `dry_m2.hist`
+  (Modula `dry`), `dry3_r10.hist`, `dry3_r11.hist` (after aopt R10/R11, on the
+  T2 E-stack ABI of the time, now `-f`) and `dry3_soundabi.hist` (the default memory convention).
   dry3 disk: xd2 copy + `bench/` dir with dry3.cod, c_run.cod, clib.cod,
   env.cod, **k_run.cod** (forget k_run and the loader says
   `#run "dry3"(get("k_run")): no such entry`).
@@ -513,13 +521,17 @@ penalty disappears.
   7475-8361 spread was partly THAT.) STATUS: Tier 2 kept as the default
   convention (denser code, fewer instructions, cleaner ABI, flat-to-
   marginal wall-clock on THIS memory system; -F restores the old
-  convention per file). The remaining C-vs-Modula gap (VM 1.71x, board
+  convention per file).  [SUPERSEDED 2026-08-26: the E-stack convention is
+  unsound for K&R arity mismatches; the memory convention is the default
+  again and `-f` is opt-in -- see the Tiers entry of that date.] The remaining C-vs-Modula gap (VM 1.71x, board
   14925/8562 = 1.74x) is Tier-3 territory: no CSE (Proc1's 14 reloads),
   redundant local traffic -- real optimizer work.
-- Board state: /usr1/c = Tier-1 (old ABI, native toolchain intact);
+- Board state (as of 2026-08-25): /usr1/c = Tier-1 (old ABI, native toolchain intact);
   /usr1/c2 = Tier-2 world (clib + gates + dry3 + kmm). The two coexist by
   directory; never mix .cod across them (the loader resolves clib from cwd
-  first).
+  first).  [SUPERSEDED: /usr1/c2 became the self-hosted optimized K&R
+  toolchain on the sound ABI (rt2/BOOTSTRAP.md), /usr1/c3 the ANSI one
+  (rt3/BOOTSTRAP3.md).]
 - 2026-08-25: **REAL-WORKLOAD VERDICT (kmm on set-100000, 5.2MB, 9135
   proofs, restored over UART): Tier-2 131.3 s vs Tier-1c 136.0 s -- the new
   convention is +3.5% on a call-heavy program, REVERSING dhrystone's -1.8%.**

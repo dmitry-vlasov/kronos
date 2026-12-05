@@ -24,9 +24,11 @@ directory so the version keys agree.
 CPD attaches `$CPD` (= /dev/mou0) at its first call and ped HALTs if that
 fails, so a mouse driver must exist. The stock `MOUSEqq` needs a serial port
 the card does not have, and the node /dev/mou0 was missing. `busmouse` is a
-driver with MOUSEqq's protocol that reports no events (READ waits for ever,
-READY 0, WAIT times out, CONTROL _info gives a relative 2-key device); step 6
-of GPU.md 14 will feed it from the host's mouse over the bus. On the card:
+driver with MOUSEqq's protocol (CONTROL _info gives a relative 2-key device)
+whose events are injected: by TT2KB's keyboard mouse mode (F5 in kterm) and,
+since step 6 of GPU.md 13 (2026-11-26), by the host's USB mouse (kterm's mouse
+words over channel 5), through a READY with r.len = 'MOUS' (CONTROL 10h also
+works but deadlocks against CPD's blocking READ). On the card:
 
     /usr1/ped/busmouse           # once per boot (an IPR; in /usr1/rc.@ since 2026-11-24)
     mknode /dev/mou0 mou0        # once ever (done on the card)
@@ -98,9 +100,9 @@ loader `load20k.sh` (port held open) instead of `-r`, and the bus terminal
 
 ped is mouse-only: a menu highlights the item under the POINTER and selects it
 on Enter or a mouse button, keys reach a window only while the pointer is
-inside it, and only mouse events move the pointer. Until step 6 feeds busmouse
-from a real mouse over the bus, `pedMouse.m` here turns the serial terminal's
-key sequences into pointer events: the arrow keys move the pointer 16 pixels,
+inside it, and only mouse events move the pointer. Since step 6 (2026-11-26)
+the host's USB mouse drives the pointer; without one, `pedMouse.m` here turns
+the serial terminal's key sequences into pointer events: the arrow keys move the pointer 16 pixels,
 Ctrl-arrows 64, Home is the mouse button down and End the button up (the
 editor's drag), Enter selects a menu item, and the pointer starts mid-screen.
 The panel shows the pointer as ped's own cursor.
@@ -112,3 +114,5 @@ have moved. `pedMouse` now takes the decoded keys: arrows move by the step (16 a
 PgUp coarser (up to 64), PgDn finer (down to 1), Home = button down, End = button up,
 Ins = a click; the raw `ESC [` parse stays for a raw-mode terminal. Lone rebuild against the
 set's .sym files: `EXTRA="$(ls out/*.sym)" build_kronos.sh out/kbdmouse2 pedMouse.m`.
+The same on the function keys (the OneChipBook's keyboard has no Ins/Home/End/PgUp/PgDn):
+F1 a click, F2 button down, F3 button up, F4 coarser, F5 finer.

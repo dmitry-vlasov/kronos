@@ -19,11 +19,11 @@ run() {   # <label> <expect pass|fail> [generics...]
 F46="-gCLK_PS=21605 -gCLK_HZ_CTRL=46285714"
 st=0
 run "controller vs strict model, 30.857 MHz"                 pass || st=1
-run "controller vs strict model, 46.286 MHz (the board)"     pass $F46 || st=1
+run "controller vs strict model, 46.286 MHz"                 pass $F46 || st=1
 run "controller vs strict model, 50.143 MHz"                 pass -gCLK_PS=19943 -gCLK_HZ_CTRL=50142857 || st=1
-run "controller vs strict model, 51.000 MHz (the board since 2026-11-29 evening)" pass -gCLK_PS=19608 -gCLK_HZ_CTRL=51000000 || st=1
+run "controller vs strict model, 51.000 MHz (the default build)" pass -gCLK_PS=19608 -gCLK_HZ_CTRL=51000000 || st=1
 run "controller vs strict model, 54.000 MHz"                 pass -gCLK_PS=18519 -gCLK_HZ_CTRL=54000000 || st=1
-run "controller vs strict model, 57.857 MHz"                 pass -gCLK_PS=17284 -gCLK_HZ_CTRL=57857142 || st=1
+run "controller vs strict model, 57.857 MHz (the board since 2026-12-03)" pass -gCLK_PS=17284 -gCLK_HZ_CTRL=57857142 || st=1
 run "old policy (open rows, plain banks), 46.286 MHz"        pass $F46 -gAUTO_PRE=false -gBANK_XOR=false || st=1
 run "auto-precharge, plain banks, 46.286 MHz"                pass $F46 -gBANK_XOR=false || st=1
 run "open rows, hashed banks, 46.286 MHz"                    pass $F46 -gAUTO_PRE=false || st=1

@@ -7,7 +7,7 @@ MODULE igdfirst; (* 2026-11-24: the first picture on the 20K's IGD480 through th
                     the 480x360 bitmap, a thick white diagonal from (0,0) to (479,359) and a
                     white disc at (40,40). Where the disc and the diagonal's low end appear
                     on the panel is where the bitmap's y = 0 is: that settles the vertical
-                    convention (GPU.md 14). The one thing the original software cannot do is
+                    convention (GPU.md 13). The one thing the original software cannot do is
                     pick the card's scanout mode: this program writes VMODE 2 itself. *)
 
 IMPORT  SYSTEM;

@@ -8,7 +8,7 @@ MODULE busmouse; (* 2026-11-24: the card's mouse device "mou0", so that CPD atta
                     in its mouse process -- shown by the shell as #BREAK, 2026-11-24).
                     2026-11-25: the events come from the KEYBOARD MOUSE MODE of TT2KB (the
                     kterm terminal driver, F5 toggles it): CONTROL _inject = 10h with three
-                    argument words {dx, dy, keys} queues one event; GPU.md 14 step 6 (the
+                    argument words {dx, dy, keys} queues one event; GPU.md 13 step 6 (the
                     host's mouse over the bus) would feed the same request.
                     2026-11-26: INJECT THROUGH READY. osFileSystem.doio holds the
                     device's lock around every request but GET_SPEC and READY, and

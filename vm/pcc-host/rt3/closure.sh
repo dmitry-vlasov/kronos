@@ -21,9 +21,9 @@ MODS=${CHUNKS:-"cpp cpy p_cparse p_code p_common p_local2 p_match p_order p_pftn
 
 # CLIB=<dir>: build the volume against another clib (crts/build3_65536 etc.)
 ./mkvol3.py --out $VOL ${CLIB:+--clib $CLIB} > /dev/null
-# chunk the module list: PER modules per VM boot (default 3; the OS has
-# been seen to die -- #process cause 4Dh -- after a couple of big
-# compiles in one session, so PER=1 is the safe setting)
+# chunk the module list: PER modules per VM boot (default 3).  The OS
+# deaths that once made PER=1 the safe setting (#process cause 4Dh) were the
+# aopt R10 expression-stack leak in clib, fixed 2026-08-29 (OPTIMIZATION.md).
 PER=${PER:-3}
 # p_* modules compile with ct (-DKRONOS2 -DBUG4, as on the host); the rest with ck
 # ...and drop the .i/.a again: /c3 starts at ~80 directory entries and three

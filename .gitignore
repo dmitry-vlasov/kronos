@@ -9,6 +9,7 @@
 *.fs.bak
 
 # --- Flash programming images (regenerable: bitstream + disk payload) ---
+# vm/vhdl/tang_nano_kronos: 9K leftovers (the tree lives on the tang-nano-9k-* branches)
 vm/vhdl/tang_nano_kronos/flash_complete.bin
 *_complete.bin
 
@@ -20,7 +21,7 @@ vm/vhdl/tang_nano_kronos/flash_complete.bin
 *.vcd
 work-obj*.cf
 
-# --- Large regenerable simulation log dumps ---
+# --- Large regenerable simulation log dumps (9K leftovers; the tree lives on the tang-nano-9k-* branches) ---
 vm/vhdl/tang_nano_kronos/sim/sim_*.txt
 vm/vhdl/tang_nano_kronos/sim/*_output*.txt
 vm/vhdl/tang_nano_kronos/sim/uart_*.txt
@@ -32,8 +33,7 @@ vm/vhdl/tang_nano_kronos/boot_rom_aggregate.txt
 
 # --- scratch: disk images, deployed Kronos binaries, console dumps (regenerable) ---
 /*.dsk
-/boot.img
-/card.img
+/*.img
 vm/vhdl/onechipbook_kronos/card.img
 /*.cod
 /*.@

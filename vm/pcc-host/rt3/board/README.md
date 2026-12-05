@@ -28,9 +28,22 @@
 >
 > Both hangs take the console with them and need a power cycle.
 >
-> **WHERE `lnk` HANGS:** inside `addlib`, on the single statement between
-> markers A3 and A4 -- `open(s, O_RDONLY)` never returns.  So it is a BIO
-> `open()` hang, the same layer as `a_asm`'s close hang.
+> **WHERE `lnk` HANGS:** the INSTRUMENTED build once hung inside `addlib`, on
+> the single statement between markers A3 and A4 (`open(s, O_RDONLY)`).  The
+> STOCK lnk dies earlier, inside `getsymbols()`: it prints its banner but
+> never the `*** Multiple definition` header that comes before addlib.  The
+> later controls (2026-08-29/30) narrowed it down:
+> - `oprobe`, a 10-line replay of lnk's exact open/read/close, PASSES on the
+>   board, so BIO `open()` itself is not the cause;
+> - rebuilds that shift the layout without console I/O still hang (+24 B
+>   data, +28 B code, built with no aopt at all), so it is not plain layout,
+>   and aopt is exonerated (R10 never fires on lnk);
+> - every build that works adds console output during the failing phase.
+>
+> The working hypothesis is an interrupt/scheduling race (the CPU idling on
+> an interrupt that never comes), not lnk's code.  A known-good workaround is
+> `lnkp` (7628 B: markers, no null guard).  It is not in this directory, which
+> holds `lnk_addlibdbg.cod`.
 >
 > **DIRECTORY SIZE IS *NOT* THE CAUSE -- REFUTED 2026-08-29.**  It looked
 > like it (`/usr1/c3` was at 136 files when lnk hung; `rm -q *.i` + `rm -q
@@ -54,9 +67,12 @@ All 17 modules were preprocessed, compiled, assembled AND linked on the board;
 are in `native_o/` and `native_cod/`.
 
 ## Board prerequisites (/usr1/c3)
-- **clib with `GROWMIN=65536`** -- build with
-  `DEFS="-DGROWMIN=65536" BUILD=build3_65536 crts/build_ansi.sh`.
-  HEAD's `crts/build3` ships 128 KB which **corrupts a_asm's label tables**;
+- **clib**: `crts/build3` as built by `crts/build_ansi.sh` (GROWMIN 128 KB) is
+  correct.  The card's /usr1/c3 carries the 64 KB build
+  (`DEFS="-DGROWMIN=65536" BUILD=build3_65536 crts/build_ansi.sh`), from a
+  verdict "128 KB corrupts a_asm's label tables" that was **RETRACTED
+  2026-08-28**: the evidence was a `.a` garbled by an earlier VM boot; 128 KB
+  assembles byte-identically and passes `tests/ansi/mtest.c`.  Either works.
   512 (the 1988 value) is correct but quadratic (197 s vs 4.0 s on p_code.a).
 - **`a_asm2_splitfclose.cod`** (4772/13520) -- a_asm2 with `fclose(fpobj)`
   expanded into `close()` + `free()` plus markers.  **STILL REQUIRED**: the
@@ -72,17 +88,20 @@ Reboot, then `sleeptime 0` (from /usr1/c), then `cd /usr1/c3`:
     ck <module>     # cpp cpy a_asm* lnk aopt
     linkc3          # the 5 lnk commands
 `comp_board.sh` drives it from the host (`MODS=... LOG=... bash comp_board.sh`),
-using `vm/uart/bcmd.py`.  **Reboot every ~4-6 modules**: the OS degrades and
-starts hanging at BIO `open()`/`close()`; a reboot fully resets it.  Extraction
+using `vm/uart/bcmd.py`.  No reboot is needed between modules since the R10
+fix (8 modules ran back to back, see the top); the old "reboot every 4-6
+modules" rule was that bug.  Extraction
 with `vm/uart/tohex.c` + `getfile.py` (build tohex once in /usr1/c2: `cc tohex`).
-`csum` on this board is broken (ignores its argument), so `pushcod.sh` reports
-false BAD verdicts -- verify with `unhex`'s own "N bytes sum M" line instead.
+`csum` on this board was broken (it ignored its argument), so `pushcod.sh`
+reported false BAD verdicts; verify with `unhex`'s own "N bytes sum M" line
+instead.  `vm/uart/m2/csum.m` is a Modula-2 twin that needs no C runtime.
 
 ## Open (ANSWERED 2026-08-29 -- kept for the record)
 Why the instrumented lnk works is **not** established.  The markers proved the
 data was always sane (hd0=LIB_VERSION, num=6, every files[i].name non-null), so
 the "unnamed lib slot / strcmp(NULL)" theory is wrong and the null guard is not
-the fix -- most likely the 9 fprintf calls displace a layout-sensitive fault.
+the fix.  (The guess "the 9 fprintf calls displace a layout-sensitive fault"
+was refuted by the layout controls in the header.)
 Next experiment: a guard-only build with no markers, to separate the two.
 Stack patching is a DEAD END: header[5]/[6] size the FRAME stack, but `4Ch` is
 the **E-stack** (expression nesting) -- 2584 and 8192 both give 4Ch, 65536

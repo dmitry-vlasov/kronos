@@ -30,7 +30,6 @@
 
 # ...but keep the shipped toolchain deliverables under ktool/
 !ktool/bin/*.cod
-!ktool/bin.orig/*.cod
 !ktool/lib/*.lib
 
 # pass-source copies rebuilt from excelsior/src by rt/build_native.sh

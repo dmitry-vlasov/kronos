@@ -4,11 +4,16 @@ dumps (section 0 = boot+login, discarded; section 1 = the command).
 
   XD2=.. CMD='dry3' DONE='DHRY-DONE' OUT=/tmp/x.hist CD='/usr1/t/t'
       python3 ophist_run.py
+
+XD0/XD1/XD2 default to <repo>/xd0.dsk, xd1.dsk, xd2.dsk (untracked; the VM
+writes to them).  The OPTIMIZATION.md histograms were taken with the K&R world
+(Feb-2001 xd1, ktool bridge); for the ANSI world pass copies of
+excelsior/xd/xd0.dsk and xd1.dsk.
 """
 import os, pty, re, tty, select, signal, subprocess, sys, time, glob
 signal.signal(signal.SIGUSR1, signal.SIG_IGN)   # the child's signal, not ours
 signal.signal(signal.SIGUSR2, signal.SIG_IGN)
-ROOT = '/home/dmitry/dev/kronos'
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..'))
 VM = ROOT + '/vm/int/build/kronos_vm'
 DISKS = [os.environ.get('XD0', ROOT + '/xd0.dsk'),
          os.environ.get('XD1', ROOT + '/xd1.dsk'),

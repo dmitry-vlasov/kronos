@@ -6,7 +6,11 @@ Proves every wire between the OneChipBook's internal slot and the Tang Nano
 1. Save the host `.pof` you are running, then flash
    `onechipbook_kronos/output_files/expansion_beacon_epcs4.pof` into the host
    (as in July 2026). Every slot line now transmits its own Cyclone pin number,
-   `Pddd\r\n` at 2400 8N1, for ever.
+   `Pddd\r\n` at 2400 8N1, for ever. `output_files/` is not in git: on a
+   fresh clone build and flash the beacon with the project's own recipe,
+   `bash vm/vhdl/onechipbook_kronos/tools/flash.sh expansion_beacon`
+   (`quartus_sh --flow compile`, `quartus_cpf -c -d EPCS4`, `quartus_pgm -m AS`;
+   its image is `output_files/expansion_beacon.pof`).
 2. `./build_wirecheck.sh`, then over the carrier's USB-C:
    `openFPGALoader -b tangnano20k work/wirecheck_20k/impl/pnr/wirecheck_20k.fs`
 3. A terminal on the 20K's UART at 115200 shows, once a second:

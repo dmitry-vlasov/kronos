@@ -2,8 +2,9 @@
 # Compile toolchain modules natively on the OneChipBook, using vm/uart/bcmd.py
 # (prompt-waiting, death-detecting).  Logs incrementally to $LOG.
 #   MODS="p_common p_code" [LOG=...] [PORT=/dev/ttyUSB0] bash comp_board.sh
-# Reboot the board every ~4-6 modules: the OS degrades and starts hanging at
-# BIO open()/close() (see README.md).
+# No reboot is needed between modules since the 2026-08-29 aopt R10 fix (8
+# modules ran back to back); the stock a_asm2/lnk hangs need the instrumented
+# binaries instead (see README.md).
 set -u
 UART=$(cd "$(dirname "$0")/../../../uart" && pwd)   # vm/uart
 LOG=${LOG:-${TMPDIR:-/tmp}/comp_board.log}

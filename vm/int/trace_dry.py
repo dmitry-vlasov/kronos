@@ -28,7 +28,7 @@ import subprocess
 import sys
 import time
 
-ROOT = '/home/dmitry/dev/kronos'
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))  # the repo
 VM = os.path.join(ROOT, 'vm/int/build/kronos_vm')
 DISKS = [os.path.join(ROOT, d) for d in ('xd0.dsk', 'xd1.dsk', 'xd2.dsk')]
 

@@ -1,11 +1,13 @@
 #!/bin/bash
-# run_strap.sh -- the S > H check (trap 40h) on three cores (2026-11-29): mk_strap_tb.py's
+# run_strap.sh -- the S > H check (trap 40h) on four cores (2026-11-29): mk_strap_tb.py's
 # four processes -- an S LOADED at the limit, an S loaded over it, an ALU-sourced S over
-# it -- on the OneChipBook's core, the Tang Nano 20K's core as committed at REF (default
-# HEAD), and the 20K's core in the working tree (its S check from registers). Each must
-# write its marks in order and record both traps; the low 4096 words of memory (every
-# descriptor, saved stack and trap number) must be the SAME on all three. Prints the
-# cycles between marks (the 20K's new check costs a cycle a process switch).
+# it -- on the OneChipBook's core (ocb), the Tang Nano 20K's core as committed at REF
+# (ref, default HEAD), the 20K's core in the working tree (new, its S check from
+# registers), and pf = the working tree with direction 8's front end (PREFETCH+FUSE+TAKE;
+# its cache is built with IWAYS=2, NOT the flash's BURST/DLINE/WBUF). Each must write its
+# marks in order and record both traps; the low 4096 words of memory (every descriptor,
+# saved stack and trap number) must be the SAME on all four. Prints the cycles between
+# marks (the 20K's new check costs a cycle a process switch).
 #   ./run_strap.sh            REF=<commit> for another reference; NEG=1 then runs the
 #                             negative controls (three mutations, each must FAIL)
 # CACHE_SED= a sed expression applied to the working tree's 20K cache, K20_SED= one

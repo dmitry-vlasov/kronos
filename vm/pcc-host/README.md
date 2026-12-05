@@ -1,81 +1,89 @@
-# pcc-host — the Kronos C compiler, cross-built on modern Linux
+# pcc-host — the Kronos C compiler (1988 K&R pcc + an ANSI C89 front end)
 
 This resurrects the 1986-88 Kronos port of the AT&T Portable C Compiler
-(`excelsior/src/users/misc/pcc/`) as **host (Linux) binaries**. The result is a
-cross-compiler: it runs on Linux and emits **Kronos M-code** objects (`.o`) and
-linked `.cod` files that run under Excelsior on the FPGA board.
-
-The board has no C toolchain installed (only `mx`/Modula-2), and pcc is a
-bootstrap compiler (building it needs a working `c`/`asm`/`clink`). Cross-building
-on the host breaks that bootstrap: once we can emit `.cod`, we can compile the
-runtime and even rebuild pcc itself for the board.
+(`excelsior/src/users/misc/pcc/`, pristine) as **host (Linux) binaries**. They
+cross-compile C to Kronos M-code `.cod` files that run under Excelsior, in the
+VM (`vm/int`) and on the FPGA boards. The same sources, cross-built for
+Kronos, form the self-hosting native toolchains on the board: `/usr1/c`,
+`/usr1/c2` and `/usr1/c3` (see "Worlds" below). Metamath and DOOM are built
+with it.
 
 ## Build
 
     ./build.sh          # -> bin/{cpp,pcc,asm,clink,libr,c}
 
 Requires gcc. Flags: `-Dunix=1 -std=gnu89 -fpermissive -w` (the passes are K&R C
-with `#if unix` host paths; `-fpermissive` demotes modern hard-errors like
-implicit-int back to warnings). The passes build against **host** system headers;
-`../include` (the Kronos target libc) is deliberately NOT on the include path,
-except the pure-data opcode tables `instr.h`/`mkinstr.h` copied into `doasm/`.
+with `#if unix` host paths; `-fpermissive` demotes modern hard errors like
+implicit int back to warnings). The passes build against the **host** system
+headers. `include/` (the Kronos target libc) is deliberately NOT on the include
+path, except for the pure-data opcode tables `instr.h`/`mkinstr.h`, which are
+copied into `doasm/`.
 
-## Use (cross-compile a C file to Kronos)
+`bin/` from build.sh is the **ANSI** tool set (MAXIDENT 31, 32-byte `.o` names).
+The K&R world (`crts/build_host.sh`, `tests/build_tests.sh`, the reference side
+of `tests/corpus_gate.sh`, the `/usr1/c` and `/usr1/c2` volumes) needs the
+**K&R** tools `bin/{cpp,pcc,asm,clink,libr}.knr` (MAXIDENT 15). They are
+git-ignored: run build.sh at the pre-ANSI commit 7369632 and rename its five
+outputs to `*.knr`.
 
-    bin/cpp -Iinclude foo.c > foo.i     # preprocess (writes stdout)
-    bin/pcc foo.i        > foo.a         # compile -> Kronos M-code assembly
-    bin/asm foo.a -o foo.o               # assemble -> Kronos object
-    bin/clink -o foo foo.o               # link -> foo.cod   (needs clib.lib for a full program)
+## Cross-compile a C file
 
-See `test/hello.c`, `test/test2.c` (recursion, arrays, for/if) — both compile to
-correct Kronos asm; `test/hello.cod` is a produced code file.
+    bin/cpp -Dkronos -DexcII -Iinclude3 foo.c > foo.i   # include3/ = ANSI headers, include/ = K&R
+    bin/pcc [-q] foo.i > foo.a           # -q: ANSI truncating signed / and % (QUOT), unsigned compares
+    python3 bin/aopt.py < foo.a > foo.opt.a  # the peephole optimizer (AOPT_WHOLEPROG=1: single-file programs only)
+    bin/asm foo.opt.a [-h KB] -o foo.o   # -h: C heap of the main module (default 512 KB)
+    bin/clink foo.o                      # -> foo.cod; resolves clib from ./clib.lib
 
-## Status: A C PROGRAM RUNS ON THE EXCELSIOR OS 🎉
+The runtime library is built by `crts/build_ansi.sh` into `crts/build3/`
+(`clib.cod`, `clib.lib`, plus the bridge copied from `bridge/bin`). The K&R
+world's runtime is built by `crts/build_host.sh` (with the `.knr` tools) into
+`crts/build/`. A program needs `clib.cod`, `c_run.cod`, `k_run.cod` and
+`env.cod` beside it. `c_run`/`k_run` are the Modula-2 bridge
+(`bridge/*.m`, built with the native `mx`). The copies in `bridge/bin` are
+keyed to the December world, `excelsior/xd/xd1.dsk` (see `vm/int/README.md`).
+`tests/ansi/mkvol.py` stages a volume for the VM. `tests/ansi/build.sh` is a
+complete worked example.
 
-`rt/khello.c` (`puts("Hello from resurrected Kronos C!")`) — compiled by this
-toolchain, linked in the current .cod format, running through the ported Modula-2
-bridge in `bridge/` — prints on the real OS (verified in the vm/int VM, the same
-OS/mx the board runs). `write()` and `puts()` work end to end; printf still faults
-in varargs (a follow-up). Reusable run loop: the scratchpad `runprog.sh <name>`.
-Build the bridge with `mx` (see `bridge/` + the sym-regeneration trick in memory);
-link a program with `clink -o prog prog.o` (clib.lib must contain c_run.o so
-`c_run` is imported), then stage the module chain prog -> {clib,c_run}, clib ->
-{env,c_run}, c_run -> k_run on one volume and run it by name.
+Other pcc flags: `-f` (the E-stack calling convention; arity-clean programs
+only, link with `asm -f`), `-F` (the memory convention, which is the default).
+See OPTIMIZATION.md.
 
-WORKING END TO END ON THE HOST: `cpp -> pcc -> asm -> clink` compiles C to a
-runnable Kronos `.cod`. Proven:
-- pcc emits correct M-code for real C (functions, recursion, arrays, control
-  flow, **structs/`->`**); `test/hello.c`, `test/test2.c`.
-- The **entire C runtime library compiles**: `crts/{clib,env,c_run,setjmp,cmath,
-  matherr}.c` (156 functions) -> objects -> archived by `libr` into `clib.lib`
-  (built in `rt/`).
-- `rt/hi.c` (a `printf` program) cross-compiles AND cross-links against clib.lib
-  to `rt/hi.cod` — a real Kronos code file (header + embedded string + M-code).
+## Documents
 
-Two more 64-bit host-port fixes were needed to get here (see the patch list):
-`pftn.c` symbol-table hash `(int)name` truncated a 64-bit pointer to a NEGATIVE
-index (found via ASan) -> `stab[neg]` OOB; and `clink.c` `getlibraries` did
-`strcmp(NULL,..)` on unnamed library-module slots (glibc segfaults; old strcmp
-tolerated it).
+| file | what |
+|---|---|
+| `OPTIMIZATION.md` | the codegen campaign: dhrystone gap vs Modula 2.19x -> 1.15x (VM) / 2.01x -> 1.16x (board); aopt R1-R11; the gates |
+| `MX-STUDY.md` | the Modula compiler `mx` studied; what pcc adopted |
+| `ANSI-FRONTEND.md` | the C89 front end (recursive-descent `dopcc/cparse.c`, prototypes, `void *`, ANSI cpp), Metamath, the later DOOM-driven changes |
+| `ktool/README.md` | `/usr1/c`: the July K&R toolchain (historical) |
+| `rt2/BOOTSTRAP.md` | `/usr1/c2`: the optimized K&R toolchain, closed 17/17 (frozen) |
+| `rt3/BOOTSTRAP3.md`, `rt3/board/README.md` | `/usr1/c3`: the ANSI toolchain, the live one; its bootstrap on the OneChipBook |
+| `../doom/README.md` | DOOM, built with `pcc -q` |
 
-BUILD THE RUNTIME LIB:  `cd rt && bash -c '...'` — or just: compile each
-`crts/*.c` through cpp|pcc|asm and `../bin/libr clib.o c_run.o env.o setjmp.o
-cmath.o matherr.o -o clib`.
+## Directories
 
-## NEXT: run on the board
+| dir | what |
+|---|---|
+| `docpp/ dopcc/ doasm/` | the host sources of cpp, pcc and asm/clink/libr/c (patched, see below) |
+| `include/`, `include3/` | the K&R headers (the toolchain's own sources and the K&R world) and the ANSI headers (user programs) |
+| `crts/` | the C runtime (`clib.c`, `ansi.c`, ...) and its two build scripts |
+| `bridge/` | the Modula-2 bridge to the OS (`c_run.m`, `k_run.m`) + the built `bin/` |
+| `m2/` | the original 1988 bridge sources from the archive |
+| `rt/` | the July native bootstrap (historical; `build_native.sh` predates the ANSI tools) |
+| `rt2/`, `rt3/` | the `/c2` and `/c3` native worlds (BOOTSTRAP*.md) |
+| `ktool/` | the `/c` toolchain volume builder and its binaries |
+| `tests/` | the gate suite: `build_tests.sh` (K&R gates), `corpus_gate.sh` + `corpus/` (front-end identity), `ansi/` (ANSI gates, `mm/` = Metamath) |
+| `test/` | the July first-light probes (`hello.c`, `test2.c`, ...); corpus inputs |
+| `mmbuild/` | the K&R Metamath verifiers: `kmm.c` (the slurp one, timed in OPTIMIZATION.md) and `mmverify.c` (the older streaming one, a corpus input) |
+| `measurements/` | reference opcode histograms of dry/dry3 (OPTIMIZATION.md) |
+| `cutil/`, `ccx/` | pristine Kronos C utilities and a probe, used as corpus inputs |
 
-The C program calls resolve `printf -> _write -> c_run.m/k_run.m (Modula-2) ->
-Excelsior TTYs/BIO`. So to execute on the board:
-1. **Build the Modula-2 OS bridge on the board** with `mx` (it's at
-   `/usr1/users/misc/pcc/m2/`). BLOCKER hit 2026-07-21: `mx k_run.d` fails with
-   `"FsPublic.sym": no such entry` — mx isn't finding the system-module symbol
-   files. Fix: set mx's `.sym` search path to the system sym dir, and/or
-   regenerate the needed `.sym` (FsPublic, BIO, TTYs, FsDrv, Media, Scheduler,
-   Terminal, Heap, Strings, Args, ASCII, Image, mCodeMnem) from the `.d` sources
-   now on xd2 (`/usr1/sys/...`). Watch for the known mx sym-timestamp friction.
-2. Deploy `clib.lib` + `hi.cod` (and the built bridge `.cod`s) so the loader can
-   resolve them; drop them via the FAT partition (xd3) or a rebuilt xd2.
-3. Run via `bin/cx.@` (`ex -lf hi`).
+## History: the first C program on the Excelsior OS (2026-07)
+
+`rt/khello.c` (`puts("Hello from resurrected Kronos C!")`) was the first program
+that this toolchain compiled and that ran on the real OS through the ported
+Modula-2 bridge. The native bootstrap followed in July (`ktool/`), then the
+optimized and ANSI worlds.
 
 ## Host-port patches (all marked `host-port:` in the source)
 

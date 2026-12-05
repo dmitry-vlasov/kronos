@@ -8,7 +8,8 @@ marked where they have not yet been run on hardware.*
 Conventions used throughout:
 
 - `$R` is the repository root (`/home/dmitry/dev/kronos`), `$W` a scratch
-  directory of your choice (`export W=/tmp/kronos-migration; mkdir -p $W`).
+  directory of your choice (`export W=~/dev/kronos-migration; mkdir -p $W` —
+  the directory the roadmap and the sessions use).
   Run everything from `$R`.
 - `mkxd` means `python3 $R/vm/vhdl/onechipbook_kronos/mkxd.py`.
 - The emulator boots from the **second** image, writes to every image it is
@@ -61,6 +62,7 @@ host terminal at least 128 columns wide for the migrated console.
 
 Decide the RTC policy now: the card migration works with the RTC still
 ten years slow (dates read 2016 until 1.9 is done; valid until 2027-12-31).
+1.9 was done on 2026-09-12: the board's RTC holds the true date.
 1.9 is the only step that needs Quartus and a flash.
 
 ### 1.1 Back up the card
@@ -293,7 +295,7 @@ against the emulator boot of 1.6 — they are the same bytes, so a board-only
 failure points at the card write (sizes, partition node) rather than at the
 world.
 
-### 1.9 The RTC: run the true date (optional now, required before 2028)
+### 1.9 The RTC: run the true date (optional now, required before 2028) — done 2026-09-12
 
 The DS3231 was kept ten years slow because `i2c_rtc` refused years outside
 `YEAR_MIN..YEAR_MAX` = 1986..2017. `rtcset.m` accepts 1986..2053 (rebuilt
@@ -317,6 +319,10 @@ the bitstream:
 
 The emulator needs `KRONOS_YEAR=real` for the same effect (default still
 pins 2017, which the December `Time` also accepts).
+
+**Done 2026-09-12** (e9cbe65: the bitstream with `YEAR_MAX` 2053 flashed —
+kept as `kronos_onechip_PREV_2026-09-12_rtc2053.pof`, see 2.6 — and the RTC
+set to the true date).
 
 ---
 
@@ -584,6 +590,11 @@ PORT=/dev/ttyUSB0 bash vm/uart/pushcod.sh /usr1/c2 $S/out/*.cod       # ~1 min f
 SIMPLE=1 CONTENT_FILE=os_util/net.@ DEST=/usr1/c2/net.@ GAP=0.005 python3 vm/uart/rxstream.py   # text: rx, from /usr1/c
 ```
 
+(FPGA 14 turned out to be the wrong line: the register now drives a mask
+over FPGA 14/12/13/15/16 and `esprst` defaults to FPGA 12, the real RST wire,
+found the same day — `src/esp_reset.vhdl:15-19`, `kronos_onechip.qsf:166-176`,
+`os_util/esprst.m:6-17`.)
+
 Flashing the 2026-09-14 bitstream (esp_rst on FPGA 14 at 0x0F4, rx FIFO +
 counters at 0x0F5-0x0F7): `bash tools/flash.sh kronos_onechip --no-build`
 programs `output_files/kronos_onechip.pof` (md5 `dbebbd07e0d0…`; the previous
@@ -591,7 +602,7 @@ one is kept as `kronos_onechip_PREV_2026-09-12_rtc2053.pof`), then unplug the
 Blaster and power-cycle. First test: `net`, `esprst` (must say "RST low 20 ms,
 released"), `ipping a=8 b=8 c=8 d=8` answers again within ~10 s.
 
-### 2.7 TCP (2026-09-14): works in the emulator, staged on the board
+### 2.7 TCP (2026-09-14): works in the emulator and on the board
 
 `excelsior/src/sys/net/tcp.m` was given the ip.m/udp.m treatment (network
 byte order, a real checksum sent AND checked, sequence numbers compared
@@ -633,6 +644,10 @@ tget a=.. b=.. c=.. d=.. p=80 GET / HTTP/1.0 |     -- "|" = the empty line HTTP 
 
 `tget [a= b= c= d=] [p=] [t=ticks] words...` sends the words + CR LF and
 prints until the server closes or `t` ticks (default 500 = 10 s) of silence.
+
+Run on silicon the evening of 2026-09-14: `tget show stats` read the ESP
+router's console over TCP. The losses seen there are the marginal WiFi
+(RSSI -80 dBm), not TCP (`doc/ROADMAP.md`, direction 1).
 
 ### The UART deploy loop (what this answered)
 

@@ -2,7 +2,8 @@
 
 Design: `doc/BUS.md`. This directory holds the first executable form of it:
 the protocol engine and the arbiter as synthesizable VHDL, and a GHDL
-testbenches that try to break them. No board has seen this code yet.
+testbenches that try to break them. On silicon since 2026-10-24 (the bench
+link) and 2026-10-25 (host + 20K under Excelsior, `kronos/`).
 
 ```
 rtl/kbus_pkg.vhdl       header layout, CRC-16/CCITT, result codes
@@ -15,10 +16,17 @@ rtl/kbus_regs.vhdl      what a CPU sees: ONE register map for every node, with o
 rtl/kbus_dpram.vhdl     the packet buffer (infers M4K / BSRAM)
 rtl/kbus_sync.vhdl      two-flop crossing for the few bits that cross clock domains
 rtl/kbus_node.vhdl      engine + registers (+ arbiter and bus clock): what a board instantiates
+rtl/kbus_alive.vhdl     a card drives nothing unless the master's BCLK is running (BUS.md 5)
+rtl/kbus_txfill.vhdl    the host's DMA fill of the transmit buffer + the staging window (below)
 rtl/kbus_exerciser.vhdl a driver without a CPU: sends and checks kbus_pattern packets for ever
 rtl/kbus_bench_report.vhdl  its counters as one line of text on a UART, once a second
 rtl/kbus_bench_top.vhdl node + exerciser + report with real tri-state pins: a bench-link board
 boards/                 bench-link bitstreams for Tang Nano 20K / 9K and Primer 25K (build_bench.sh)
+boards/wirecheck/       the beacon self-test of the 20K's slot carrier (README there)
+boards/walk/            the walking-zero test over all 28 carrier lines (doc/CARRIER-WIRING.md 6)
+boards/sniff/           a passive bus sniffer on the 20K (nothing driven)
+boards/bclkcount/       does the 20K see each BCLK edge exactly once? (two counters)
+boards/ocb/             the OneChipBook as a CPU-less bus master (bench_ocb + card1)
 sim/kbus_node_sim.vhdl  engine-level node: wire model (delay, skew, setup/hold police,
                         dying node, bit flips), packet producer with retry, checking consumer
 sim/tb_kbus.vhdl        engine level: three nodes, bus monitor, scenarios S1..S17
@@ -27,7 +35,11 @@ sim/kbus_regnode_sim.vhdl, sim/tb_kbus_regs.vhdl
                         CPU level: host on the 2x clock (0, 1 or 2 buffers) + two cards
                         on their own clocks, scenarios R1..R11
 sim/tb_kbus_exer.vhdl   two bench tops + a CPU node on one set of wires
-sim/run_kbus.sh         everything below, ~8 min
+sim/tb_kbus_slotpair.vhdl  the slot bench as built: bench_ocb as master + the 20K's card1
+sim/tb_kbus_alive.vhdl  the alive gate (a mutant without it must fail)
+sim/tb_kbus_hw.vhdl     hardware-served channels: two real nodes, the card's hw_pkt path
+sim/tb_kbus_txfill.vhdl the host's DMA fill on the real SDRAM controller and model
+sim/run_kbus.sh         everything below, ~7 min
 fit/fit_host.sh         Quartus 11.0 synthesis + fit of the host's node alone (EP1C12)
 ```
 
@@ -127,7 +139,7 @@ V1.9.9.03, ~1750 LUT = 9 % / 21 % / 8 %; bus clock domain ≥ 57 MHz against 13)
     boards/build_bench.sh primer25k   card2
     openFPGALoader -b tangnano20k boards/work/tangnano20k_master_slow/impl/pnr/*.fs   # SRAM load
 
-Pins: `boards/*.cst` (20K = the plan of BUS.md §9a; 25K = PMODs j6 + j5, BCLK
+Pins: `boards/*.cst` (20K = the carrier as wired, BUS.md §5b: VLD# 48, REQ2#/GNT2# 51/49; 25K = PMODs j6 + j5, BCLK
 on H5; 9K = header pins 25-30, 33-35, 40-42, 48, 49, 76, 77, BCLK on 35).
 Button 1 = reset, button 2 held = receive only. Each board prints once a second
 at 115200:
@@ -144,10 +156,10 @@ two LEDs show rx blink and the sticky error). The payload is `kbus_pattern`
 (kbus_pkg): a pure function of the header, the same in the testbenches, in
 the exerciser, and — one day — in a driver on the Kronos.
 
-Not here yet: the hardware-served channels (BUS.md §8: CTRL / remote boot,
-framebuffer, audio), broadcast (DST 15), multi-packet queues on the cards, the
-anything loaded into a board. (The node IS in `OneChipBook.vhdl` since 2026-09-19, behind
-`WITH_KBUS`, default off; the full host closes timing with it on — see doc/BUS.md §8.)
+Not built: channel 0 / remote boot, broadcast (DST 15), multi-packet queues
+on the cards. (The hardware-served channels exist since 2026-11-23, below; the
+node is in `OneChipBook.vhdl` behind `WITH_KBUS`, which `OneChipBookTop.vhdl`
+sets on since 2026-10-24 — doc/BUS.md §8.)
 
 ## The cards' palette (2026-11-24)
 
@@ -177,7 +189,7 @@ consumer reads its words out of the receive buffer through `hw_raddr` / `hw_q`
 the 20K's GPU DMA (`vm/vhdl/gpu/card/gpu_dma.vhdl`, channels 2 and 4, GPU.md 7).
 Bench: `sim/tb_kbus_hw.vhdl`, two real nodes on the wires, part of `run_kbus.sh`.
 
-## The host's DMA fill of the transmit buffer (2026-11-24)
+## The host's DMA fill of the transmit buffer (2026-11-23; the line port 2026-11-24)
 
 `rtl/kbus_txfill.vhdl` sits between the host CPU and its node's CPU port and
 owns two registers of the node's page, `A TXDMA` and `B STGWIN` (BUS.md 8).
@@ -230,6 +242,14 @@ login shell on its tty1. Four pieces, all in `kronos/`:
   kbi1 to its own terminal as it is (TT2KB emits the same ANSI sequences the
   host's TT2ANSI would), **Ctrl-Q leaves**. Falls back to kbi0 on a kbusd
   without kbi1 (then do not run gpush at the same time).
+* **Mouse words and screen words** (2026-11-26, `kterm.m`'s header): with a USB
+  mouse on the host's Type-A socket (I/O 044h STATUS, 045h MOTION) kterm sends
+  the movement in the same channel-5 packets as the keys — 4Dh in bits 31..24,
+  buttons 23..16, dy 15..8, dx 7..0 (signed bytes, +dy = up) — and the card's
+  SIOkbus hands them to busmouse (/dev/mou0, ped and bCAD). Leaving (Ctrl-Q)
+  sends 54000000h: the card shows its text console and notes the graphics mode
+  it had; starting sends 47000000h: the noted mode comes back. `kronos/kmou.m`
+  sends fake mouse words (a square) to test the path without a mouse.
 
 Proven 2026-11-24 after a cold reload of the 20K: `kterm`, Enter, `sys`, `ls`,
 `kbusd stat` on the card, Ctrl-Q; 36 keys out, 49 packets back, 0 dropped,

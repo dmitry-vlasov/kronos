@@ -1,4 +1,4 @@
-# Suspend-to-RAM (sleep mode) — OneChipBook Kronos OneChipBook
+# Suspend-to-RAM (sleep mode) — Kronos on the OneChipBook
 
 Puts the interactive Excelsior workstation into a low-power **sleep** state: the
 SDRAM goes into self-refresh (retaining every byte at microamp-class current),
@@ -18,8 +18,9 @@ the LED sleep indicator all confirmed working.
 - **On-demand sleep.** The `sleep` command sleeps immediately.
 - **Wake.** Any **PS/2 keypress** wakes it; the screen returns a second or so
   later once the monitor re-locks sync. *(UART-RX does not wake — see §8.)*
-- **State preserved.** RAM is held in SDRAM self-refresh; the VGA console keeps
-  its text; the CPU resumes mid-instruction. Nothing is lost.
+- **State preserved.** RAM is held in SDRAM self-refresh; the console's text
+  lives on the GPU card (which keeps running) while the host blanks its VGA
+  output; the CPU resumes mid-instruction. Nothing is lost.
 - **Visible status.** In the normal (quiet) LED mode, **LED1 gives a brief blink
   roughly every 3 s while asleep**, and is off while awake.
 
@@ -58,8 +59,8 @@ delay persist across reboots, run `sleeptime <n>` from your startup script.
 
 ## 3. Enabling & building
 
-The feature is gated behind generics so a normal build is bit-for-bit the
-validated non-suspend bitstream. The synthesis top `OneChipBookTop` sets:
+The feature sits behind generics; the shipped synthesis top `OneChipBookTop`
+enables it:
 
 ```vhdl
 SUSPEND_EN          => true,      -- master enable (false = feature absent)
@@ -67,24 +68,18 @@ SUSPEND_DEFAULT_SEC => 1200,      -- power-on timeout in SECONDS (20 min); 0 = o
 SUSPEND_DIAG        => false       -- true: LED2..8 show the suspend internals
 ```
 
-Build (Quartus II 11.0):
+Build and flash (Quartus II 11.0 in `~/altera/11.0/quartus`):
 
 ```sh
-export QUARTUS_ROOTDIR=/home/dmitry/altera/11.0/quartus
-export PATH="$QUARTUS_ROOTDIR/bin:$PATH"
 cd vm/vhdl/onechipbook_kronos
-quartus_sh --flow compile kronos_onechip
-quartus_cpf -c -d EPCS4 output_files/kronos_onechip.sof \
-                        output_files/kronos_onechip_epcs4.pof   # the -d is REQUIRED
+bash tools/flash.sh kronos_onechip   # compile + quartus_cpf -c -d EPCS4 + AS programming
 ```
 
-Flash `kronos_onechip_epcs4.pof` to the EPCS4, unplug the Blaster,
-power-cycle.
+Then unplug the Blaster and power-cycle (see the README's *Build* section).
 
-**Current image:** md5 `09b331631bffebb22a0425af8894c86a` —
-10,329 / 12,060 LE (86 %), setup slack **+1.610 ns** at 25.77 MHz, 0 errors.
-The suspend logic (FSM + counters + registers) is a small fraction of the fabric
-and does not disturb timing.
+Suspend is on in every image since 2026-07-23 (validated then at 10,329 LE,
+86 %); the suspend logic (FSM + counters + registers) is a small fraction of
+the fabric and does not disturb timing.
 
 **Rollback** if it ever misbehaves: `halt => '0'` in `OneChipBook` (sleep
 still works via self-refresh), then `SUSPEND_EN => false` for the exact prior
@@ -182,7 +177,7 @@ PROCEDURE out(reg,val: INTEGER); CODE 91h END out;   -- the io1 write op
 `out(0x20, n)`; `sleep` does `out(0x21, 1)`.
 
 **Install over UART** (no SD swap) with the `rx` tooling in `vm/uart/` — see
-`../uart/README.md` and the `uart-file-transfer` memory:
+[`vm/uart/README.md`](../../../uart/README.md):
 
 ```sh
 export PORT=$(ls /dev/ttyUSB* | head -1)
@@ -265,4 +260,4 @@ blinked.
 | `os_util/sleeptime.m`, `os_util/sleep.m` | OS commands (write the I/O registers) |
 | `os_util/README.md` | utility build/install notes |
 | `sim/tb_sdram_suspend.vhdl`, `sim/tb_suspend_ctrl.vhdl` | unit tests |
-| `../uart/` | `rx` receiver + host drivers used to install the utilities over UART |
+| [`vm/uart/`](../../../uart/) | `rx` receiver + host drivers used to install the utilities over UART |

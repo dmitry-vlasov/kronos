@@ -7,11 +7,14 @@
 #   tests/ansi/mm/build_mm.sh            # build + link + run in the VM
 #   NORUN=1 tests/ansi/mm/build_mm.sh    # build + link only
 #
-# Env: MMSRC (default /home/dmitry/dev/metamath-exe/src), OUT (default
-# tests/ansi/mm/build), HEAPKB (asm -h for the main module, default 5900;
-# clib's malloc needs ONE contiguous arena -- see the open items).
-# Expected VM output: "All proofs in the database were verified"
-# followed (open item) by "Assertion failed: q>p&&q<alloct" at exit.
+# Env: MMSRC (a metamath-exe checkout's src/, https://github.com/metamath/
+# metamath-exe at 50179d3; default /home/dmitry/dev/metamath-exe/src), OUT
+# (default tests/ansi/mm/build), HEAPKB (asm -h for the main module, default
+# 5900; the board build uses 24000).  The VM boots vmdrive.py's default disks
+# (copies of excelsior/xd, the December world the bridge is keyed to).
+# Expected VM output: "All proofs in the database were verified", and a clean
+# exit (the old "Assertion failed: q>p&&q<alloct" was the pointer punning that
+# kronos_pun.py now rewrites -- ANSI-FRONTEND.md, "Metamath, part 2").
 set -e
 cd "$(dirname "$0")"
 PH=$(readlink -f ../../..)

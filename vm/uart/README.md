@@ -23,6 +23,17 @@ host file  ──rxstream.py──▶  UART  ──▶  rx.cod on board  ──�
 | `rx3.m`       | board | BULK receiver for large TEXT files (multi-MB): per chunk (≤32 KB) — `go` handshake, checksum report, host `k`/`r` keep-or-resend, then write + **`bio.flush` in the host-silent window** (async buffer writeback during a later receive was punching ~2 KB holes: disk I/O masks console interrupts) |
 | `rx3send.py`  | host  | drives `rx3`; `GAP` paces 32-byte bursts. **Sustainable input ceiling ≈ 2.4 KB/s (GAP=0.0004)** — 4.5 KB/s already stalls; effective ≈ 1.4 KB/s with handshakes (5 MB ≈ 1 h). Retries absorb residual loss |
 | `sercmd.py`   | host  | minimal console helper — send a command, capture the reply (used to run `mx`, `cc`, etc.) |
+| `bcmd.py`     | host  | run ONE command, wait for the next shell prompt, report the elapsed time; exit 0 prompt / 2 timeout / 3 board died (fixes `run1.py`'s ANSI stripping) |
+| `run1.py`     | host  | the older one-command runner (`bcmd.py` supersedes it) |
+| `runtime.py`, `mmtime.py`, `dhrytime.py` | host | run a program and time it with the host clock: streaming (see below), at the end only (`kmm`), DHRY-START/DONE markers (`dry3`) |
+| `pushcod.sh`  | host  | BINARY files of any size: hex via `rx3`, decoded by `unhex` on the board (see below) |
+| `unhex.c`, `m2/unhex.m` | board | hex text → binary, prints `N bytes sum S`; the Modula-2 twin is for a machine without the C runtime (the 20K) |
+| `csum.c`, `m2/csum.m` | board | `csum <file>`: byte count + byte sum mod 65521, to compare with the host |
+| `tohex.c` + `getfile.py` | board + host | pull a file OFF the board: `tohex` dumps hex with a checksummed trailer, `getfile.py` captures and verifies it |
+| `mkarch.py` + `unpack.c` | host + board | one flat archive instead of N pushes (each push costs ~25 s of handshakes) |
+| `push20k_staged.sh`, `trial20k.py`, `rxstress.py` | host | the Tang Nano 20K: a push spread over three boots, scripted trials with the port held open, a console-RX stress test (ROADMAP direction 4 q. 6) |
+| `m2/iotest.m`, `memsnap.m`, `rtest.m`, `stale.m`, `wtest.m` | board | probes for the 20K's hang/damage after a disk write (direction 4 q. 6) |
+| `dry_ext.c.example` | — | the C dhrystone (`dry3`) source; `vm/pcc-host/tests/build_tests.sh` builds it |
 
 **ex is only for bootstrapping `rx` itself.** Driving the editor corrupts files
 beyond ~1.5 KB (the board drops serial input during its own screen redraws —
@@ -34,7 +45,7 @@ All host scripts are pure Python 3 stdlib (termios), no pyserial needed.
 ## Physical setup (the serial console)
 
 - 3.3 V TTL, **57600 8N1**. GND = DB9 pin 9, board TX = DB9 pin 2.
-  (Full pinout: `../../[memory] onechipbook-uart-pinout`.)
+  (See also `doc/KRONOS-EXCELSIOR-HANDBOOK.md` 5.3.)
 - The USB-serial adapter (CP2102) **re-enumerates** — `/dev/ttyUSB0` becomes
   `/dev/ttyUSB1` and back, device number climbing. **Always auto-detect the port**;
   every script honors a `PORT=` env var. Detect with:
@@ -123,8 +134,7 @@ corrupt or hang.
 Unrelated to `rx` but discovered alongside it: the C runtime's low-level
 `open`/`read` (block reads via `BIO.read`) **works on the native FS but HANGS on
 FAT (`/mnt`, the MSDOS server)** — returns garbage, then the reader hangs. Use
-`fopen`/`fread` (byte/stream I/O), which works on both. See the
-`metamath-verifier` and `uart-file-transfer` memory notes.
+`fopen`/`fread` (byte/stream I/O), which works on both.
 
 ## pushcod.sh: BINARY files of any size (2026-08-27)
 `rx2` is binary-safe but capped at 40 KB; `rx3` is chunked and fast but text

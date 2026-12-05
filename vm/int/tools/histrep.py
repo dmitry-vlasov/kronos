@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Report a KRONOS_OPHIST dump: histrep.py FILE [section] [loops]
 -> top opcodes, per-iteration counts."""
-import re, sys
+import os, re, sys
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..'))
 names = {}
-for ln in open('/home/dmitry/dev/kronos/vm/pcc-host/include/instr.h'):
+for ln in open(os.path.join(ROOT, 'vm/pcc-host/include/instr.h')):
     m = re.match(r'#\s*define\s+(\w+)\s+0x([0-9A-Fa-f]+)', ln)
     if m: names.setdefault(int(m.group(2), 16), m.group(1))
 f = sys.argv[1]; want = int(sys.argv[2]) if len(sys.argv) > 2 else 1

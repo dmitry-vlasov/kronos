@@ -43,6 +43,11 @@ module.
 
 ## 2. Audio (one analog connection)
 
+**NOT BUILT — the fallback only.** Since 2026-11-30 the card's sound travels
+inside the video stream to the laptop's own 6-bit DACs (GPU.md 8); nothing in
+the shipped bitstream drives pad 56. Build this chain only if sound must work
+without the video link.
+
 **What comes out of pad 56.** Not an analog voltage: a 1-bit pulse stream
 (first-order sigma-delta, GPU.md 8) switching between 0 and 3.3 V at tens of
 MHz. The *average* of that stream is the sound; the switching itself is noise
@@ -133,12 +138,13 @@ contact 16 on pad 26 (swapped — adopted into the plan, see section 1); contact
 open, or on a power pad, or on a wrong contact. **After the VD7 rework, the
 same evening: all 28 lines exactly as planned (bus 15/15, video 12/12), one
 clean report per step over several cycles.** The carrier's digital wiring is
-verified; only the audio chain remains to be built and heard.
+verified; the analog audio chain was never needed (GPU.md 8).
 
 **Probe pair, same night:** the full 1024x768 raster crosses the wires at
 64.8 MHz; the sampling eye is about 3.5 ns wide (crosstalk between the loose
 data wires), clean at a 202.5-degree pixel-clock phase (GPU.md 3 has the
-sweep). Expected console line with the current probes:
+sweep; the Kronos bitstream runs PCLK at 315° since 2026-11-30, for the
+sound's framing, GPU.md 8). Expected console line with the current probes:
 `VP l=0540 f=0326 n=... e=00000000 00000000 00000000 0000000x`, the last
 band gaining a count every 25 s or so.
 
@@ -159,4 +165,5 @@ band gaining a count every 25 s or so.
    on the module over USB, `vid_probe_ocb` on the host). The console
    (DB9 #1, 57600) must print `VP l=0540 f=0326 n=... e=00000000 00000000
    00000000 00000000`: 1344 x 806 raster, zero mismatches in all four bands.
-3. Audio by ear, with the volume knob low first.
+3. Sound: on the host `snd beep` (its own tone) and `snd watch` (48,360
+   samples a second, 0 rejected) — GPU.md 8.

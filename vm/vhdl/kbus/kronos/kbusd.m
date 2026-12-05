@@ -38,7 +38,7 @@ MODULE kbusd; (* the interprocessor bus as two Excelsior devices -- 2026-10-25 *
            access: a card with the SOFT CLOCK (I/O 30h-36h, 36h reads 5Ch;
            tang_nano_20k/src/soft_clock.vhdl) gets the six fields written and
            committed too, and its gettime runs on from the host's time.
-     the palette (channel PALCH = 7, inside kbusd, 2026-11-24, GPU.md 14): the
+     the palette (channel PALCH = 7, inside kbusd, 2026-11-24, GPU.md 13): the
            IGD480's 16 PALET words live in the card's igd_regs (memory
            1F0010h..), but the palette RAM that colours the card's pixels is
            the host's (video_in, I/O 040h/041h). On a card kbusd polls PALSTAT
