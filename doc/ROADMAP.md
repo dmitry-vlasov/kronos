@@ -2692,7 +2692,7 @@ physical interconnect, connector reuse), `fpga-hardware-inventory`.
 
 ---
 
-## Direction 8 — Pipeline the 20K core (and fold instructions)
+## Direction 8 — Pipeline the 20K core (and fold instructions) — CLOSED 2026-12-05
 
 **Goal.** The Kronos core on the Tang Nano 20K executes M-code in a 5-stage
 pipeline (fetch, decode/address, D-cache, ALU, write-back) with
@@ -2700,6 +2700,36 @@ squash-and-refetch recovery instead of the global stall: 2.5 → 1.4–1.7
 cycles per instruction at 62–75 MHz = **1.8–2.6x on dhrystone, 2.2–3.2x
 with instruction folding** (≈95–140 K dhrystones), DOOM re-projected with
 30 fps as the floor. The OneChipBook keeps the multi-cycle core.
+
+**CLOSED 2026-12-05 — what it delivered, what it could not, why it stops.**
+The full record is `doc/PIPELINE.md` (§1–§16); this is the verdict.
+- **Delivered, in the 20K's flash** (d4f, 57.86 MHz, written 2026-12-04,
+  cold start proven): **dhrystone 43.4 K → 51.4 K (+18 %)**, **DOOM
+  19.68 → 24.55 fps headless (+25 %)**, 18.84 fps on the panel with the
+  8-voice effects and the FM music. What carried it: the decoupled fetch
+  unit (step 1), the imm8 fuse (step 2), branch commits + the side slot
+  (step 3), the SDRAM burst refill, the clock 51 → 54 → 57.86 (the
+  stall-cone cuts), four-word data lines + the write buffer (−6.3 %
+  cycles/frame).
+- **Measured empty, not built:** the CL/RTN crack (calls and returns already
+  sit at the dataflow floor — half of the original budget's savings), a
+  2-way I-cache (a wash), the registered hit + replay alone (no MHz),
+  NOBYP (reports fast, real-limited to 54–57).
+- **The clock is closed at 57.86** (PIPELINE.md §14–§16). The real Fmax of
+  the flash image is 58.5–59.4. False-pathing the D-cache RAMs shows the
+  ceiling: 60.42 → 64.19 reported — the RAM outputs are the wall, but the
+  +4 MHz appears only with EVERY family out, and the biggest is the load
+  word used in its own cycle (a bubble on every load). Gowin's draw noise
+  is ±1.2 MHz per build (five-draw means differ ~1.6 MHz on an identical
+  netlist), larger than any one-family cut: MRUX, the BlockRam forward
+  split and the delayed miss issue (DLYISS, sim-clean) all lost.
+- **Not started:** stage D (direct issue), the E-stack commit, folding
+  (phase 5). The chip is 92 % full since the FM synthesizer and the
+  microcode is shared with the OneChipBook and never edited, so the
+  remaining levers are worth a few per cent each against real risk.
+- **Reopen only on a bigger part** (the Primer 25K is on hand): there the
+  load-use stage, a registered D-hit and folding fit, and the 2–3x of the
+  original assessment can be tried again from PIPELINE.md's design.
 
 **Where we are (2026-12-01).** The assessment is done (the claude.ai doc
 "Kronos CPU on Tang Nano 20K: pipeline and folding assessment"; its numbers
@@ -2990,8 +3020,9 @@ Direction 1 is independent and continues now. Direction 2 is the critical
 path: 3, 4 (bus side), 5 and 7 wait for its protocol. Direction 4 can start
 the 20K CPU port and the HDMI scanout before the bus exists. Direction 6 can
 start the compiler work (pointer model, VM timedemo) before any hardware.
-Direction 8 (the pipelined 20K core) is independent of 1–7 and feeds 6:
-every DOOM number above the drawers scales with it.
+Direction 8 (the pipelined 20K core) was independent of 1–7 and fed 6;
+CLOSED 2026-12-05 with DOOM at 24.55 fps headless / 18.84 on the panel
+(the 20K's flash, 57.86 MHz) — further DOOM speed is direction 6's code.
 
 ## Suggested order for the next weeks (revised 2026-10-25, night)
 
