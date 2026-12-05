@@ -648,6 +648,22 @@ a second, with a 136-clock sync pulse per line in which VD carries nothing.
   13-run soak 13 x 50/50 with music, DOOM demo1 7,922-7,974 realtics (7,672
   without music: ~3.5 %); cold start: heard, and demo1 -fsum 100 after it
   50/50 (7,945 realtics).
+- **The Labtam bell — ARCHIVED, not in the card** (branch
+  `archive/labtam-bell-20k`, 2026-12-04). Excelsior's own programs made sound
+  through the Labtam 3000 terminal: `ESC ?41;<n>T` sets the pitch (n = a
+  period of a 2 MHz clock: 4545 = 440 Hz), `ESC ?42;<d>T` the length (d x 20
+  ms), BEL plays it (`sys/drv5/TT5LBXT.m` turns `Keyboard.set_bell` into
+  them). Users: `users/misc/games/piano.m` (Für Elise, raw sequences;
+  `gusi.not` = more notes for it), `Music.m` (a 1986 note library, no
+  client), and BEL everywhere (games, editors, utilities). Today the card's
+  console drops BEL and prints the `?` sequences as text, so all of them are
+  silent. The branch parses them in `vga_console` and plays a square wave in
+  `gpu_aud`'s pixel side; **on silicon at 51 MHz piano played** (compiled on
+  the 20K with mx in /usr1/labtam, run in the host's kterm). But the card's
+  logic is 95 % full: at 57.86 MHz the best images (60.98 and 61.75
+  reported) hang at boot, and 51 MHz costs DOOM too much. **Next: the bell
+  on the OneChipBook's FPGA**, where the console bytes leave the DL11 — the
+  host's `audio_in` already has a test tone generator next to the DACs.
 - **Not done**: MP3 — a large RTL job, and a Kronos core cannot decode it in
   software either. PCM and ADPCM only. The FM engine has no rhythm mode,
   timers or 4-operator voices (DOOM uses none of them).
