@@ -66,11 +66,13 @@ fi
 cp -f $OUT/*.cod $OUT/run/
 rm -f $OUT/run/*.mm $OUT/run/*.cmd
 cp -f $MMSRC/../tests/anatomy.mm $OUT/run/
-python3 $PH/tests/ansi/mkvol.py --clib $CLIBDIR --extra $OUT/run --out $OUT/mm.dsk --size-mb 12 > /dev/null
 # only the databases named in the command (the OS cannot resolve names past ~64 dir entries)
 for w in $(echo "$MMCMDS ${MMRAW:-}" | grep -o -E '[A-Za-z0-9_-]+\.mm'); do cp -f $MMSRC/../tests/$w $OUT/run/ 2>/dev/null || true; done
 [ -f $OUT/run/demo0-includer.mm ] && cp -f $MMSRC/../tests/demo0-includee.mm $OUT/run/
 [ -n "${MMEXTRA:-}" ] && cp -f $MMEXTRA $OUT/run/
+# the volume is built AFTER every database is staged (it used to be built before, so
+# MMEXTRA and the databases named in MMCMDS never reached it)
+python3 $PH/tests/ansi/mkvol.py --clib $CLIBDIR --extra $OUT/run --out $OUT/mm.dsk --size-mb 12 > /dev/null
 args=$(echo "$MMCMDS" | tr ';' '\n' | sed 's/.*/"&"/' | tr '\n' ' ')
 [ -n "${MMRAW:-}" ] && args="$MMRAW"   # MMRAW: verbatim argument text instead of MMCMDS
 XD2=$OUT/mm.dsk CMDS="cd /usr1/t;metamath $args" WAIT=${WAIT:-300} LOG=$OUT/vm.log \

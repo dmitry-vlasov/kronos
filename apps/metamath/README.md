@@ -65,4 +65,24 @@ a run that prints nothing for 20 minutes would otherwise put the machine to slee
 |---|---|---|---|---|
 | OneChipBook, 25.77 MHz | 2026-08-27 | 1086-1136 s | 1376 s | 188.7 s |
 | OneChipBook, 25.77 MHz | 2026-12-05 | 1186 s | 1427 s | 181.4 s |
-| Tang Nano 20K, 57.86 MHz (d4f) | 2026-12-05 | (pending) | | (pending) |
+
+The 20K cannot hold set100kf.mm: it has 7.75 MB of RAM, the largest heap a program can
+ALLOCATE there is between 4,000 and 5,000 KB, and `metamath` needs ~20 MB for this database.
+
+## The two machines compared (set20kf.mm: 6,607 statements, 2,263 proofs, all verified, 0 failed)
+
+The same binaries on both boards: all 16 `metamath` modules built with `HEAPKB=4000`, and
+`kmm.c` built with the ANSI toolchain and `asm -h 4000`, both against the host's ANSI `clib`.
+`mkslice.sh set-20000.mm set20kf.mm` (1,160,668 bytes). With a 4 MB heap `metamath` reports
+`Out of memory` while cleaning up after `exit` (in the VM as well); the verification has
+finished by then. Timed 2026-12-06 from the host (`tools/uart/runtime.py`) except the
+first column, which is metamath's own `verified in`:
+
+| machine | `metamath` verify | `metamath` total | `kmm` total |
+|---|---|---|---|
+| OneChipBook, 25.77 MHz | 82 s | 125.9 s | 28.3 s |
+| Tang Nano 20K, 57.86 MHz (d4f) | 20 s | 35.0 s | 9.0 s |
+| speed-up | 4.1x | 3.6x | 3.1x |
+
+The clock ratio is 2.25x; the rest is the 20K's core (split caches with 4-word data lines and a
+write buffer, the decoupled fetch, branch commits, the byte store, the microcode fixes).
